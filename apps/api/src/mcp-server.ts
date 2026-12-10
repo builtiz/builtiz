@@ -7,7 +7,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
 import { ASK_FOR_MORE, buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
-import { liveAssistant, type LiveAssistant } from './assistants.js';
+import { liveAssistant, markConnected, type LiveAssistant } from './assistants.js';
 import { CallLimit } from './call-limit.js';
 import { reportError } from './error-reports.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
@@ -39,6 +39,11 @@ const FREE_CALLS_PER_MINUTE = 600;
 export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute.';
 /** The same, for calls without sign-in: one address may be shared by every user of a host. */
 export const TOO_MANY_FREE_CALLS = 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.';
+/** A key whose assistant Builtiz could not mark as connected: refused until it can, so its row shows in Settings. */
+export const NOT_MARKED = "Builtiz couldn't finish connecting this AI assistant. Nothing was changed. Try again in 1 minute.";
+
+/** The scopes a challenge to sign in asks for: what an assistant can be allowed on the MCP server. */
+const CHALLENGE_SCOPES = ['drafts', 'posts'];
 
 /** The sentence a host shows when it must ask the person to connect Builtiz again. */
 export const CONNECT_AGAIN = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
@@ -103,9 +108,22 @@ export function createMcpRoutes(deps: {
   const withToken = requireMcpAuth(
     signIn as never,
     async (request, claims) => {
-      const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp) : undefined;
+      const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp, claims.iat) : undefined;
       if (!assistant) return connectAgain(config);
       const body = await request.text();
+      // A key Builtiz did not mark when it was given (an older API, or a mark that failed): its first call marks it. If
+      // that fails too, the call is refused, so a key that works never belongs to a row Settings hides, where the
+      // person could not see or disconnect it (security review, 9 Dec). Marked by another call meanwhile is fine.
+      if (!assistant.connected) {
+        const marked = await markConnected({ db, mailer: deps.posting.mailer, config, ...(deps.posting.log ? { log: deps.posting.log } : {}) }, assistant.userId, claims.azp as string).then(
+          () => true,
+          (error: unknown) => {
+            reportError(error, { where: 'api', route: 'POST /mcp' });
+            return false;
+          },
+        );
+        if (!marked) return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_MARKED, 503);
+      }
       if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body, request.headers.get(PROTOCOL_HEADER));
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
       // Allowed to post in Settings after connecting with "Drafts only": the token's ceiling is lower than the row, so
@@ -113,7 +131,10 @@ export function createMcpRoutes(deps: {
       if (assistant.canPost && !scopes.includes('posts') && callsAny(body, POSTING_TOOLS)) return askForMore(config);
       return server.fetch(rebuilt(request, body), { authInfo: { token: '', clientId: claims.azp as string, scopes, extra: { assistant } satisfies { assistant: LiveAssistant } } });
     },
-    { resource: config.mcpUrl, requiredScopes: ['drafts'] },
+    // A key must carry `drafts`. The challenge asks for both, so a host that signs in when a tool needs it (claude.ai)
+    // asks for posting too and one Allow covers scheduling (Register, 9 Dec, 21); the permission screen still offers
+    // "Drafts only", and the row, not the key, decides. Never `offline_access` here (MCP SEP-2207).
+    { resource: config.mcpUrl, requiredScopes: ['drafts'], challengeScopes: CHALLENGE_SCOPES },
   );
   const mcpRoutes = toNodeHandler(async (request: Request) => {
     // The address the token and the description name, whatever host the call reached the API on.
@@ -223,7 +244,7 @@ export function callsAny(body: string, tools: ReadonlySet<string>): boolean {
 
 /** 403 with the challenge that asks the host to sign in again for the `posts` scope (MCP's step-up). */
 function askForMore(config: SignInConfig): Response {
-  const challenge = `Bearer error="insufficient_scope", scope="drafts posts", resource_metadata="${resourceMetadataUrl(config)}"`;
+  const challenge = `Bearer error="insufficient_scope", scope="${CHALLENGE_SCOPES.join(' ')}", resource_metadata="${resourceMetadataUrl(config)}"`;
   return new Response(JSON.stringify(rpcError(ASK_FOR_MORE)), { status: 403, headers: { 'content-type': 'application/json', 'www-authenticate': challenge } });
 }
 
@@ -235,6 +256,11 @@ const PROTOCOL_HEADER = 'mcp-protocol-version';
  * other message gets 429 with the same sentence.
  */
 function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS): Response {
+  return refuseInWords(body, version, sentence, 429);
+}
+
+/** A refusal an assistant reads: one tool call gets a tool answer in words; anything else an HTTP error with them. */
+function refuseInWords(body: string, version: string | null, sentence: string, status: number): Response {
   let id: unknown = null;
   let toolCall = false;
   let parsed: { id?: unknown; method?: unknown } | null = null;
@@ -249,7 +275,7 @@ function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS
     const result = { ...(speaksModernMcp(mcpVersionOf(version, parsed)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: sentence }], isError: true };
     return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'retry-after': '60' } });
   }
-  return Response.json(rpcError(sentence), { status: 429, headers: { 'retry-after': '60' } });
+  return Response.json(rpcError(sentence), { status, headers: { 'retry-after': '60' } });
 }
 
 function refuseMethod(response: HttpResponse, allowed: string): void {
@@ -265,6 +291,6 @@ function rpcError(message: string): { jsonrpc: '2.0'; error: { code: number; mes
  * that tells the host to sign in again, so it asks the person, as the MCP specification describes.
  */
 function connectAgain(config: SignInConfig): Response {
-  const challenge = `Bearer error="invalid_token", error_description="This AI assistant is not connected to Builtiz", resource_metadata="${resourceMetadataUrl(config)}"`;
+  const challenge = `Bearer error="invalid_token", error_description="This AI assistant is not connected to Builtiz", resource_metadata="${resourceMetadataUrl(config)}", scope="${CHALLENGE_SCOPES.join(' ')}"`;
   return new Response(JSON.stringify(rpcError(CONNECT_AGAIN)), { status: 401, headers: { 'content-type': 'application/json', 'www-authenticate': challenge } });
 }

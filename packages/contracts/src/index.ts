@@ -647,8 +647,8 @@ export function isDevices(value: unknown): value is Device[] {
 
 /**
  * How long an assistant's app has after Allow to collect its sign-in: the sign-in library's codes last 10 minutes, and 5
- * more cover a slow app. Past this, one whose app never collected it can never work: Settings stops listing it, and the
- * worker deletes it.
+ * more cover a slow app. Until it collects one it is not listed in Settings; past this, one whose app never did can
+ * never work, and the worker deletes it.
  */
 export const ASSISTANT_SIGN_IN_MINUTES = 15;
 
@@ -860,13 +860,8 @@ export interface Assistant {
   canPost: boolean;
   /** The social accounts it may post to. */
   socialAccountIds: string[];
+  /** When its app first collected its sign-in after Allow. Only such an assistant is listed (Register 9 Dec, 19). */
   connectedAt: string;
-  /**
-   * False from Allow until its app collects its sign-in (seconds, or up to `ASSISTANT_SIGN_IN_MINUTES`): Settings says
-   * Builtiz waits for the app. One that never does is no longer listed after that. Missing from an API a few minutes
-   * older than the web app (each deploys on its own): read as finished, so only `false` means waiting.
-   */
-  signInFinished?: boolean;
   /** When it last used Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
   /** How many posts the account's AI assistants, all of them, scheduled or posted today (of `ASSISTANT_POSTS_PER_DAY`). */
@@ -885,8 +880,6 @@ export function isAssistant(value: unknown): value is Assistant {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
-    // Missing from an API that is a few minutes older than this web app (each deploys on its own): read as finished.
-    (value.signInFinished === undefined || typeof value.signInFinished === 'boolean') &&
     (value.lastUsedAt === null || isText(value.lastUsedAt)) &&
     typeof value.postsToday === 'number' &&
     typeof value.disconnectedSocialAccounts === 'number'

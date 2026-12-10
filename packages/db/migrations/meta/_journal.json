@@ -180,8 +180,15 @@
     {
       "idx": 25,
       "version": "7",
-      "when": 1796804069733,
-      "tag": "0025_mastodon_server_limits",
+      "when": 1796877638656,
+      "tag": "0025_assistant_connected_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796883379786,
+      "tag": "0026_mastodon_server_limits",
       "breakpoints": true
     }
   ]

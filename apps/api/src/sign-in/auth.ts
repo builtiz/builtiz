@@ -21,7 +21,8 @@ import {
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins';
-import { addressOf, allPlacesAllowed, disconnectEveryAssistant, samePlaceAsAllowed } from '../assistants.js';
+import { addressOf, allPlacesAllowed, disconnectEveryAssistant, markConnected, samePlaceAsAllowed } from '../assistants.js';
+import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
 import { ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
@@ -307,6 +308,15 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         return;
       }),
       after: createAuthMiddleware(async (context) => {
+        // An assistant counts as connected once its app collects its first key after Allow, not at Allow (Register, 9 Dec,
+        // 19): Settings shows it, the person is emailed, and analytics counts it. A renewed key marks a row whose mark was
+        // lost (a failure, or a key from an older API), so an app that only renews is never hidden; once marked, nothing
+        // changes. The key is already given, so nothing here may fail the answer or hold it for the mail service.
+        const grant = (context.body as { grant_type?: unknown } | undefined)?.grant_type;
+        if (context.path === '/oauth2/token' && (grant === 'authorization_code' || grant === 'refresh_token')) {
+          const issued = keyHolder(context.context.returned);
+          if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
+        }
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
           const user = context.context.session?.user;
@@ -322,6 +332,23 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
 }
 
 export type SignIn = ReturnType<typeof betterAuth>;
+
+/**
+ * Who holds the key the library has just given, read from the answer it built: the person (`sub`) and the app (`azp`) in
+ * the access token it signed. Read, not checked: it comes from the library in this process, never from the caller.
+ * Nothing for an answer that is not a token (a refusal), or an access token that is not signed (none is, while every
+ * token names the MCP server).
+ */
+export function keyHolder(returned: unknown): { userId: string; clientId: string } | undefined {
+  const token = (returned as { access_token?: unknown } | null | undefined)?.access_token;
+  if (typeof token !== 'string') return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { sub?: unknown; azp?: unknown };
+    return typeof claims.sub === 'string' && typeof claims.azp === 'string' ? { userId: claims.sub, clientId: claims.azp } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Writes the first-person code to the log when one is needed. At start it is run with `replace`, so every start of

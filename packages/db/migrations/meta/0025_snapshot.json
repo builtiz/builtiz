@@ -1,5 +1,5 @@
 {
-  "id": "12e88a95-fe7c-4bfe-ab3f-db026ff7db4f",
+  "id": "48309527-0504-42f4-8a77-dffb4b25e408",
   "prevId": "f9f391f3-00b4-4dfd-a3ad-921a4e9ea61e",
   "version": "7",
   "dialect": "postgresql",
@@ -404,6 +404,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "connected_at": {
+          "name": "connected_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "last_used_at": {
           "name": "last_used_at",
@@ -3134,52 +3140,6 @@
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
-    },
-    "public.mastodon_server_limits": {
-      "name": "mastodon_server_limits",
-      "schema": "",
-      "columns": {
-        "server": {
-          "name": "server",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "max_characters": {
-          "name": "max_characters",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tried_at": {
-          "name": "tried_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "mastodon_server_limits_max_characters_check": {
-          "name": "mastodon_server_limits_max_characters_check",
-          "value": "\"mastodon_server_limits\".\"max_characters\" > 0"
-        },
-        "mastodon_server_limits_read_check": {
-          "name": "mastodon_server_limits_read_check",
-          "value": "(\"mastodon_server_limits\".\"max_characters\" is null) = (\"mastodon_server_limits\".\"read_at\" is null)"
-        }
-      },
-      "isRLSEnabled": true
     },
     "public.memberships": {
       "name": "memberships",

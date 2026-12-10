@@ -939,7 +939,13 @@ export const assistants = pgTable(
     name: text('name').notNull(),
     clientAddress: text('client_address').notNull(),
     canPost: boolean('can_post').notNull(),
+    /** When the person allowed it (Allow again restarts it while its app has not yet connected). */
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /**
+     * When its app first collected a key after Allow: from then on it is connected. Null while the sign-in is not
+     * finished; such a row is not shown in Settings, and the worker's sweep deletes it once its code can no longer work.
+     */
+    connectedAt: timestamp('connected_at', { withTimezone: true, precision: 3 }),
     /** When it last called Builtiz, to within an hour: it is written once an hour at most, not at every call. */
     lastUsedAt: timestamp('last_used_at', { withTimezone: true, precision: 3 }),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
