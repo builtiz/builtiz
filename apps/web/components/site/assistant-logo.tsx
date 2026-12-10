@@ -7,10 +7,10 @@ import { ASSISTANT_LOGOS, CLAUDE_COLOR } from '@/lib/assistant-logos';
  * assistant it is. Draws nothing for an assistant without one. Never used in the app: Settings keeps `AssistantMark`.
  */
 export function AssistantLogo({ id, size = 'row' }: { id: string; size?: 'footer' | 'row' | 'page' }) {
-  const logo = ASSISTANT_LOGOS[id];
+  const logo = Object.hasOwn(ASSISTANT_LOGOS, id) ? ASSISTANT_LOGOS[id] : undefined;
   if (!logo) return null;
   const drawing = (mark: string) => (
-    <svg aria-hidden="true" viewBox={logo.viewBox ?? '0 0 24 24'} fill={logo.color === 'claude' ? CLAUDE_COLOR : 'currentColor'} className={`shrink-0 ${mark} ${logo.color === 'ink' ? 'text-foreground' : ''}`}>
+    <svg aria-hidden="true" viewBox={logo.viewBox ?? '0 0 24 24'} fill={logo.color === 'claude' ? CLAUDE_COLOR : '#000'} className={`shrink-0 ${mark}`}>
       <path d={logo.path} />
     </svg>
   );
