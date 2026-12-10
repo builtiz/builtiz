@@ -5,7 +5,7 @@ import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
-import { keepChoices, takeChoices } from '@/lib/allow-choices';
+import { choicesReader, keepChoices } from '@/lib/allow-choices';
 import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
 import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
@@ -34,6 +34,7 @@ export function AssistantAllowScreen() {
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });
   const [waiting, setWaiting] = useState<'allow' | 'deny' | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const [readKept] = useState(choicesReader);
 
   const load = async (search: string) => {
     setScreen(undefined);
@@ -50,7 +51,7 @@ export function AssistantAllowScreen() {
     ]);
     const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
     // Back from signing in midway: what the person chose before comes back (lib/allow-choices.ts).
-    const kept = me ? takeChoices(tabStorage(), me.accountId, search, usable) : null;
+    const kept = me ? readKept(tabStorage(), me.accountId, search, usable) : null;
     setChoice(kept ? { canPost: kept.canPost, socialAccountIds: kept.socialAccountIds } : startingChoice(described.value.connected, usable));
     const read = assistantPostEmailsOf(me);
     setEmails({ read, ticked: read !== null && kept?.emails != null ? kept.emails : read });

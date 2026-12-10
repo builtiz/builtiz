@@ -46,7 +46,7 @@ Waiting:
 Alongside, when due:
 
 - Mastodon base changes, one pull request (card 44.883): a `scopes` column on `server_apps`; register again when a server answers `invalid_client`; `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
-- Assistant connection, open from its reviews: the description names userinfo, introspection and end-session, which answer 404 (the library cannot leave them out); All and None for many social accounts on the permission screen; a dotted scheme reads like a host on the permission screen.
+- Assistant connection, open from its reviews: the description names userinfo, introspection and end-session, which answer 404 (the library cannot leave them out); All and None for many social accounts on the permission screen; a dotted scheme reads like a host on the permission screen; a sign-in link the library refuses (an unknown app) lands a signed-in person on Write without saying why (checked 9 Dec).
 - Measurement, the steps left in `docs/measurement-setup.md`: Sentry's uptime monitor on `/api/status` (step 4), the six dashboards, the notice email to existing account holders, and the question to PostHog about its backups. `NEXT_PUBLIC_SENTRY_DSN` waits 30 days after the notice email, unless every existing account is the owner's or a test account. Run `delete-account --analytics --confirm` the day after each account deletion.
 - Each network page's quoted labels are read again monthly (next by 7 Jan 2027).
 - Bluesky: a used key answers `500 InternalServerError` and stores nothing (`docs/connectors.md`). Whether to switch on an automatic second send with the same key is a decision for later.

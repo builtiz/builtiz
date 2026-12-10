@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOW_CHOICES_KEY, keepChoices, takeChoices } from './allow-choices';
+import { ALLOW_CHOICES_KEY, choicesReader, keepChoices, takeChoices } from './allow-choices';
 
 function memory() {
   const kept = new Map<string, string>();
@@ -57,5 +57,18 @@ describe('the permission screen\'s choices across a sign-in midway (failure audi
     expect(takeChoices(null, 'acc-1', REQUEST, ['s1'])).toBeNull();
     const full = { ...memory(), setItem: () => { throw new Error('QuotaExceededError'); } };
     expect(() => keepChoices(full, 'acc-1', REQUEST, CHOSEN)).not.toThrow();
+  });
+
+  it('come back on every load of the same screen, which may load twice, and for nobody else', () => {
+    // Found in the browser: React runs a screen's first load twice in development, and the second read found nothing.
+    const storage = memory();
+    keepChoices(storage, 'acc-1', REQUEST, { canPost: true, socialAccountIds: ['s1', 's2'], emails: false });
+    const read = choicesReader();
+    expect(read(storage, 'acc-1', REQUEST, ['s1', 's2'])).toEqual({ canPost: true, socialAccountIds: ['s1', 's2'], emails: false });
+    expect(read(storage, 'acc-1', REQUEST, ['s1'])).toEqual({ canPost: true, socialAccountIds: ['s1'], emails: false });
+    expect(read(storage, 'acc-2', REQUEST, ['s1'])).toBeNull();
+    expect(read(storage, 'acc-1', 'client_id=other', ['s1'])).toBeNull();
+    // Another screen reads nothing.
+    expect(choicesReader()(storage, 'acc-1', REQUEST, ['s1'])).toBeNull();
   });
 });

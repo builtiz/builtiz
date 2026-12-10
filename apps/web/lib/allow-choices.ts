@@ -48,6 +48,24 @@ export function takeChoices(storage: Storage | null, account: string, request: s
   return { canPost: kept.canPost, socialAccountIds, emails: kept.emails };
 }
 
+/**
+ * A screen's reader of kept choices: what it took once, it gives again on another load of the same screen for the same
+ * account and request (React runs a screen's first load twice in development, and the second read found nothing).
+ */
+export function choicesReader(): typeof takeChoices {
+  let taken: { account: string; request: string; choices: KeptChoices } | null = null;
+  return (storage, account, request, usable) => {
+    const now = takeChoices(storage, account, request, usable);
+    if (now) {
+      taken = { account, request, choices: now };
+      return now;
+    }
+    if (!taken || taken.account !== account || taken.request !== request) return null;
+    const { choices } = taken;
+    return usable === null ? choices : { ...choices, socialAccountIds: choices.socialAccountIds.filter((id) => usable.includes(id)) };
+  };
+}
+
 function forgetAll(storage: Storage): void {
   const keys: string[] = [];
   for (let index = 0; index < storage.length; index += 1) {
