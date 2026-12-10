@@ -3,11 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { assistants, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, memberships, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { eq, inArray, isNull, sql } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { ON_THIS_COMPUTER } from '@builtiz/contracts';
-import { addressOf, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, trustworthyName } from '../src/assistants.js';
+import { addressOf, disconnectEveryAssistant, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, markConnected, trustworthyName } from '../src/assistants.js';
 import { CLOSED_ASSISTANT_PATHS } from '../src/sign-in/assistant-sign-in.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
@@ -42,12 +43,17 @@ const REDIRECT = 'http://127.0.0.1:33418/callback';
 /** An assistant's server: calls with no cookie and no `origin`. */
 const server = () => request(api.app.getHttpServer());
 
-/** Runs the migration that ends refresh tokens with no resource, from its file, as `pnpm db:migrate` would. */
-async function runOldRefreshMigration(): Promise<void> {
+/** Runs a migration's statements again, from its file, as `pnpm db:migrate` would; `skip` leaves out the ones already done. */
+async function runMigrationFile(ending: string, skip?: RegExp): Promise<void> {
   const folder = fileURLToPath(new URL('../../../packages/db/migrations/', import.meta.url));
-  const file = readdirSync(folder).find((name) => name.endsWith('_old_assistant_refresh.sql'))!;
-  await handle.pool.query(readFileSync(`${folder}${file}`, 'utf8'));
+  const file = readdirSync(folder).find((name) => name.endsWith(ending))!;
+  // Drizzle splits a file at its breakpoints and runs the parts in order.
+  for (const part of readFileSync(`${folder}${file}`, 'utf8').split('--> statement-breakpoint')) if (!skip?.test(part)) await handle.pool.query(part);
 }
+/** The migration that ends refresh tokens with no resource. */
+const runOldRefreshMigration = () => runMigrationFile('_old_assistant_refresh.sql');
+/** The migration that marks the assistants already connected when `connected_at` arrived, without adding the column again. */
+const runConnectedMigration = () => runMigrationFile('_assistant_connected_at.sql', /ADD COLUMN/);
 
 function pkce(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString('base64url');
@@ -120,11 +126,34 @@ describe('discovery', () => {
     expect(metadata.body.token_endpoint_auth_methods_supported).toContain('none');
   });
 
-  it('answers an account tool called with no token with the challenge that starts the sign-in', async () => {
+  it('answers an account tool called with no token with the challenge that starts the sign-in, asking for drafts and posts', async () => {
     // Connecting needs no sign-in (the free tools); a tool that needs an account asks for it when it is used.
     await callMcp().expect(200);
+    const free = await callMcp(undefined, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'Shipped dark mode today.' } } }).expect(200);
+    expect(free.text).not.toContain('"isError":true');
     const answer = await callMcp(undefined, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } }).expect(401);
-    expect(answer.headers['www-authenticate']).toContain('resource_metadata="https://mcp.builtiz.test/.well-known/oauth-protected-resource/mcp"');
+    const challenge = answer.headers['www-authenticate'] as string;
+    expect(challenge).toContain('resource_metadata="https://mcp.builtiz.test/.well-known/oauth-protected-resource/mcp"');
+    // A host that signs in when a tool needs it (claude.ai) asks for exactly the scopes named here: both, so one Allow
+    // covers scheduling when the person chooses it (Register, 9 Dec, 21). The permission screen still offers Drafts only.
+    expect(challenge).toContain('scope="drafts posts"');
+    // Never `offline_access` here or in the protected resource's description (MCP SEP-2207): a host adds it from the
+    // sign-in server's description, which lists it.
+    expect(challenge).not.toContain('offline_access');
+    const resource = await server().get('/.well-known/oauth-protected-resource/mcp').expect(200);
+    expect(resource.body.scopes_supported).not.toContain('offline_access');
+    const metadata = await server().get('/.well-known/oauth-authorization-server/api/auth').expect(200);
+    expect(metadata.body.scopes_supported).toContain('offline_access');
+  });
+
+  it('asks a disconnected assistant to sign in again for drafts and posts', async () => {
+    const ada = await api.person();
+    const { accessToken } = await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    const answer = await callMcp(accessToken).expect(401);
+    expect(answer.headers['www-authenticate']).toContain('scope="drafts posts"');
+    expect(answer.headers['www-authenticate']).not.toContain('offline_access');
   });
 });
 
@@ -165,12 +194,16 @@ describe('connecting an assistant', () => {
     expect(new URL(opened.headers.location as string).pathname).toBe('/assistants/allow');
   });
 
-  it('gives a "Drafts only" assistant no posting scope', async () => {
+  it('gives a "Drafts only" assistant no posting scope, even when its app asked for both, and its key still writes drafts', async () => {
     const ada = await api.person();
-    const { scope } = await connect(ada, { canPost: false });
+    const { scope, accessToken } = await connect(ada, { canPost: false });
     expect(scope.split(' ')).not.toContain('posts');
     const [row] = await handle.db.select().from(assistants);
     expect(row!.canPost).toBe(false);
+    const made = await callMcp(accessToken, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_draft', arguments: { title: '', text: 'Words.', socialAccountIds: [] } } }).expect(200);
+    expect(made.text).not.toContain('"isError":true');
+    const listed = await callMcp(accessToken, { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } }).expect(200);
+    expect(listed.text).not.toContain('"isError":true');
   });
 
   it('signs a connected assistant in again without asking, and keeps one assistant per app', async () => {
@@ -575,7 +608,7 @@ describe('tokens for something else', () => {
   });
 });
 
-describe('a sign-in the app never finishes', () => {
+describe('connected once its app collects its key', () => {
   /** Allow is pressed, but the app never collects its sign-in: it closed, failed, or the person allowed too late. */
   async function allowOnly(person: TestPerson, options: { clientId?: string; canPost?: boolean; scope?: string } = {}): Promise<string> {
     const clientId = options.clientId ?? (await register('Codex'));
@@ -583,54 +616,127 @@ describe('a sign-in the app never finishes', () => {
     await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: [] }).expect(200);
     return clientId;
   }
+  /** Allow pressed; the code is answered, for the test to exchange (or not) as the app's server would, with the signed request. */
+  async function allowForCode(person: TestPerson, clientId: string, scope = 'offline_access drafts posts', canPost = true): Promise<{ exchange: () => request.Test; signed: string }> {
+    const { verifier, challenge } = pkce();
+    const signed = await startSignIn(person, clientId, challenge, scope);
+    const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds: [] }).expect(200);
+    const code = new URL(allowed.body.url as string).searchParams.get('code')!;
+    return { signed, exchange: () => server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }) };
+  }
   /** Moves every Allow back in time, as if the minutes had passed: Builtiz's rows and the library's yes. */
   const allowedAgo = async (minutes: number) => {
     await handle.db.update(assistants).set({ createdAt: sql`now() - make_interval(mins => ${minutes})` });
     await handle.db.update(authOauthConsents).set({ updatedAt: sql`now() - make_interval(mins => ${minutes})` });
   };
-  const settings = async (person: TestPerson) => (await person.agent.get('/api/assistants').expect(200)).body as Array<{ name: string; signInFinished: boolean }>;
+  const settings = async (person: TestPerson) => (await person.agent.get('/api/assistants').expect(200)).body as Array<{ name: string; connectedAt: string; signInFinished?: boolean }>;
+  const connectedMails = (person: TestPerson) => api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject === 'An AI assistant connected to Builtiz');
+  /** Lets an email sent without waiting arrive, then answers how many came. */
+  const settled = async () => new Promise((resolve) => setTimeout(resolve, 150));
 
-  it('shows as waiting, goes once its sign-in has run out, and the app is asked again next time', async () => {
+  it('shows no row, sends no email and counts nothing until its app collects its first key; then all three, once', async () => {
+    const ada = await api.person();
+    const clientId = await register('Codex');
+    const { exchange, signed } = await allowForCode(ada, clientId);
+    // Allowed, not connected: Settings, the permission screen and the email all wait for the app (Register, 9 Dec, 19).
+    expect(await settings(ada)).toEqual([]);
+    expect((await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200)).body.connected).toBeNull();
+    await settled();
+    expect(connectedMails(ada)).toEqual([]);
+    const tokens = await exchange().expect(200);
+    const listed = await settings(ada);
+    expect(listed).toEqual([expect.objectContaining({ name: 'Codex', canPost: true })]);
+    expect(listed[0]!.signInFinished).toBeUndefined();
+    expect(Date.now() - Date.parse(listed[0]!.connectedAt)).toBeLessThan(60_000);
+    await waitFor(async () => (connectedMails(ada).length === 1 ? true : undefined), 2000);
+    expect(connectedMails(ada)[0]!.text).toMatch(/^An AI assistant connected to your Builtiz account\.\n\nName: Codex\nConnects through: an app on this computer\n\nIt may write drafts\. It may schedule or post one only after you confirm in the chat\./);
+    // Its key renewed, its first call, and a silent sign-in again (an app that lost its key): nothing more to tell.
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: tokens.body.refresh_token, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+    await callMcp(tokens.body.access_token as string).expect(200);
+    const { verifier, challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'again', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const silent = new URL((await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302)).headers.location as string);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: silent.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+    await settled();
+    expect(connectedMails(ada)).toHaveLength(1);
+    expect(await settings(ada)).toHaveLength(1);
+  });
+
+  it('counts an app that asked for no refresh key (no token row is kept)', async () => {
+    const ada = await api.person();
+    const clientId = await register('Zed');
+    const { exchange } = await allowForCode(ada, clientId, 'drafts posts');
+    const tokens = await exchange().expect(200);
+    expect(tokens.body.refresh_token).toBeUndefined();
+    expect(await handle.db.select().from(authOauthRefreshTokens)).toEqual([]);
+    expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Zed' })]);
+    await waitFor(async () => (connectedMails(ada).length === 1 ? true : undefined), 2000);
+  });
+
+  it('counts a key given before Builtiz marked it (an older API) at the app\'s first call, once, however the calls meet', async () => {
+    const ada = await api.person();
+    const { clientId, accessToken } = await connect(ada, { name: 'Claude' });
+    await waitFor(async () => (connectedMails(ada).length === 1 ? true : undefined), 2000);
+    await handle.db.update(assistants).set({ connectedAt: null });
+    expect(await settings(ada)).toEqual([]);
+    // The key's own hook and several first calls at once: one wins the mark, so one email.
+    await Promise.all([markConnected({ db: handle.db, mailer: api.mailer, config: api.config }, ada.userId, clientId), callMcp(accessToken).expect(200), callMcp(accessToken).expect(200), markConnected({ db: handle.db, mailer: api.mailer, config: api.config }, ada.userId, clientId)]);
+    await settled();
+    expect(connectedMails(ada)).toHaveLength(2);
+    expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Claude' })]);
+  });
+
+  it('goes once its sign-in has run out, and the app is asked again next time', async () => {
     const ada = await api.person();
     const clientId = await allowOnly(ada);
-    expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Codex', signInFinished: false })]);
-    // Still inside the 15 minutes (the code's 10 and a margin): kept.
+    // Still inside the 15 minutes (the code's 10 and a margin): kept, for its app to collect.
     await allowedAgo(14);
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
-    expect(await settings(ada)).toHaveLength(1);
-    // Past them, Settings no longer lists it, and the sweep deletes it with the yes.
+    expect(await handle.db.select().from(assistants)).toHaveLength(1);
+    // Past them, the sweep deletes it with the yes.
     await allowedAgo(16);
-    expect(await settings(ada)).toEqual([]);
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(1);
     expect(await handle.db.select().from(assistants)).toEqual([]);
     expect(await handle.db.select().from(authOauthConsents)).toEqual([]);
     // The yes is forgotten, so the next sign-in shows the permission screen instead of skipping it.
     await startSignIn(ada, clientId, pkce().challenge);
+    expect(await settings(ada)).toEqual([]);
   });
 
-  it('keeps every assistant whose app finished signing in, used or not, and one whose spent tokens were deleted', async () => {
+  it('keeps every assistant whose app collected its key, used or not, and one whose spent tokens were deleted', async () => {
     const ada = await api.person();
     await connect(ada, { name: 'Unused' });
     const used = await connect(ada, { name: 'Used' });
     await callMcp(used.accessToken).expect(200);
-    await handle.db.delete(authOauthAccessTokens).where(eq(authOauthAccessTokens.clientId, used.clientId));
-    await handle.db.delete(authOauthRefreshTokens).where(eq(authOauthRefreshTokens.clientId, used.clientId));
-    await allowedAgo(60);
+    await handle.db.delete(authOauthAccessTokens);
+    await handle.db.delete(authOauthRefreshTokens);
+    await allowedAgo(60 * 24 * 40);
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
-    const listed = (await settings(ada)).map((one) => `${one.name}:${one.signInFinished}`).sort();
-    expect(listed).toEqual(['Unused:true', 'Used:true']);
+    expect((await settings(ada)).map((one) => one.name).sort()).toEqual(['Unused', 'Used']);
   });
 
-  it('counts an app that collected its sign-in in the same second as Allow, or with the API clock a little behind', async () => {
+  it('never sweeps a row whose app holds a key Builtiz did not mark (an older API), counted from the second of Allow', async () => {
     // The library stamps a token with whole seconds from the API's clock; the row has the database's milliseconds.
     for (const [label, after] of [['same second', '900 milliseconds'], ['API clock behind', '2 seconds']] as const) {
       await handle.db.delete(assistants);
       const ada = await api.person();
       const { clientId } = await connect(ada, { name: label });
+      await handle.db.update(authOauthRefreshTokens).set({ createdAt: sql`date_trunc('second', now()) - interval '20 minutes'` }).where(eq(authOauthRefreshTokens.clientId, clientId));
       const [token] = await handle.db.select().from(authOauthRefreshTokens).where(eq(authOauthRefreshTokens.clientId, clientId));
-      await handle.db.update(assistants).set({ createdAt: sql`${token!.createdAt}::timestamptz + ${after}::interval` });
-      expect(await settings(ada)).toEqual([expect.objectContaining({ name: label, signInFinished: true })]);
+      await handle.db.update(assistants).set({ connectedAt: null, createdAt: sql`${token!.createdAt}::timestamptz + ${after}::interval` });
+      expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
+      expect(await handle.db.select().from(assistants)).toHaveLength(1);
     }
+  });
+
+  it('sweeps a row whose only key was taken back', async () => {
+    const ada = await api.person();
+    const { clientId } = await connect(ada);
+    await handle.db.update(assistants).set({ connectedAt: null });
+    await handle.db.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(eq(authOauthRefreshTokens.clientId, clientId));
+    await handle.db.update(authOauthAccessTokens).set({ revoked: sql`now()` }).where(eq(authOauthAccessTokens.clientId, clientId));
+    await allowedAgo(16);
+    expect(await forgetUnfinishedSignIns(handle.db)).toBe(1);
   });
 
   it('never forgets a yes given in the last minutes, so an Allow meeting the clean-up keeps both', async () => {
@@ -652,7 +758,7 @@ describe('a sign-in the app never finishes', () => {
       await allowedAgo(16);
       await handle.db.update(authOauthConsents).set({ updatedAt: sql`now()` });
       await Promise.all([forgetUnfinishedSignIns(handle.db), allow()]);
-      expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Codex', signInFinished: false })]);
+      expect(await handle.db.select().from(assistants)).toEqual([expect.objectContaining({ name: 'Codex', connectedAt: null })]);
       expect(await handle.db.select().from(authOauthConsents)).toHaveLength(1);
     }
   });
@@ -685,18 +791,10 @@ describe('a sign-in the app never finishes', () => {
     const clientId = await allowOnly(ada);
     await allowOnly(bob, { clientId });
     expect(await handle.db.select().from(assistants)).toEqual([expect.objectContaining({ userId: bob.userId })]);
-    await handle.db.update(assistants).set({ lastUsedAt: sql`now()` });
+    await handle.db.update(assistants).set({ lastUsedAt: sql`now()`, connectedAt: sql`now()` });
     await allowedAgo(60);
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
     expect((await handle.db.select().from(authOauthConsents)).map((one) => one.userId).sort()).toEqual([ada.userId, bob.userId].sort());
-  });
-
-  it('does not count a token that was taken back', async () => {
-    const ada = await api.person();
-    const { clientId } = await connect(ada);
-    await handle.db.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(eq(authOauthRefreshTokens.clientId, clientId));
-    await handle.db.update(authOauthAccessTokens).set({ revoked: sql`now()` }).where(eq(authOauthAccessTokens.clientId, clientId));
-    expect(await settings(ada)).toEqual([expect.objectContaining({ signInFinished: false })]);
   });
 
   it('gives an app the full time again when the person allows it again', async () => {
@@ -706,7 +804,8 @@ describe('a sign-in the app never finishes', () => {
     // The app asks for more, so the permission screen shows again and the person allows it: its 15 minutes start again.
     await allowOnly(ada, { clientId, canPost: true });
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
-    expect(await settings(ada)).toEqual([expect.objectContaining({ signInFinished: false })]);
+    expect(await handle.db.select().from(assistants)).toHaveLength(1);
+    expect(await settings(ada)).toEqual([]);
   });
 
   it('does not count tokens from before a disconnect', async () => {
@@ -715,16 +814,70 @@ describe('a sign-in the app never finishes', () => {
     const [row] = await handle.db.select().from(assistants);
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     await allowOnly(ada, { clientId: first.clientId });
-    expect(await settings(ada)).toEqual([expect.objectContaining({ signInFinished: false })]);
+    expect(await settings(ada)).toEqual([]);
+    await allowedAgo(16);
+    expect(await forgetUnfinishedSignIns(handle.db)).toBe(1);
   });
 
   it('leaves a disconnected assistant to the clean-up of disconnected ones', async () => {
     const ada = await api.person();
-    await allowOnly(ada);
+    await connect(ada);
     const [row] = await handle.db.select().from(assistants);
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     await allowedAgo(60);
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
+  });
+
+  it('tells a person whose password changed only of the assistants that had connected', async () => {
+    const ada = await api.person();
+    await connect(ada, { name: 'Claude' });
+    await allowOnly(ada);
+    expect(await disconnectEveryAssistant(handle.db, ada.userId)).toBe(1);
+    expect(await handle.db.select().from(assistants).where(isNull(assistants.disconnectedAt))).toEqual([]);
+  });
+
+  it('marks the rows whose app had finished before this change, and leaves the rest to the sweep (its migration)', async () => {
+    const ada = await api.person();
+    const unused = await connect(ada, { name: 'Unused' });
+    const used = await connect(ada, { name: 'Used' });
+    await callMcp(used.accessToken).expect(200);
+    await allowOnly(ada);
+    await handle.db.delete(authOauthAccessTokens).where(eq(authOauthAccessTokens.clientId, used.clientId));
+    await handle.db.delete(authOauthRefreshTokens).where(eq(authOauthRefreshTokens.clientId, used.clientId));
+    await handle.db.update(assistants).set({ connectedAt: null });
+    await runConnectedMigration();
+    const rows = await handle.db.select({ name: assistants.name, clientId: assistants.clientId, connectedAt: assistants.connectedAt, createdAt: assistants.createdAt }).from(assistants);
+    const byName = Object.fromEntries(rows.map((row) => [row.name, row]));
+    expect(byName.Unused!.connectedAt).toEqual(byName.Unused!.createdAt);
+    expect(byName.Used!.connectedAt).toEqual(byName.Used!.createdAt);
+    expect(byName.Codex!.connectedAt).toBeNull();
+    expect(unused.clientId).toBe(byName.Unused!.clientId);
+  });
+});
+
+describe('analytics', () => {
+  let transport: FakeTransport;
+  let analytics: Analytics;
+  let before: Analytics;
+  beforeEach(() => {
+    transport = fakeTransport();
+    analytics = createAnalytics({ transport, log: () => undefined });
+    before = useAnalytics(analytics);
+  });
+  afterEach(() => {
+    useAnalytics(before);
+  });
+
+  it('counts "connected" when the app collects its key, not at Allow, and counts only connected assistants on the person', async () => {
+    const ada = await api.person();
+    const waiting = await register('Codex');
+    await startSignIn(ada, waiting, pkce().challenge).then((signed) => ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200));
+    const { clientId } = await connect(ada, { name: 'Claude' });
+    await vi.waitFor(() => expect(transport.persons.filter((p) => 'assistants_connected' in p.properties)).toHaveLength(1));
+    await analytics.shutdown(5_000);
+    const [row] = await handle.db.select().from(assistants).where(eq(assistants.clientId, clientId));
+    expect(transport.events.filter((e) => e.event === 'assistant_connected')).toMatchObject([{ properties: { assistant: 'claude', can_post: true }, uuid: eventId('assistant_connected', row!.id) }]);
+    expect(transport.persons.map((p) => p.properties.assistants_connected).filter((n) => n !== undefined)).toEqual([1]);
   });
 });
 
@@ -851,27 +1004,31 @@ describe('Claude Code\'s name for the server', () => {
 });
 
 describe('emails', () => {
-  it('tells the owner when an assistant is connected, once, never with its name in the subject', async () => {
+  it('tells the owner when an assistant connects, once its app holds its key, never with its name in the subject', async () => {
     const ada = await api.person();
     const first = await connect(ada, { name: 'Claude Code', canPost: false });
-    const mails = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant was allowed to use Builtiz');
-    await waitFor(async () => (mails().length === 1 ? true : undefined), 2000);
-    expect(mails()[0]!.text).toContain('Name: Claude Code\nConnects through: an app on this computer\n\nIt may write drafts only.');
-    expect(mails()[0]!.text).toContain(`${api.config.appUrl}/settings#ai-assistants`);
-    expect(mails()[0]!.subject.length).toBeLessThanOrEqual(50);
-    // Allowed to post as well: told again.
+    const connected = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant connected to Builtiz');
+    const more = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant may do more in Builtiz');
+    await waitFor(async () => (connected().length === 1 ? true : undefined), 2000);
+    expect(connected()[0]!.text).toContain('Name: Claude Code\nConnects through: an app on this computer\n\nIt may write drafts only.');
+    expect(connected()[0]!.text).toContain(`${api.config.appUrl}/settings#ai-assistants`);
+    expect(connected()[0]!.subject.length).toBeLessThanOrEqual(50);
+    // Allowed to post as well: told at Allow, since the row is the setting and the change applies at once.
     const signed = await startSignIn(ada, first.clientId, pkce().challenge, 'offline_access drafts posts');
     await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
-    await waitFor(async () => (mails().length === 2 ? true : undefined), 2000);
-    expect(mails()[1]!.text).toContain('It may schedule or post one only after you confirm in the chat.');
+    await waitFor(async () => (more().length === 1 ? true : undefined), 2000);
+    expect(more()[0]!.text).toMatch(/^An AI assistant on your Builtiz account may now do more\.\n\nName: Claude Code\n/);
+    expect(more()[0]!.text).toContain('It may schedule or post one only after you confirm in the chat.');
+    expect(connected()).toHaveLength(1);
   });
 
   it('tells the owner again when Allow adds a social account the assistant could not use, and not when nothing is added', async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);
     const first = await connect(ada, { canPost: true, socialAccountIds: [] });
-    const mails = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant was allowed to use Builtiz');
-    await waitFor(async () => (mails().length === 1 ? true : undefined), 2000);
+    const connected = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant connected to Builtiz');
+    const more = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant may do more in Builtiz');
+    await waitFor(async () => (connected().length === 1 ? true : undefined), 2000);
     // The host asks for the permission screen again (`prompt=consent`), and the person changes their choice there.
     const allowAgain = async (socialAccountIds: string[], canPost = true) => {
       const query = new URLSearchParams({ response_type: 'code', client_id: first.clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL, prompt: 'consent' });
@@ -880,7 +1037,7 @@ describe('emails', () => {
       await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds }).expect(200);
     };
     await allowAgain([bluesky]);
-    await waitFor(async () => (mails().length === 2 ? true : undefined), 2000);
+    await waitFor(async () => (more().length === 1 ? true : undefined), 2000);
     // The same choice again, or fewer: nothing more to tell.
     await allowAgain([bluesky]);
     await allowAgain([]);
@@ -888,7 +1045,22 @@ describe('emails', () => {
     const linkedin = await socialAccount(ada, 'ada.linkedin');
     await allowAgain([linkedin], false);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(mails()).toHaveLength(2);
+    expect(more()).toHaveLength(1);
+    expect(connected()).toHaveLength(1);
+  });
+
+  it('tells nobody of an Allow again whose app had not yet collected its key: it is told when it does', async () => {
+    const ada = await api.person();
+    const clientId = await register('Codex');
+    // "Drafts only" first; the app then asks for more, so the permission screen shows again, and posting is allowed.
+    const allow = async (canPost: boolean) => {
+      const signed = await startSignIn(ada, clientId, pkce().challenge, canPost ? 'offline_access drafts posts' : 'offline_access drafts');
+      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds: [] }).expect(200);
+    };
+    await allow(false);
+    await allow(true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject.includes('AI assistant'))).toEqual([]);
   });
 
   it('keeps the email setting a person changed elsewhere when Allow does not send it', async () => {

@@ -2,7 +2,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it } from 'vitest';
+import { maxDuration } from '../app/api/[[...path]]/route';
 import { forwardAssistantCall, READ_NOT_ANSWERED, TOOL_NOT_ANSWERED, unansweredToolCall } from './assistant-forward';
+import { SIGN_IN_WAIT_MS } from './proxy-rules';
 
 /**
  * What an assistant is told when the API does not give a usable answer to a call on `/mcp`: too slow, not reachable,
@@ -81,6 +83,29 @@ describe('a tool call Builtiz did not answer', () => {
     });
     const answer = await toolText(await forwardAssistantCall(mcpRequest(toolCall())));
     expect(answer.result.content[0]!.text).toBe('Saved the draft.');
+  });
+});
+
+describe("the sign-in's token call", () => {
+  it('may run as long as the forwarder waits for it: the host would otherwise cut it first', () => {
+    expect(maxDuration * 1000).toBeGreaterThan(SIGN_IN_WAIT_MS);
+  });
+
+  it('is passed on to the API with its form, and its answer passed back', async () => {
+    let seen = '';
+    await standIn((request, response) => {
+      request.on('data', (part: Buffer) => (seen += part.toString()));
+      request.on('end', () => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ access_token: 'a', token_type: 'Bearer' })));
+    });
+    const request = new NextRequest('https://app.builtiz.test/api/auth/oauth2/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=authorization_code&code=c',
+    });
+    const answer = await forwardAssistantCall(request);
+    expect(answer?.status).toBe(200);
+    expect(await answer!.json()).toEqual({ access_token: 'a', token_type: 'Bearer' });
+    expect(seen).toBe('grant_type=authorization_code&code=c');
   });
 });
 

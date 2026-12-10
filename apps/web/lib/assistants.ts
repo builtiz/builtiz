@@ -3,7 +3,7 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { ASSISTANT_POSTS_PER_DAY, ASSISTANT_SIGN_IN_MINUTES, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -150,37 +150,33 @@ export function onThisComputer(address: string): boolean {
 }
 
 /**
- * What a Settings row shows (Register 9 Dec, 17), apart from the name and address the API sends:
- * - `mark`: a globe for a web address, a laptop for an app on this computer, a turning circle while Builtiz waits for
- *   its app. Never a company's logo: an assistant names itself.
- * - `time`: when it was last used, or that Builtiz waits for its app.
+ * What a Settings row shows (Register 9 Dec, 17), apart from the name and address the API sends. The API lists only
+ * assistants whose app has collected its sign-in (Register 9 Dec, 19), so a row never waits for its app.
+ * - `mark`: a globe for a web address, a laptop for an app on this computer. Never a company's logo: an assistant names
+ *   itself.
+ * - `time`: when it was last used.
  * - `reach`: "Drafts only"; the social accounts it may post to, shown as their pictures after `MAY_POST_TO`; one plain
  *   line (none connected at all, or they could not be read); or nothing, when a problem line says why it can't post.
  * - `problems`: what the person must do before it can post as they chose, each beside an amber sign.
- * - `note`: under the rest, how long the wait for its app takes and what to do if it stopped.
  */
 export interface RowWords {
-  mark: 'web' | 'computer' | 'waiting';
+  mark: 'web' | 'computer';
   time: string;
   reach: { kind: 'drafts' } | { kind: 'accounts'; accounts: SocialAccount[] } | { kind: 'line'; words: string } | null;
   problems: string[];
-  note: string | null;
 }
 
 export function rowWords(
-  assistant: Pick<Assistant, 'name' | 'address' | 'canPost' | 'socialAccountIds' | 'lastUsedAt' | 'signInFinished' | 'disconnectedSocialAccounts'>,
+  assistant: Pick<Assistant, 'name' | 'address' | 'canPost' | 'socialAccountIds' | 'lastUsedAt' | 'disconnectedSocialAccounts'>,
   socialAccounts: readonly SocialAccount[] | null,
   now: number,
   zone: string,
 ): RowWords {
-  // Only false: an API a few minutes older than this web app does not send it.
-  const waiting = assistant.signInFinished === false;
   const row: RowWords = {
-    mark: waiting ? 'waiting' : onThisComputer(assistant.address) ? 'computer' : 'web',
-    time: waiting ? `Waiting for ${assistant.name} to finish connecting…` : lastUsedLine(assistant.lastUsedAt, now, zone),
+    mark: onThisComputer(assistant.address) ? 'computer' : 'web',
+    time: lastUsedLine(assistant.lastUsedAt, now, zone),
     reach: { kind: 'drafts' },
     problems: [],
-    note: waiting ? waitingHint(assistant.name) : null,
   };
   if (!assistant.canPost) return row;
   // Accounts that could not be read are said so: never a wrong list, and never silence.
@@ -198,24 +194,6 @@ export function rowWords(
   // None chosen is left: reconnecting is the step when it had one, else choosing one in Change.
   return { ...row, reach: null, problems: disconnected ? problems : ["It can't post until you choose a social account for it."] };
 }
-
-/**
- * Until when Settings reads the list again for rows waiting for their app (ms since 1970): each app has
- * `ASSISTANT_SIGN_IN_MINUTES` after Allow, then its row is no longer listed; a minute more for the browser's clock.
- * Null when no row waits.
- */
-export function waitingUntil(list: ReadonlyArray<Pick<Assistant, 'signInFinished' | 'connectedAt'>> | null | undefined): number | null {
-  let until: number | null = null;
-  for (const one of list ?? []) {
-    if (one.signInFinished !== false) continue;
-    const end = Date.parse(one.connectedAt) + (ASSISTANT_SIGN_IN_MINUTES + 1) * 60_000;
-    if (Number.isFinite(end) && (until === null || end > until)) until = end;
-  }
-  return until;
-}
-
-/** Under a row that waits for its app: how long it takes, and what to do when the app stopped. */
-export const waitingHint = (name: string) => `This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from ${name}.`;
 
 /**
  * Under the title of Change. A token keeps what it was given: an assistant connected with "Drafts only" may need to

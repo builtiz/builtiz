@@ -9,12 +9,15 @@ import {
   authOauthClients,
   authOauthConsents,
   authOauthRefreshTokens,
+  authUsers,
   inTransaction,
   memberships,
   socialAccounts,
   type Database,
 } from '@builtiz/db';
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import type { SignInConfig } from './sign-in/config.js';
+import { emails, type Mailer } from './sign-in/mailer.js';
 
 /**
  * AI assistants: the one place that says what an assistant a person allowed may do (docs/architecture.md, "AI
@@ -27,10 +30,12 @@ import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 export const ASSISTANT_NAME_MAX = 100;
 
 /**
- * Whether the assistant's app collected its sign-in after Allow: it called Builtiz, or it holds a live token made since
- * its row. An earlier connection's tokens do not count: Disconnect and a password change revoke its refresh tokens, and
- * its access tokens were made before the row (more than the few seconds of slack below, unless the person allowed it
- * again within seconds of its last token). Spent tokens are deleted a day after they end, and an app that called Builtiz still counts.
+ * Whether the assistant's app may hold a key from this Allow: marked connected, it called Builtiz, or it holds a live
+ * token made since its row. Only the worker's sweep and Allow read this, so that a row whose key Builtiz did not mark
+ * (an API from before `connected_at`, or a mark that failed) is never deleted or restarted under a working app. Settings
+ * reads `connected_at` alone. An earlier connection's tokens do not count: Disconnect and a password change revoke its
+ * refresh tokens, and its access tokens were made before the row (more than the few seconds of slack below, unless the
+ * person allowed it again within seconds of its last token).
  *
  * The library stamps a token in whole seconds from the API's clock, and the row has the database's milliseconds, so a
  * token collected in the same second as Allow reads as older than its row: tokens are compared from the row's second,
@@ -42,7 +47,7 @@ const TOKEN_CLOCK_SLACK = '5 seconds';
 const madeSinceAllow = (alias: 't' | 'r') =>
   sql.raw(`${alias}.client_id = "assistants"."client_id" and ${alias}.user_id = "assistants"."user_id" and ${alias}.revoked_at is null
     and ${alias}.created_at >= date_trunc('second', "assistants"."created_at") - interval '${TOKEN_CLOCK_SLACK}'`);
-const signInFinished = sql<boolean>`("assistants"."last_used_at" is not null
+const mayHoldKey = sql<boolean>`("assistants"."connected_at" is not null or "assistants"."last_used_at" is not null
   or exists (select 1 from ${authOauthAccessTokens} t where ${madeSinceAllow('t')})
   or exists (select 1 from ${authOauthRefreshTokens} r where ${madeSinceAllow('r')}))`;
 
@@ -54,9 +59,8 @@ export interface AssistantView {
   address: string;
   canPost: boolean;
   socialAccountIds: string[];
+  /** When its app first collected a key after Allow. Only connected assistants are answered. */
   connectedAt: string;
-  /** False from Allow until its app collects its sign-in: Settings says it is waiting for the app. */
-  signInFinished: boolean;
   /** When it last called Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
   /** Posts the account's assistants, all together, scheduled or posted today. */
@@ -72,6 +76,8 @@ export interface LiveAssistant {
   userId: string;
   name: string;
   canPost: boolean;
+  /** False when Builtiz has not yet marked its app connected (its key was given before the mark, or the mark failed). */
+  connected: boolean;
 }
 
 /**
@@ -81,7 +87,7 @@ export interface LiveAssistant {
  */
 export async function liveAssistant(db: Database, userId: string, clientId: string): Promise<LiveAssistant | undefined> {
   const [row] = await db
-    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost })
+    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, connectedAt: assistants.connectedAt })
     .from(assistants)
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
@@ -90,7 +96,48 @@ export async function liveAssistant(db: Database, userId: string, clientId: stri
     .update(assistants)
     .set({ lastUsedAt: sql`now()` })
     .where(and(eq(assistants.id, row.id), sql`(${assistants.lastUsedAt} is null or ${assistants.lastUsedAt} < now() - interval '1 hour')`));
-  return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost };
+  return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost, connected: row.connectedAt !== null };
+}
+
+/** What `markConnected` needs to tell the person: the mailer, and where Settings is. */
+export interface ConnectedNoticeDeps {
+  db: Database;
+  mailer: Mailer;
+  config: Pick<SignInConfig, 'appUrl' | 'mail'>;
+  /** Where a mail failure is written. */
+  log?: (line: string) => void;
+}
+
+/**
+ * Marks an assistant connected the first time its app holds a key after Allow (Register, 9 Dec, 19): the token route's
+ * hook calls this when the app exchanges its code, and the MCP server at a call whose row is not yet marked (a key from
+ * an older API, or a mark that failed). One conditional update, so of calls that meet, one marks it; only that one
+ * emails the person who allowed it and counts it. A row of another app, a disconnected one, or one already marked
+ * changes nothing. Answers whether this call marked it. The email is not waited for.
+ */
+export async function markConnected(deps: ConnectedNoticeDeps, userId: string, clientId: string): Promise<boolean> {
+  const { db } = deps;
+  const people = db.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
+  const [marked] = await db
+    .update(assistants)
+    .set({ connectedAt: sql`now()` })
+    .where(and(eq(assistants.clientId, clientId), inArray(assistants.accountId, people), isNull(assistants.disconnectedAt), isNull(assistants.connectedAt)))
+    .returning({
+      id: assistants.id,
+      accountId: assistants.accountId,
+      name: assistants.name,
+      address: assistants.clientAddress,
+      canPost: assistants.canPost,
+      // Who allowed it, who is told: written with the table's name (see `madeSinceAllow`).
+      email: sql<string | null>`(select u.email from ${authUsers} u where u.id = "assistants"."user_id")`,
+    });
+  if (!marked) return false;
+  reportAssistantConnected(db, marked.accountId, { id: marked.id, name: marked.name, canPost: marked.canPost });
+  if (deps.config.mail && marked.email) {
+    const email = emails.assistantConnected(marked.email, { name: marked.name, address: marked.address, canPost: marked.canPost, settingsLink: `${deps.config.appUrl}/settings#ai-assistants` });
+    void deps.mailer.send(email).catch(() => deps.log?.(`[api] An email could not be sent: ${email.subject}`));
+  }
+  return true;
 }
 
 /** The app that asks to be let in, as the permission screen shows it. */
@@ -270,31 +317,33 @@ export type AllowRefusal = 'unknown_social_account';
 /**
  * Allows an assistant on an account, or changes what an assistant already allowed may do. One live row per account
  * and app: allowing the same app again updates it, never adds a second. The social accounts must be this account's
- * and connected or waiting to be reconnected; anything else refuses the whole change.
+ * and connected or waiting to be reconnected; anything else refuses the whole change. A new row is not connected yet:
+ * its app connects when it collects its key (`markConnected`). Answers whether a connected assistant may now do more
+ * than before, which applies at once, since the row is the setting.
  */
 export async function allowAssistant(
   db: Database,
   input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[]; assistantPostEmails?: boolean },
-): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> {
+): Promise<{ id: string; widened: boolean } | AllowRefusal> {
   const wanted = [...new Set(input.socialAccountIds)];
-  const result = await inTransaction(db, async ({ db: tx }): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> => {
+  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean } | AllowRefusal> => {
     if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
     const [live] = await tx
-      .select({ id: assistants.id, canPost: assistants.canPost, address: assistants.clientAddress })
+      .select({ id: assistants.id, canPost: assistants.canPost, address: assistants.clientAddress, connected: sql<boolean>`${assistants.connectedAt} is not null` })
       .from(assistants)
       .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
       .for('update');
-    // Allowed to do more than before (posting, or posting to a social account it could not use), or through another place: told
-    // to the person like a new connection.
+    // A connected assistant allowed to do more than before (posting, or posting to a social account it could not use),
+    // or through another place: told to the person at once. One whose app has not yet connected is told when it does.
     const before = live ? (await tx.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, live.id))).map((row) => row.id) : [];
-    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address || (input.canPost && wanted.some((id) => !before.includes(id))));
+    const widened = Boolean(live?.connected) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address || (input.canPost && wanted.some((id) => !before.includes(id))));
     let id: string;
     if (live) {
       id = live.id;
       // An app that never collected its sign-in starts again from this Allow: its new code has the full time.
-      const allowedAt = sql`case when ${signInFinished} then "assistants"."created_at" else now() end`;
+      const allowedAt = sql`case when ${mayHoldKey} then "assistants"."created_at" else now() end`;
       await tx
         .update(assistants)
         .set({ canPost: input.canPost, name: input.client.name, clientAddress: input.client.address, userId: input.userId, createdAt: allowedAt })
@@ -310,11 +359,8 @@ export async function allowAssistant(
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
-    const [view] = await listAssistants(tx as unknown as Database, input.accountId, id);
-    return { assistant: view!, isNew: !live, widened };
+    return { id, widened };
   });
-  if (typeof result === 'object' && result.isNew) reportAssistantConnected(db, input.accountId, { id: result.assistant.id, name: input.client.name, canPost: input.canPost });
-  return result;
 }
 
 /** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
@@ -331,9 +377,9 @@ export async function ownSocialAccounts(db: Database, accountId: string, ids: st
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The account's connected assistants, newest first, as Settings lists them, or the one named. The list leaves out an
- * assistant whose app never collected its sign-in within `ASSISTANT_SIGN_IN_MINUTES`: it can never work, and the worker deletes it
- * (`forgetUnfinishedSignIns`). The one named is answered whatever its state.
+ * The account's connected assistants, newest first, as Settings lists them, or the one named. An assistant whose app has
+ * not yet collected its key is not connected and is never answered: it can do nothing yet, and the worker deletes it
+ * once its code has run out (`forgetUnfinishedSignIns`).
  */
 export async function listAssistants(db: Database, accountId: string, onlyId?: string): Promise<AssistantView[]> {
   const rows = await db
@@ -342,22 +388,15 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
       name: assistants.name,
       address: assistants.clientAddress,
       canPost: assistants.canPost,
-      createdAt: assistants.createdAt,
+      connectedAt: assistants.connectedAt,
       lastUsedAt: assistants.lastUsedAt,
-      signInFinished,
       // A social account disconnected since is not one it can post to, so it is not answered (nor sent back).
       socialAccountIds: sql<string[]>`coalesce(array(select x.social_account_id::text from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status <> 'disconnected' order by x.created_at, x.social_account_id), '{}')`,
       disconnectedSocialAccounts: sql<number>`(select count(*)::int from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status = 'disconnected')`,
     })
     .from(assistants)
-    .where(
-      and(
-        eq(assistants.accountId, accountId),
-        isNull(assistants.disconnectedAt),
-        onlyId ? eq(assistants.id, onlyId) : sql`(${signInFinished} or "assistants"."created_at" > now() - make_interval(mins => ${ASSISTANT_SIGN_IN_MINUTES}))`,
-      ),
-    )
-    .orderBy(desc(assistants.createdAt), asc(assistants.id));
+    .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt), onlyId ? eq(assistants.id, onlyId) : undefined))
+    .orderBy(desc(assistants.connectedAt), asc(assistants.id));
   const postsToday = rows.length > 0 ? await assistantPostsToday(db, accountId) : 0;
   return rows.map((row) => ({
     id: row.id,
@@ -365,26 +404,25 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
     address: row.address,
     canPost: row.canPost,
     socialAccountIds: row.socialAccountIds,
-    connectedAt: row.createdAt.toISOString(),
-    signInFinished: Boolean(row.signInFinished),
+    connectedAt: row.connectedAt!.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     postsToday,
     disconnectedSocialAccounts: Number(row.disconnectedSocialAccounts),
   }));
 }
 
-/** The assistant connected on the account for one app, if any. */
+/** The assistant connected on the account for one app, if any. One whose app has not yet collected its key is not. */
 export async function connectedAssistant(db: Database, accountId: string, clientId: string): Promise<AssistantView | undefined> {
   const [live] = await db
     .select({ id: assistants.id })
     .from(assistants)
-    .where(and(eq(assistants.accountId, accountId), eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+    .where(and(eq(assistants.accountId, accountId), eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)));
   if (!live) return undefined;
   const [view] = await listAssistants(db, accountId, live.id);
   return view;
 }
 
-/** Changes what a connected assistant may do. Another account's, or a disconnected one, answers nothing. */
+/** Changes what a connected assistant may do. Another account's, a disconnected one, or one not yet connected answers nothing. */
 export async function changeAssistant(
   db: Database,
   accountId: string,
@@ -396,7 +434,7 @@ export async function changeAssistant(
     const [live] = await tx
       .select({ id: assistants.id })
       .from(assistants)
-      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
+      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)))
       .for('update');
     if (!live) return undefined;
     if (change.socialAccountIds) {
@@ -414,7 +452,8 @@ export async function changeAssistant(
 /**
  * Disconnects one assistant: its row is marked at once, so its next call is refused whatever its token says; its
  * refresh tokens are revoked, so it cannot get a new one; and the person's yes to the app is forgotten, so
- * connecting it again shows the permission screen. False when it is not this account's or is already disconnected.
+ * connecting it again shows the permission screen. False when it is not this account's, is already disconnected, or
+ * is not yet connected (Settings never shows it).
  */
 export async function disconnectAssistant(db: Database, accountId: string, id: string): Promise<boolean> {
   if (!UUID.test(id)) return false;
@@ -422,7 +461,7 @@ export async function disconnectAssistant(db: Database, accountId: string, id: s
     const [row] = await tx
       .update(assistants)
       .set({ disconnectedAt: sql`now()` })
-      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
+      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)))
       .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt });
     if (!row) return undefined;
     await forgetSignIn(tx as unknown as Database, accountId, row.clientId);
@@ -434,9 +473,9 @@ export async function disconnectAssistant(db: Database, accountId: string, id: s
 }
 
 /**
- * Disconnects every assistant on the person's account. Run when the password is changed or reset, as the person's
- * other devices are signed out then: an assistant someone else connected does not outlive a new password.
- * Answers how many were connected.
+ * Disconnects every assistant on the person's account, also one whose app has not yet collected its key (so it never
+ * will). Run when the password is changed or reset, as the person's other devices are signed out then: an assistant
+ * someone else connected does not outlive a new password. Answers how many were connected, as the email says.
  */
 export async function disconnectEveryAssistant(db: Database, userId: string): Promise<number> {
   const done = await inTransaction(db, async ({ db: tx }) => {
@@ -446,12 +485,12 @@ export async function disconnectEveryAssistant(db: Database, userId: string): Pr
       .update(assistants)
       .set({ disconnectedAt: sql`now()` })
       .where(and(eq(assistants.accountId, membership.accountId), isNull(assistants.disconnectedAt)))
-      .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt });
+      .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt, connected: sql<boolean>`${assistants.connectedAt} is not null` });
     for (const { clientId } of gone) await forgetSignIn(tx as unknown as Database, membership.accountId, clientId);
     // An app the person allowed whose row was already gone still holds the library's tokens: those end too.
     await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
     await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
-    return { accountId: membership.accountId, gone };
+    return { accountId: membership.accountId, gone: gone.filter((one) => one.connected) };
   });
   if (!done) return 0;
   reportAssistantsDisconnected(db, done.accountId, done.gone);
@@ -496,19 +535,20 @@ export async function forgetSpentTokens(db: Database): Promise<number> {
 }
 
 /**
- * Deletes the assistants whose app never collected its sign-in after Allow (it closed or failed, or the person allowed
- * after it stopped waiting), once `ASSISTANT_SIGN_IN_MINUTES` have passed and its code can no longer be used, and forgets that yes
- * so the app's next sign-in shows the permission screen. Without this, Settings kept a "connected" row that could never
- * work. Such an assistant has no token, so it never wrote a draft or a post. Also forgets any yes left with no live
- * assistant. Answers how many assistants went.
+ * Deletes the assistants whose app never collected its key after Allow (it closed or failed, or the person allowed
+ * after it stopped waiting), once `ASSISTANT_SIGN_IN_MINUTES` have passed and its code can no longer be used, and forgets
+ * that yes so the app's next sign-in shows the permission screen. Settings never showed such a row. It has no key, so it
+ * never wrote a draft or a post. A row not marked connected whose app may still hold a key (`mayHoldKey`) is kept: its
+ * next call marks it. Also forgets any yes left with no live assistant. Answers how many assistants went.
  */
 export async function forgetUnfinishedSignIns(db: Database): Promise<number> {
   const answer = await db.execute<{ gone: number }>(sql`
     with gone as (
       delete from ${assistants}
       where "assistants"."disconnected_at" is null
+        and "assistants"."connected_at" is null
         and "assistants"."created_at" < now() - make_interval(mins => ${ASSISTANT_SIGN_IN_MINUTES})
-        and not ${signInFinished}
+        and not ${mayHoldKey}
       returning "assistants"."client_id", "assistants"."user_id"
     ), forgotten as (
       -- A yes given within the time is an Allow in progress: the library writes it before Builtiz's row, and that Allow

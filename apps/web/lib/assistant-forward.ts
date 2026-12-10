@@ -8,8 +8,6 @@ import { clientAddress, isAssistantAnswer, notReachedLine, planAssistantCall } f
  * registration and hand-back. Server code only; the browser's own calls go through `app/api/[[...path]]/route.ts`.
  */
 
-const TIMEOUT_MS = 15_000;
-
 /**
  * What an assistant is told when a tool call that changes something got no answer it can use: Builtiz was too slow,
  * could not be reached, or gave an answer this app cannot read. The change may have been made before the answer was
@@ -69,7 +67,7 @@ export function unansweredToolCall(body: string | undefined, protocolVersion: st
 }
 
 /** Answers an assistant call, or `null` when the request is not one (the caller then applies the browser's rules). */
-export async function forwardAssistantCall(request: NextRequest, { timeoutMs = TIMEOUT_MS } = {}): Promise<Response | null> {
+export async function forwardAssistantCall(request: NextRequest, { timeoutMs }: { timeoutMs?: number } = {}): Promise<Response | null> {
   const plan = planAssistantCall({ method: request.method, pathname: request.nextUrl.pathname, contentType: request.headers.get('content-type') });
   if (!plan) return null;
   if (plan.kind === 'refuse') return answer(plan.status, plan.message);
@@ -100,7 +98,8 @@ export async function forwardAssistantCall(request: NextRequest, { timeoutMs = T
       ...(body !== undefined ? { body } : {}),
       cache: 'no-store',
       redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
+      // A tool call waits as long as the browser's own calls; the sign-in's token waits longer (`SIGN_IN_WAIT_MS`).
+      signal: AbortSignal.timeout(timeoutMs ?? plan.waitMs),
     });
     const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
     // The challenge that tells an assistant to sign in, and the MCP server's version.

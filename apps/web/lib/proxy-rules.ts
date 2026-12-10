@@ -328,7 +328,19 @@ export type AssistantPlan =
       passOn: readonly string[];
       /** What may come back: JSON only, or for the MCP server also its event stream. */
       answers: 'json' | 'mcp';
+      /** How long the forwarder waits for the API (ms). */
+      waitMs: number;
     };
+
+/** How long the forwarder waits for the API's answer to a tool call or a description, as the browser's proxy does. */
+export const CALL_WAIT_MS = 15_000;
+/**
+ * How long it waits for the sign-in's token, registering and hand-back (failure audit, 9 Dec). A code is used once:
+ * a token call cut while the API still works on it leaves the app with nothing, and the person must connect again.
+ * The API's own limits (a lock 5 s, a statement 10 s, an app's description 5 s) end it well within this; the route
+ * may run a little longer (`maxDuration`).
+ */
+export const SIGN_IN_WAIT_MS = 55_000;
 
 /** The MCP server's own headers (MCP 2026-07-28 and 2025), and the assistant's token. */
 const MCP_HEADERS = ['authorization', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'mcp-session-id', 'user-agent'] as const;
@@ -351,11 +363,11 @@ export function planAssistantCall(input: { method: string; pathname: string; con
   if (pathname === '/mcp') {
     if (method !== 'POST') return READ_ONLY(pathname);
     if (!/^application\/json\b/i.test(contentType ?? '')) return NOT_JSON as AssistantPlan;
-    return { kind: 'assistant', path: '/mcp', hasBody: true, passOn: MCP_HEADERS, answers: 'mcp' };
+    return { kind: 'assistant', path: '/mcp', hasBody: true, passOn: MCP_HEADERS, answers: 'mcp', waitMs: CALL_WAIT_MS };
   }
   if (DESCRIPTIONS.has(pathname)) {
     if (method !== 'GET' && method !== 'HEAD') return READ_ONLY(pathname);
-    return { kind: 'assistant', path: pathname, hasBody: false, passOn: ['accept'], answers: 'json' };
+    return { kind: 'assistant', path: pathname, hasBody: false, passOn: ['accept'], answers: 'json', waitMs: CALL_WAIT_MS };
   }
   if (OAUTH_SERVER_CALLS.has(pathname)) {
     if (method !== 'POST') return { kind: 'refuse', status: 405, message: 'This address takes only POST. Nothing was changed.' };
@@ -363,7 +375,7 @@ export function planAssistantCall(input: { method: string; pathname: string; con
     if (!/^(application\/x-www-form-urlencoded|application\/json)\b/i.test(contentType ?? '')) {
       return { kind: 'refuse', status: 415, message: 'Builtiz reads only a form or JSON here, so nothing was changed.' };
     }
-    return { kind: 'assistant', path: pathname, hasBody: true, passOn: OAUTH_HEADERS, answers: 'json' };
+    return { kind: 'assistant', path: pathname, hasBody: true, passOn: OAUTH_HEADERS, answers: 'json', waitMs: SIGN_IN_WAIT_MS };
   }
   return null;
 }
@@ -371,6 +383,32 @@ export function planAssistantCall(input: { method: string; pathname: string; con
 /** Whether an assistant call's answer may be passed back: JSON, or the MCP server's event stream. */
 export function isAssistantAnswer(contentType: string | null, answers: 'json' | 'mcp'): boolean {
   return isJson(contentType) || (answers === 'mcp' && /^text\/event-stream\b/i.test(contentType ?? ''));
+}
+
+/** The assistant's sign-in link: the browser opens it, and the API sends it on to the permission screen. */
+const AUTHORIZE = '/api/auth/oauth2/authorize';
+
+/**
+ * Where a browser goes when it opened an assistant's sign-in link and the API did not answer it: not reached, too slow
+ * (`status` null, which also stands for an answer this app cannot read, such as a host's error page during a deploy),
+ * or its own trouble (5xx). The permission screen then says Builtiz did not answer, with Try again, which opens the
+ * same link (`authorizeAgain`): a page, never the JSON a call gets (failure audit, 9 Dec). `null` for every other call,
+ * for a call from the app's code, and for the library's own answers (a redirect, or a refusal of a link that cannot
+ * be used).
+ */
+export function authorizeFallback(input: { path: string; pageLoad: boolean; status: number | null; search: string }): string | null {
+  if (input.path !== AUTHORIZE || !input.pageLoad) return null;
+  if (input.status !== null && input.status < 500) return null;
+  return `/assistants/allow?authorize=${encodeURIComponent(input.search.replace(/^\?/, ''))}`;
+}
+
+/**
+ * The sign-in link the permission screen opens again after `authorizeFallback`, from its own address; `null` when the
+ * address holds none. Only ever the sign-in address of this site: what the address holds becomes its query alone.
+ */
+export function authorizeAgain(search: string): string | null {
+  const query = new URLSearchParams(search).get('authorize');
+  return query ? `${AUTHORIZE}?${query}` : null;
 }
 
 /**

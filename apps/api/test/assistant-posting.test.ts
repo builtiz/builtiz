@@ -323,6 +323,15 @@ describe('the daily limit', () => {
     }
   }
 
+  it('counts a post that waits on hold for a reconnect, as it counts any other (Register, 9 Dec, 20)', async () => {
+    const { person, social, claude, draft } = await ready();
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, social));
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError, done.text).toBe(false);
+    expect((await livePosts(draft.id))[0]!.status).toBe('on_hold');
+    expect(await assistantPostsToday(handle.db, person.accountId)).toBe(1);
+  });
+
   it(`refuses the ${ASSISTANT_POSTS_PER_DAY + 1}th post of the day, across all assistants`, async () => {
     const { person, claude, draft } = await ready();
     await fill(person, claude.id, ASSISTANT_POSTS_PER_DAY);
@@ -673,12 +682,12 @@ describe('email notices off (the account\'s setting)', () => {
     expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(1);
   });
 
-  it('unticked on the permission screen, Allow turns it off; the email that an assistant was allowed is sent as before', async () => {
+  it('unticked on the permission screen, Allow turns it off; the email that an assistant connected is sent as before', async () => {
     const person = await api.person();
     const social = await socialAccount(person);
     const claude = await connect(person, { socialAccountIds: [social], assistantPostEmails: false });
     expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(false);
-    expect(api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject === 'An AI assistant was allowed to use Builtiz')).toHaveLength(1);
+    expect(api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject === 'An AI assistant connected to Builtiz')).toHaveLength(1);
     const draft = await newDraft(claude.token, [social]);
     await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
     expect(willPost(person.email)).toHaveLength(0);

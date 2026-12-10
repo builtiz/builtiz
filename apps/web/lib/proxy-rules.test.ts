@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -420,6 +420,17 @@ describe('an AI assistant\'s server calls', () => {
     expect(forwarded('POST', 'auth/oauth2/introspect')).toBe('refused 404');
   });
 
+  it('waits longer for the sign-in\'s token, registering and hand-back than for a tool call (failure audit, 9 Dec)', () => {
+    // A code is used once: a token call cut while the API still works on it leaves the app with nothing, and the person
+    // must connect again. The API's own limits end such a call well within this.
+    for (const path of ['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']) {
+      expect(plan('POST', path, 'application/x-www-form-urlencoded')).toEqual(expect.objectContaining({ kind: 'assistant', waitMs: SIGN_IN_WAIT_MS }));
+    }
+    expect(SIGN_IN_WAIT_MS).toBeGreaterThan(CALL_WAIT_MS);
+    expect(plan('POST', '/mcp', 'application/json')).toEqual(expect.objectContaining({ waitMs: CALL_WAIT_MS }));
+    expect(plan('GET', '/.well-known/oauth-protected-resource/mcp')).toEqual(expect.objectContaining({ waitMs: CALL_WAIT_MS }));
+  });
+
   it('passes the event stream back only from the MCP server', () => {
     expect(isAssistantAnswer('text/event-stream', 'mcp')).toBe(true);
     expect(isAssistantAnswer('text/event-stream', 'json')).toBe(false);
@@ -428,6 +439,40 @@ describe('an AI assistant\'s server calls', () => {
 
   it('passes on the sign-in link a browser opens, with its whole address', () => {
     expect(planCall(call('GET', 'auth/oauth2/authorize'))).toEqual({ kind: 'forward', path: '/api/auth/oauth2/authorize', hasBody: false, search: 'all' });
+  });
+
+  describe('when the API did not answer that link (failure audit, 9 Dec)', () => {
+    const link = '?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Foauth&state=a%26b&scope=drafts+posts';
+    const fallback = (status: number | null, pageLoad = true, path = '/api/auth/oauth2/authorize') => authorizeFallback({ path, pageLoad, status, search: link });
+
+    it('sends the browser to the permission screen, which says so and opens the same link again', () => {
+      // Not reached, too slow, or an answer this app cannot read (a host's error page during a deploy).
+      const to = fallback(null);
+      expect(to).toBe(`/assistants/allow?authorize=${encodeURIComponent(link.slice(1))}`);
+      // The API's own trouble too.
+      expect(fallback(500)).toBe(to);
+      expect(fallback(503)).toBe(to);
+      // The screen opens the very same link, on this site only.
+      expect(authorizeAgain(new URL(to!, 'https://app.builtiz.test').search.slice(1))).toBe(`/api/auth/oauth2/authorize${link}`);
+    });
+
+    it('leaves every other answer and call as it is', () => {
+      // The library's own answers: a redirect, or a refusal of a link that cannot be used.
+      expect(fallback(302)).toBeNull();
+      expect(fallback(400)).toBeNull();
+      // A call from the app's code, not a page the browser opened, keeps its JSON.
+      expect(fallback(null, false)).toBeNull();
+      expect(fallback(null, true, '/api/auth/list-accounts')).toBeNull();
+    });
+
+    it('opens only the sign-in link again, whatever the address holds', () => {
+      expect(authorizeAgain('request=abc&sig=x')).toBeNull();
+      expect(authorizeAgain('')).toBeNull();
+      expect(authorizeAgain('authorize=')).toBeNull();
+      // A link that tries to leave the sign-in address stays on it: what follows `?` is only ever its query.
+      expect(authorizeAgain(`authorize=${encodeURIComponent('/../../evil?x=1')}`)).toBe(`/api/auth/oauth2/authorize?${'/../../evil?x=1'}`);
+      expect(authorizeAgain(`authorize=${encodeURIComponent('https://evil.test/')}`)).toMatch(/^\/api\/auth\/oauth2\/authorize\?/);
+    });
   });
 
   it('passes on Settings > AI assistants and the permission screen, as a signed-in browser\'s calls', () => {
