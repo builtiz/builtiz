@@ -3,7 +3,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { publishPost } from '../src/publisher.js';
 import { freshDb, schedulePost, testApp, testDatabaseUrl, waitFor, type TestPerson } from './helpers.js';
@@ -33,9 +33,25 @@ afterAll(async () => {
 });
 
 describe('HTTP', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it('answers the health checks', async () => {
-    await request(app.getHttpServer()).get('/api/healthz').expect(200, { status: 'ok' });
+    vi.stubEnv('RENDER_GIT_COMMIT', '');
+    await request(app.getHttpServer()).get('/api/healthz').expect(200, { status: 'ok', commit: null });
     await request(app.getHttpServer()).get('/api/readyz').expect(200, { status: 'ok' });
+  });
+
+  it('says which commit it runs, as its host names it, so a merge can be checked live (9 Dec)', async () => {
+    const sha = 'e9f4e7d0c1b2a3948576e9f4e7d0c1b2a3948576';
+    vi.stubEnv('RENDER_GIT_COMMIT', sha);
+    expect((await request(app.getHttpServer()).get('/api/healthz').expect(200)).body).toEqual({ status: 'ok', commit: sha });
+    // Anything but a commit's hex is not repeated to the world.
+    for (const odd of ['<script>', 'main', `${sha}0`, 'E9F4E7D', 'e9f4e7']) {
+      vi.stubEnv('RENDER_GIT_COMMIT', odd);
+      expect((await request(app.getHttpServer()).get('/api/healthz').expect(200)).body).toEqual({ status: 'ok', commit: null });
+    }
+    vi.stubEnv('RENDER_GIT_COMMIT', 'e9f4e7d');
+    expect((await request(app.getHttpServer()).get('/api/healthz').expect(200)).body).toEqual({ status: 'ok', commit: 'e9f4e7d' });
   });
 
   it('does not say which server framework it runs', async () => {
