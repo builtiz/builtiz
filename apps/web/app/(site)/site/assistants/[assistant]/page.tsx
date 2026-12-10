@@ -243,7 +243,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
           <p className={`mt-2 ${STEP}`}>{step.line}</p>
           <figure className="m-0 mt-5 w-full max-w-card">
             {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
-            <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full rounded-t-panel shadow-lift [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
+            <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
             <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
           </figure>
         </>
