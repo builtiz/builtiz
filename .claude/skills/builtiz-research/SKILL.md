@@ -39,7 +39,7 @@ How to pick and what never to install: recipe step 4.
 
 ## 5. Facts sheet, then one plan
 
-One card per option, as recipe step 5 sets:
+The facts sheet is the tables above, with no recommendation. The plan judges the options as recipe step 5 says, one card per option:
 
 | Option | What the person gets | What the person loses | Evidence (rows of the table above) | Today, at launch, later |
 |---|---|---|---|---|

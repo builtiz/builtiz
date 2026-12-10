@@ -30,7 +30,7 @@ Fill every section and delete these comments. Rules: docs/public-repo.md.
 
 ## Preview
 
-<!-- For a change to a public page (apps/web/app/(site), apps/web/components/site, apps/web/lib/site-*, tests excepted): the preview link, or screenshots at 1280 and 390 px uploaded here. Not a claude.ai or localhost link: strangers cannot open it. Otherwise: "No public page changed". CI checks this. -->
+<!-- For a change to a public page (apps/web/app/(site), apps/web/components/site, apps/web/lib/site-*, apps/web/public/site, apps/web/site-pictures; tests excepted): the preview link, or screenshots at 375 and 1280 px uploaded here. Not a claude.ai or local address: strangers cannot open it. Otherwise: "No public page changed". CI checks this. -->
 
 ## Audits
 

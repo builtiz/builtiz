@@ -268,7 +268,7 @@ For any public page (decided 2 Dec):
 
 1. **A new kind of page starts with wireframes:** structure only, with real headings and section order, desktop and phone, two or three options, on a Design canvas in a private Artifact that the founder opens on his phone. Options are labelled (Home A, B, C) so he answers in one line.
 2. **He picks one.** Then the page is built on a branch with real components, fonts, the demo and sample content.
-3. **He sees it before the merge:** full-page screenshots at 375 and 1280 px in a private Artifact, and the preview link.
+3. **He sees it before the merge:** full-page screenshots at 375 and 1280 px in a private Artifact, and the preview link. The pull request carries them too: a `## Preview` section with the preview link or the screenshots uploaded to GitHub, and an `## Audits` section with the `site-auditor` agent's UX, design and accessibility counts. CI's `PR description` check fails without them (decided 10 Dec).
 
 A change to an existing page skips the wireframe and keeps step 3.
 

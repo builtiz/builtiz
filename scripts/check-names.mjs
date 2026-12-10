@@ -10,7 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const BLOCKED = ['natnihc', 'rakkaht'].map((word) => [...word].reverse().join(''));
+export const BLOCKED = ['natnihc', 'rakkaht'].map((word) => [...word].reverse().join(''));
 const pattern = new RegExp(BLOCKED.join('|'), 'i');
 const LICENCE_NAME = /^(LICEN[CS]E|COPYING|NOTICE)(\.(txt|md))?$/i;
 

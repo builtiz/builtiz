@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { BLOCKED } from './check-names.mjs';
 import { isSiteFile, problems, readable, section } from './check-pr-body.mjs';
 
 const template = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
@@ -30,6 +31,10 @@ test('public-page files are told apart from the rest, and their tests are not on
   assert.equal(isSiteFile('apps/web/app/(app)/drafts/page.tsx'), false);
   assert.equal(isSiteFile('apps/web/lib/draft-saver.ts'), false);
   assert.equal(isSiteFile('docs/site-guide.md'), false);
+  assert.equal(isSiteFile('apps/web/public/site/networks/bluesky.png'), true);
+  assert.equal(isSiteFile('apps/web/site-pictures/home.html'), true);
+  assert.equal(isSiteFile('apps/web/app/(site)/site/robots.txt/route.ts'), false);
+  assert.equal(isSiteFile('apps/web/app/(site)/site/sitemap.xml/route.ts'), false);
 });
 
 test('the template as it stands passes nothing: its hints are comments', () => {
@@ -44,6 +49,11 @@ test('a pull request with no public page needs only its scope line', () => {
   assert.equal(problems({ body: '**Scope:** <!-- One line -->', files: [] }).length, 1);
   assert.equal(problems({ body: '```\n**Scope:** in a code block\n```', files: [] }).length, 1);
   assert.equal(problems({ body: '<!-- never closed\n**Scope:** hidden on GitHub', files: [] }).length, 1);
+  // A comment marker inside code hides nothing on GitHub.
+  assert.deepEqual(problems({ body: 'Hints are `<!--` comments.\n\n**Scope:** x', files: [] }), []);
+  assert.deepEqual(problems({ body: '```html\n<!-- unclosed\n```\n\n**Scope:** x', files: [] }), []);
+  // A fence closes only on its own marker.
+  assert.equal(problems({ body: '```\n~~~\n**Scope:** still in code\n```', files: [] }).length, 1);
 });
 
 test('a public-page pull request passes with a preview link and the three counts', () => {
@@ -56,7 +66,10 @@ test('an uploaded screenshot counts as a preview; claude.ai and localhost do not
   assert.deepEqual(problems({ body: withPreview('![1280 px](https://github.com/user-attachments/assets/abc)'), files: SITE }), []);
   assert.deepEqual(problems({ body: withPreview('<img width="640" alt="390 px" src="https://github.com/user-attachments/assets/abc">'), files: SITE }), []);
   assert.match(problems({ body: withPreview('https://claude.ai/code/session_123'), files: SITE }).join('\n'), /Preview/);
-  assert.match(problems({ body: withPreview('http://localhost:3000/networks'), files: SITE }).join('\n'), /Preview/);
+  for (const local of ['http://localhost:3000/networks', 'http://192.168.1.5:3000', 'http://10.0.0.4', 'http://[::1]:3000', 'http://127.0.0.2:3000', 'http://user@localhost:3000', 'http://my-mac.local:3000']) {
+    assert.match(problems({ body: withPreview(local), files: SITE }).join('\n'), /Preview/, local);
+  }
+  assert.deepEqual(problems({ body: withPreview('HTTPS://builtiz-git-site-bar.vercel.app'), files: SITE }), []);
 });
 
 test('a heading inside fenced code does not end the preview', () => {
@@ -86,8 +99,27 @@ test('a claude.ai link other than a session link fails anywhere in the title or 
     assert.match(problems({ body: `${scope}\nSee ${link}`, files: [] }).join('\n'), /No claude\.ai link/, link);
   }
   assert.match(problems({ body: scope, title: 'See https://claude.ai/artifact/abc', files: [] }).join('\n'), /No claude\.ai link/);
-  // The session link the attribution adds, and the bare claude.ai/code, are allowed (docs/public-repo.md).
-  assert.deepEqual(problems({ body: `${scope}\nhttps://claude.ai/code/session_123\n[Claude Code](https://claude.ai/code)`, files: [] }), []);
+  assert.match(problems({ body: `${scope}\nhttps://claude.ai:443/artifact/abc`, files: [] }).join('\n'), /No claude\.ai link/);
+  // The session link the attribution adds, claude.ai itself and the bare claude.ai/code are allowed
+  // (docs/public-repo.md), with any punctuation or markup around them.
+  for (const allowed of [
+    'https://claude.ai/code/session_123',
+    'https://claude.ai/code/session_123.',
+    'the session (https://claude.ai/code/session_123), then',
+    '`https://claude.ai/code/session_123`;',
+    '**https://claude.ai/code/session_123**:',
+    '[Claude Code](https://claude.ai/code)',
+    'visit claude.ai/ today',
+  ]) {
+    assert.deepEqual(problems({ body: `${scope}\n${allowed}`, files: [] }), [], allowed);
+  }
+});
+
+test("the founder's name fails in the title and in the description, comments included", () => {
+  for (const name of BLOCKED) {
+    assert.match(problems({ body: scope, title: `Fix from ${name}`, files: [] }).join('\n'), /No personal name/);
+    assert.match(problems({ body: `${scope}\n<!-- ${name.toUpperCase()} -->`, files: [] }).join('\n'), /No personal name/);
+  }
 });
 
 test('a section ends at the next heading of level 1 or 2, not at a level 3 one', () => {
