@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 10 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Pull requests #96 to #121 and #123 to #125 are merged.
+As of 10 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Pull requests #96 to #121 and #123 to #126 are merged.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
@@ -21,6 +21,7 @@ As of 10 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 10 Dec | On a phone or a narrow window (under 768 px), builtiz.com shows the top bar's places (Networks, and AI assistants while one is shown) in a row under the bar on every page, in the bar's order, one tap from the top instead of only in the footer. The page the visitor is in is underlined there and named for screen readers at every width; the row scrolls away with the page while the bar stays, and scrolls sideways, opening on the current page, when the places do not fit. 768 px and up look as before. A Menu button comes only with a fifth place (Register 10 Dec, 2) | #126 |
 | 9 Dec | builtiz.com/assistants lists the four AI assistants tested on the real apps on 9 Dec (Claude, Claude Code, Codex and ChatGPT), each with its own page whose steps match what that app showed: Codex asks for 0.147 or later first, ChatGPT names only the Plus plan it was tested on and adds its "Continue to Builtiz" card, and Claude uses "Sign in when needed" and "Reconnect". Each shows its maker's logo (shown before asking Anthropic or OpenAI, Register 10 Dec, 7). The site bar links "AI assistants", the footer lists each by name with its logo, as it now shows each network's mark (Register 10 Dec, 8), and the sitemap lists them, and Settings asks "Which assistant do you use?" with that assistant's steps. Each hides again 90 days after its test. | #123 |
 | 9 Dec | Anyone can look up a Mastodon server's character limit at builtiz.com/tools/mastodon-character-limit, read from the server itself, with no account: the page opens on a list of 8 servers with the date each was read, a lookup can be shared by its address, and "Check a post" counts a post the way Mastodon does against that limit, in the browser. Linked from Home, the Mastodon page and the footer's new Free tools column. Nothing a visitor types is saved | #121 |
 | 9 Dec | Anyone can see which commit app.builtiz.com runs, so a merge can be checked live: `/api/healthz` answers the API's commit, and the header `x-builtiz-web-commit` the web app's. The posting status stays off the web app. | #125 |
