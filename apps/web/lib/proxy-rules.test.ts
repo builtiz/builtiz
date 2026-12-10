@@ -238,11 +238,18 @@ describe('what the proxy passes on', () => {
       expect([path, forwarded('POST', path)]).toEqual([path, 'refused 404']);
       expect([path, forwarded('GET', path)]).toEqual([path, 'refused 404']);
     }
-    for (const path of ['status', 'healthz', 'me/extra', 'auth', '']) {
+    for (const path of ['status', 'readyz', 'healthz/extra', 'me/extra', 'auth', '']) {
       expect([path, forwarded('GET', path)]).toEqual([path, 'refused 404']);
     }
     expect(forwarded('GET', 'auth/sign-in/email')).toBe('refused 404');
     expect(forwarded('POST', 'me')).toBe('refused 404');
+  });
+
+  it('passes on the health check, which says which commit runs, and never the posting status (9 Dec)', () => {
+    expect(planCall(call('GET', 'healthz', { origin: null, fetchSite: null }))).toEqual({ kind: 'forward', path: '/api/healthz', hasBody: false, search: 'none' });
+    expect(forwarded('POST', 'healthz')).toBe('refused 404');
+    expect(forwarded('GET', 'status', { origin: null, fetchSite: null })).toBe('refused 404');
+    expect(forwarded('GET', 'healthz', { origin: 'https://evil.example' })).toBe('refused 403');
   });
 });
 
