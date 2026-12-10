@@ -184,7 +184,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
       { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
-      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. In Plugins, under Personal, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
+      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
       { q: 'ChatGPT says "Your Builtiz connection has expired". What now?', a: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz. It also showed it after we changed ChatGPT from "Drafts only" to scheduling in Builtiz\'s Settings.' },
       { q: 'ChatGPT shows "Primary". Is that Builtiz?', a: 'Yes. In our test, ChatGPT showed "Primary" on its card that asks you to reconnect Builtiz.' },
       { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
