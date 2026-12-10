@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -40,7 +41,9 @@ export default function AssistantsPage() {
         <ul className="mt-10 flex max-w-[48rem] flex-col divide-y divide-input-edge/30 border-y border-input-edge/30 sm:mt-14">
           {shown.map((assistant) => (
             <li key={assistant.id}>
-              <Link href={assistantHref(assistant)} className="group flex min-h-16 items-center gap-4 py-5">
+              <Link href={assistantHref(assistant)} className="group flex min-h-16 items-center gap-4 py-5 sm:gap-5">
+                {/* Its maker's logo, as /networks shows each network's mark (Register 10 Dec, 7). */}
+                <AssistantLogo id={assistant.id} />
                 <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
                   <span className="text-step font-bold underline-offset-4 group-hover:underline">{assistant.name}</span>
                   <span className="text-body text-ink-secondary">

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
 import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ } from '@/lib/site-assistant-pages';
@@ -67,7 +68,11 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               AI assistants
             </Link>
           </p>
-          <h1 className="mt-1 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
+          {/* Its maker's logo above the name, as its row on /assistants shows it (Register 10 Dec, 7). */}
+          <div className="mt-3">
+            <AssistantLogo id={assistant.id} size="page" />
+          </div>
+          <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
           <p className="mt-3 text-body text-muted-foreground">
             {`Last tested in ${assistant.name} on `}

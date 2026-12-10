@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSISTANT_CAN, ASSISTANT_PAGES } from './site-assistant-pages';
 import captureList from './site-captures.json';
-import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
+import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
 import { SHARED_ROUTES } from './site-host';
 import { networkPages } from './site-networks';
@@ -89,6 +89,24 @@ describe('the step in Settings', () => {
       // The first step always carries the address: it is the one Settings shows with Copy.
       expect(assistant.step.copy, assistant.id).toContain(ADDRESS);
     }
+  });
+});
+
+describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
+  it('lists "All assistants", then each shown assistant by name in the list\'s order, and nothing once every test lapsed', () => {
+    expect(footerAssistantLinks(new Date('2026-12-10T12:00:00Z'))).toEqual([
+      { href: '/assistants', label: 'All assistants' },
+      { href: '/assistants/claude', label: 'Claude' },
+      { href: '/assistants/claude-code', label: 'Claude Code' },
+      { href: '/assistants/codex', label: 'Codex' },
+      { href: '/assistants/chatgpt', label: 'ChatGPT' },
+    ]);
+    expect(footerAssistantLinks(new Date('2027-03-09T12:00:00Z'))).toEqual([]);
+  });
+
+  it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
+    const day = new Date('2026-12-10T12:00:00Z');
+    expect(footerAssistantLinks(day).map((link) => link.href)).toEqual(assistantPaths(day).map((path) => path.href));
   });
 });
 

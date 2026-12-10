@@ -241,6 +241,16 @@ export function assistantPaths(day: Date = new Date(), all: readonly Assistant[]
 }
 
 /** An assistant's own page. */
+/**
+ * The footer's AI assistants group (Register 10 Dec, 6): "All assistants", then each shown assistant's page by name,
+ * in the list's order, so every page is one click from the footer (9 Dec, 7). Empty while none is shown, and a name
+ * leaves with its lapsed test, as `assistantPaths` does.
+ */
+export function footerAssistantLinks(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string; label: string }[] {
+  const shown = shownAssistants(day, all);
+  return shown.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'All assistants' }, ...shown.map((one) => ({ href: assistantHref(one), label: one.name }))] : [];
+}
+
 export function assistantHref(assistant: Pick<Assistant, 'id'>): string {
   return `${ASSISTANTS_HREF}/${assistant.id}`;
 }
