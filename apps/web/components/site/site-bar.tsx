@@ -12,8 +12,8 @@ const linkClass = 'inline-flex h-11 items-center rounded-lg px-3 font-medium tex
  * Networks, AI assistants once one is shown, then the site's own pages), a quiet "Sign in" to the app, and before
  * launch "Email me at launch", which leads to the form on the home page (docs/design-system.md, "Public pages").
  * Narrower, the bar keeps the mark and the button, or "Sign in" while there is no button ("Sign in" beside the button
- * from 640 px), and the places go in a row under it that scrolls away with the page (Register 10 Dec, 2), the place
- * the visitor is in underlined. Each place is marked `aria-current` at every width (lib/site-bar.ts).
+ * from 640 px), and the places go in a row under it that scrolls away with the page (Register 10 Dec, 2). The place
+ * the visitor is in is marked `aria-current` at every width (lib/site-bar.ts), and underlined in the row.
  */
 export function SiteBar({ signInHref, launch }: { signInHref: string; launch: boolean }) {
   const places = barLinks();
@@ -45,17 +45,18 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
         </nav>
       </header>
       {places.length > 0 ? (
-        // Under the bar, not in it, so it scrolls away while the bar stays. The links stay whole and the row scrolls
-        // sideways when they do not fit, with no scroll bar; each stops at the left edge. Its padding keeps the
-        // focus ring inside the row, which clips what overflows it.
+        // Under the bar, not in it, so it scrolls away while the bar stays. The links never wrap or shrink: when they
+        // do not fit, the row scrolls sideways, with no scroll bar, opening on the place the visitor is in. Its padding
+        // keeps the focus ring inside the row, which clips what overflows it.
         <nav aria-label="Pages" className="md:hidden">
-          <ul className="mx-auto flex w-full max-w-site snap-x snap-mandatory scroll-px-1 gap-1 overflow-x-auto p-1 text-lead [scrollbar-width:none] sm:scroll-px-3 sm:px-3 [&::-webkit-scrollbar]:hidden">
+          <ul className="mx-auto flex w-full max-w-site gap-1 overflow-x-auto p-1 text-lead [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden">
             {places.map((place) => (
-              <li key={place.href} className="shrink-0 snap-start">
+              <li key={place.href} className="shrink-0">
                 <BarLink
                   href={place.href}
                   label={place.label}
-                  className={`${linkClass} whitespace-nowrap underline-offset-8 [&[aria-current]]:text-foreground [&[aria-current]]:underline [&[aria-current]]:decoration-2`}
+                  reveal
+                  className={`${linkClass} whitespace-nowrap underline-offset-8 active:bg-accent [&[aria-current]]:text-foreground [&[aria-current]]:underline [&[aria-current]]:decoration-2`}
                 />
               </li>
             ))}
