@@ -1,4 +1,5 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
+import { commitOf } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { outageOver, reportOutage } from './error-reports.js';
@@ -9,10 +10,13 @@ import { DB } from './tokens.js';
 export class HealthController {
   constructor(@Inject(DB) private readonly db: Database) {}
 
-  /** Liveness: the process answers. Used by the host's health check. */
+  /**
+   * Liveness: the process answers. Also says which commit it runs (`commitOf`), so a merge can be checked live, here or
+   * through the web app (9 Dec).
+   */
   @Get('healthz')
-  healthz(): { status: 'ok' } {
-    return { status: 'ok' };
+  healthz(): { status: 'ok'; commit: string | null } {
+    return { status: 'ok', commit: commitOf(process.env.RENDER_GIT_COMMIT) };
   }
 
   /**

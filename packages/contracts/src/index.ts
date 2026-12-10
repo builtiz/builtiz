@@ -1024,3 +1024,12 @@ export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
   builder: { xPostsPerMonth: 150, xLinkPostsPerMonth: 25, postsPerMonth: null, socialAccountsPerNetwork: 2 },
   pro: { xPostsPerMonth: 300, xLinkPostsPerMonth: 60, postsPerMonth: null, socialAccountsPerNetwork: 5 },
 };
+
+/**
+ * The commit a deploy runs, as its host names it (`RENDER_GIT_COMMIT` for the API, `VERCEL_GIT_COMMIT_SHA` for the web
+ * app), so a merge can be checked live: `GET /api/healthz` answers the API's, and the web app adds its own as the header
+ * `x-builtiz-web-commit`. Only a commit's lowercase hex, 7 to 40 characters; anything else, or unset, is `null`.
+ */
+export function commitOf(value: string | undefined): string | null {
+  return value !== undefined && /^[0-9a-f]{7,40}$/.test(value) ? value : null;
+}
