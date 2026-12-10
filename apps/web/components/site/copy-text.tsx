@@ -10,9 +10,10 @@ import { Button } from '@/components/ui/button';
  */
 /**
  * `what` names what is copied for a screen reader, after the visible "Copy" ("step 2"), so the button's spoken name
- * starts with the words on it.
+ * starts with the words on it. `inCard`: inside a white card (a field of an assistant's step), drawn flat and grey with
+ * no space above, so it is not a card inside a card.
  */
-export function CopyText({ text, what }: { text: string; what: string }) {
+export function CopyText({ text, what, inCard = false }: { text: string; what: string; inCard?: boolean }) {
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
@@ -31,10 +32,10 @@ export function CopyText({ text, what }: { text: string; what: string }) {
   // A one-line command wraps instead. A block that scrolls takes the keyboard's focus, so keys can scroll it too.
   const lines = text.includes('\n');
   return (
-    <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
+    <div className={`${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
       <pre
         tabIndex={lines ? 0 : undefined}
-        className={`min-w-0 flex-1 rounded-lg bg-card px-3.5 py-3 font-mono text-body leading-6 shadow-card ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
+        className={`min-w-0 flex-1 rounded-lg px-3.5 py-3 font-mono text-body leading-6 ${inCard ? 'bg-secondary' : 'bg-card shadow-card'} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
       >
         <code>{text}</code>
       </pre>

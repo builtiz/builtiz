@@ -18,8 +18,11 @@ import { E2E } from '../ports.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string; allow?: string; returnTo?: string }[] };
 
-/** What a capture takes: one element (a form, alone with clear corners), or a part of the window as it is. */
-type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } };
+/**
+ * What a capture takes: one element (a form, alone with clear corners), a part of the window as it is, or the top of
+ * a card down to an element in it (`until`), alone like a form.
+ */
+type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } } | { card: Locator; until: Locator };
 
 /** How each capture is reached on the app's own screens, as a person gets there. */
 const steps: Record<string, (page: Page) => Promise<Shot>> = {
@@ -133,10 +136,11 @@ async function allowScreen(page: Page, capture: { allow?: string; returnTo?: str
   await page.goto(`/api/auth/oauth2/authorize?${query}`);
   await expect(page.getByRole('heading', { name: `Allow ${name} to use Builtiz?` })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
-  // The card alone, at the width the screen gives it.
+  // The card alone, at the width the screen gives it, from its title down to the choices of what the assistant may do:
+  // the page's step names that choice, and Builtiz's own Allow button is not shown to be pressed on a public page.
   const card = page.locator('#main .max-w-card');
   await card.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
-  return card;
+  return { card, until: card.getByRole('group', { name: `What ${name} may do` }) };
 }
 
 /** Whether the sample week is in this run's database: its Bluesky account is there. */
@@ -208,13 +212,22 @@ test.describe('with the sample assistant', () => {
   for (const capture of list.captures.filter((one) => Boolean(one.assistant) || Boolean(one.allow))) take(capture, () => {});
 });
 
+/** The top of a card, down to 16 px below `until`, with clear corners: measured once the fonts have loaded. */
+async function cropped(page: Page, shot: { card: Locator; until: Locator }): Promise<Buffer> {
+  const card = await shot.card.boundingBox();
+  const until = await shot.until.boundingBox();
+  if (!card || !until) throw new Error('The card to crop is not on the screen.');
+  const height = Math.ceil(until.y + until.height + 16 - card.y);
+  return page.screenshot({ animations: 'disabled', omitBackground: true, clip: { x: card.x, y: card.y, width: card.width, height } });
+}
+
 function take(capture: Capture, guard: () => void): void {
   test(`capture ${capture.id}`, async ({ page }) => {
     guard();
     const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
-    const form = 'clip' in shot ? null : shot;
+    const form = 'clip' in shot ? null : 'card' in shot ? shot.card : shot;
     // Still, with no cursor blinking in a field and nothing moving.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     if (!form) await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' });
@@ -224,7 +237,7 @@ function take(capture: Capture, guard: () => void): void {
         '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture],[data-capture-as-is]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
-    const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
+    const png = 'card' in shot ? await cropped(page, shot) : form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
     const taken = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string; webp?: string }) : {};

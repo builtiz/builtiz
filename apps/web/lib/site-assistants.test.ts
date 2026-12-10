@@ -266,21 +266,26 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     expect(of('path').fields.map((field) => field.label)).toEqual(['Name', 'Server URL', 'Authentication']);
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([chatgpt.step.copy]);
-    expect(of('press').press).toBe('Continue to Builtiz');
+    expect(of('press').line).toContain('"Continue to Builtiz"');
+    expect(of('path').where).toBe("In ChatGPT's left sidebar, open");
     expect(connect.tryIt.prompt).toMatch(/^[A-Z].*[.:"]$/);
   });
 
   it('names in its menu path, fields and buttons only the labels ChatGPT\'s tested steps name, so the page and Settings agree', () => {
     const tested = [chatgpt.step.words, ...chatgpt.steps.map((step) => step.words)].join(' ');
     const quoted = (text: string) => [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
-    const labels = [...of('path').path, 'Server URL', 'Authentication', 'OAuth', of('press').press, ...quoted(of('path').line), ...quoted(of('press').line)];
+    // Every field's label but "Name", which the tested sentence says without quotes; "OAuth" is the Authentication value.
+    const fields = of('path').fields.map((field) => field.label).filter((label) => label !== 'Name');
+    const labels = [...of('path').path, ...fields, 'OAuth', ...quoted(of('path').line), ...quoted(of('press').line)];
     for (const label of labels) expect(tested, label).toContain(label);
   });
 
   it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
     expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
     expect(of('allow').line).toContain('"Reconnect"');
-    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
+    // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
+    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?", with the same title as Builtiz\'s screen');
+    expect(connect.tryIt.asks).not.toContain('Always allow');
   });
 
   it('quotes Builtiz\'s own answer to a new draft, word for word as the API sends it', () => {
@@ -296,7 +301,9 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.allow, assistant.id).toBe(assistant.name);
       expect(capture?.alt, assistant.id).toContain(`Allow ${assistant.name} to use Builtiz?`);
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      // The picture is imported and keyed by the assistant's id, so the page finds it (the page also stops the build without it).
       expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
+      expect(pictures.slice(pictures.indexOf('ALLOW_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
     }
   });
 

@@ -167,9 +167,9 @@ function Block({ id, title, lines }: { id: string; title: string; lines: readonl
   );
 }
 
-/** A label as the assistant shows it, to find on its screen: a place to open, or a button to press. */
+/** A place to open as the assistant names it: flat and grey, so it reads as a label to find, not a button to press. */
 function Label({ children }: { children: string }) {
-  return <span className="inline-flex items-center rounded-md border border-input-edge/60 bg-card px-2 py-0.5 text-body font-semibold">{children}</span>;
+  return <span className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-body leading-5 font-medium">{children}</span>;
 }
 
 /**
@@ -178,8 +178,6 @@ function Label({ children }: { children: string }) {
  * screen, a real capture (docs/design-system.md: never a chat or a screen drawn as if real).
  */
 function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: number; id: string; name: string }) {
-  const allow = step.kind === 'allow' ? ALLOW_PICTURES[id] : undefined;
-  const allowAlt = captureList.captures.find((one) => one.id === `allow-${id}`)?.alt ?? '';
   return (
     <li className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0">
       <span aria-hidden="true" className="text-display font-extrabold tabular-nums">
@@ -191,76 +189,83 @@ function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: nu
           <span className="sr-only">{`Step ${number}. `}</span>
           {step.title}
         </h3>
-        {step.kind === 'path' ? (
-          <>
-            <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2">
-              <span className="sr-only">Open </span>
-              {/* "›" ends the label before it, so a path that wraps on a phone starts each line with a label. */}
-              {step.path.map((place, index) => (
-                <span key={place} className="inline-flex items-center gap-1.5">
-                  <Label>{place}</Label>
-                  {index < step.path.length - 1 ? (
-                    <>
-                      <span aria-hidden="true" className="text-muted-foreground">›</span>
-                      <span className="sr-only"> then </span>
-                    </>
-                  ) : null}
-                </span>
-              ))}
-            </p>
-            <dl className="mt-4 flex flex-col divide-y divide-input-edge/30 rounded-lg bg-card shadow-card">
-              {step.fields.map((field) => (
-                <div key={field.label} className="grid gap-x-4 gap-y-1 px-3.5 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-center">
-                  <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
-                  <dd className="min-w-0 text-body">
-                    {field.copy ? <FieldCopy text={field.value.split(ADDRESS).join(address)} what={`the ${field.label}, step ${number}`} /> : field.value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className={`mt-4 ${STEP}`}>{step.line}</p>
-          </>
-        ) : null}
-        {step.kind === 'press' ? (
-          <p className={`mt-2 ${STEP}`}>
-            {`${step.line} `}
-            <Label>{step.press}</Label>
-          </p>
-        ) : null}
-        {step.kind === 'allow' ? (
-          <>
-            <p className={`mt-2 ${STEP}`}>{step.line}</p>
-            {allow ? (
-              <figure className="m-0 mt-5 w-full max-w-card">
-                <Image src={allow} alt={allowAlt} width={Math.round(allow.width / 2)} height={Math.round(allow.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
-                <figcaption className="mt-3 text-xs text-muted-foreground">{`Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
-              </figure>
-            ) : null}
-          </>
-        ) : null}
+        <StepBody step={step} number={number} id={id} name={name} />
       </div>
     </li>
   );
 }
 
-/** A field's value with Copy beside it: the same Copy as a step's command, without its space above. */
-function FieldCopy({ text, what }: { text: string; what: string }) {
-  return (
-    <div className="-mt-3">
-      <CopyText text={text} what={what} />
-    </div>
-  );
+/** What a step shows under its title, by kind; a new kind does not build until it is drawn here. */
+function StepBody({ step, number, id, name }: { step: ConnectStep; number: number; id: string; name: string }) {
+  switch (step.kind) {
+    case 'path':
+      return (
+        <>
+          <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2">
+            <span className={STEP}>{`${step.where} `}</span>
+            {/* "›" ends the label before it, so a path that wraps on a phone starts each line with a label. */}
+            {step.path.map((place, index) => (
+              <span key={index} className="inline-flex items-center gap-1.5">
+                <Label>{place}</Label>
+                {index < step.path.length - 1 ? (
+                  <>
+                    <span aria-hidden="true" className="text-muted-foreground">›</span>
+                    <span className="sr-only"> then </span>
+                  </>
+                ) : null}
+              </span>
+            ))}
+          </p>
+          {step.fields.length > 0 ? (
+            <dl className="mt-4 flex flex-col divide-y divide-input-edge/30 rounded-lg bg-card shadow-card">
+              {step.fields.map((field) => (
+                <div key={field.label} className="grid gap-x-4 gap-y-1 px-3.5 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-center">
+                  <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
+                  <dd className="min-w-0 text-body">
+                    {field.copy ? <CopyText text={field.value.split(ADDRESS).join(address)} what={`the ${field.label}, step ${number}`} inCard /> : field.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          <p className={`mt-4 ${STEP}`}>{step.line}</p>
+        </>
+      );
+    case 'press':
+      return <p className={`mt-2 ${STEP}`}>{step.line}</p>;
+    case 'allow': {
+      // The page does not build without the picture: a step that names Builtiz's screen must show it.
+      const picture = ALLOW_PICTURES[id];
+      const alt = captureList.captures.find((one) => one.id === `allow-${id}`)?.alt;
+      if (!picture || !alt) throw new Error(`No picture of Builtiz's Allow screen for ${id}: add allow-${id} to site-captures.json and pictures.ts.`);
+      return (
+        <>
+          <p className={`mt-2 ${STEP}`}>{step.line}</p>
+          <figure className="m-0 mt-5 w-full max-w-card">
+            {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
+            <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full rounded-t-panel shadow-lift [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
+            <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
+          </figure>
+        </>
+      );
+    }
+    default: {
+      const unknown: never = step;
+      throw new Error(`No drawing for the step ${JSON.stringify(unknown)}`);
+    }
+  }
 }
 
 /** After the steps: what to send, what the assistant shows first, and what Builtiz answers, as the walk showed it. */
 function TryItPart({ tryIt, name }: { tryIt: TryIt; name: string }) {
   return (
-    <div className="mt-2 border-t border-input-edge/30 pt-6 sm:pl-14">
+    // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width.
+    <div className="border-t border-input-edge/30 pt-6 pl-14">
       <h3 className="text-title font-semibold">Try it</h3>
       <p className={`mt-2 ${STEP}`}>{tryIt.line}</p>
       <CopyText text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{tryIt.asks}</p> : null}
-      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" Your draft then waits in Approvals in Builtiz.`}</p>
+      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
     </div>
   );
 }

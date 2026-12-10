@@ -12,13 +12,15 @@ import { ADDRESS } from './assistant-step';
  * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
  * one line, and one thing to copy or look at. Only the page draws these; Settings keeps the assistant's tested
  * sentences (lib/site-assistants.ts), and a test holds the two to the same labels.
- * - `path`: the places to open in the assistant, as chips, then the fields to fill; a field with `copy` has Copy.
- * - `press`: a button the assistant shows, drawn as its label.
- * - `allow`: Builtiz's own Allow screen, a real capture (`allow-{id}` in lib/site-captures.json).
+ * - `path`: where to start (`where`, shown), the places to open as flat labels, then the fields to fill; a field with
+ *   `copy` has Copy. Labels are drawn only for a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
+ * - `press`: a button the assistant shows, quoted in its line.
+ * - `allow`: Builtiz's own Allow screen, a real capture cropped to the choices (`allow-{id}` in lib/site-captures.json).
+ * A new kind (a command and what it prints, for a terminal) is added here, in `connectWords` and in the page's switch.
  */
 export type ConnectStep =
-  | { kind: 'path'; title: string; path: string[]; fields: { label: string; value: string; copy: boolean }[]; line: string }
-  | { kind: 'press'; title: string; line: string; press: string }
+  | { kind: 'path'; title: string; where: string; path: string[]; fields: { label: string; value: string; copy: boolean }[]; line: string }
+  | { kind: 'press'; title: string; line: string }
   | { kind: 'allow'; title: string; line: string };
 
 /** The last part, after the steps: what to send, and what the assistant shows first (its own box), if anything. */
@@ -34,7 +36,20 @@ export const DRAFT_ANSWER = 'Saved the draft. Nothing was scheduled.';
 /** Every sentence and label of an assistant's steps in this form, for the tests that read a page's words. */
 export function connectWords(connect: AssistantPage['connect']): string[] {
   if (!connect) return [];
-  const steps = connect.steps.flatMap((step) => [step.title, step.line, ...(step.kind === 'path' ? [...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`)] : step.kind === 'press' ? [step.press] : [])]);
+  const steps = connect.steps.flatMap((step): string[] => {
+    switch (step.kind) {
+      case 'path':
+        return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), step.line];
+      case 'press':
+      case 'allow':
+        return [step.title, step.line];
+      default: {
+        // A new kind must say here which of its words the tests read.
+        const unknown: never = step;
+        throw new Error(`No words for the step ${JSON.stringify(unknown)}`);
+      }
+    }
+  });
   return [...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : [])];
 }
 
@@ -208,32 +223,33 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'path',
           title: 'Add Builtiz in ChatGPT on the web',
+          where: "In ChatGPT's left sidebar, open",
           path: ['Plugins', 'Add', 'Add custom MCP server'],
           fields: [
             { label: 'Name', value: 'Builtiz', copy: false },
             { label: 'Server URL', value: ADDRESS, copy: true },
             { label: 'Authentication', value: 'OAuth, already chosen', copy: false },
           ],
-          line: 'Tick "I understand and want to continue", then press "Create as a plugin".',
+          line: 'Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
         },
-        { kind: 'press', title: 'Continue to Builtiz', line: 'ChatGPT shows a card for Builtiz. Press its button.', press: 'Continue to Builtiz' },
+        { kind: 'press', title: 'Continue to Builtiz', line: 'ChatGPT then shows a card for Builtiz. Press "Continue to Builtiz" on it.' },
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
-          line: 'Sign in, choose what ChatGPT may do, and press Allow. To let it schedule, choose "Schedule after you confirm in the chat" now. Choosing it later means pressing "Reconnect" in ChatGPT.',
+          line: 'Sign in if you aren\'t already. Choose what ChatGPT may do, and press Allow. To let it schedule, choose "Schedule after you confirm in the chat" now. Choosing it later means pressing "Reconnect" in ChatGPT.',
         },
       ],
       tryIt: {
         line: 'In a new chat, type @Builtiz and pick it from the list. Then send this.',
         prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
-        asks: 'ChatGPT first shows its own box, "Allow ChatGPT to use Builtiz?". Press "Allow once" or "Always allow".',
+        asks: 'ChatGPT first asks in its own box, "Allow ChatGPT to use Builtiz?", with the same title as Builtiz\'s screen. Press "Allow once" there.',
       },
     },
     limits: [
       // Tested on the founder's Plus plan, 9 Dec 2026: the page names only that plan (Register 9 Dec, 15).
       'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.',
       "You add Builtiz in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz.",
-      'In our test, ChatGPT showed its own box, "Allow ChatGPT to use Builtiz?", before it scheduled a post.',
+      'In our test, ChatGPT showed its own box, "Allow ChatGPT to use Builtiz?", before saving a draft or scheduling.',
     ],
     prompts: [
       'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
@@ -249,7 +265,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'ChatGPT says "Your Builtiz connection has expired". What now?', a: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz. It also showed it after we changed ChatGPT from "Drafts only" to scheduling in Builtiz\'s Settings.' },
       { q: 'ChatGPT shows "Primary". Is that Builtiz?', a: 'Yes. In our test, ChatGPT showed "Primary" on its card that asks you to reconnect Builtiz.' },
       { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
-      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, before it schedules a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own. In our test, it showed before ChatGPT saved a draft or scheduled a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
       // Seen once on 10 Dec 2026, about schedule_post's request to wait for the person's yes.
       { q: 'ChatGPT shows "Suspicious Instruction". What now?', a: 'In our test, ChatGPT once showed this red note on its own box. The note was about Builtiz telling ChatGPT to wait for your yes. It was not about your post. You still choose in that box.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
