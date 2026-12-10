@@ -41,7 +41,7 @@ describe('which assistants are shown', () => {
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
   });
 
-  it('shows the four the founder tested, in the list\'s order and in Settings: three from 9 Dec 2026 through 8 Mar 2027, ChatGPT from its re-check on 10 Dec through 9 Mar', () => {
+  it('shows the four the founder tested, in the list\'s order and in Settings: tested 9 Dec 2026; three shown through 8 Mar 2027, and ChatGPT, re-checked on 10 Dec, through 9 Mar', () => {
     const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
     expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(four);
     expect(pickerChoices(day('2026-12-10')).map((choice) => choice.id)).toEqual(four);
@@ -111,7 +111,7 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
   });
 });
 
-describe('the steps the 9 Dec 2026 tests showed', () => {
+describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => {
   const steps = (id: string) => {
     const assistant = ASSISTANTS.find((one) => one.id === id)!;
     return [assistant.step.words, ...assistant.steps.map((step) => step.words)].join(' ');
@@ -143,11 +143,12 @@ describe('the steps the 9 Dec 2026 tests showed', () => {
     // After a Disconnect in Builtiz, or after posting is turned on for a Drafts-only connection, ChatGPT shows this card.
     expect(words('chatgpt')).toContain('"Your Builtiz connection has expired"');
     expect(words('chatgpt')).toContain('"Reconnect"');
-    // ChatGPT's own check may flag Builtiz's wait-for-your-yes request on its box; only its label is quoted.
+    // ChatGPT once flagged Builtiz's wait-for-your-yes request on its box: said as seen once, and not about the post.
     expect(words('chatgpt')).toContain('"Suspicious Instruction"');
-    expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"Uninstall"');
-    // 9 Dec's "Primary is now connected" did not show on 10 Dec; "Primary" is the connection's label on ChatGPT's cards.
-    expect(words('chatgpt')).not.toContain('"Primary is now connected"');
+    expect(words('chatgpt')).toContain('In our test, ChatGPT once showed this red note');
+    expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
+    // 9 Dec's "Primary is now connected" did not show on 10 Dec; "Primary" showed on the card that asks to reconnect.
+    expect(words('chatgpt')).not.toMatch(/Primary is now connected/);
   });
 
   it('connects Claude with "Sign in when needed" and "Reconnect", and leaves the second Allow the API fix removes to a question', () => {

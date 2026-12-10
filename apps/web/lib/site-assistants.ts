@@ -157,10 +157,11 @@ export const ASSISTANTS: readonly Assistant[] = [
     // passed (Register 9 Dec, 15). The test showed "Add" with a menu (its page says "+"), "OAuth" under
     // "Authentication" already chosen, then a "Continue to Builtiz" card before Builtiz opens. ChatGPT then shows its
     // own "Allow ChatGPT to use Builtiz?" box before it schedules (not before it unschedules).
-    // Re-checked 10 Dec 2026, Plus, after the API's sign-in changes (#124): a first add still shows the card, Builtiz's
-    // Allow with "Schedule" let it schedule at once. A Builtiz plugin removed earlier keeps its name ("An app with this
-    // name already exists"; "Install plugin" on the old one skips the card); a Disconnect in Builtiz, or posting turned
-    // on for a Drafts-only connection, gives "Your Builtiz connection has expired" and Reconnect, then Allow again.
+    // Re-checked 10 Dec 2026, Plus, after the API's sign-in changes (#124): a first add still shows the card, and
+    // Builtiz's Allow with "Schedule after you confirm in the chat" let it draft, schedule and unschedule at once. A
+    // Builtiz plugin removed earlier keeps its name ("An app with this name already exists"; "Install plugin" on the old
+    // one skips the card); a Disconnect in Builtiz, or posting turned on for a Drafts-only connection, gives "Your
+    // Builtiz connection has expired" and Reconnect, then Allow again.
     lastTested: '2026-12-10',
     step: {
       words: 'In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Name it Builtiz, and under "Connection" paste this address in "Server URL".',
