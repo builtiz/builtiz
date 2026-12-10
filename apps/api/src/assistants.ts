@@ -43,10 +43,16 @@ export const ASSISTANT_NAME_MAX = 100;
  */
 // Written with the table's name: inside a select, update or delete on one table the query builder leaves it out, and a
 // bare "client_id" in the subqueries would then be the token's own column, matching every token.
-const TOKEN_CLOCK_SLACK = '5 seconds';
+const TOKEN_CLOCK_SLACK_SECONDS = 5;
 const madeSinceAllow = (alias: 't' | 'r') =>
   sql.raw(`${alias}.client_id = "assistants"."client_id" and ${alias}.user_id = "assistants"."user_id" and ${alias}.revoked_at is null
-    and ${alias}.created_at >= date_trunc('second', "assistants"."created_at") - interval '${TOKEN_CLOCK_SLACK}'`);
+    and ${alias}.created_at >= date_trunc('second', "assistants"."created_at") - interval '${TOKEN_CLOCK_SLACK_SECONDS} seconds'`);
+
+/** The same rule for a key in hand: whether it was made before its row's Allow (its `iat`, in seconds), past the slack. */
+export function madeBeforeAllow(issuedAt: unknown, allowedAt: Date): boolean {
+  if (typeof issuedAt !== 'number') return true;
+  return issuedAt < Math.floor(allowedAt.getTime() / 1000) - TOKEN_CLOCK_SLACK_SECONDS;
+}
 const mayHoldKey = sql<boolean>`("assistants"."connected_at" is not null or "assistants"."last_used_at" is not null
   or exists (select 1 from ${authOauthAccessTokens} t where ${madeSinceAllow('t')})
   or exists (select 1 from ${authOauthRefreshTokens} r where ${madeSinceAllow('r')}))`;
@@ -84,14 +90,20 @@ export interface LiveAssistant {
  * The assistant a verified token speaks for. A token says who the person is (`sub`) and which app it was given to
  * (`azp`); the answer is the live row for that app on that person's account. One indexed read; at most once an
  * hour it also writes when, so Settings can say when it was last used.
+ *
+ * A row its app has not yet connected answers only a key made since its Allow (`issuedAt`, the token's `iat`). An older
+ * key is from an earlier connection, disconnected since and still within its 15 minutes: it must not mark this Allow
+ * connected, email the person or keep the row from the sweep (reviews, 9 Dec). A connected row answers any key it is
+ * given, as a second computer's key survives the person allowing the same app again.
  */
-export async function liveAssistant(db: Database, userId: string, clientId: string): Promise<LiveAssistant | undefined> {
+export async function liveAssistant(db: Database, userId: string, clientId: string, issuedAt: unknown): Promise<LiveAssistant | undefined> {
   const [row] = await db
-    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, connectedAt: assistants.connectedAt })
+    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, connectedAt: assistants.connectedAt, allowedAt: assistants.createdAt })
     .from(assistants)
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
   if (!row) return undefined;
+  if (row.connectedAt === null && madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
   await db
     .update(assistants)
     .set({ lastUsedAt: sql`now()` })
@@ -118,7 +130,8 @@ export interface ConnectedNoticeDeps {
 export async function markConnected(deps: ConnectedNoticeDeps, userId: string, clientId: string): Promise<boolean> {
   const { db } = deps;
   const people = db.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
-  const [marked] = await db
+  // One row today (a person is a member of one account); each marked row is told, should that change.
+  const rows = await db
     .update(assistants)
     .set({ connectedAt: sql`now()` })
     .where(and(eq(assistants.clientId, clientId), inArray(assistants.accountId, people), isNull(assistants.disconnectedAt), isNull(assistants.connectedAt)))
@@ -131,13 +144,14 @@ export async function markConnected(deps: ConnectedNoticeDeps, userId: string, c
       // Who allowed it, who is told: written with the table's name (see `madeSinceAllow`).
       email: sql<string | null>`(select u.email from ${authUsers} u where u.id = "assistants"."user_id")`,
     });
-  if (!marked) return false;
-  reportAssistantConnected(db, marked.accountId, { id: marked.id, name: marked.name, canPost: marked.canPost });
-  if (deps.config.mail && marked.email) {
-    const email = emails.assistantConnected(marked.email, { name: marked.name, address: marked.address, canPost: marked.canPost, settingsLink: `${deps.config.appUrl}/settings#ai-assistants` });
-    void deps.mailer.send(email).catch(() => deps.log?.(`[api] An email could not be sent: ${email.subject}`));
+  for (const marked of rows) {
+    reportAssistantConnected(db, marked.accountId, { id: marked.id, name: marked.name, canPost: marked.canPost });
+    if (deps.config.mail && marked.email) {
+      const email = emails.assistantConnected(marked.email, { name: marked.name, address: marked.address, canPost: marked.canPost, settingsLink: `${deps.config.appUrl}/settings#ai-assistants` });
+      void deps.mailer.send(email).catch(() => deps.log?.(`[api] An email could not be sent: ${email.subject}`));
+    }
   }
-  return true;
+  return rows.length > 0;
 }
 
 /** The app that asks to be let in, as the permission screen shows it. */

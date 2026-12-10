@@ -39,6 +39,8 @@ const FREE_CALLS_PER_MINUTE = 600;
 export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute.';
 /** The same, for calls without sign-in: one address may be shared by every user of a host. */
 export const TOO_MANY_FREE_CALLS = 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.';
+/** A key whose assistant Builtiz could not mark as connected: refused until it can, so its row shows in Settings. */
+export const NOT_MARKED = "Builtiz couldn't finish connecting this AI assistant. Nothing was changed. Try again in 1 minute.";
 
 /** The scopes a challenge to sign in asks for: what an assistant can be allowed on the MCP server. */
 const CHALLENGE_SCOPES = ['drafts', 'posts'];
@@ -106,16 +108,22 @@ export function createMcpRoutes(deps: {
   const withToken = requireMcpAuth(
     signIn as never,
     async (request, claims) => {
-      const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp) : undefined;
+      const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp, claims.iat) : undefined;
       if (!assistant) return connectAgain(config);
-      // A key Builtiz did not mark when it was given (an older API, or a mark that failed): its first call marks it, so
-      // a key that works never belongs to a row Settings hides. A failure here never stops the call.
-      if (!assistant.connected) {
-        await markConnected({ db, mailer: deps.posting.mailer, config, ...(deps.posting.log ? { log: deps.posting.log } : {}) }, assistant.userId, claims.azp as string).catch((error: unknown) =>
-          reportError(error, { where: 'api', route: 'POST /mcp' }),
-        );
-      }
       const body = await request.text();
+      // A key Builtiz did not mark when it was given (an older API, or a mark that failed): its first call marks it. If
+      // that fails too, the call is refused, so a key that works never belongs to a row Settings hides, where the
+      // person could not see or disconnect it (security review, 9 Dec). Marked by another call meanwhile is fine.
+      if (!assistant.connected) {
+        const marked = await markConnected({ db, mailer: deps.posting.mailer, config, ...(deps.posting.log ? { log: deps.posting.log } : {}) }, assistant.userId, claims.azp as string).then(
+          () => true,
+          (error: unknown) => {
+            reportError(error, { where: 'api', route: 'POST /mcp' });
+            return false;
+          },
+        );
+        if (!marked) return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_MARKED, 503);
+      }
       if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body, request.headers.get(PROTOCOL_HEADER));
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
       // Allowed to post in Settings after connecting with "Drafts only": the token's ceiling is lower than the row, so
@@ -248,6 +256,11 @@ const PROTOCOL_HEADER = 'mcp-protocol-version';
  * other message gets 429 with the same sentence.
  */
 function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS): Response {
+  return refuseInWords(body, version, sentence, 429);
+}
+
+/** A refusal an assistant reads: one tool call gets a tool answer in words; anything else an HTTP error with them. */
+function refuseInWords(body: string, version: string | null, sentence: string, status: number): Response {
   let id: unknown = null;
   let toolCall = false;
   let parsed: { id?: unknown; method?: unknown } | null = null;
@@ -262,7 +275,7 @@ function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS
     const result = { ...(speaksModernMcp(mcpVersionOf(version, parsed)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: sentence }], isError: true };
     return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'retry-after': '60' } });
   }
-  return Response.json(rpcError(sentence), { status: 429, headers: { 'retry-after': '60' } });
+  return Response.json(rpcError(sentence), { status, headers: { 'retry-after': '60' } });
 }
 
 function refuseMethod(response: HttpResponse, allowed: string): void {

@@ -420,13 +420,15 @@ describe('an AI assistant\'s server calls', () => {
     expect(forwarded('POST', 'auth/oauth2/introspect')).toBe('refused 404');
   });
 
-  it('waits longer for the sign-in\'s token, registering and hand-back than for a tool call (failure audit, 9 Dec)', () => {
+  it('waits longer for the sign-in\'s token than for any other call (failure audit and security review, 9 Dec)', () => {
     // A code is used once: a token call cut while the API still works on it leaves the app with nothing, and the person
     // must connect again. The API's own limits end such a call well within this.
-    for (const path of ['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']) {
-      expect(plan('POST', path, 'application/x-www-form-urlencoded')).toEqual(expect.objectContaining({ kind: 'assistant', waitMs: SIGN_IN_WAIT_MS }));
-    }
+    expect(plan('POST', '/api/auth/oauth2/token', 'application/x-www-form-urlencoded')).toEqual(expect.objectContaining({ kind: 'assistant', waitMs: SIGN_IN_WAIT_MS }));
     expect(SIGN_IN_WAIT_MS).toBeGreaterThan(CALL_WAIT_MS);
+    // Registering and the hand-back burn no code: a caller with no key holds the host no longer than any call.
+    for (const path of ['/api/auth/oauth2/register', '/api/auth/oauth2/revoke']) {
+      expect(plan('POST', path, 'application/json')).toEqual(expect.objectContaining({ kind: 'assistant', waitMs: CALL_WAIT_MS }));
+    }
     expect(plan('POST', '/mcp', 'application/json')).toEqual(expect.objectContaining({ waitMs: CALL_WAIT_MS }));
     expect(plan('GET', '/.well-known/oauth-protected-resource/mcp')).toEqual(expect.objectContaining({ waitMs: CALL_WAIT_MS }));
   });

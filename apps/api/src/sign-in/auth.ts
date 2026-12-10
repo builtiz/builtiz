@@ -309,9 +309,11 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       }),
       after: createAuthMiddleware(async (context) => {
         // An assistant counts as connected once its app collects its first key after Allow, not at Allow (Register, 9 Dec,
-        // 19): Settings shows it, the person is emailed, and analytics counts it. The key is already given, so nothing
-        // here may fail the answer or hold it for the mail service.
-        if (context.path === '/oauth2/token' && (context.body as { grant_type?: unknown } | undefined)?.grant_type === 'authorization_code') {
+        // 19): Settings shows it, the person is emailed, and analytics counts it. A renewed key marks a row whose mark was
+        // lost (a failure, or a key from an older API), so an app that only renews is never hidden; once marked, nothing
+        // changes. The key is already given, so nothing here may fail the answer or hold it for the mail service.
+        const grant = (context.body as { grant_type?: unknown } | undefined)?.grant_type;
+        if (context.path === '/oauth2/token' && (grant === 'authorization_code' || grant === 'refresh_token')) {
           const issued = keyHolder(context.context.returned);
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }

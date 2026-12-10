@@ -43,6 +43,7 @@ import {
   saveEmailsBeforePosts,
   serverAddress,
 } from '@/lib/assistants';
+import { readOnReturn } from '@/lib/read-on-return';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
@@ -87,20 +88,19 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   }, []);
   useEffect(() => void load(), [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
-  // A new assistant is listed once its app collects its sign-in, often while the person is in that app's tab: coming
-  // back to this one reads the list again, so the row is there without a reload. A Disconnect or Save made while the
-  // read was on its way wins: the read would bring back what it replaced.
+  // A new assistant is listed once its app collects its sign-in, often while the person is in that app's tab or window:
+  // coming back to this one reads the list again (`lib/read-on-return.ts`), so the row is there without a reload. A
+  // Disconnect or Save made while the read was on its way wins: the read would bring back what it replaced.
   const changes = useRef(0);
-  useEffect(() => {
-    const back = async () => {
-      if (document.visibilityState !== 'visible') return;
-      const before = changes.current;
-      const list = await listAssistants();
-      if (list.kind === 'ok' && changes.current === before) setAssistants(list.value);
-    };
-    document.addEventListener('visibilitychange', back);
-    return () => document.removeEventListener('visibilitychange', back);
-  }, []);
+  useEffect(
+    () =>
+      readOnReturn({ document, window }, async () => {
+        const before = changes.current;
+        const list = await listAssistants();
+        if (list.kind === 'ok' && changes.current === before) setAssistants(list.value);
+      }),
+    [],
+  );
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);

@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { ON_THIS_COMPUTER } from '@builtiz/contracts';
 import { addressOf, disconnectEveryAssistant, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, markConnected, trustworthyName } from '../src/assistants.js';
+import { NOT_MARKED } from '../src/mcp-server.js';
 import { CLOSED_ASSISTANT_PATHS } from '../src/sign-in/assistant-sign-in.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
@@ -686,6 +687,28 @@ describe('connected once its app collects its key', () => {
     expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Claude' })]);
   });
 
+  it('never serves a key whose row it could not mark, so a key that works always has its row in Settings (security review, 9 Dec)', async () => {
+    const ada = await api.person();
+    const { accessToken } = await connect(ada, { name: 'Claude' });
+    await handle.db.update(assistants).set({ connectedAt: null });
+    // The database refuses the mark, as in an outage: the key's own hook failed too.
+    await handle.db.execute(sql`alter table assistants add constraint no_mark check (connected_at is null) not valid`);
+    try {
+      const listDrafts = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } };
+      const refused = await callMcp(accessToken, listDrafts).expect(200);
+      expect(refused.body).toEqual({ jsonrpc: '2.0', id: 7, result: { content: [{ type: 'text', text: NOT_MARKED }], isError: true } });
+      // Anything but one tool call keeps an HTTP error, with the same words.
+      const other = await callMcp(accessToken).expect(503);
+      expect(other.body.error.message).toBe(NOT_MARKED);
+    } finally {
+      await handle.db.execute(sql`alter table assistants drop constraint no_mark`);
+    }
+    expect(await settings(ada)).toEqual([]);
+    // The next call marks it, and is served.
+    await callMcp(accessToken).expect(200);
+    expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Claude' })]);
+  });
+
   it('goes once its sign-in has run out, and the app is asked again next time', async () => {
     const ada = await api.person();
     const clientId = await allowOnly(ada);
@@ -928,14 +951,39 @@ describe('Disconnect', () => {
     await waitFor(async () => api.mailer.sent.find((mail) => mail.to === ada.email && mail.text.includes('disconnected your AI assistant')), 5_000);
   });
 
-  it('a token that outlives a reconnect speaks for the new assistant only while it is connected', async () => {
+  it('a key from before a disconnect never speaks for an Allow its app has not collected, and marks nothing (reviews, 9 Dec)', async () => {
     const ada = await api.person();
     const first = await connect(ada);
     const [row] = await handle.db.select().from(assistants);
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
-    const second = await connect(ada, { clientId: first.clientId });
-    await callMcp(second.accessToken).expect(200);
+    await callMcp(first.accessToken).expect(401);
+    // Allowed again, its code not collected yet; the old key is still within its 15 minutes.
+    const { verifier, challenge } = pkce();
+    const signed = await startSignIn(ada, first.clientId, challenge);
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    // As if Allow came 10 seconds after the old key (past the clock's slack): the test runs within one second.
+    await handle.db.update(assistants).set({ createdAt: sql`now() + interval '10 seconds'` }).where(isNull(assistants.disconnectedAt));
+    await callMcp(first.accessToken).expect(401);
+    const [waiting] = await handle.db.select().from(assistants).where(isNull(assistants.disconnectedAt));
+    expect(waiting!.connectedAt).toBeNull();
+    expect((await ada.agent.get('/api/assistants').expect(200)).body).toEqual([]);
+    // Its app collects the new code: connected, and the new key works.
+    const code = new URL(allowed.body.url as string).searchParams.get('code')!;
+    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
+    await callMcp(tokens.body.access_token as string).expect(200);
     expect((await handle.db.select().from(assistants)).filter((a) => a.disconnectedAt === null)).toHaveLength(1);
+  });
+
+  it('marks an assistant whose app only renews its key, so a key that works is never hidden (code review, 9 Dec)', async () => {
+    const ada = await api.person();
+    const { clientId, refreshToken } = await connect(ada, { name: 'Codex' });
+    await waitFor(async () => (api.mailer.sent.some((mail) => mail.to === ada.email && mail.subject === 'An AI assistant connected to Builtiz') ? true : undefined), 2000);
+    // Its mark lost (a failure at its first key, or a key from an older API).
+    await handle.db.update(assistants).set({ connectedAt: null });
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+    const [row] = await handle.db.select().from(assistants);
+    expect(row!.connectedAt).not.toBeNull();
+    expect((await ada.agent.get('/api/assistants').expect(200)).body).toEqual([expect.objectContaining({ name: 'Codex' })]);
   });
 });
 

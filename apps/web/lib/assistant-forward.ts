@@ -98,7 +98,7 @@ export async function forwardAssistantCall(request: NextRequest, { timeoutMs }: 
       ...(body !== undefined ? { body } : {}),
       cache: 'no-store',
       redirect: 'manual',
-      // A tool call waits as long as the browser's own calls; the sign-in's token waits longer (`SIGN_IN_WAIT_MS`).
+      // A call waits as long as the browser's own calls; only the sign-in's token waits longer (`SIGN_IN_WAIT_MS`).
       signal: AbortSignal.timeout(timeoutMs ?? plan.waitMs),
     });
     const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });

@@ -335,10 +335,11 @@ export type AssistantPlan =
 /** How long the forwarder waits for the API's answer to a tool call or a description, as the browser's proxy does. */
 export const CALL_WAIT_MS = 15_000;
 /**
- * How long it waits for the sign-in's token, registering and hand-back (failure audit, 9 Dec). A code is used once:
- * a token call cut while the API still works on it leaves the app with nothing, and the person must connect again.
- * The API's own limits (a lock 5 s, a statement 10 s, an app's description 5 s) end it well within this; the route
- * may run a little longer (`maxDuration`).
+ * How long it waits for the sign-in's token (failure audit, 9 Dec). A code is used once: a token call cut while the API
+ * still works on it leaves the app with nothing, and the person must connect again. The API's own limits (a lock 5 s, a
+ * statement 10 s, an app's description 5 s) end it well within this; the route may run a little longer
+ * (`maxDuration`). Registering and the hand-back burn no code, so they keep `CALL_WAIT_MS`: a caller with no key holds
+ * the host's functions no longer than any call (security review, 9 Dec).
  */
 export const SIGN_IN_WAIT_MS = 55_000;
 
@@ -375,7 +376,7 @@ export function planAssistantCall(input: { method: string; pathname: string; con
     if (!/^(application\/x-www-form-urlencoded|application\/json)\b/i.test(contentType ?? '')) {
       return { kind: 'refuse', status: 415, message: 'Builtiz reads only a form or JSON here, so nothing was changed.' };
     }
-    return { kind: 'assistant', path: pathname, hasBody: true, passOn: OAUTH_HEADERS, answers: 'json', waitMs: SIGN_IN_WAIT_MS };
+    return { kind: 'assistant', path: pathname, hasBody: true, passOn: OAUTH_HEADERS, answers: 'json', waitMs: pathname === '/api/auth/oauth2/token' ? SIGN_IN_WAIT_MS : CALL_WAIT_MS };
   }
   return null;
 }
