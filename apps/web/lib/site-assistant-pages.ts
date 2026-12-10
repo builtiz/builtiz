@@ -33,20 +33,20 @@ export const ASSISTANT_CAN = [
 ] as const;
 
 /** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */
-export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants, and press Disconnect next to it. It can no longer read or write anything.';
+export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Press "…" beside the assistant, then Disconnect. That assistant can no longer read or write anything in Builtiz.';
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   claude: {
-    lead: 'Ask Claude, in the chat, to draft a post about what you shipped. It lands in Builtiz for you to approve.',
+    lead: 'Ask Claude, in the chat, to draft a post about what you shipped. You approve it in Builtiz.',
     limits: [
-      'Claude adds a custom connector on every plan. The free plan has room for one.',
+      'Claude adds a custom connector on every plan. The free plan allows one.',
       'On a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then presses "Connect" in Customize.',
       'Claude works with Builtiz in the chat and in Cowork. Once added, a connector also works in its phone apps.',
     ],
     prompts: [
       'Draft a post about the release notes I pasted, for Bluesky and LinkedIn.',
       'Look at my drafts in Builtiz and tell me which one is too long for X.',
-      'Write three short posts about this week\'s fix, and save them as drafts.',
+      'Write 3 short posts about this week\'s fix, and save them as drafts.',
     ],
     disconnect: 'In Claude, open Customize, then "Connectors", and remove Builtiz.',
     faq: [
@@ -55,7 +55,10 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Does Claude see my other drafts?', a: 'It can read your drafts and posts in Builtiz while it is connected, to work with them. It never reads your feed or your messages on a network.' },
       { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude", where you approve them.' },
       // Tested 9 Dec 2026: the first "Reconnect" showed "Couldn't connect" on claude.ai's side; the second worked.
-      { q: 'Claude says "Couldn\'t connect". What now?', a: 'Go back to the chat and press "Reconnect" again. In our test, the second press opened Builtiz.' },
+      { q: 'Claude says "Couldn\'t connect". What now?', a: 'Return to the chat and press "Reconnect" again. In our test, the second press opened Builtiz.' },
+      // Tested 9 Dec 2026: a tool that needs more than the person allowed gets claude.ai's in-chat card, and a second
+      // Allow fixes it. Since the API fix of Register 9 Dec, 21 it shows only when the person allowed less at sign-in.
+      { q: 'Claude says "Allow additional access to continue". What now?', a: 'Press "Reconnect" in that message. In Builtiz, choose what Claude may do and press Allow. Then ask Claude to try again.' },
     ],
   },
   'claude-code': {
@@ -97,7 +100,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Where is config.toml?', a: 'In the .codex folder in your home folder: ~/.codex/config.toml.' },
       { q: 'Does Codex post on its own?', a: 'It saves drafts for you to approve. Builtiz tells it to wait for your yes before it schedules, though Builtiz cannot see your chat.' },
       { q: 'Do I need a browser to sign in?', a: 'Yes, once. Codex opens Builtiz in your browser, where you choose what it may do.' },
-      { q: 'Codex says "Authorization server response missing required issuer". What now?', a: 'Update Codex to 0.147 or later, then run codex mcp login builtiz again. Older versions of Codex lose part of the sign-in that Builtiz returns.' },
+      { q: 'Codex says "Authorization server response missing required issuer". What now?', a: 'Update Codex to 0.147 or later, then run codex mcp login builtiz again. Older versions of Codex cannot finish the sign-in.' },
       { q: 'Can I use it in the editor too?', a: 'Yes. The editor extension reads the same settings, so Builtiz is there once it is added.' },
     ],
   },
@@ -165,23 +168,23 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     lead: 'Ask ChatGPT, in a chat on the web, to draft a post about what you shipped. You approve it in Builtiz.',
     limits: [
       // Tested on the founder's Plus plan, 9 Dec 2026: the page names only that plan (Register 9 Dec, 15).
-      'Tested on ChatGPT Plus, where it drafted and scheduled. Other plans were not tested.',
-      'You add Builtiz in ChatGPT on the web. Its page says the phone apps cannot add one.',
-      'ChatGPT shows its own box, "Allow ChatGPT to use Builtiz?", before it schedules a post.',
+      'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.',
+      "You add Builtiz in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz.",
+      'In our test, ChatGPT showed its own box, "Allow ChatGPT to use Builtiz?", before it scheduled a post.',
     ],
     prompts: [
       'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
       'Which of my Builtiz drafts have no time yet?',
-      'Draft two short versions of this launch post, one for X and one for Bluesky.',
+      'Draft 2 short versions of this launch post, one for X and one for Bluesky.',
     ],
     disconnect: 'In ChatGPT, open Plugins, choose Builtiz and remove it.',
     faq: [
-      { q: 'Which ChatGPT plan do I need?', a: 'Builtiz was tested on ChatGPT Plus, and it drafted and scheduled there. Other plans were not tested.' },
+      { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
       { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz, then what you want, such as a draft about your release.' },
       { q: 'ChatGPT says "Primary is now connected". Is that Builtiz?', a: 'Yes. "Primary" is the name ChatGPT gives the connection. Builtiz then shows under Plugins.' },
-      { q: 'Can I add it on my phone?', a: 'No. Add it in ChatGPT on the web. Its page says the phone apps cannot.' },
-      { q: 'Why does ChatGPT ask me to allow it again?', a: 'That box is ChatGPT\'s own, before it schedules a post. Builtiz also tells it to show you the words and wait for your yes, but cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
-      { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. A listing in ChatGPT\'s directory comes later.' },
+      { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
+      { q: 'Why does ChatGPT ask me to allow it again?', a: 'That box is ChatGPT\'s own, before it schedules a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
+      { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
     ],
   },
   'devin-desktop': {

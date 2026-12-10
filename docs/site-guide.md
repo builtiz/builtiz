@@ -158,7 +158,7 @@ Not built yet from the 2 Dec template: the demo set to that network (it needs a 
 **Built 8 Dec 2026** for ten assistants (`app/(site)/site/assistants/[assistant]/page.tsx`): each page is drawn only while its assistant is shown, so every other address answers the site's not-found (`dynamicParams = false`). Shown since 9 Dec: Claude, Claude Code, Codex and ChatGPT, with their steps as the founder's tests showed them. Claude's sign-in step waits on his re-check after the API's sign-in fix (Register 9 Dec, 21).
 
 **Sections, in order:**
-1. `h1` ("Builtiz in Claude Code"), one sentence on what the person can ask for, "Last tested {date}" and the day its steps were read from its maker's page. The main button is the bar's.
+1. `h1` ("Builtiz in Claude Code"), one sentence on what the person can ask for, "Last tested in {name} on {date}" and the day its maker's help page was read (the steps follow the test). The main button is the bar's.
 2. Connect in {n} steps: the assistant's own labels quoted exactly and its commands as its maker writes them, each with Copy; Builtiz's address filled in from `NEXT_PUBLIC_MCP_URL`, else `APP_URL` with `/mcp`, at build.
 3. What it can do (`ASSISTANT_CAN`, the same for every assistant): reads, drafts to Approvals, schedules or posts if allowed and only to allowed accounts, at most 10 assistant posts a day, Unschedule. Builtiz tells every assistant to wait for the person's yes in the chat but cannot see the chat, so no page promises that yes (as the terms say); a test bars "only after" in every assistant page and its search fields.
 4. Things to ask (3 to 5, written for this assistant).

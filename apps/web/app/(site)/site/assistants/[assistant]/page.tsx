@@ -8,6 +8,7 @@ import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ } from '@/lib/sit
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
+import { possessive } from '@/lib/possessive';
 import { checkedWords } from '@/lib/site-networks';
 import { assistantSeo, metadataOf } from '@/lib/site-seo';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
@@ -44,6 +45,8 @@ export async function generateMetadata({ params }: { params: Promise<{ assistant
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
 const LEAD = 'text-title leading-7 text-ink-secondary';
+/** A step reads in ink: `LEAD` with `text-foreground` added drew grey, as the stylesheet puts the grey later. */
+const STEP = 'text-title leading-7 text-foreground';
 
 export default async function AssistantPage({ params }: { params: Promise<{ assistant: string }> }) {
   const assistant = shown((await params).assistant);
@@ -60,16 +63,16 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
         <header className="max-w-[44rem]">
           <p className="text-body font-semibold text-ink-secondary">
-            <Link href={ASSISTANTS_HREF} className="underline underline-offset-4">
+            <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
               AI assistants
             </Link>
           </p>
-          <h1 className="mt-3 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
+          <h1 className="mt-1 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
           <p className="mt-3 text-body text-muted-foreground">
-            {'Last tested '}
+            {`Last tested in ${assistant.name} on `}
             <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-            {`. ${assistant.name}'s steps were read from its own page on `}
+            {`. What ${assistant.name} needs comes from ${possessive(assistant.name)} help page, read on `}
             <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
           </p>
         </header>
@@ -85,14 +88,19 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           <h2 id="connect" className={H2}>
             {`Connect in ${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`}
           </h2>
-          <ol className="mt-6 flex flex-col">
+          {/* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */}
+          <ol role="list" className="mt-6 flex flex-col">
             {steps.map((step, index) => (
               <li key={step.words} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0">
                 <span aria-hidden="true" className="text-display font-extrabold tabular-nums">
                   {index + 1}
                 </span>
                 <div className="min-w-0">
-                  <p className={`${LEAD} text-foreground`}>{step.words}</p>
+                  <p className={STEP}>
+                    {/* The big number is hidden from screen readers, so they hear the step's number here, as "Copy step 1" names it. */}
+                    <span className="sr-only">{`Step ${index + 1}. `}</span>
+                    {step.words}
+                  </p>
                   {step.copy ? <CopyText text={step.copy} what={`step ${index + 1}`} /> : null}
                 </div>
               </li>

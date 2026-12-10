@@ -61,18 +61,22 @@ export const ASSISTANTS: readonly Assistant[] = [
     // card. The first "Reconnect" once showed "Couldn't connect" on claude.ai's side, and the second worked.
     // The "Allow additional access" card on the first schedule is left out: the API fix of Register 9 Dec, 21 asks for
     // drafts and posts at the first sign-in, and the founder's re-check confirms it.
-    // WAITING for that re-check, which also picks the sign-in step (the coordinator says which):
-    //   A (below, run end to end on 9 Dec): keep "No sign-in" and turn on "Sign in when needed" in "Other options".
-    //   B: choose "OAuth" and press "Add" through Claude's warning that Builtiz didn't ask for sign-in. Not run past
-    //      that warning, so when Claude then opens Builtiz is not known.
+    // The sign-in choice is in the first step, because Settings shows only that one unfolded; without it Claude never
+    // offers sign-in. WAITING for that re-check, which also picks the sign-in words (the coordinator says which):
+    //   A (below, run end to end on 9 Dec): keep "No sign-in" under "Sign-in method" and turn on "Sign in when
+    //      needed" in "Other options".
+    //   B: choose "OAuth" under "Sign-in method" and press "Add" through Claude's warning that Builtiz didn't ask for
+    //      sign-in. Not run past that warning, so when Claude then opens Builtiz is not known.
+    // Also for the re-check: whether the dialog has a button between pasting the address and the sign-in choice.
     lastTested: '2026-12-09',
     step: {
-      words: 'In Claude, open Customize, then "Connectors". Press "+ Add", then "Add custom connector", and paste this address.',
+      words:
+        'In Claude, open Customize, then "Connectors". Press "+ Add", then "Add custom connector", and paste this address. Keep "No sign-in" under "Sign-in method", turn on "Sign in when needed" in "Other options", and press "Add".',
       copy: ADDRESS,
     },
     steps: [
-      { words: 'Claude names it Builtiz and picks "No sign-in". Keep that, turn on "Sign in when needed" in "Other options", and press "Add".', copy: null },
-      { words: 'In a chat, ask Claude about your Builtiz drafts. Claude shows "Authorization required": press "Reconnect", even this first time. If "Couldn\'t connect" shows, press "Reconnect" again.', copy: null },
+      { words: 'Claude says "Connected to Builtiz", but you are not signed in yet. Start a new chat and ask Claude to list your social accounts in Builtiz.', copy: null },
+      { words: 'Claude shows "Authorization required". Press "Reconnect", even if this is your first sign-in. If a page says "Couldn\'t connect", return to the chat and press "Reconnect" again.', copy: null },
       { words: 'Builtiz opens. Sign in, choose what Claude may do, and press Allow.', copy: null },
     ],
     source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-08' },
@@ -81,12 +85,13 @@ export const ASSISTANTS: readonly Assistant[] = [
     id: 'claude-code',
     name: 'Claude Code',
     // Tested 9 Dec 2026 on Claude Code 2.1.339 and 2.1.340: the command, then /mcp, builtiz and "Authenticate". Its
-    // words matched the test; after Allow it says "Signed in and connected to builtiz.".
+    // words matched the test; after Allow it says "Signed in and connected to builtiz.". `claude mcp add` adds a server
+    // for the folder it runs in (its default scope, "local"), so the first step names the project's folder.
     lastTested: '2026-12-09',
-    step: { words: 'In your terminal, run this command.', copy: `claude mcp add --transport http builtiz ${ADDRESS}` },
+    step: { words: "In your terminal, in your project's folder, run this command.", copy: `claude mcp add --transport http builtiz ${ADDRESS}` },
     steps: [
       { words: 'In Claude Code, type /mcp, choose builtiz, then choose "Authenticate".', copy: '/mcp' },
-      { words: 'Builtiz opens in your browser. Sign in, choose what Claude Code may do, and press Allow.', copy: null },
+      { words: 'Builtiz opens in your browser. Sign in, choose what Claude Code may do, and press Allow. Claude Code then shows "Signed in and connected to builtiz".', copy: null },
     ],
     source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-08' },
   },
@@ -98,7 +103,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // 0.147.0), and 0.175.0 signed in, so the first step asks for 0.147 or later. Settings shows only the first step
     // unfolded, and it must hold the address, so the version check is in its words.
     lastTested: '2026-12-09',
-    step: { words: 'First, run codex --version: you need Codex 0.147 or later. Then add these lines to ~/.codex/config.toml, the settings file of Codex.', copy: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
+    step: { words: 'You need Codex 0.147 or later, so first run codex --version and update an older Codex. Then add these lines to ~/.codex/config.toml, the settings file of Codex.', copy: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
     steps: [
       { words: 'In your terminal, run this command to sign in.', copy: 'codex mcp login builtiz' },
       { words: 'Builtiz opens. Sign in, choose what Codex may do, and press Allow.', copy: null },

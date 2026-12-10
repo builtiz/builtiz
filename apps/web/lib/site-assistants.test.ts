@@ -93,6 +93,10 @@ describe('the step in Settings', () => {
 });
 
 describe('the steps the 9 Dec 2026 tests showed', () => {
+  const steps = (id: string) => {
+    const assistant = ASSISTANTS.find((one) => one.id === id)!;
+    return [assistant.step.words, ...assistant.steps.map((step) => step.words)].join(' ');
+  };
   const words = (id: string) => {
     const assistant = ASSISTANTS.find((one) => one.id === id)!;
     const page = ASSISTANT_PAGES[id]!;
@@ -108,16 +112,23 @@ describe('the steps the 9 Dec 2026 tests showed', () => {
 
   it('says only the ChatGPT plan that passed, Plus, and the "Continue to Builtiz" card and ChatGPT\'s own box', () => {
     expect(words('chatgpt')).not.toMatch(/\b(Business|Enterprise|Edu|Pro)\b/);
-    expect(words('chatgpt')).toContain('Tested on ChatGPT Plus');
+    expect(words('chatgpt')).toContain('We tested Builtiz on ChatGPT Plus');
     expect(words('chatgpt')).toContain('"Continue to Builtiz"');
     expect(words('chatgpt')).toContain('"Allow ChatGPT to use Builtiz?"');
   });
 
-  it('connects Claude with "Sign in when needed" and "Reconnect", and leaves out the second Allow the API fix removes', () => {
-    expect(words('claude')).toContain('"Sign in when needed"');
-    expect(words('claude')).toContain('"Authorization required"');
-    expect(words('claude')).toContain('"Couldn\'t connect"');
-    expect(words('claude')).not.toMatch(/Allow additional access|"Continue"/);
+  it('connects Claude with "Sign in when needed" and "Reconnect", and leaves the second Allow the API fix removes to a question', () => {
+    const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
+    // Settings shows only the first step unfolded: without the sign-in choice there, Claude never offers sign-in.
+    expect(claude.step.words).toContain('"Sign in when needed"');
+    expect(steps('claude')).toContain('"Authorization required"');
+    expect(steps('claude')).toContain('"Couldn\'t connect"');
+    expect(steps('claude')).not.toMatch(/Allow additional access|"Continue"/);
+    expect(ASSISTANT_PAGES.claude!.faq.map((item) => item.q).join(' ')).toContain('"Allow additional access to continue"');
+  });
+
+  it('tells Claude Code to add Builtiz in the project\'s folder, as its "local" scope is that folder', () => {
+    expect(ASSISTANTS.find((one) => one.id === 'claude-code')!.step.words).toContain("in your project's folder");
   });
 });
 
