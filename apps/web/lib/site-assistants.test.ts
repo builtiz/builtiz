@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASSISTANT_CAN, ASSISTANT_PAGES } from './site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -119,7 +119,7 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
   const words = (id: string) => {
     const assistant = ASSISTANTS.find((one) => one.id === id)!;
     const page = ASSISTANT_PAGES[id]!;
-    return [assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+    return [assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect), ...page.limits, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
   };
 
   it('asks for Codex 0.147 or later in the first step, the one Settings shows: 0.144 failed after Allow', () => {
@@ -194,7 +194,7 @@ describe('what every assistant needs before it can be shown', () => {
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id]!;
       const seo = assistantSeo(assistant.name);
-      for (const text of [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a]), seo.title, seo.description]) {
+      for (const text of [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a]), seo.title, seo.description]) {
         texts.push([assistant.id, text]);
       }
       // Builtiz keeps no reason for a failed post that an assistant can read.
@@ -239,7 +239,7 @@ describe('what every assistant needs before it can be shown', () => {
     };
     const assistantText = (assistant: Assistant) => {
       const page = ASSISTANT_PAGES[assistant.id]!;
-      return [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+      return [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
     };
     const pages = [
       ...ASSISTANTS.map((assistant) => ({ id: assistant.id, runs: runs(assistantText(assistant)) })),
@@ -252,5 +252,55 @@ describe('what every assistant needs before it can be shown', () => {
         expect(shared / a.runs.size, `${a.id} against ${b.id}`).toBeLessThan(0.5);
       }
     }
+  });
+});
+
+describe('the steps you copy and see (Register 10 Dec, 9)', () => {
+  const chatgpt = ASSISTANTS.find((one) => one.id === 'chatgpt')!;
+  const connect = ASSISTANT_PAGES.chatgpt!.connect!;
+  const of = <K extends ConnectStep['kind']>(kind: K) => connect.steps.find((step) => step.kind === kind) as Extract<ConnectStep, { kind: K }>;
+
+  it('draws ChatGPT in 3 steps, a menu path with its fields, a button, then Builtiz\'s Allow, and then Try it', () => {
+    expect(connect.steps.map((step) => step.kind)).toEqual(['path', 'press', 'allow']);
+    expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom MCP server']);
+    expect(of('path').fields.map((field) => field.label)).toEqual(['Name', 'Server URL', 'Authentication']);
+    // The one thing to copy is Builtiz's address, as in the first step Settings shows.
+    expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([chatgpt.step.copy]);
+    expect(of('press').press).toBe('Continue to Builtiz');
+    expect(connect.tryIt.prompt).toMatch(/^[A-Z].*[.:"]$/);
+  });
+
+  it('names in its menu path, fields and buttons only the labels ChatGPT\'s tested steps name, so the page and Settings agree', () => {
+    const tested = [chatgpt.step.words, ...chatgpt.steps.map((step) => step.words)].join(' ');
+    const quoted = (text: string) => [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+    const labels = [...of('path').path, 'Server URL', 'Authentication', 'OAuth', of('press').press, ...quoted(of('path').line), ...quoted(of('press').line)];
+    for (const label of labels) expect(tested, label).toContain(label);
+  });
+
+  it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
+    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
+    expect(of('allow').line).toContain('"Reconnect"');
+    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
+  });
+
+  it('quotes Builtiz\'s own answer to a new draft, word for word as the API sends it', () => {
+    const tools = readFileSync(join(__dirname, '../../api/src/assistant-tools.ts'), 'utf8');
+    expect(tools).toContain(`answer(\`${DRAFT_ANSWER} `);
+  });
+
+  it('shows Builtiz\'s own Allow screen for each page with these steps, taken by the capture job, kept out of public/', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    const withSteps = ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect);
+    for (const assistant of withSteps) {
+      const capture = (captureList.captures as { id: string; allow?: string; alt: string; file: string }[]).find((one) => one.id === `allow-${assistant.id}`);
+      expect(capture?.allow, assistant.id).toBe(assistant.name);
+      expect(capture?.alt, assistant.id).toContain(`Allow ${assistant.name} to use Builtiz?`);
+      expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
+    }
+  });
+
+  it('keeps the other assistants in their tested sentences until each is walked again', () => {
+    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['chatgpt']);
   });
 });

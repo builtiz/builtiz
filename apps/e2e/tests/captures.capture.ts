@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ import { E2E } from '../ports.mjs';
  * whose pixels did not change is not written again, so a retake adds nothing to the history but its `.json`.
  */
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string }[] };
+const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string; allow?: string; returnTo?: string }[] };
 
 /** What a capture takes: one element (a form, alone with clear corners), or a part of the window as it is. */
 type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } };
@@ -111,6 +111,34 @@ async function approvals(page: Page, name: string): Promise<Shot> {
   return section;
 }
 
+/**
+ * Builtiz's own Allow screen as an assistant opens it, on the sample week's account (Register 10 Dec, 9): the
+ * assistant's server registers itself with its name and the address its codes go back to (`returnTo`, whose host the
+ * screen names), as ChatGPT's does, then the person's browser opens its sign-in link through the web app, as on
+ * app.builtiz.com. Nothing is pressed, so nothing is connected.
+ */
+async function allowScreen(page: Page, capture: { allow?: string; returnTo?: string }): Promise<Shot> {
+  seedSampleWeek();
+  const name = capture.allow!;
+  const registered = await fetch(`${E2E.apiUrl}/api/auth/oauth2/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: name, redirect_uris: [capture.returnTo], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
+  });
+  if (registered.status !== 201) throw new Error(`Registering ${name} answered ${registered.status}: ${await registered.text()}`);
+  const { client_id: clientId } = (await registered.json()) as { client_id: string };
+  const challenge = createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url');
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: capture.returnTo!, code_challenge: challenge, code_challenge_method: 'S256', state: 'capture', scope: 'openid offline_access drafts posts', resource: `${E2E.appUrl}/mcp` });
+  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
+  await page.goto(`/api/auth/oauth2/authorize?${query}`);
+  await expect(page.getByRole('heading', { name: `Allow ${name} to use Builtiz?` })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+  // The card alone, at the width the screen gives it.
+  const card = page.locator('#main .max-w-card');
+  await card.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
+  return card;
+}
+
 /** Whether the sample week is in this run's database: its Bluesky account is there. */
 function sampleWeekIn(database: string): boolean {
   return ask(database, "select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'") !== '0';
@@ -132,8 +160,8 @@ function seedSampleWeek(): void {
 }
 
 /** The pictures taken on the sample week: the Calendar's and the assistants'. The rest are taken before it is seeded. */
-function onSampleWeek(capture: { id: string; assistant?: string }): boolean {
-  return Boolean(capture.assistant) || capture.id.startsWith('calendar-');
+function onSampleWeek(capture: { id: string; assistant?: string; allow?: string }): boolean {
+  return Boolean(capture.assistant) || Boolean(capture.allow) || capture.id.startsWith('calendar-');
 }
 
 async function calendarWeek(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<Shot> {
@@ -169,20 +197,21 @@ test.describe('before the sample week', () => {
 
 test.describe('on the sample week', () => {
   test.beforeAll(() => seedSampleWeek());
-  for (const capture of list.captures.filter((one) => onSampleWeek(one) && !one.assistant)) take(capture, () => {
+  for (const capture of list.captures.filter((one) => onSampleWeek(one) && !one.assistant && !one.allow)) take(capture, () => {
     if (assistantIn(runDatabase())) throw new Error(`"${capture.id}" shows the sample week with no assistant, and the sample assistant is already seeded: run the captures from a fresh database (pnpm --filter @builtiz/e2e captures).`);
   });
 });
 
 test.describe('with the sample assistant', () => {
   test.beforeAll(() => seedSampleWeek());
-  for (const capture of list.captures.filter((one) => Boolean(one.assistant))) take(capture, () => {});
+  // The Allow screens too: a sign-in started there connects nothing, so the order does not matter to them.
+  for (const capture of list.captures.filter((one) => Boolean(one.assistant) || Boolean(one.allow))) take(capture, () => {});
 });
 
 function take(capture: Capture, guard: () => void): void {
   test(`capture ${capture.id}`, async ({ page }) => {
     guard();
-    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : steps[capture.id];
+    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
     const form = 'clip' in shot ? null : shot;

@@ -6,6 +6,38 @@
  * (lib/site-assistants.ts says which were tested, and when).
  */
 
+import { ADDRESS } from './assistant-step';
+
+/**
+ * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
+ * one line, and one thing to copy or look at. Only the page draws these; Settings keeps the assistant's tested
+ * sentences (lib/site-assistants.ts), and a test holds the two to the same labels.
+ * - `path`: the places to open in the assistant, as chips, then the fields to fill; a field with `copy` has Copy.
+ * - `press`: a button the assistant shows, drawn as its label.
+ * - `allow`: Builtiz's own Allow screen, a real capture (`allow-{id}` in lib/site-captures.json).
+ */
+export type ConnectStep =
+  | { kind: 'path'; title: string; path: string[]; fields: { label: string; value: string; copy: boolean }[]; line: string }
+  | { kind: 'press'; title: string; line: string; press: string }
+  | { kind: 'allow'; title: string; line: string };
+
+/** The last part, after the steps: what to send, and what the assistant shows first (its own box), if anything. */
+export interface TryIt {
+  line: string;
+  prompt: string;
+  asks: string | null;
+}
+
+/** Builtiz's answer to a new draft, word for word as the API sends it (create_draft, apps/api/src/assistant-tools.ts). */
+export const DRAFT_ANSWER = 'Saved the draft. Nothing was scheduled.';
+
+/** Every sentence and label of an assistant's steps in this form, for the tests that read a page's words. */
+export function connectWords(connect: AssistantPage['connect']): string[] {
+  if (!connect) return [];
+  const steps = connect.steps.flatMap((step) => [step.title, step.line, ...(step.kind === 'path' ? [...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`)] : step.kind === 'press' ? [step.press] : [])]);
+  return [...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : [])];
+}
+
 export interface AssistantPage {
   /** One sentence under the title: what a person can ask for there. */
   lead: string;
@@ -17,6 +49,8 @@ export interface AssistantPage {
   disconnect: string;
   /** At least 4 questions, true and written for this assistant. */
   faq: { q: string; a: string }[];
+  /** Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. */
+  connect?: { steps: ConnectStep[]; tryIt: TryIt };
 }
 
 /**
@@ -168,6 +202,33 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   },
   chatgpt: {
     lead: 'Ask ChatGPT, in a chat on the web, to draft a post about what you shipped. You approve it in Builtiz.',
+    // Walked by the founder on 10 Dec 2026 (web, Plus): every label as ChatGPT and Builtiz showed it that day.
+    connect: {
+      steps: [
+        {
+          kind: 'path',
+          title: 'Add Builtiz in ChatGPT on the web',
+          path: ['Plugins', 'Add', 'Add custom MCP server'],
+          fields: [
+            { label: 'Name', value: 'Builtiz', copy: false },
+            { label: 'Server URL', value: ADDRESS, copy: true },
+            { label: 'Authentication', value: 'OAuth, already chosen', copy: false },
+          ],
+          line: 'Tick "I understand and want to continue", then press "Create as a plugin".',
+        },
+        { kind: 'press', title: 'Continue to Builtiz', line: 'ChatGPT shows a card for Builtiz. Press its button.', press: 'Continue to Builtiz' },
+        {
+          kind: 'allow',
+          title: 'Allow in Builtiz',
+          line: 'Sign in, choose what ChatGPT may do, and press Allow. To let it schedule, choose "Schedule after you confirm in the chat" now. Choosing it later means pressing "Reconnect" in ChatGPT.',
+        },
+      ],
+      tryIt: {
+        line: 'In a new chat, type @Builtiz and pick it from the list. Then send this.',
+        prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
+        asks: 'ChatGPT first shows its own box, "Allow ChatGPT to use Builtiz?". Press "Allow once" or "Always allow".',
+      },
+    },
     limits: [
       // Tested on the founder's Plus plan, 9 Dec 2026: the page names only that plan (Register 9 Dec, 15).
       'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.',

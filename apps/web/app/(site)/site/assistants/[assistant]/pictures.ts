@@ -9,6 +9,7 @@ import approvalsChatgpt from '@/site-pictures/assistants/approvals-chatgpt.webp'
 import approvalsDevinDesktop from '@/site-pictures/assistants/approvals-devin-desktop.webp';
 import approvalsGeminiCli from '@/site-pictures/assistants/approvals-gemini-cli.webp';
 import approvalsZed from '@/site-pictures/assistants/approvals-zed.webp';
+import allowChatgpt from '@/site-pictures/assistants/allow-chatgpt.webp';
 
 /**
  * Each assistant page's picture (8 Dec 2026): Builtiz's own Approvals with a sample draft marked
@@ -30,4 +31,13 @@ export const ASSISTANT_PICTURES: Record<string, StaticImageData> = {
   'devin-desktop': approvalsDevinDesktop,
   'gemini-cli': approvalsGeminiCli,
   'zed': approvalsZed,
+};
+
+/**
+ * Builtiz's own Allow screen, for each page whose steps are in the form you copy and see (Register 10 Dec, 9): the
+ * screen as the assistant opens it, on the sample account, retaken by the capture job (`allow-{id}`). Kept outside
+ * public/ like the pictures above.
+ */
+export const ALLOW_PICTURES: Record<string, StaticImageData> = {
+  'chatgpt': allowChatgpt,
 };

@@ -5,8 +5,8 @@ import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ } from '@/lib/site-assistant-pages';
-import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type ConnectStep, type TryIt } from '@/lib/site-assistant-pages';
+import { ADDRESS, ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { possessive } from '@/lib/possessive';
@@ -14,7 +14,7 @@ import { checkedWords } from '@/lib/site-networks';
 import { assistantSeo, metadataOf } from '@/lib/site-seo';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
 import captureList from '@/lib/site-captures.json';
-import { ASSISTANT_PICTURES } from './pictures';
+import { ALLOW_PICTURES, ASSISTANT_PICTURES } from './pictures';
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
@@ -56,6 +56,9 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const steps = [assistant.step, ...assistant.steps].map((step) => stepWith(step, address));
   const picture = ASSISTANT_PICTURES[assistant.id];
   const pictureAlt = captureList.captures.find((one) => one.id === `approvals-${assistant.id}`)?.alt ?? '';
+  // Its steps in the form you copy and see, once walked in it (Register 10 Dec, 9); else its tested sentences.
+  const connect = page.connect;
+  const count = connect ? connect.steps.length : steps.length;
 
   return (
     <>
@@ -91,9 +94,19 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
 
         <section aria-labelledby="connect" className="mt-12 max-w-[48rem]">
           <h2 id="connect" className={H2}>
-            {`Connect in ${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`}
+            {`Connect in ${count} ${count === 1 ? 'step' : 'steps'}`}
           </h2>
-          {/* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */}
+          {connect ? (
+            <>
+              <ol role="list" className="mt-6 flex flex-col">
+                {connect.steps.map((step, index) => (
+                  <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
+                ))}
+              </ol>
+              <TryItPart tryIt={connect.tryIt} name={assistant.name} />
+            </>
+          ) : (
+          /* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */
           <ol role="list" className="mt-6 flex flex-col">
             {steps.map((step, index) => (
               <li key={step.words} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0">
@@ -111,6 +124,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               </li>
             ))}
           </ol>
+          )}
         </section>
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
@@ -150,5 +164,102 @@ function Block({ id, title, lines }: { id: string; title: string; lines: readonl
         ))}
       </ul>
     </section>
+  );
+}
+
+/** A label as the assistant shows it, to find on its screen: a place to open, or a button to press. */
+function Label({ children }: { children: string }) {
+  return <span className="inline-flex items-center rounded-md border border-input-edge/60 bg-card px-2 py-0.5 text-body font-semibold">{children}</span>;
+}
+
+/**
+ * One step in the form you copy and see (Register 10 Dec, 9): its number, a short title, then the one thing to look at
+ * or copy, and one line. Every label is the assistant's own as its walk showed it; the only picture is Builtiz's own
+ * screen, a real capture (docs/design-system.md: never a chat or a screen drawn as if real).
+ */
+function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: number; id: string; name: string }) {
+  const allow = step.kind === 'allow' ? ALLOW_PICTURES[id] : undefined;
+  const allowAlt = captureList.captures.find((one) => one.id === `allow-${id}`)?.alt ?? '';
+  return (
+    <li className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0">
+      <span aria-hidden="true" className="text-display font-extrabold tabular-nums">
+        {number}
+      </span>
+      <div className="min-w-0">
+        <h3 className="text-title font-semibold">
+          {/* The big number is hidden from screen readers, so they hear it here, as "Copy the Server URL, step 1" names it. */}
+          <span className="sr-only">{`Step ${number}. `}</span>
+          {step.title}
+        </h3>
+        {step.kind === 'path' ? (
+          <>
+            <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2">
+              <span className="sr-only">Open </span>
+              {step.path.map((place, index) => (
+                <span key={place} className="inline-flex items-center gap-1.5">
+                  {index > 0 ? (
+                    <>
+                      <span aria-hidden="true" className="text-muted-foreground">›</span>
+                      <span className="sr-only">then </span>
+                    </>
+                  ) : null}
+                  <Label>{place}</Label>
+                </span>
+              ))}
+            </p>
+            <dl className="mt-4 flex flex-col divide-y divide-input-edge/30 rounded-lg bg-card shadow-card">
+              {step.fields.map((field) => (
+                <div key={field.label} className="grid gap-x-4 gap-y-1 px-3.5 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-center">
+                  <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
+                  <dd className="min-w-0 text-body">
+                    {field.copy ? <FieldCopy text={field.value.split(ADDRESS).join(address)} what={`the ${field.label}, step ${number}`} /> : field.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className={`mt-4 ${STEP}`}>{step.line}</p>
+          </>
+        ) : null}
+        {step.kind === 'press' ? (
+          <p className={`mt-2 ${STEP}`}>
+            {`${step.line} `}
+            <Label>{step.press}</Label>
+          </p>
+        ) : null}
+        {step.kind === 'allow' ? (
+          <>
+            <p className={`mt-2 ${STEP}`}>{step.line}</p>
+            {allow ? (
+              <figure className="m-0 mt-5 w-full max-w-card">
+                <Image src={allow} alt={allowAlt} width={Math.round(allow.width / 2)} height={Math.round(allow.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
+                <figcaption className="mt-3 text-xs text-muted-foreground">{`Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
+              </figure>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+/** A field's value with Copy beside it: the same Copy as a step's command, without its space above. */
+function FieldCopy({ text, what }: { text: string; what: string }) {
+  return (
+    <div className="-mt-3">
+      <CopyText text={text} what={what} />
+    </div>
+  );
+}
+
+/** After the steps: what to send, what the assistant shows first, and what Builtiz answers, as the walk showed it. */
+function TryItPart({ tryIt, name }: { tryIt: TryIt; name: string }) {
+  return (
+    <div className="mt-2 border-t border-input-edge/30 pt-6 sm:pl-14">
+      <h3 className="text-title font-semibold">Try it</h3>
+      <p className={`mt-2 ${STEP}`}>{tryIt.line}</p>
+      <CopyText text={tryIt.prompt} what="the message to send" />
+      {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{tryIt.asks}</p> : null}
+      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" Your draft then waits in Approvals in Builtiz.`}</p>
+    </div>
   );
 }
