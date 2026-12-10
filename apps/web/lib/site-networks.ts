@@ -14,6 +14,7 @@
  */
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER, SITE_PAGES } from './site-claims';
+import { ASSISTANTS_HREF, shownAssistants } from './site-assistants';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
 
@@ -404,20 +405,25 @@ export function networkPages(): ShownNetworkPage[] {
 }
 
 /**
- * The links at the right of the site's top bar, in order: "Networks" while any network page is drawn, then the site's
- * own pages under Builtiz (lib/site-pages.ts), never a legal page, which only the footer lists. Each leads to a page
- * that exists. "Networks" joined the bar on 9 Dec 2026, when the How it works link left; the bar's final shape is the
- * founder's menu pick (docs/site-guide.md, "Navigation").
+ * The links at the right of the site's top bar, in order: "Networks" while any network page is drawn, "AI assistants"
+ * while any assistant is shown (lib/site-assistants.ts), then the site's own pages under Builtiz (lib/site-pages.ts),
+ * never a legal page, which only the footer lists. Each leads to a page that exists. "Networks" joined the bar on
+ * 9 Dec 2026, when the How it works link left; the order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1
+ * (docs/site-guide.md, "Navigation").
  */
 export function barLinks(
   pages: readonly unknown[] = networkPages(),
   sitePages: ReadonlyArray<{ href: string; label: string; group: string }> = SITE_PAGES,
+  assistants: readonly unknown[] = shownAssistants(),
 ): { href: string; label: string }[] {
-  const networks = pages.length > 0 ? [{ href: NETWORKS_HREF, label: 'Networks' }] : [];
+  const lists = [
+    ...(pages.length > 0 ? [{ href: NETWORKS_HREF, label: 'Networks' }] : []),
+    ...(assistants.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'AI assistants' }] : []),
+  ];
   const own = sitePages
-    .filter((page) => page.group === 'builtiz' && !networks.some((link) => link.href === page.href))
+    .filter((page) => page.group === 'builtiz' && !lists.some((link) => link.href === page.href))
     .map(({ href, label }) => ({ href, label }));
-  return [...networks, ...own];
+  return [...lists, ...own];
 }
 
 /** "1 step", "3 steps". */

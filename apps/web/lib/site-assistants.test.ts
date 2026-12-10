@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSISTANT_CAN, ASSISTANT_PAGES } from './site-assistant-pages';
 import captureList from './site-captures.json';
-import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
+import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
 import { SHARED_ROUTES } from './site-host';
 import { networkPages } from './site-networks';
@@ -39,6 +39,16 @@ describe('which assistants are shown', () => {
     expect(isShown(tested(null), day('2026-12-08'))).toBe(false);
     expect(isShown(tested('not a day'), day('2026-12-08'))).toBe(false);
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
+  });
+
+  it('shows the four the founder tested on 9 Dec 2026, through 8 Mar 2027, in the list\'s order and in Settings', () => {
+    const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
+    expect(shownAssistants(day('2026-12-09')).map((one) => one.id)).toEqual(four);
+    expect(pickerChoices(day('2026-12-10')).map((choice) => choice.id)).toEqual(four);
+    expect(assistantPaths(day('2027-03-08')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
+    expect(shownAssistants(day('2027-03-09'))).toEqual([]);
+    // The six not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed.
+    expect(ASSISTANTS.filter((one) => one.lastTested === null).map((one) => one.id)).toEqual(['grok-build', 'vs-code', 'antigravity', 'devin-desktop', 'gemini-cli', 'zed']);
   });
 
   it('draws the list and the page of a shown assistant, and nothing for one that is not', () => {
@@ -79,6 +89,64 @@ describe('the step in Settings', () => {
       // The first step always carries the address: it is the one Settings shows with Copy.
       expect(assistant.step.copy, assistant.id).toContain(ADDRESS);
     }
+  });
+});
+
+describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
+  it('lists "All assistants", then each shown assistant by name in the list\'s order, and nothing once every test lapsed', () => {
+    expect(footerAssistantLinks(new Date('2026-12-10T12:00:00Z'))).toEqual([
+      { href: '/assistants', label: 'All assistants' },
+      { href: '/assistants/claude', label: 'Claude', id: 'claude' },
+      { href: '/assistants/claude-code', label: 'Claude Code', id: 'claude-code' },
+      { href: '/assistants/codex', label: 'Codex', id: 'codex' },
+      { href: '/assistants/chatgpt', label: 'ChatGPT', id: 'chatgpt' },
+    ]);
+    expect(footerAssistantLinks(new Date('2027-03-09T12:00:00Z'))).toEqual([]);
+  });
+
+  it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
+    const day = new Date('2026-12-10T12:00:00Z');
+    expect(footerAssistantLinks(day).map((link) => link.href)).toEqual(assistantPaths(day).map((path) => path.href));
+  });
+});
+
+describe('the steps the 9 Dec 2026 tests showed', () => {
+  const steps = (id: string) => {
+    const assistant = ASSISTANTS.find((one) => one.id === id)!;
+    return [assistant.step.words, ...assistant.steps.map((step) => step.words)].join(' ');
+  };
+  const words = (id: string) => {
+    const assistant = ASSISTANTS.find((one) => one.id === id)!;
+    const page = ASSISTANT_PAGES[id]!;
+    return [assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+  };
+
+  it('asks for Codex 0.147 or later in the first step, the one Settings shows: 0.144 failed after Allow', () => {
+    const codex = ASSISTANTS.find((one) => one.id === 'codex')!;
+    expect(codex.step.words).toContain('codex --version');
+    expect(codex.step.words).toContain('0.147 or later');
+    expect(words('codex')).not.toMatch(/newest version/);
+  });
+
+  it('says only the ChatGPT plan that passed, Plus, and the "Continue to Builtiz" card and ChatGPT\'s own box', () => {
+    expect(words('chatgpt')).not.toMatch(/\b(Business|Enterprise|Edu|Pro)\b/);
+    expect(words('chatgpt')).toContain('We tested Builtiz on ChatGPT Plus');
+    expect(words('chatgpt')).toContain('"Continue to Builtiz"');
+    expect(words('chatgpt')).toContain('"Allow ChatGPT to use Builtiz?"');
+  });
+
+  it('connects Claude with "Sign in when needed" and "Reconnect", and leaves the second Allow the API fix removes to a question', () => {
+    const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
+    // Settings shows only the first step unfolded: without the sign-in choice there, Claude never offers sign-in.
+    expect(claude.step.words).toContain('"Sign in when needed"');
+    expect(steps('claude')).toContain('"Authorization required"');
+    expect(steps('claude')).toContain('"Couldn\'t connect"');
+    expect(steps('claude')).not.toMatch(/Allow additional access|"Continue"/);
+    expect(ASSISTANT_PAGES.claude!.faq.map((item) => item.q).join(' ')).toContain('"Allow additional access to continue"');
+  });
+
+  it('tells Claude Code to add Builtiz in the project\'s folder, as its "local" scope is that folder', () => {
+    expect(ASSISTANTS.find((one) => one.id === 'claude-code')!.step.words).toContain("in your project's folder");
   });
 });
 

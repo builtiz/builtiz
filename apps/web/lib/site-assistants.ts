@@ -12,7 +12,8 @@
  * Settings reads the list on the server for each visit, so it hides there at once.
  *
  * Each step is the assistant's own: its labels quoted exactly and its commands as its maker writes them, read from its
- * maker's documentation on the day in `source.readOn`. A step is UNTESTED until `lastTested` is set.
+ * maker's documentation on the day in `source.readOn`, then corrected by the test on the real assistant: a label or a
+ * step the test showed wrong is fixed, and one the test never saw is cut. A step is UNTESTED until `lastTested` is set.
  *
  * Only the server reads this file (Settings gets the shown steps from its page), and it holds only what the step needs; a page's other words are in
  * lib/site-assistant-pages.ts.
@@ -47,43 +48,61 @@ export const TEST_GOOD_DAYS = 90;
 
 /**
  * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
- * its maker's documentation on 8 Dec 2026. All are UNTESTED: none has been tried on the real assistant against the
- * hosted copy yet.
+ * its maker's documentation on 8 Dec 2026. Claude, Claude Code, Codex and ChatGPT were tested by the founder on 9 Dec
+ * 2026 against the hosted copy (Register 9 Dec, 15 and 21), and their steps follow those tests. The other six are
+ * UNTESTED.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'claude',
     name: 'Claude',
-    // UNTESTED.
-    lastTested: null,
+    // Tested 9 Dec 2026 on claude.ai. Its Add dialog picks "No sign-in" ("Detected"), because Builtiz's free tools
+    // answer without an account; "Sign in when needed" turns an account tool's 401 into the "Authorization required"
+    // card. On 9 Dec the first "Reconnect" showed "Couldn't connect" on claude.ai's side and the second worked; on the
+    // 10 Dec re-check the first worked, so the step keeps it as an "if".
+    // Re-checked 10 Dec 2026 on claude.ai, after the API fix of Register 9 Dec, 21 (#124), with these words: one Allow
+    // scheduled, with no "Allow additional access" card and no confirm box of claude.ai's own; one Settings row and one
+    // "connected" email; still signed in 15 minutes later. So the steps leave that card out (it keeps a question, for
+    // a Drafts only choice).
+    // The sign-in choice is in the first step, because Settings shows only that one unfolded; without it Claude never
+    // offers sign-in. "OAuth" under "Sign-in method" was not run past claude.ai's warning that Builtiz didn't ask for
+    // sign-in, so the words name "Sign in when needed", which works end to end.
+    lastTested: '2026-12-09',
     step: {
-      words: 'In Claude, open Customize, then "Connectors". Press "+ Add", then "Add custom connector". Paste this address and press "Continue".',
+      words:
+        'In Claude, open Customize, then "Connectors". Press "+ Add", then "Add custom connector", and paste this address. Keep "No sign-in" under "Sign-in method", turn on "Sign in when needed" in "Other options", and press "Add".',
       copy: ADDRESS,
     },
     steps: [
-      { words: 'Choose "OAuth", keep the way to register that Claude finds, and press "Add".', copy: null },
-      { words: 'Claude opens Builtiz. Sign in, choose what Claude may do, and press Allow.', copy: null },
+      { words: 'Claude says "Connected to Builtiz", but you are not signed in yet. Start a new chat and ask Claude to list your social accounts in Builtiz.', copy: null },
+      { words: 'Claude shows "Authorization required". Press "Reconnect", even if this is your first sign-in. If a page says "Couldn\'t connect", return to the chat and press "Reconnect" again.', copy: null },
+      { words: 'Builtiz opens. Sign in, choose what Claude may do, and press Allow.', copy: null },
     ],
     source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-08' },
   },
   {
     id: 'claude-code',
     name: 'Claude Code',
-    // UNTESTED.
-    lastTested: null,
-    step: { words: 'In your terminal, run this command.', copy: `claude mcp add --transport http builtiz ${ADDRESS}` },
+    // Tested 9 Dec 2026 on Claude Code 2.1.339 and 2.1.340: the command, then /mcp, builtiz and "Authenticate". Its
+    // words matched the test; after Allow it says "Signed in and connected to builtiz.". `claude mcp add` adds a server
+    // for the folder it runs in (its default scope, "local"), so the first step names the project's folder.
+    lastTested: '2026-12-09',
+    step: { words: "In your terminal, in your project's folder, run this command.", copy: `claude mcp add --transport http builtiz ${ADDRESS}` },
     steps: [
-      { words: 'In Claude Code, type /mcp, choose builtiz, and follow the steps in your browser to sign in.', copy: '/mcp' },
-      { words: 'Builtiz opens. Sign in, choose what Claude Code may do, and press Allow.', copy: null },
+      { words: 'In Claude Code, type /mcp, choose builtiz, then choose "Authenticate".', copy: '/mcp' },
+      { words: 'Builtiz opens in your browser. Sign in, choose what Claude Code may do, and press Allow. Claude Code then shows "Signed in and connected to builtiz".', copy: null },
     ],
     source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-08' },
   },
   {
     id: 'codex',
     name: 'Codex',
-    // UNTESTED. Its page shows both this settings form and `codex mcp add <name> --url`; the form needs no other option.
-    lastTested: null,
-    step: { words: 'Add these lines to ~/.codex/config.toml, the settings file of Codex.', copy: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
+    // Tested 9 Dec 2026. Its page shows both this settings form and `codex mcp add <name> --url`; the form needs no
+    // other option. Codex 0.144.1 failed after Allow (it drops the `iss` Builtiz returns, openai/codex#31573, fixed in
+    // 0.147.0), and 0.175.0 signed in, so the first step asks for 0.147 or later. Settings shows only the first step
+    // unfolded, and it must hold the address, so the version check is in its words.
+    lastTested: '2026-12-09',
+    step: { words: 'You need Codex 0.147 or later, so first run codex --version and update an older Codex. Then add these lines to ~/.codex/config.toml, the settings file of Codex.', copy: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
     steps: [
       { words: 'In your terminal, run this command to sign in.', copy: 'codex mcp login builtiz' },
       { words: 'Builtiz opens. Sign in, choose what Codex may do, and press Allow.', copy: null },
@@ -133,19 +152,20 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'chatgpt',
     name: 'ChatGPT',
-    // UNTESTED. Re-read 8 Dec 2026: no developer mode is needed ("You don't need to turn on Developer Mode first");
-    // the labels Plugins, "Add custom MCP server", "Connection", "I understand and want to continue" and "Create as a
-    // plugin" are its page's. "Full MCP is only available to Business and Enterprise/Edu users"; "Pro users can
-    // connect custom MCP servers with read/fetch permissions". UNCONFIRMED (read 8 Dec 2026): the label "OAuth" of the
-    // sign-in choice; its steps say only "Configure authentication".
-    lastTested: null,
+    // Tested 9 Dec 2026 on the web, on the founder's Plus plan: it drafted and scheduled. Its help page (read 8 Dec 2026)
+    // says full MCP is for Business and Enterprise/Edu and Pro reads only; the test wins, so the page says only what
+    // passed (Register 9 Dec, 15). The test showed "Add" with a menu (its page says "+"), "OAuth" under
+    // "Authentication" already chosen, then a "Continue to Builtiz" card before Builtiz opens. ChatGPT then shows its
+    // own "Allow ChatGPT to use Builtiz?" box before it schedules (not before it unschedules).
+    lastTested: '2026-12-09',
     step: {
-      words: 'In ChatGPT on the web, open Plugins, press "+", then "Add custom MCP server". Name it Builtiz, and under "Connection" paste this address.',
+      words: 'In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Name it Builtiz, and under "Connection" paste this address in "Server URL".',
       copy: ADDRESS,
     },
     steps: [
-      { words: 'For sign-in, choose "OAuth". Tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
-      { words: 'ChatGPT opens Builtiz. Sign in, choose what ChatGPT may do, and press Allow.', copy: null },
+      { words: 'Keep "OAuth" under "Authentication". Tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
+      { words: 'ChatGPT shows a card for Builtiz. Press "Continue to Builtiz".', copy: null },
+      { words: 'Builtiz opens. Sign in, choose what ChatGPT may do, and press Allow.', copy: null },
     ],
     source: { url: 'https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-connectors', readOn: '2026-12-08' },
   },
@@ -217,6 +237,16 @@ export function shownAssistants(day: Date = new Date(), all: readonly Assistant[
 export function assistantPaths(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string }[] {
   const shown = shownAssistants(day, all);
   return shown.length > 0 ? [{ href: ASSISTANTS_HREF }, ...shown.map((one) => ({ href: assistantHref(one) }))] : [];
+}
+
+/**
+ * The footer's AI assistants group (Register 10 Dec, 6): "All assistants", then each shown assistant's page by name,
+ * in the list's order, so every page is one click from the footer (9 Dec, 7). Empty while none is shown, and a name
+ * leaves with its lapsed test, as `assistantPaths` does.
+ */
+export function footerAssistantLinks(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string; label: string; id?: string }[] {
+  const shown = shownAssistants(day, all);
+  return shown.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'All assistants' }, ...shown.map((one) => ({ href: assistantHref(one), label: one.name, id: one.id }))] : [];
 }
 
 /** An assistant's own page. */

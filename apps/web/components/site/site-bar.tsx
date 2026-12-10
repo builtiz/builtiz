@@ -5,8 +5,8 @@ import { LaunchButton } from './launch-button';
 
 /**
  * The bar at the top of every public page (not the app's `TopBar`, whose title is the page's h1). It stays on top
- * while the page scrolls. The mark and name lead home; at the right, the pages that exist (`barLinks`: Networks, then
- * the site's own pages), a quiet "Sign in" to the app, and before launch "Email me at launch", which leads to the form
+ * while the page scrolls. The mark and name lead home; at the right, the pages that exist (`barLinks`: Networks, AI
+ * assistants once one is shown, then the site's own pages, from 768 px), a quiet "Sign in" to the app, and before launch "Email me at launch", which leads to the form
  * on the home page (docs/design-system.md, "Public pages"). On a phone: the mark and the button, or
  * "Sign in" while there is no button; the rest is in the footer.
  */
