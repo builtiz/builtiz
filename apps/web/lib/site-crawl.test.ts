@@ -35,11 +35,12 @@ describe('sitemap.xml', () => {
     expect(locs).toEqual(['https://builtiz.com/', ...[...networkPaths(), ...assistantPaths(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
   });
 
-  it('lists the assistants tested within 90 days: the four tested on 9 Dec 2026, shown through 8 Mar 2027', () => {
+  it('lists the assistants tested within 90 days: the four tested on 9 Dec 2026 (ChatGPT again on 10 Dec), none once every test lapsed', () => {
     const on = (iso: string) => [...sitemapXml(ORIGIN, sitemapPaths(new Date(`${iso}T12:00:00Z`))).matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
     const assistants = ['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex', '/assistants/chatgpt'].map((path) => `https://builtiz.com${path}`);
     expect(on('2026-12-10').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
-    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual([]);
+    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/chatgpt'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-10').filter((loc) => loc!.includes('/assistants'))).toEqual([]);
   });
 
   it('never lists the inner address, an app route or the app host', () => {

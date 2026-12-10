@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 10 Dec 2026 (the network pages, the four AI assistants tested on 9 Dec, and the Mastodon limit tool). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 10 Dec 2026 (the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, and the Mastodon limit tool). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -47,7 +47,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | Networks | `/networks` | Built: one row per live network, each to its page |
 | Network | `/networks/{network}` (`/networks/bluesky`) | Built, one per live network (Bluesky, Mastodon, Discord, LinkedIn, Telegram, X) |
 | AI assistants | `/assistants` | Built 8 Dec, shown since the tests of 9 Dec: one row per assistant tested within 90 days |
-| AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for ten assistants (8 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec), the six others hidden until tested |
+| AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for ten assistants (8 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec; ChatGPT again 10 Dec), the six others hidden until tested |
 | Assistant x network | `/assistants/{assistant}/{network}` | To build, tested pairs only |
 | Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit`, then `/tools/post-preview` | Mastodon limit built 9 Dec; post preview to build |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
@@ -155,7 +155,7 @@ Not built yet from the 2 Dec template: the demo set to that network (it needs a 
 
 **Purpose:** show a person how to connect Builtiz to the assistant they already use, what it can do there and what it cannot.
 
-**Built 8 Dec 2026** for ten assistants (`app/(site)/site/assistants/[assistant]/page.tsx`): each page is drawn only while its assistant is shown, so every other address answers the site's not-found (`dynamicParams = false`). Shown since 9 Dec: Claude, Claude Code, Codex and ChatGPT, with their steps as the founder's tests showed them. He re-checked Claude on 10 Dec after the API's sign-in fix (Register 9 Dec, 21): one Allow schedules, so its steps name no second Allow.
+**Built 8 Dec 2026** for ten assistants (`app/(site)/site/assistants/[assistant]/page.tsx`): each page is drawn only while its assistant is shown, so every other address answers the site's not-found (`dynamicParams = false`). Shown since 9 Dec: Claude, Claude Code, Codex and ChatGPT, with their steps as the founder's tests showed them. He re-checked Claude on 10 Dec after the API's sign-in fix (Register 9 Dec, 21): one Allow schedules, so its steps name no second Allow. ChatGPT was re-checked on 10 Dec too (`lastTested` 10 Dec): a first add still shows "Continue to Builtiz", and one Allow with "Schedule" schedules; its page now answers ChatGPT's name clash ("An app with this name already exists"), its "Your Builtiz connection has expired" card (after a Disconnect, or posting turned on for a Drafts-only connection) and its "Uninstall". How the steps will look next is Register 10 Dec, 9: blocks you copy and see, Builtiz's own Allow screen as the one picture.
 
 **Sections, in order:**
 1. Its maker's logo in a tile (`AssistantLogo`), `h1` ("Builtiz in Claude Code"), one sentence on what the person can ask for, "Last tested in {name} on {date}" and the day its maker's help page was read (the steps follow the test). The main button is the bar's.
@@ -177,7 +177,7 @@ Picture (8 Dec): Builtiz's own Approvals with a sample draft marked "From {assis
 
 **Search:** title "Builtiz in {assistant}: draft and schedule posts, Builtiz" (`assistantSeo`, a test holds it to 60); WebPage and BreadcrumbList (home, `/assistants`, then the page; `assistantPageStructuredData`); in the sitemap only while shown; links from `/assistants` and later the docs and its tested networks.
 
-**Tests (`site-assistants.test.ts`):** the four tested on 9 Dec shown, the six others hidden; what the 9 Dec tests showed (Codex 0.147 or later in the step Settings shows, ChatGPT's Plus plan, its "Continue to Builtiz" card and its own box, Claude's "Sign in when needed" and "Reconnect"); the 90 days by the calendar; an untested assistant's step never reaches Settings; every step from its maker's page with a date read; every assistant has its page written (limits, 3 to 5 prompts, 4 questions) before it can be shown; no assistant page shares more than half its runs of 5 words with another assistant page or a network page. Also: no page says "Builtiz asks" or "as well as Builtiz" (Builtiz relies on the yes in the chat); every assistant picture is outside `public/` (hashed copies in `/_next/static/media/` remain); Settings' code imports no list of assistants. A lapsed test is hidden by the daily redrawing above, so no scheduled rebuild is needed.
+**Tests (`site-assistants.test.ts`):** the four tested on 9 Dec shown, the six others hidden; what the 9 Dec tests showed (Codex 0.147 or later in the step Settings shows, ChatGPT's Plus plan, its "Continue to Builtiz" card and its own box, what its 10 Dec re-check showed (the name clash, the "expired" card, "Uninstall", no "Primary is now connected"), Claude's "Sign in when needed" and "Reconnect"); the 90 days by the calendar; an untested assistant's step never reaches Settings; every step from its maker's page with a date read; every assistant has its page written (limits, 3 to 5 prompts, 4 questions) before it can be shown; no assistant page shares more than half its runs of 5 words with another assistant page or a network page. Also: no page says "Builtiz asks" or "as well as Builtiz" (Builtiz relies on the yes in the chat); every assistant picture is outside `public/` (hashed copies in `/_next/static/media/` remain); Settings' code imports no list of assistants. A lapsed test is hidden by the daily redrawing above, so no scheduled rebuild is needed.
 
 ### Assistant x network (`/assistants/{assistant}/{network}`)
 
