@@ -109,7 +109,8 @@ async function paidPlanOf(db: Reader, accountId: string, world: 'sandbox' | 'liv
     .from(subscriptions)
     .where(and(eq(subscriptions.accountId, accountId), eq(subscriptions.providerEnv, world)))
     // A plan that is paid for first, else any row (the account had a subscription: Free now).
-    .orderBy(sql`case when ${subscriptions.status} in ('active', 'past_due') then 0 else 1 end`)
+    // Among ended rows, the one that ended last, so the end Free counts from is the same at every read.
+    .orderBy(sql`case when ${subscriptions.status} in ('active', 'past_due') then 0 else 1 end`, sql`${subscriptions.providerUpdatedAt} desc`)
     .limit(1);
   if (!row) return 'none';
   // Ended: the provider's time of the paused or canceled state is when the plan ended (a canceled subscription does not
