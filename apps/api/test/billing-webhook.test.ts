@@ -265,7 +265,7 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
     stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: new Date(Date.now() + 3000).toISOString() });
     await workBillingEvent(deps, (await received('subscription.canceled', sub)).id);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
   });
 
   it('a failed payment keeps X for 7 days by the database clock, then X waits; the other networks keep the plan', async () => {
@@ -609,7 +609,7 @@ describe('the webhook and its job', () => {
     deps.billing = networks.billing!;
     expect(await planOf(maya)).toMatchObject({ name: 'pro' });
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'builder', billingInterval: 'month', status: 'canceled', providerUpdatedAt: new Date() });
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
   });
 
   it('the sweep finds an account past its 7 days with X posts waiting, however long the worker was away; once settled, not again', async () => {
@@ -871,7 +871,7 @@ describe('the webhook and its job', () => {
     current.adjustments.push({ id: paddleId('adj'), action: 'refund', status: 'approved', type: 'partial', transaction_id: current.id, totals: { total: '500' } });
     expect(await refund(current, 'partial')).toBe('applied');
     expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
   });
 
   it("on the sandbox, the sweep lists only the accounts plans apply to; live is refused at start-up until checkout exists", async () => {
@@ -937,7 +937,7 @@ describe('the webhook and its job', () => {
   it("a full refund holds the other networks' posts past Free's 15 in a month and keeps the first 15; a plan taken again sends them", async () => {
     const { maya, states, adjustment } = await twentyAhead();
     expect(await workBillingEvent(deps, (await adjustment('refund')).id)).toBe('applied');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
     const after = await states();
     expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
     expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
@@ -968,6 +968,26 @@ describe('the webhook and its job', () => {
     stand.subscriptions.set(again.id, again);
     expect(await workBillingEvent(deps, (await recorded('subscription.created', again.id)).id)).toBe('applied');
     expect((await states()).every((row) => row.status === 'scheduled' && row.problem === null)).toBe(true);
+  });
+
+  // Decided 11 Dec: Free starts when the plan ends, so posts sent under the plan earlier that month take none of Free's 15.
+  it("posts sent under the plan before it ended take none of Free's 15 for the rest of that month", async () => {
+    const { maya, sub, states } = await twentyAhead();
+    const [li] = await handle.db.select({ id: socialAccounts.id }).from(socialAccounts).where(and(eq(socialAccounts.accountId, maya.accountId), eq(socialAccounts.network, 'linkedin')));
+    const now = new Date();
+    // The plan ends at midnight UTC on the 2nd of next month (a time ahead, so the test never depends on the hour); 15
+    // went under it on the 1st, and the 20 waiting are later on the 2nd.
+    const ended = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2));
+    for (let i = 0; i < 15; i += 1) {
+      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+      await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: `went ${i}`, publishAt: new Date(ended.getTime() - 3_600_000), socialAccountId: li!.id, network: 'linkedin', status: 'posted' });
+    }
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: ended.toISOString() });
+    expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: ended });
+    const after = await states();
+    expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
+    expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
   });
 
   it('a pause holds them the same way', async () => {

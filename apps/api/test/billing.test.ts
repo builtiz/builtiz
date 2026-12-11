@@ -1,6 +1,6 @@
 import { PLANS } from '@builtiz/contracts';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -429,6 +429,38 @@ describe('plans through the API and the worker', () => {
     expect(await asked()).toBe('needs_plan');
     onPlans([[maya, 'builder']]);
     expect(await asked()).toBeUndefined();
+  });
+
+  // Decided 11 Dec: Free starts when the plan ends. Schedule's count and the claim's both leave out what went before.
+  it("after a plan ends, Free's 15 count from its end: Schedule and the claim leave out the posts sent under the plan", async () => {
+    const maya = await api.person();
+    onPlans([[maya, undefined]]);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const ended = ahead(1, 10, 12);
+    await handle.db.insert(subscriptions).values({
+      accountId: maya.accountId,
+      provider: 'paddle',
+      providerEnv: 'sandbox',
+      providerSubscriptionId: 'sub_01endedbeforethemonthsend',
+      providerCustomerId: 'ctm_01endedbeforethemonthsend',
+      plan: 'builder',
+      billingInterval: 'month',
+      status: 'canceled',
+      providerUpdatedAt: ended,
+    });
+    // 15 went under the plan an hour before it ended, the same month.
+    await seed(maya, sky, 'bluesky', 15, new Date(ended.getTime() - 3_600_000));
+    const later = new Date(ended.getTime() + 3_600_000);
+    const made = await draft(maya, 'first on free');
+    expect(await check(maya, made.id, [{ socialAccountId: sky, text: 'first on free' }], later)).toEqual([{ socialAccountId: sky, leftOut: null, uses: null, planUses: { used: 1, of: 15 } }]);
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [due] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'claimed on free', publishAt: later, socialAccountId: sky, network: 'bluesky', status: 'scheduled' }).returning();
+    const asked = () => handle.db.transaction((tx) => deps.holdFor!(tx as never, due!));
+    expect(await asked()).toBeUndefined();
+    // 15 after it ended: Free's month is used.
+    await seed(maya, sky, 'bluesky', 15, new Date(ended.getTime() + 60_000));
+    expect(await asked()).toBe('needs_plan');
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'first on free' }], later))[0]).toMatchObject({ leftOut: { problem: 'plan_used' } });
   });
 
   it("two X accounts claiming the plan's last X post at once: exactly one is sent, the other waits", async () => {

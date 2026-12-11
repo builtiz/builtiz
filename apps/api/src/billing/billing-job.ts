@@ -442,7 +442,10 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
 async function planOfOtherPosts(tx: TxDatabase, plan: PlanInForce, accountId: string): Promise<{ release: string[]; hold: string[] }> {
   const [clock] = await tx.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
   const now = new Date(clock!.now);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  // From this month's start, or from when a paid plan ended if later: posts sent under the plan take none of Free's
+  // month (decided 11 Dec 2026). Later months count whole.
+  const thisMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const monthStart = plan.freeSince && plan.freeSince > thisMonth ? plan.freeSince : thisMonth;
   const rows = await tx
     .select({ id: posts.id, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
     .from(posts)
