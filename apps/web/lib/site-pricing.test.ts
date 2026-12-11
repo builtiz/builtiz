@@ -154,3 +154,9 @@ describe('the pricing page', () => {
     expect(data).not.toMatch(/offers|"price"|SoftwareApplication/);
   });
 });
+
+describe('the lead', () => {
+  it('promises every feature, not all of Builtiz: Free has no X, two lines below', () => {
+    expect(`${PRICING_WORDS.leadBefore} ${PRICING_WORDS.leadLink}.`).toBe('Every plan has every feature.');
+  });
+});

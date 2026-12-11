@@ -166,7 +166,7 @@ export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; em
 export const PRICING_WORDS = {
   h1: 'Start free. Pay when you post more.',
   leadBefore: 'Every plan has',
-  leadLink: 'all of Builtiz',
+  leadLink: 'every feature',
   leadAfter: 'Plans differ in how much you post, whether you post on X, and how many social accounts you connect.',
   noticeEmail: 'and Builtiz emails you when it opens.',
   currency: 'Prices in US dollars.',
