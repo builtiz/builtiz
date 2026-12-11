@@ -10,6 +10,8 @@ import approvalsDevinDesktop from '@/site-pictures/assistants/approvals-devin-de
 import approvalsGeminiCli from '@/site-pictures/assistants/approvals-gemini-cli.webp';
 import approvalsZed from '@/site-pictures/assistants/approvals-zed.webp';
 import allowChatgpt from '@/site-pictures/assistants/allow-chatgpt.webp';
+import chatChatgpt from '@/site-pictures/assistants/chat-chatgpt.webp';
+import formChatgpt from '@/site-pictures/assistants/form-chatgpt.webp';
 
 /**
  * Each assistant page's picture (8 Dec 2026): Builtiz's own Approvals with a sample draft marked
@@ -40,4 +42,17 @@ export const ASSISTANT_PICTURES: Record<string, StaticImageData> = {
  */
 export const ALLOW_PICTURES: Record<string, StaticImageData> = {
   'chatgpt': allowChatgpt,
+};
+
+/**
+ * The assistant's own screens (Register 10 Dec, 10), taken by hand in a walk, not by the capture job: its form with the
+ * fields to fill marked (`form-{id}`, for the `path` step's `picture`), and a real chat (`chat-{id}`, for `connect.chat`).
+ * Their words and dates are in lib/site-assistant-pages.ts. Kept outside public/ like the pictures above.
+ */
+export const FORM_PICTURES: Record<string, StaticImageData> = {
+  'chatgpt': formChatgpt,
+};
+
+export const CHAT_PICTURES: Record<string, StaticImageData> = {
+  'chatgpt': chatChatgpt,
 };

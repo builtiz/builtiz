@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
@@ -332,6 +332,34 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
       expect(pictures.slice(pictures.indexOf('ALLOW_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
     }
+  });
+
+  it('shows the assistant\'s own screens only as real captures taken by hand, dated, imported and kept out of public/', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    const captureIds = (captureList.captures as { id: string }[]).map((one) => one.id);
+    for (const assistant of ASSISTANTS) {
+      const connect = ASSISTANT_PAGES[assistant.id]!.connect;
+      if (!connect) continue;
+      const shots = [
+        ...(connect.chat ? [{ file: `chat-${assistant.id}`, list: 'CHAT_PICTURES', shot: connect.chat }] : []),
+        ...connect.steps.flatMap((step) => (step.kind === 'path' && step.picture ? [{ file: `form-${assistant.id}`, list: 'FORM_PICTURES', shot: step.picture }] : [])),
+      ];
+      for (const { file, list, shot } of shots) {
+        // Not the capture job's: it draws Builtiz's screens on the sample account, and check:captures would want its .json.
+        expect(captureIds, file).not.toContain(file);
+        expect(existsSync(join(__dirname, '..', 'site-pictures/assistants', `${file}.webp`)), file).toBe(true);
+        expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
+        expect(pictures.slice(pictures.indexOf(list)), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+        // Taken on a walk: on or before the day the page says it was last tested, and never in the future.
+        expect(shot.takenOn, file).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(shot.takenOn <= assistant.lastTested!, file).toBe(true);
+        expect(shot.alt.length, file).toBeGreaterThan(40);
+      }
+    }
+    // A path step has at most one form; a page with a chat says what was sent, in quotes.
+    const chatgpt = ASSISTANT_PAGES.chatgpt!.connect!;
+    expect(chatgpt.chat?.alt).toMatch(/"[^"]+"/);
+    expect(chatgpt.steps.filter((step) => step.kind === 'path' && step.picture)).toHaveLength(1);
   });
 
   it('keeps the other assistants in their tested sentences until each is walked again', () => {

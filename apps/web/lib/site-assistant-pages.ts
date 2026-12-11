@@ -18,13 +18,27 @@ import { ADDRESS } from './assistant-step';
  * - `allow`: Builtiz's own Allow screen, a real capture cropped to the choices (`allow-{id}` in lib/site-captures.json).
  * `see`, on any kind: what shows once the step is done, as the walk saw it, so a person can tell the step worked
  * (Register 10 Dec, 10). Left out where no walk saw it.
+ * A `path` may carry `picture`: the assistant's own form with the fields to fill marked (`form-{id}`).
  * A new kind (a command and what it prints, for a terminal) is added here, in `connectWords` and in the page's switch.
  */
 export type ConnectStep = { title: string; line: string; see?: string } & (
-  | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean }[] }
+  | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean }[]; picture?: AssistantScreen }
   | { kind: 'press' }
   | { kind: 'allow' }
 );
+
+/**
+ * The assistant's own screen, a real capture from a walk (Register 10 Dec, 10), never drawn: dated, and retaken at each
+ * re-check. Not the capture job's (lib/site-captures.json), which draws only Builtiz's screens on the sample account:
+ * these are taken by hand in the assistant, so check:captures does not hold them. The page imports each by its file
+ * name (app/(site)/site/assistants/[assistant]/pictures.ts) and does not build without it.
+ */
+export interface AssistantScreen {
+  /** Everything the picture says that matters, since on a phone its text is too small to read. */
+  alt: string;
+  /** The day it was taken, YYYY-MM-DD; the caption shows it. */
+  takenOn: string;
+}
 
 /** What can go differently from the steps, as the walk saw it, and what to do (Register 10 Dec, 10). */
 export interface Fix {
@@ -50,7 +64,7 @@ export function connectWords(connect: AssistantPage['connect']): string[] {
     const see = step.see ? [step.see] : [];
     switch (step.kind) {
       case 'path':
-        return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), step.line, ...see];
+        return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), ...(step.picture ? [step.picture.alt] : []), step.line, ...see];
       case 'press':
       case 'allow':
         return [step.title, step.line, ...see];
@@ -62,7 +76,8 @@ export function connectWords(connect: AssistantPage['connect']): string[] {
     }
   });
   const fixes = (connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo]);
-  return [...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : []), ...fixes];
+  const chat = connect.chat ? [connect.chat.alt] : [];
+  return [...chat, ...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : []), ...fixes];
 }
 
 export interface AssistantPage {
@@ -78,9 +93,10 @@ export interface AssistantPage {
   faq: { q: string; a: string }[];
   /**
    * Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. Its
-   * `fixes` are drawn after "Try it", under "If something looks different"; a fact there is not also in `faq`.
+   * `fixes` are drawn after "Try it", under "If something looks different"; a fact there is not also in `faq`. `chat`
+   * is a real chat in the assistant (`chat-{id}`), drawn above Approvals under the lead.
    */
-  connect?: { steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[] };
+  connect?: { steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[]; chat?: AssistantScreen };
 }
 
 /**
@@ -245,6 +261,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
             { label: 'Server URL', value: ADDRESS, copy: true },
             { label: 'Authentication', value: 'OAuth (already chosen)', copy: false },
           ],
+          // Taken in ChatGPT on 10 Dec 2026 and marked in Builtiz's orange; nothing was created.
+          picture: {
+            alt: 'ChatGPT\'s form "Add custom MCP server", with 3 fields marked in orange. Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
+            takenOn: '2026-12-10',
+          },
           line: 'Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
           // A first add, 9 Dec and 10 Dec 2026; a reinstall skips the card (fixes, below).
           see: 'A card for Builtiz, with "Continue to Builtiz".',
@@ -266,6 +287,12 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
         },
       ],
+      // On Builtiz's own account, 10 Dec 2026: two drafts saved, nothing scheduled. ChatGPT's header and message box
+      // were hidden, and two pieces of the chat joined at an empty row.
+      chat: {
+        alt: 'A chat in ChatGPT. The message, after @Builtiz: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT answers with a draft for each network. Then a card says the drafts are saved in Builtiz and wait for your approval. Nothing was posted or scheduled.',
+        takenOn: '2026-12-10',
+      },
       tryIt: {
         line: 'To check that it works, open a new chat, type @Builtiz and pick it from the list. Then send this.',
         prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',

@@ -6,7 +6,7 @@ import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ADDRESS, ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -15,7 +15,7 @@ import { checkedWords } from '@/lib/site-networks';
 import { assistantSeo, metadataOf } from '@/lib/site-seo';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
 import captureList from '@/lib/site-captures.json';
-import { ALLOW_PICTURES, ASSISTANT_PICTURES } from './pictures';
+import { ALLOW_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
@@ -93,12 +93,20 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           </p>
         </header>
 
-        {picture ? (
-          <figure className="m-0 mt-10 w-full max-w-[42.5rem]">
-            <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
-            <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
-          </figure>
-        ) : null}
+        {/*
+          A real chat first, then Approvals, where its draft waits: the outcome before the steps (Register 10 Dec, 10).
+          Side by side from 1024 px, so the steps stay near the top; stacked below that.
+        */}
+        <div className="mt-10 flex flex-col gap-10 lg:flex-row lg:items-start">
+          {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
+          {picture ? (
+            <figure className="m-0 w-full max-w-[42.5rem] lg:min-w-0 lg:flex-1">
+              {/* The first picture loads first: the chat, where there is one. */}
+              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading={connect?.chat ? 'lazy' : 'eager'} fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
+              <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
+            </figure>
+          ) : null}
+        </div>
 
         <section aria-labelledby="connect" className="mt-12 max-w-[48rem]">
           <h2 id="connect" className={H2}>
@@ -193,9 +201,26 @@ function Label({ children }: { children: string }) {
 }
 
 /**
+ * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10). Its text is too small to read on a phone, so
+ * its alt says what it shows. The page does not build without the picture.
+ */
+function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
+  const image = CHAT_PICTURES[id];
+  if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
+  return (
+    // 34rem: small enough to sit beside Approvals at 1280, large enough to read ChatGPT's text there.
+    <figure className="m-0 w-full max-w-[34rem] lg:shrink-0">
+      <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
+      <figcaption className="mt-3 text-xs text-muted-foreground">{`Our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. ${name} words its answer differently each time.`}</figcaption>
+    </figure>
+  );
+}
+
+/**
  * One step in the form you copy and see (Register 10 Dec, 9): its number, a short title, then the one thing to look at
- * or copy, and one line. Every label is the assistant's own as its walk showed it; the only picture is Builtiz's own
- * screen, a real capture (docs/design-system.md: never a chat or a screen drawn as if real).
+ * or copy, and one line. Every label is the assistant's own as its walk showed it. Every picture is a real capture:
+ * the assistant's form with its fields marked, and Builtiz's own screen (docs/design-system.md: never a chat or a
+ * screen drawn as if real).
  */
 function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: number; id: string; name: string }) {
   return (
@@ -249,6 +274,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
               ))}
             </dl>
           ) : null}
+          {step.picture ? <FormPicture id={id} name={name} picture={step.picture} /> : null}
           <p className={`mt-4 ${STEP}`}>{step.line}</p>
         </>
       );
@@ -275,6 +301,18 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       throw new Error(`No drawing for the step ${JSON.stringify(unknown)}`);
     }
   }
+}
+
+/** The assistant's own form, with the fields the card above names marked (Register 10 Dec, 10). */
+function FormPicture({ id, name, picture }: { id: string; name: string; picture: AssistantScreen }) {
+  const image = FORM_PICTURES[id];
+  if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
+  return (
+    <figure className="m-0 mt-5 w-full max-w-[30rem]">
+      <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
+      <figcaption className="mt-2 text-xs text-muted-foreground">{`${possessive(name)} form on ${checkedWords(picture.takenOn)}, with the fields to fill marked.`}</figcaption>
+    </figure>
+  );
 }
 
 /**
