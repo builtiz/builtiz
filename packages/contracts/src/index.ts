@@ -1059,7 +1059,7 @@ export type PlanName = (typeof PLAN_NAMES)[number];
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
  * own time in the UTC month (8 Dec 2026, question 5). X's two monthly counts are the plan's, across all the
- * account's X accounts; X's daily cap stays per X account (`docs/connectors.md`).
+ * account's X accounts. A plan has no X posts a day, except in an X account's first week (11 Dec 2026, `docs/connectors.md`).
  */
 export interface PlanLimits {
   /** X posts a month across the plan. 0: the plan has no X. */

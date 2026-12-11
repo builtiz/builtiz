@@ -9,6 +9,7 @@
  * nothing, has no button on a plan, and says plans start when Builtiz opens. No founding-member line is drawn; one
  * may join only while `FEATURES.foundingOpen`.
  */
+import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { FEATURES } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
@@ -195,6 +196,8 @@ export function xLimitLines(): string[] {
   return [
     'X charges Builtiz for every post, and more for a post with a link. So each paid plan includes a number of X posts a month, counted across all your X accounts.',
     'Builtiz shows how many are left before you schedule. At the limit, your other networks keep posting.',
+    // The one count by the day a plan has (decided 11 Dec 2026): the check before Schedule reads the same number.
+    `In its first week on Builtiz, an X account posts at most ${X_FIRST_WEEK.postsPerDay} times a day.`,
   ];
 }
 

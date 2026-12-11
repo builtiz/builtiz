@@ -9,6 +9,13 @@ import { xWeightedLength } from './count.ts';
  * counted against an allowance and a daily cap before Schedule; a lost reply is settled by reading the account's
  * newest posts and matching the words (X takes no key of ours).
  */
+/**
+ * An X account's first days on Builtiz: at most this many posts a day, with or without a plan (decided 25 Nov 2026,
+ * kept for plans on 11 Dec 2026). It keeps a new account from sending a month of posts through Builtiz's X app in a
+ * day. The check before Schedule and the pricing page both read it.
+ */
+export const X_FIRST_WEEK = { days: 7, postsPerDay: 10 } as const;
+
 export const X_RULES: NetworkRules = {
   name: 'X',
   // X's own weighted count (count.ts): most scripts 1, Chinese, Japanese, Korean and emoji 2, any link 23.

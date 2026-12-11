@@ -160,3 +160,17 @@ describe('the lead', () => {
     expect(`${PRICING_WORDS.leadBefore} ${PRICING_WORDS.leadLink}.`).toBe('Every plan has every feature.');
   });
 });
+
+describe("X's first week", () => {
+  it('is said under "Why X has its own limit", with the number the check before Schedule uses', async () => {
+    const { X_FIRST_WEEK } = await import('@builtiz/connectors/rules');
+    // "first week" is the sentence's own word for the days.
+    expect(X_FIRST_WEEK.days).toBe(7);
+    expect(xLimitLines().at(-1)).toBe(`In its first week on Builtiz, an X account posts at most ${X_FIRST_WEEK.postsPerDay} times a day.`);
+  });
+
+  it('names no other count by the day: a plan past its first week has only its month', () => {
+    const words = [...xLimitLines(), ...pricingQuestions().map((one) => one.a)].join(' ');
+    expect(words.match(/a day/g)).toHaveLength(1);
+  });
+});
