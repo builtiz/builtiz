@@ -6,6 +6,81 @@
  * (lib/site-assistants.ts says which were tested, and when).
  */
 
+import { ADDRESS } from './assistant-step';
+
+/**
+ * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
+ * one line, and one thing to copy or look at. Only the page draws these; Settings keeps the assistant's tested
+ * sentences (lib/site-assistants.ts), and a test holds the two to the same labels.
+ * - `path`: where to start (`where`, shown), the places to open as flat labels, then the fields to fill; a field with
+ *   `copy` has Copy, and one with `download` links to a file to save (an icon the form takes). Labels are drawn only for
+ *   a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
+ * - `press`: a button the assistant shows, quoted in its line.
+ * - `allow`: Builtiz's own Allow screen, a real capture cropped to the choices (`allow-{id}` in lib/site-captures.json).
+ * `see`, on any kind: what shows once the step is done, as the walk saw it, so a person can tell the step worked
+ * (Register 10 Dec, 10). Left out where no walk saw it.
+ * A `path` may carry `picture`: the assistant's own form with the fields to fill marked (`form-{id}`).
+ * A new kind (a command and what it prints, for a terminal) is added here, in `connectWords` and in the page's switch.
+ */
+export type ConnectStep = { title: string; line: string; see?: string } & (
+  | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean; download?: string }[]; picture?: AssistantScreen }
+  | { kind: 'press' }
+  | { kind: 'allow' }
+);
+
+/**
+ * The assistant's own screen, a real capture from a walk (Register 10 Dec, 10), never drawn: dated, and retaken at each
+ * re-check. Not the capture job's (lib/site-captures.json), which draws only Builtiz's screens on the sample account:
+ * these are taken by hand in the assistant, so check:captures does not hold them. The page imports each by its file
+ * name (app/(site)/site/assistants/[assistant]/pictures.ts) and does not build without it.
+ */
+export interface AssistantScreen {
+  /** Everything the picture says that matters, since on a phone its text is too small to read. */
+  alt: string;
+  /** The day it was taken, YYYY-MM-DD; the caption shows it. */
+  takenOn: string;
+}
+
+/** What can go differently from the steps, as the walk saw it, and what to do (Register 10 Dec, 10). */
+export interface Fix {
+  /** What the person sees or what happens, the assistant's words quoted. */
+  happens: string;
+  todo: string;
+}
+
+/** The last part, after the steps: what to send, and what the assistant shows first (its own box), if anything. */
+export interface TryIt {
+  line: string;
+  prompt: string;
+  asks: string | null;
+}
+
+/** Builtiz's answer to a new draft, word for word as the API sends it (create_draft, apps/api/src/assistant-tools.ts). */
+export const DRAFT_ANSWER = 'Saved the draft. Nothing was scheduled.';
+
+/** Every sentence and label of an assistant's steps in this form, for the tests that read a page's words. */
+export function connectWords(connect: AssistantPage['connect']): string[] {
+  if (!connect) return [];
+  const steps = connect.steps.flatMap((step): string[] => {
+    const see = step.see ? [step.see] : [];
+    switch (step.kind) {
+      case 'path':
+        return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), ...(step.picture ? [step.picture.alt] : []), step.line, ...see];
+      case 'press':
+      case 'allow':
+        return [step.title, step.line, ...see];
+      default: {
+        // A new kind must say here which of its words the tests read.
+        const unknown: never = step;
+        throw new Error(`No words for the step ${JSON.stringify(unknown)}`);
+      }
+    }
+  });
+  const fixes = (connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo]);
+  const chat = connect.chat ? [connect.chat.alt] : [];
+  return [...chat, ...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : []), ...fixes];
+}
+
 export interface AssistantPage {
   /** One sentence under the title: what a person can ask for there. */
   lead: string;
@@ -17,6 +92,12 @@ export interface AssistantPage {
   disconnect: string;
   /** At least 4 questions, true and written for this assistant. */
   faq: { q: string; a: string }[];
+  /**
+   * Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. Its
+   * `fixes` are drawn after "Try it", under "If something looks different"; a fact there is not also in `faq`. `chat`
+   * is a real chat in the assistant (`chat-{id}`), drawn above Approvals under the lead.
+   */
+  connect?: { steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[]; chat?: AssistantScreen };
 }
 
 /**
@@ -168,11 +249,80 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   },
   chatgpt: {
     lead: 'Ask ChatGPT, in a chat on the web, to draft a post about what you shipped. You approve it in Builtiz.',
+    // Walked by the founder on 10 Dec 2026 (web, Plus): every label as ChatGPT and Builtiz showed it that day.
+    connect: {
+      steps: [
+        {
+          kind: 'path',
+          title: 'Add Builtiz on the web',
+          where: "In ChatGPT's left sidebar, open",
+          path: ['Plugins', 'Add', 'Add custom MCP server'],
+          fields: [
+            // ChatGPT takes an app's icon only when it is added; without one, a chat shows a broken picture beside
+            // Builtiz (10 Dec 2026). PNG only, at most 10 KB: public/brand/builtiz-icon.png is 256 px and 4 KB.
+            { label: 'Icon', value: 'Download builtiz-icon.png', copy: false, download: '/brand/builtiz-icon.png' },
+            { label: 'Name', value: 'Builtiz', copy: false },
+            { label: 'Server URL', value: ADDRESS, copy: true },
+            { label: 'Authentication', value: 'OAuth (already chosen)', copy: false },
+          ],
+          // Taken in ChatGPT on 10 Dec 2026, when Builtiz was added again with its icon; marked in Builtiz's orange.
+          picture: {
+            alt: 'ChatGPT\'s form "Add custom MCP server", with 4 fields marked in orange. The icon is builtiz-icon.png, Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
+            takenOn: '2026-12-10',
+          },
+          line: 'Under "Icon", choose the file you downloaded. ChatGPT takes an icon only here, and chats show a broken picture without one. Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
+          // A first add, 9 Dec and 10 Dec 2026, the icon seen on the card on 10 Dec; a reinstall skips the card (fixes).
+          see: 'A card with Builtiz\'s icon and "Continue to Builtiz".',
+        },
+        {
+          kind: 'press',
+          title: 'Continue to Builtiz',
+          line: 'Press "Continue to Builtiz" on the card.',
+          // 9 Dec 2026; a person who is signed out signs in first (the sign-in keeps the request, #124).
+          see: 'Builtiz\'s screen, "Allow ChatGPT to use Builtiz?". If you\'re signed out, sign in to Builtiz first.',
+        },
+        {
+          kind: 'allow',
+          title: 'Allow in Builtiz',
+          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
+          line: 'Choose what ChatGPT may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          // 9 Dec 2026, a first add. ChatGPT's toast is not quoted: it said "Primary is now connected" on 9 Dec and
+          // "Builtiz plugin installed" on a reinstall on 10 Dec.
+          see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
+        },
+      ],
+      // On Builtiz's own account, 10 Dec 2026, after Builtiz was added again with its icon: two drafts saved, nothing
+      // scheduled, then deleted. ChatGPT's header and message box were hidden, two pieces joined at an empty row, and
+      // its last line cut under the button (it said "platform-specific", a word the site keeps off).
+      chat: {
+        alt: 'A chat in ChatGPT. The message, after Builtiz\'s icon and name: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT saves both as drafts in Builtiz. Below are the two drafts, each under its account\'s name. Last, a button says "Review & approve in Builtiz".',
+        takenOn: '2026-12-10',
+      },
+      tryIt: {
+        line: 'To check that it works, open a new chat, type @Builtiz and pick it from the list. Then send this.',
+        prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
+        // Seen before the draft in one of the two 10 Dec walks, so "may".
+        asks: 'ChatGPT may first show its own box, "Allow ChatGPT to use Builtiz?". It has the same title as Builtiz\'s screen. If it shows, press "Allow once".',
+      },
+      // In the order of the steps, then the rest. Each is from a walk on 9 or 10 Dec 2026.
+      fixes: [
+        { happens: 'ChatGPT says "An app with this name already exists".', todo: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card. Continue from step 3.' },
+        // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
+        { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz\'s screen did not show. To keep one Builtiz, uninstall the other in Plugins.' },
+        // 10 Dec 2026: Builtiz added without an icon showed a broken picture; deleted and added again with it, the icon showed.
+        { happens: 'In a chat, a broken picture shows beside Builtiz.', todo: 'ChatGPT takes Builtiz\'s icon only when you add Builtiz. In Plugins, press "Manage", open Builtiz and press "Delete app" at the bottom. Press "Delete app" again to confirm. ChatGPT says this deletes Builtiz and its connections for good. Then add Builtiz again from step 1, with the icon. In our test, the icon then showed in chats. You may need to press "Allow" in Builtiz again, as in step 3. We did not test that part.' },
+        { happens: 'In a chat, ChatGPT shows a box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
+        // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
+        { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'Read the note. The choice in that box is still yours. In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our test message.' },
+        // 10 Dec 2026: ChatGPT read "Drafts only" and would not schedule, even when asked to.
+        { happens: 'ChatGPT drafts but does not schedule.', todo: 'In our test, this happened when we chose "Drafts only" for ChatGPT. In Builtiz, open Settings, then AI assistants, and change what ChatGPT may do. In our test, ChatGPT then said "Your Builtiz connection has expired". Press "Reconnect", then Allow in Builtiz.' },
+        { happens: 'ChatGPT says "Your Builtiz connection has expired".', todo: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after we pressed Disconnect in Builtiz. It also showed it after we changed "Drafts only" to scheduling. It named Builtiz "Primary" on that card.' },
+      ],
+    },
     limits: [
       // Tested on the founder's Plus plan, 9 Dec 2026: the page names only that plan (Register 9 Dec, 15).
       'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.',
       "You add Builtiz in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz.",
-      'In our test, ChatGPT showed its own box, "Allow ChatGPT to use Builtiz?", before it scheduled a post.',
     ],
     prompts: [
       'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
@@ -182,15 +332,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // "…" and "Uninstall" as ChatGPT's Plugins page showed them on 10 Dec 2026.
     disconnect: 'In ChatGPT, open Plugins, press "…" beside Builtiz, then "Uninstall".',
     faq: [
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
       { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
-      { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
-      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
-      { q: 'ChatGPT says "Your Builtiz connection has expired". What now?', a: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz. It also showed it after we changed ChatGPT from "Drafts only" to scheduling in Builtiz\'s Settings.' },
-      { q: 'ChatGPT shows "Primary". Is that Builtiz?', a: 'Yes. In our test, ChatGPT showed "Primary" on its card that asks you to reconnect Builtiz.' },
       { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
-      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, before it schedules a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
-      // Seen once on 10 Dec 2026, about schedule_post's request to wait for the person's yes.
-      { q: 'ChatGPT shows "Suspicious Instruction". What now?', a: 'In our test, ChatGPT once showed this red note on its own box. The note was about Builtiz telling ChatGPT to wait for your yes. It was not about your post. You still choose in that box.' },
+      { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, not Builtiz\'s. Builtiz tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
     ],
   },

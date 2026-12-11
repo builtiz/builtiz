@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASSISTANT_CAN, ASSISTANT_PAGES } from './site-assistant-pages';
+import { downloadLabel } from './assistant-step';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -119,7 +120,7 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
   const words = (id: string) => {
     const assistant = ASSISTANTS.find((one) => one.id === id)!;
     const page = ASSISTANT_PAGES[id]!;
-    return [assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+    return [assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect), ...page.limits, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
   };
 
   it('asks for Codex 0.147 or later in the first step, the one Settings shows: 0.144 failed after Allow', () => {
@@ -143,9 +144,11 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     // After a Disconnect in Builtiz, or after posting is turned on for a Drafts-only connection, ChatGPT shows this card.
     expect(words('chatgpt')).toContain('"Your Builtiz connection has expired"');
     expect(words('chatgpt')).toContain('"Reconnect"');
-    // ChatGPT once flagged Builtiz's wait-for-your-yes request on its box: said as seen once, and not about the post.
+    // ChatGPT flagged its box twice on 10 Dec: Builtiz's wait-for-your-yes request, then words in the test message.
     expect(words('chatgpt')).toContain('"Suspicious Instruction"');
-    expect(words('chatgpt')).toContain('In our test, ChatGPT once showed this red note');
+    expect(words('chatgpt')).toContain('In our test, ChatGPT showed this note twice.');
+    // Off the main path, also from the 10 Dec walk: a second add under another name reused ChatGPT's sign-in.
+    expect(words('chatgpt')).toContain('Builtiz does not open after "Continue to Builtiz".');
     expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
     // 9 Dec's "Primary is now connected" did not show on 10 Dec; "Primary" showed on the card that asks to reconnect.
     expect(words('chatgpt')).not.toMatch(/Primary is now connected/);
@@ -194,7 +197,7 @@ describe('what every assistant needs before it can be shown', () => {
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id]!;
       const seo = assistantSeo(assistant.name);
-      for (const text of [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a]), seo.title, seo.description]) {
+      for (const text of [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a]), seo.title, seo.description]) {
         texts.push([assistant.id, text]);
       }
       // Builtiz keeps no reason for a failed post that an assistant can read.
@@ -239,7 +242,7 @@ describe('what every assistant needs before it can be shown', () => {
     };
     const assistantText = (assistant: Assistant) => {
       const page = ASSISTANT_PAGES[assistant.id]!;
-      return [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+      return [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
     };
     const pages = [
       ...ASSISTANTS.map((assistant) => ({ id: assistant.id, runs: runs(assistantText(assistant)) })),
@@ -252,5 +255,125 @@ describe('what every assistant needs before it can be shown', () => {
         expect(shared / a.runs.size, `${a.id} against ${b.id}`).toBeLessThan(0.5);
       }
     }
+  });
+});
+
+describe('the steps you copy and see (Register 10 Dec, 9)', () => {
+  const chatgpt = ASSISTANTS.find((one) => one.id === 'chatgpt')!;
+  const connect = ASSISTANT_PAGES.chatgpt!.connect!;
+  const of = <K extends ConnectStep['kind']>(kind: K) => connect.steps.find((step) => step.kind === kind) as Extract<ConnectStep, { kind: K }>;
+
+  it('draws ChatGPT in 3 steps, a menu path with its fields, a button, then Builtiz\'s Allow, and then Try it', () => {
+    expect(connect.steps.map((step) => step.kind)).toEqual(['path', 'press', 'allow']);
+    expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom MCP server']);
+    expect(of('path').fields.map((field) => field.label)).toEqual(['Icon', 'Name', 'Server URL', 'Authentication']);
+    expect(of('path').fields.find((field) => field.label === 'Icon')!.download).toBe('/brand/builtiz-icon.png');
+    // Settings offers the same file to download, kept through the address being filled in; /brand answers on every host.
+    expect(chatgpt.step.download).toBe('/brand/builtiz-icon.png');
+    expect(downloadLabel(chatgpt.step.download!)).toBe(of('path').fields.find((field) => field.label === 'Icon')!.value);
+    expect(stepWith(chatgpt.step, 'https://app.builtiz.com/mcp').download).toBe('/brand/builtiz-icon.png');
+    expect(pickerChoices(new Date('2026-12-10T12:00:00Z')).find((one) => one.id === 'chatgpt')!.step.download).toBe('/brand/builtiz-icon.png');
+    // No other assistant's step offers a file.
+    expect(ASSISTANTS.filter((one) => [one.step, ...one.steps].some((step) => step.download)).map((one) => one.id)).toEqual(['chatgpt']);
+    // ChatGPT's form takes a PNG of at most 10 KB.
+    expect(statSync(new URL('../public/brand/builtiz-icon.png', import.meta.url)).size).toBeLessThanOrEqual(10 * 1024);
+    // The one thing to copy is Builtiz's address, as in the first step Settings shows.
+    expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([chatgpt.step.copy]);
+    expect(of('press').line).toContain('"Continue to Builtiz"');
+    expect(of('path').where).toBe("In ChatGPT's left sidebar, open");
+    expect(connect.tryIt.prompt).toMatch(/^[A-Z].*[.:"]$/);
+  });
+
+  it('names in its menu path, fields and buttons only the labels ChatGPT\'s tested steps name, so the page and Settings agree', () => {
+    const tested = [chatgpt.step.words, ...chatgpt.steps.map((step) => step.words)].join(' ');
+    const quoted = (text: string) => [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+    // Every field's label but "Name", which the tested sentence says without quotes; "OAuth" is the Authentication value.
+    const fields = of('path').fields.map((field) => field.label).filter((label) => label !== 'Name');
+    const labels = [...of('path').path, ...fields, 'OAuth', ...quoted(of('path').line), ...quoted(of('press').line)];
+    for (const label of labels) expect(tested, label).toContain(label);
+  });
+
+  it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
+    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
+    // Choosing "Drafts only" and changing it later is off the main path: a fix, which ends at "Reconnect".
+    const draftsOnly = connect.fixes!.find((fix) => fix.happens === 'ChatGPT drafts but does not schedule.')!;
+    expect(draftsOnly.todo).toContain('"Drafts only"');
+    expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", then Allow in Builtiz\./);
+    // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
+    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
+    expect(connect.tryIt.asks).toContain('the same title as Builtiz\'s screen');
+    // One of the two 10 Dec walks showed no box before the draft, so the page does not promise one.
+    expect(connect.tryIt.asks).toMatch(/^ChatGPT may /);
+    expect(connect.tryIt.asks).not.toContain('Always allow');
+  });
+
+  it('says after each step what shows next, as the walks saw it (Register 10 Dec, 10)', () => {
+    expect(connect.steps.every((step) => step.see)).toBe(true);
+    // The card is what step 1 leads to; step 2 presses it, and its line no longer says the card shows.
+    expect(of('path').see).toContain('"Continue to Builtiz"');
+    expect(of('press').line).not.toMatch(/shows a card/);
+    expect(of('press').see).toContain('"Allow ChatGPT to use Builtiz?"');
+    // ChatGPT's toast differed by day ("Primary is now connected" on 9 Dec, "Builtiz plugin installed" on 10 Dec): not quoted.
+    expect(of('allow').see).toBe('Back in ChatGPT, Builtiz is listed in Plugins.');
+  });
+
+  it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
+    const page = ASSISTANT_PAGES.chatgpt!;
+    const faq = page.faq.map((item) => `${item.q} ${item.a}`).join(' ');
+    for (const fix of connect.fixes!) {
+      const quoted = fix.happens.match(/"[^"]+"/g) ?? [];
+      for (const label of quoted) expect(faq, label).not.toContain(label === '"Allow ChatGPT to use Builtiz?"' ? 'In our test' : label);
+    }
+  });
+
+  it('quotes Builtiz\'s own answer to a new draft, word for word as the API sends it', () => {
+    const tools = readFileSync(join(__dirname, '../../api/src/assistant-tools.ts'), 'utf8');
+    expect(tools).toContain(`answer(\`${DRAFT_ANSWER} `);
+  });
+
+  it('shows Builtiz\'s own Allow screen for each page with these steps, taken by the capture job, kept out of public/', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    const withSteps = ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect);
+    for (const assistant of withSteps) {
+      const capture = (captureList.captures as { id: string; allow?: string; alt: string; file: string }[]).find((one) => one.id === `allow-${assistant.id}`);
+      expect(capture?.allow, assistant.id).toBe(assistant.name);
+      expect(capture?.alt, assistant.id).toContain(`Allow ${assistant.name} to use Builtiz?`);
+      expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      // The picture is imported and keyed by the assistant's id, so the page finds it (the page also stops the build without it).
+      expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
+      expect(pictures.slice(pictures.indexOf('ALLOW_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+    }
+  });
+
+  it('shows the assistant\'s own screens only as real captures taken by hand, dated, imported and kept out of public/', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    const captureIds = (captureList.captures as { id: string }[]).map((one) => one.id);
+    for (const assistant of ASSISTANTS) {
+      const connect = ASSISTANT_PAGES[assistant.id]!.connect;
+      if (!connect) continue;
+      const shots = [
+        ...(connect.chat ? [{ file: `chat-${assistant.id}`, list: 'CHAT_PICTURES', shot: connect.chat }] : []),
+        ...connect.steps.flatMap((step) => (step.kind === 'path' && step.picture ? [{ file: `form-${assistant.id}`, list: 'FORM_PICTURES', shot: step.picture }] : [])),
+      ];
+      for (const { file, list, shot } of shots) {
+        // Not the capture job's: it draws Builtiz's screens on the sample account, and check:captures would want its .json.
+        expect(captureIds, file).not.toContain(file);
+        expect(existsSync(join(__dirname, '..', 'site-pictures/assistants', `${file}.webp`)), file).toBe(true);
+        expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
+        expect(pictures.slice(pictures.indexOf(list)), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+        // Taken on a walk: on or before the day the page says it was last tested, and never in the future.
+        expect(shot.takenOn, file).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(shot.takenOn <= assistant.lastTested!, file).toBe(true);
+        expect(shot.alt.length, file).toBeGreaterThan(40);
+      }
+    }
+    // A path step has at most one form; a page with a chat says what was sent, in quotes.
+    const chatgpt = ASSISTANT_PAGES.chatgpt!.connect!;
+    expect(chatgpt.chat?.alt).toMatch(/"[^"]+"/);
+    expect(chatgpt.steps.filter((step) => step.kind === 'path' && step.picture)).toHaveLength(1);
+  });
+
+  it('keeps the other assistants in their tested sentences until each is walked again', () => {
+    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['chatgpt']);
   });
 });

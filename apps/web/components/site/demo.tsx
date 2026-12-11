@@ -364,7 +364,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             );
           })}
         </ul>
-        <p className="mt-8 text-xs text-muted-foreground lg:text-right">{`Paperkite is a sample product. These cards look close to each network. They are not the networks' own screens.`}</p>
+        <p className="mt-8 text-xs text-muted-foreground lg:text-right">{`These are sample posts about Builtiz itself, not posts from its accounts. The cards look close to each network, but they are not the networks' own screens.`}</p>
       </div>
 
       <svg ref={lines} aria-hidden="true" className="demo-lines pointer-events-none absolute inset-0 hidden size-full overflow-visible lg:block">

@@ -46,7 +46,7 @@ export function nameWords(network: PostNetwork, first: boolean): NameWords {
     title: first ? `What should Builtiz call this ${name} ${place}?` : `Rename this ${name} ${place}`,
     description: `${name} doesn't tell Builtiz the ${place}'s name. Builtiz shows this name wherever you choose where a post goes.`,
     label: `${name} ${place} name`,
-    example: '#releases on Paperkite',
+    example: '#releases on Builtiz',
     button: 'Save name',
     empty: `Type a name for this ${name} ${place}.`,
     tooLong: `Use ${NAME_MAX} characters or fewer.`,

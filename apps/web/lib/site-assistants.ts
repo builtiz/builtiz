@@ -161,11 +161,13 @@ export const ASSISTANTS: readonly Assistant[] = [
     // Builtiz's Allow with "Schedule after you confirm in the chat" let it draft, schedule and unschedule at once. A
     // Builtiz plugin removed earlier keeps its name ("An app with this name already exists"; "Install plugin" on the old
     // one skips the card); a Disconnect in Builtiz, or posting turned on for a Drafts-only connection, gives "Your
-    // Builtiz connection has expired" and Reconnect, then Allow again.
+    // Builtiz connection has expired" and Reconnect, then Allow again. Also 10 Dec: ChatGPT takes an app's icon only
+    // when it is added (PNG, at most 10 KB); added without one, a chat shows a broken picture beside Builtiz.
     lastTested: '2026-12-10',
     step: {
-      words: 'In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Name it Builtiz, and under "Connection" paste this address in "Server URL".',
+      words: 'First, download Builtiz\'s icon below. In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Under "Icon", choose that file. Name it Builtiz, and under "Connection" paste the address below in "Server URL".',
       copy: ADDRESS,
+      download: '/brand/builtiz-icon.png',
     },
     steps: [
       { words: 'Keep "OAuth" under "Authentication". Tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
