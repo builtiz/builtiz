@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
-import { CircleCheck } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CopyText } from '@/components/site/copy-text';
@@ -106,6 +106,16 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           </h2>
           {connect ? (
             <>
+              {/* A step can fail before "Try it": the way to the fixes is here too, not only at the end (Register 10 Dec, 10). */}
+              {connect.fixes?.length ? (
+                <p className={`mt-3 ${LEAD}`}>
+                  {'If a step looks different, '}
+                  <a href="#different" className="underline underline-offset-4">
+                    see what to do
+                  </a>
+                  .
+                </p>
+              ) : null}
               <ol role="list" className="mt-6 flex flex-col">
                 {connect.steps.map((step, index) => (
                   <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
@@ -267,13 +277,16 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
   }
 }
 
-/** What shows once a step is done, as the walk saw it, so a person can tell the step worked (Register 10 Dec, 10). */
+/**
+ * What shows once a step is done, as the walk saw it, so a person can tell the step worked (Register 10 Dec, 10). An
+ * eye in grey, not a green tick: green means done, and this shows before anything is.
+ */
 function SeeLine({ text }: { text: string }) {
   return (
-    <p className="mt-4 flex items-start gap-2 text-body leading-6 text-ink-secondary">
-      <CircleCheck aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-posted-foreground" />
+    <p className={`mt-4 flex items-start gap-2 ${STEP}`}>
+      <Eye aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-secondary" />
       <span>
-        <span className="font-semibold text-foreground">You should see: </span>
+        <span className="font-semibold">You should see: </span>
         {text}
       </span>
     </p>
@@ -320,7 +333,7 @@ function TryItPart({ tryIt, name, toFixes }: { tryIt: TryIt; name: string; toFix
       <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
-        {`If ${name} shows something else, `}
+        {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}
         <a href={toFixes ? '#different' : '#questions'} className="underline underline-offset-4">
           {toFixes ? 'see what to do' : 'see Questions'}
         </a>

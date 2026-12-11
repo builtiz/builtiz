@@ -254,7 +254,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           title: 'Continue to Builtiz',
           line: 'Press "Continue to Builtiz" on the card.',
           // 9 Dec 2026; a person who is signed out signs in first (the sign-in keeps the request, #124).
-          see: 'Builtiz opens and asks "Allow ChatGPT to use Builtiz?". If you\'re signed out, it asks you to sign in first.',
+          see: 'Builtiz\'s screen, "Allow ChatGPT to use Builtiz?". If you\'re signed out, sign in to Builtiz first.',
         },
         {
           kind: 'allow',
@@ -274,22 +274,21 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       },
       // In the order of the steps, then the rest. Each is from a walk on 9 or 10 Dec 2026.
       fixes: [
-        { happens: 'ChatGPT says "An app with this name already exists".', todo: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
+        { happens: 'ChatGPT says "An app with this name already exists".', todo: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card. Continue from step 3.' },
         // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
-        { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz was connected. To keep one Builtiz, uninstall the other in Plugins.' },
-        { happens: 'ChatGPT shows its own box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
+        { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz\'s screen did not show. To keep one Builtiz, uninstall the other in Plugins.' },
+        { happens: 'In a chat, ChatGPT shows a box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
         // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
-        { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our own message. You still choose in that box.' },
+        { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'Read the note. The choice in that box is still yours. In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our test message.' },
         // 10 Dec 2026: ChatGPT read "Drafts only" and would not schedule, even when asked to.
-        { happens: 'ChatGPT drafts but does not schedule.', todo: 'In our test, this happened when ChatGPT was allowed "Drafts only". In Builtiz, open Settings, then AI assistants, and change what ChatGPT may do. The next time you ask, ChatGPT asks you to reconnect.' },
-        { happens: 'ChatGPT says "Your Builtiz connection has expired".', todo: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz, and after a change from "Drafts only". It named Builtiz "Primary" on that card.' },
+        { happens: 'ChatGPT drafts but does not schedule.', todo: 'In our test, this happened when we chose "Drafts only" for ChatGPT. In Builtiz, open Settings, then AI assistants, and change what ChatGPT may do. In our test, ChatGPT then said "Your Builtiz connection has expired". Press "Reconnect", then Allow in Builtiz.' },
+        { happens: 'ChatGPT says "Your Builtiz connection has expired".', todo: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after we pressed Disconnect in Builtiz. It also showed it after we changed "Drafts only" to scheduling. It named Builtiz "Primary" on that card.' },
       ],
     },
     limits: [
       // Tested on the founder's Plus plan, 9 Dec 2026: the page names only that plan (Register 9 Dec, 15).
       'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.',
       "You add Builtiz in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz.",
-      'In our test, ChatGPT showed its own box, "Allow ChatGPT to use Builtiz?", before saving a draft or scheduling.',
     ],
     prompts: [
       'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
@@ -303,7 +302,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
       { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
       { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
-      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, not Builtiz\'s. Builtiz tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
     ],
   },
