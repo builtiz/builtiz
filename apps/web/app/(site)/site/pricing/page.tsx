@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ChoiceOfTwo, Either } from '@/components/site/choice-of-two';
-import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
+import { EarlyAccessForm } from '@/components/site/early-access-form';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { PlanTable } from '@/components/site/plan-table';
 import { Question, Questions } from '@/components/site/questions';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';

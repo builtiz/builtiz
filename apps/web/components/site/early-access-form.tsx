@@ -7,12 +7,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
 import { CONTACT_EMAIL, PRIVACY_HREF } from '@/lib/site-claims';
-
-/** The id the bar's "Email me at launch" leads to, and the field it puts the cursor in. */
-export const EARLY_ACCESS_ID = 'early-access';
-export const EARLY_ACCESS_FIELD_ID = 'early-access-email';
 
 /** The consent sentence as one sentence, its email address and "privacy policy" links. */
 function Consent() {
