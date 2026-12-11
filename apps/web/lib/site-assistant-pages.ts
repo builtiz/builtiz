@@ -179,13 +179,18 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'Which of my Builtiz drafts have no time yet?',
       'Draft 2 short versions of this launch post, one for X and one for Bluesky.',
     ],
-    disconnect: 'In ChatGPT, open Plugins, choose Builtiz and remove it.',
+    // "…" and "Uninstall" as ChatGPT's Plugins page showed them on 10 Dec 2026.
+    disconnect: 'In ChatGPT, open Plugins, press "…" beside Builtiz, then "Uninstall".',
     faq: [
       { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
-      { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz, then what you want, such as a draft about your release.' },
-      { q: 'ChatGPT says "Primary is now connected". Is that Builtiz?', a: 'Yes. "Primary" is the name ChatGPT gives the connection. Builtiz then shows under Plugins.' },
+      { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
+      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
+      { q: 'ChatGPT says "Your Builtiz connection has expired". What now?', a: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz. It also showed it after we changed ChatGPT from "Drafts only" to scheduling in Builtiz\'s Settings.' },
+      { q: 'ChatGPT shows "Primary". Is that Builtiz?', a: 'Yes. In our test, ChatGPT showed "Primary" on its card that asks you to reconnect Builtiz.' },
       { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
-      { q: 'Why does ChatGPT ask me to allow it again?', a: 'That box is ChatGPT\'s own, before it schedules a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, before it schedules a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
+      // Seen once on 10 Dec 2026, about schedule_post's request to wait for the person's yes.
+      { q: 'ChatGPT shows "Suspicious Instruction". What now?', a: 'In our test, ChatGPT once showed this red note on its own box. The note was about Builtiz telling ChatGPT to wait for your yes. It was not about your post. You still choose in that box.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
     ],
   },

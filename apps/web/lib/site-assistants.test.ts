@@ -41,12 +41,13 @@ describe('which assistants are shown', () => {
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
   });
 
-  it('shows the four the founder tested on 9 Dec 2026, through 8 Mar 2027, in the list\'s order and in Settings', () => {
+  it('shows the four the founder tested, in the list\'s order and in Settings: tested 9 Dec 2026; three shown through 8 Mar 2027, and ChatGPT, re-checked on 10 Dec, through 9 Mar', () => {
     const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
-    expect(shownAssistants(day('2026-12-09')).map((one) => one.id)).toEqual(four);
+    expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(four);
     expect(pickerChoices(day('2026-12-10')).map((choice) => choice.id)).toEqual(four);
     expect(assistantPaths(day('2027-03-08')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
-    expect(shownAssistants(day('2027-03-09'))).toEqual([]);
+    expect(shownAssistants(day('2027-03-09')).map((one) => one.id)).toEqual(['chatgpt']);
+    expect(shownAssistants(day('2027-03-10'))).toEqual([]);
     // The six not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed.
     expect(ASSISTANTS.filter((one) => one.lastTested === null).map((one) => one.id)).toEqual(['grok-build', 'vs-code', 'antigravity', 'devin-desktop', 'gemini-cli', 'zed']);
   });
@@ -101,7 +102,7 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
       { href: '/assistants/codex', label: 'Codex', id: 'codex' },
       { href: '/assistants/chatgpt', label: 'ChatGPT', id: 'chatgpt' },
     ]);
-    expect(footerAssistantLinks(new Date('2027-03-09T12:00:00Z'))).toEqual([]);
+    expect(footerAssistantLinks(new Date('2027-03-10T12:00:00Z'))).toEqual([]);
   });
 
   it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
@@ -110,7 +111,7 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
   });
 });
 
-describe('the steps the 9 Dec 2026 tests showed', () => {
+describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => {
   const steps = (id: string) => {
     const assistant = ASSISTANTS.find((one) => one.id === id)!;
     return [assistant.step.words, ...assistant.steps.map((step) => step.words)].join(' ');
@@ -133,6 +134,21 @@ describe('the steps the 9 Dec 2026 tests showed', () => {
     expect(words('chatgpt')).toContain('We tested Builtiz on ChatGPT Plus');
     expect(words('chatgpt')).toContain('"Continue to Builtiz"');
     expect(words('chatgpt')).toContain('"Allow ChatGPT to use Builtiz?"');
+  });
+
+  it('says what the 10 Dec re-check of ChatGPT showed: its name clash, its "expired" card, "Uninstall", and no "Primary is now connected"', () => {
+    // A Builtiz plugin removed earlier keeps its name, so adding it again is refused; "Install plugin" on the old one works.
+    expect(words('chatgpt')).toContain('"An app with this name already exists"');
+    expect(words('chatgpt')).toContain('"Install plugin"');
+    // After a Disconnect in Builtiz, or after posting is turned on for a Drafts-only connection, ChatGPT shows this card.
+    expect(words('chatgpt')).toContain('"Your Builtiz connection has expired"');
+    expect(words('chatgpt')).toContain('"Reconnect"');
+    // ChatGPT once flagged Builtiz's wait-for-your-yes request on its box: said as seen once, and not about the post.
+    expect(words('chatgpt')).toContain('"Suspicious Instruction"');
+    expect(words('chatgpt')).toContain('In our test, ChatGPT once showed this red note');
+    expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
+    // 9 Dec's "Primary is now connected" did not show on 10 Dec; "Primary" showed on the card that asks to reconnect.
+    expect(words('chatgpt')).not.toMatch(/Primary is now connected/);
   });
 
   it('connects Claude with "Sign in when needed" and "Reconnect", and leaves the second Allow the API fix removes to a question', () => {

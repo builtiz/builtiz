@@ -209,9 +209,9 @@ describe("the site bar's links", () => {
     ]);
   });
 
-  it('shows AI assistants from the assistants tested within 90 days: on 10 Dec 2026, not on 9 Mar 2027', () => {
+  it('shows AI assistants from the assistants tested within 90 days: on 10 Dec 2026, not on 10 Mar 2027', () => {
     expect(barLinks(networkPages(), site, shownAssistants(new Date('2026-12-10T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing']);
-    expect(barLinks(networkPages(), site, shownAssistants(new Date('2027-03-09T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
+    expect(barLinks(networkPages(), site, shownAssistants(new Date('2027-03-10T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
   });
 
   it('leaves Networks and AI assistants out when neither has a page, so no link leads to a missing page', () => {
