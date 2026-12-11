@@ -44,7 +44,7 @@ Finish one assistant end to end before you start the next.
 A chat, a terminal or a screen drawn in HTML is never shown as if real (`docs/design-system.md`). Each picture is a real capture, with the day of the walk.
 
 - **The browser:** Claude in Chrome's `zoom` with `save_to_disk` gives about 1.2 M pixels. Hide the assistant's header, message box and fades for the capture, and say so in the code comment. Join tall pieces at an empty row with ffmpeg `vstack`.
-- **A terminal:** `screencapture -l <window id>` of the Terminal window, cropped to the command and what it prints. No user name, folder path or other window in the frame. A step may instead quote the printed line in its `see:`, with no picture.
+- **A terminal:** `screencapture -l <window id>` of the Terminal window, cropped to the command and what it prints. It works only once he gives Claude Screen Recording in macOS's settings (his one toggle; ask in the decisions batch). No user name, folder path or other window in the frame. A step may instead quote the printed line in its `see:`, with no picture.
 - **Mark the fields:** a box round each field to fill, in Builtiz's orange (`drawbox=…:color=0xFF4F00@1:t=5`).
 - **Save:** lossless webp (`cwebp -lossless -z 9`) in `apps/web/site-pictures/assistants/`.
 - **Read every word in the picture against `docs/ui-copy.md`.** An assistant's own draft can carry a word the site keeps off; it did twice on 10 Dec. Retake with a clearer ask, or crop, rather than edit the picture.
