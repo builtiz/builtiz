@@ -165,8 +165,9 @@ export const ASSISTANTS: readonly Assistant[] = [
     // when it is added (PNG, at most 10 KB); added without one, a chat shows a broken picture beside Builtiz.
     lastTested: '2026-12-10',
     step: {
-      words: 'First, open builtiz.com/brand/builtiz-icon.png in a new tab and save the picture. In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Under "Icon", choose the saved picture. Name it Builtiz, and under "Connection" paste the address below in "Server URL".',
+      words: 'First, download Builtiz\'s icon below. In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Under "Icon", choose that file. Name it Builtiz, and under "Connection" paste the address below in "Server URL".',
       copy: ADDRESS,
+      download: '/brand/builtiz-icon.png',
     },
     steps: [
       { words: 'Keep "OAuth" under "Authentication". Tick "I understand and want to continue", and press "Create as a plugin".', copy: null },

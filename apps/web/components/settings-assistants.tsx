@@ -48,7 +48,7 @@ import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
-import { stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { downloadLabel, stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -281,6 +281,16 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
         <div className="flex flex-col gap-2.5">
           {/* Numbered like the steps under "More steps", which go on from 2. */}
           <p className="text-body text-ink-secondary">{more.length > 0 ? `1. ${step.words}` : step.words}</p>
+          {/* A file the step asks for, saved before the assistant's form is open (ChatGPT's icon); the same file as the page's. */}
+          {step.download ? (
+            <a
+              href={step.download}
+              download
+              className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+            >
+              {downloadLabel(step.download)}
+            </a>
+          ) : null}
           {step.copy ? <CopyLine text={step.copy} what={step.copy === address ? 'the address' : 'this step'} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
           {more.length > 0 ? (
             <details className="group">

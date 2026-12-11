@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { downloadLabel } from './assistant-step';
 import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
@@ -267,6 +268,13 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom MCP server']);
     expect(of('path').fields.map((field) => field.label)).toEqual(['Icon', 'Name', 'Server URL', 'Authentication']);
     expect(of('path').fields.find((field) => field.label === 'Icon')!.download).toBe('/brand/builtiz-icon.png');
+    // Settings offers the same file to download, kept through the address being filled in; /brand answers on every host.
+    expect(chatgpt.step.download).toBe('/brand/builtiz-icon.png');
+    expect(downloadLabel(chatgpt.step.download!)).toBe(of('path').fields.find((field) => field.label === 'Icon')!.value);
+    expect(stepWith(chatgpt.step, 'https://app.builtiz.com/mcp').download).toBe('/brand/builtiz-icon.png');
+    expect(pickerChoices(new Date('2026-12-10T12:00:00Z')).find((one) => one.id === 'chatgpt')!.step.download).toBe('/brand/builtiz-icon.png');
+    // No other assistant's step offers a file.
+    expect(ASSISTANTS.filter((one) => [one.step, ...one.steps].some((step) => step.download)).map((one) => one.id)).toEqual(['chatgpt']);
     // ChatGPT's form takes a PNG of at most 10 KB.
     expect(statSync(new URL('../public/brand/builtiz-icon.png', import.meta.url)).size).toBeLessThanOrEqual(10 * 1024);
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
