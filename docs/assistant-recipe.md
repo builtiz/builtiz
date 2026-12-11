@@ -2,7 +2,7 @@
 
 As of 10 Dec 2026. Read this before you add an assistant to builtiz.com/assistants and to Settings › AI assistants, or re-check one. It runs as a slice, in the phases of `docs/slice-recipe.md`; this file adds what is particular to an assistant. ChatGPT's page (#127, #128) is the worked example. The page template is in `docs/site-guide.md` ("AI assistant"), the words in `docs/ui-copy.md`.
 
-Each line below cost a back-and-forth with the founder on 10 Dec. Following it, he does four things: sends the kickoff, answers one batch of decisions, presses Allow on Builtiz's screen, and says yes to each permanent delete.
+Each line below cost a back-and-forth with the founder on 10 Dec. Following it, he does four things: sends the kickoff, answers one batch of decisions, presses Allow on Builtiz's screen, and says yes to each permanent delete. A terminal assistant adds two: the keys that sign it in to Builtiz inside its own screen, and once, Screen Recording for Claude in macOS's settings.
 
 ## 1. Start with one message from the founder
 
@@ -25,7 +25,8 @@ Finish one assistant end to end before you start the next.
 2. **Plan the walk so nothing needs deleting halfway.** Start clean: remove the old Builtiz the assistant's own way (its menu on the web; `claude mcp remove builtiz` and the like in a terminal), with his yes. Then add it once, with everything it takes. A re-add can skip screens a first add shows: ChatGPT reused the sign-in and skipped both its card and Builtiz's Allow, so a re-add never proves the first-add path.
 3. **Walk it, and capture as you go.**
    - A web assistant: Claude in Chrome, in his Chrome.
-   - A terminal assistant: `run_in_terminal` runs one shell line in a tab he can see. Inside the assistant's own screen (Claude Code's `/mcp`, then "Authenticate"), he types: send him the exact keys in one message, then read the tab with `read_terminal`.
+   - A terminal assistant: `run_in_terminal` runs one shell line in a tab he can see, but cannot type into a program already running there. So inside the assistant's own screen (Claude Code's `/mcp`, then "Authenticate"), he types: send him the exact keys in one message, then read the tab with `read_terminal`.
+   - Once it is signed in, run the test prompts yourself where the assistant has a one-shot mode: `claude -p "<prompt>" --allowedTools "mcp__<server>__<tool>,…"` uses its saved sign-in (proven 10 Dec with Builtiz's `list_social_accounts`). Run it in his tab with `run_in_terminal`, so the capture shows the real answer.
    - Capture each screen the page will show: the filled form (not submitted), or the command and what it prints, or the config lines; then the first-add screens and the chat.
    - Note the name the assistant gives itself and the address it returns to: the capture job needs both (`allow` and `returnTo` in `lib/site-captures.json`). Builtiz's own Allow screen comes from that job (`pnpm --filter @builtiz/e2e captures`), never from a walk.
 4. **Try it.** Ask the assistant: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz's Bluesky and one for its X." Then schedule one for a week out and unschedule it at once. Change its row in Settings and try again. Check that it is still signed in 20 minutes later.
