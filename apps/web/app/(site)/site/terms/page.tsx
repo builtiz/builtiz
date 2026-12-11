@@ -115,7 +115,16 @@ export default function TermsPage() {
           </P>
         </>
       ) : (
-        <P>Builtiz has no paid plans yet. Before any plan costs money, these terms will say its price and how payment works.</P>
+        <>
+          <P>
+            <A href="/pricing">Pricing</A> shows the plans and their prices. Plans cannot be paid for yet, and nothing is charged until they can.
+          </P>
+          <P>When plans start, Paddle.com sells them and takes the payment. A plan renews each month or each year, at the price shown before you pay, until you cancel.</P>
+          <P>
+            You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
+            your money back.
+          </P>
+        </>
       ),
     },
     {
@@ -181,7 +190,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      effective="2026-12-05"
+      effective="2026-12-11"
       summary={{
         title: 'In short',
         body: (

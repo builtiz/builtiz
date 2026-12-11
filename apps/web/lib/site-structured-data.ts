@@ -130,6 +130,27 @@ export function networksStructuredData(origin: string): Record<string, unknown> 
 }
 
 /**
+ * The pricing page's structured data: the page (WebPage) and where it sits (BreadcrumbList). No offers: a price in
+ * structured data says it can be bought, so they join with `FEATURES.billing` (docs/site-guide.md, "Pricing").
+ */
+export function pricingStructuredData(origin: string): Record<string, unknown> {
+  const url = `${origin}/pricing`;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { '@type': 'WebPage', '@id': url, url, name: 'Pricing', description: SITE_SEO['/pricing'].description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: SITE_NAME, item: `${origin}/` },
+          { '@type': 'ListItem', position: 2, name: 'Pricing', item: url },
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * A free tool's structured data: the tool itself (WebApplication, free, in any browser) and where it sits
  * (BreadcrumbList): the home page, then the tool. Its name and description are its search fields (lib/site-seo.ts).
  */

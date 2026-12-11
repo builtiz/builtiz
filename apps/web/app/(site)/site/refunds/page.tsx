@@ -5,7 +5,8 @@ import { pageMetadata } from '@/lib/site-seo';
 
 /**
  * The refund policy (builtiz.com/refunds): a full refund within 14 days of a first payment (decision 5b, 25 Nov
- * 2026). Paddle refunds the payment once `FEATURES.billing` is on; until then the page says there are no paid plans.
+ * 2026), and for a yearly plan the unused months if its X limits go down (decided 11 Dec 2026). Paddle refunds the payment
+ * once `FEATURES.billing` is on; until then the page says plans cannot be paid for yet.
  */
 export const metadata: Metadata = pageMetadata('/refunds');
 
@@ -33,9 +34,19 @@ export default function RefundsPage() {
       title: 'After 14 days',
       body: (
         <List>
-          <li>Builtiz does not refund later payments.</li>
+          <li>Builtiz does not refund later payments, except as the next section says.</li>
           <li>You can cancel at any time. You keep the plan until the end of the time you paid for, and you pay nothing more.</li>
         </List>
+      ),
+    },
+    {
+      id: 'x-limits',
+      title: 'If X limits go down on a yearly plan',
+      body: (
+        <P>
+          X limits can change if X changes its prices, with 30 days' notice. If yours go down while you pay yearly, you can ask for a refund of the unused
+          months. <A href="/pricing">Pricing</A> says what each plan includes.
+        </P>
       ),
     },
     {
@@ -53,13 +64,13 @@ export default function RefundsPage() {
   return (
     <LegalPage
       title="Refund policy"
-      effective="2026-11-26"
+      effective="2026-12-11"
       summary={{
         title: 'In short',
         body: FEATURES.billing ? (
           <P>A full refund within 14 days of your first payment. No reason needed.</P>
         ) : (
-          <P>Builtiz has no paid plans yet. Once it has, this policy applies: a full refund within 14 days of your first payment.</P>
+          <P>Plans cannot be paid for yet. Once they can, this policy applies: a full refund within 14 days of your first payment.</P>
         ),
       }}
       sections={sections}

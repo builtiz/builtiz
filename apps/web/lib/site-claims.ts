@@ -86,6 +86,8 @@ export function networksSentence(names: string[]): string {
  * - `export`: a person can download their data.
  * - `foundingOpen`: the founding-member price is still offered.
  * - `inAppDelete`: an account is deleted from Settings, not by email.
+ * - `plansShown`: the pricing page is up, so the legal pages speak of plans and who sells them. It came before
+ *   `billing` (Register 8 Dec 2026, 8): plans are shown first, and paid for once Builtiz opens.
  * - `repoPublic`: the code is public, so pages may link to it.
  */
 export const FEATURES = {
@@ -94,6 +96,7 @@ export const FEATURES = {
   export: false,
   foundingOpen: false,
   inAppDelete: false,
+  plansShown: true,
   repoPublic: false,
 } as const;
 

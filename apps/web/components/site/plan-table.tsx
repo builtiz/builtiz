@@ -1,0 +1,82 @@
+import type { ReactNode } from 'react';
+import type { PlanColumn, PlanRow } from '@/lib/site-pricing';
+import { Either } from './choice-of-two';
+
+const RULE = 'border-input-edge/30';
+
+/**
+ * The plans side by side (docs/design-system.md, "Public pages"): one white panel, a column per plan, a row for each
+ * thing that differs. Every cell says under its figure what the figure counts, so a cell reads without its row's name.
+ *
+ * From 768 px it is drawn as a table. Narrower, the three plans stay side by side: each row's name becomes a grey
+ * band across the panel with its three cells under it, and the plan names and prices stay under the site's bar while
+ * the table scrolls (not on a screen under 480 px tall, where they would cover half of it). Rows drawn as grids can
+ * lose a table's meaning in some browsers, so every part also names its role.
+ *
+ * The prices depend on a `ChoiceOfTwo` in the same `group/choice` (`Either`): both periods are in the HTML.
+ * `corner` is what the top-left cell says from 768 px; narrower it is not drawn, and the page says it under the table.
+ */
+export function PlanTable({ caption, columns, rows, corner }: { caption: string; columns: PlanColumn[]; rows: PlanRow[]; corner: ReactNode }) {
+  return (
+    <div className="rounded-panel bg-card shadow-lift md:px-10 md:pt-3 md:pb-4">
+      <table role="table" className="block w-full border-collapse text-left md:table md:table-fixed">
+        <caption className="sr-only">{caption}</caption>
+        <thead
+          role="rowgroup"
+          className="sticky top-16 z-10 block rounded-t-panel bg-card shadow-[0_1px_0_rgb(139_144_160/0.6),0_8px_12px_-10px_rgb(27_29_34/0.25)] sm:top-[4.5rem] md:static md:table-header-group md:shadow-none [@media(max-height:480px)]:static"
+        >
+          <tr role="row" className="grid grid-cols-3 md:table-row">
+            <td role="cell" className="hidden pb-6 align-bottom text-lead text-ink-secondary md:table-cell md:w-[30%]">
+              {corner}
+            </td>
+            {columns.map((column) => (
+              <th
+                key={column.name}
+                role="columnheader"
+                scope="col"
+                abbr={column.label}
+                className={`px-3.5 pt-4 pb-3.5 align-bottom font-normal not-first-of-type:border-l max-[359px]:px-2.5 md:border-l-0 md:px-0 md:pt-7 md:pb-6 md:not-first-of-type:border-l-0 ${RULE}`}
+              >
+                <span className="block text-lead font-semibold md:text-title md:text-ink-secondary">{column.label}</span>
+                <span className="mt-0.5 block text-heading font-bold tracking-[-0.03em] tabular-nums lining-nums min-[375px]:text-hero-phone md:text-hero">
+                  <Either first={column.month.price} second={column.year.price} />
+                </span>
+                <span className="block text-body text-muted-foreground md:text-lead">
+                  <Either first={column.month.per} second={column.year.per} />
+                </span>
+                {/* Its line is kept on every column, so the heads stay level and choosing a period moves nothing. */}
+                <span className="hidden min-h-10 text-body text-muted-foreground md:block lg:min-h-5">
+                  {column.month.alt ? <Either first={column.month.alt} second={column.year.alt} /> : null}
+                </span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody role="rowgroup" className="block md:table-row-group">
+          {rows.map((row) => (
+            <tr key={row.id} role="row" className="grid grid-cols-3 md:table-row">
+              <th
+                role="rowheader"
+                scope="row"
+                className={`col-span-3 bg-background px-3.5 py-2.5 align-top text-lead font-semibold text-balance max-[359px]:px-2.5 md:border-t md:bg-transparent md:py-5 md:pr-8 md:pl-0 md:text-title ${RULE}`}
+              >
+                {row.name}
+                {row.note ? <span className="mt-0.5 block text-body font-normal text-ink-secondary">{row.note}</span> : null}
+              </th>
+              {row.cells.map((cell, index) => (
+                <td
+                  key={columns[index]?.name ?? index}
+                  role="cell"
+                  className={`px-3.5 py-3.5 align-top not-first-of-type:border-l max-[359px]:px-2.5 md:border-t md:px-0 md:py-5 md:not-first-of-type:border-l-0 ${RULE}`}
+                >
+                  <span className={`block text-title tabular-nums lining-nums min-[375px]:text-step md:text-display ${cell.none ? 'text-muted-foreground' : 'font-semibold'}`}>{cell.value}</span>
+                  <span className={`mt-0.5 block text-body text-balance ${cell.none ? 'text-muted-foreground' : 'text-ink-secondary'}`}>{cell.unit}</span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
