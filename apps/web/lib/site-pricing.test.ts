@@ -4,6 +4,7 @@ import { barLinks } from './site-networks';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
   monthsFree,
+  PLAN_ENDS,
   periodAnnouncement,
   periodNote,
   planColumns,
@@ -69,6 +70,13 @@ describe('the pricing page', () => {
 
   it('says a plan renews until you cancel, as the terms do', () => {
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toContain('A plan renews each month or each year until you cancel.');
+  });
+
+  it("says a cancel limits every network to Free, with Free's own number, as the billing job does", () => {
+    const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
+    expect(cancel).toContain(`On other networks, ${PLANS.free.postsPerMonth} posts a month still post, and the rest wait for a plan.`);
+    expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
+    expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait until you choose a plan`);
   });
 
   it('says the limits the API enforces', () => {

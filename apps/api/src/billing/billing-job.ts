@@ -122,8 +122,7 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       // The current period's payment refunded in full, or a chargeback, approved: the plan ends at once (stress cases 9 and 10).
       let state = await deps.provider.subscription(subscriptionId);
       if (state.status !== 'canceled') state = await canceled(deps.provider, subscriptionId);
-      // Decided 8 Dec 2026: a refund or a chargeback limits every network to Free, not only X.
-      const done = await applyState(deps, state, from, 0, { allNetworks: true });
+      const done = await applyState(deps, state, from);
       // Sent whatever the write found (the cancel's own event may have written it first): once per event, on live.
       const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
       if (deps.billing.mode === 'live' && done.accountId && price) {
@@ -200,7 +199,7 @@ type Written = { outcome: Exclude<Outcome, 'ignored'>; accountId: string | null 
  * (stress case 5). A price Builtiz does not sell: a new subscription grants nothing, and a known one keeps its stored
  * plan while its status and dates follow the provider (a price taken out of the settings never keeps a plan paid).
  */
-async function applyState(deps: BillingDeps, state: ProviderSubscription, from: EventSource | null, depth = 0, settle: SettleOptions = {}): Promise<Written> {
+async function applyState(deps: BillingDeps, state: ProviderSubscription, from: EventSource | null, depth = 0): Promise<Written> {
   const { db, provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
   if (depth > 3) throw new ProviderError('retry', 'subscriptions kept changing while being written');
@@ -316,7 +315,7 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
     if (!otherState || otherState.status === 'canceled') {
       if (otherState) await applyState(deps, otherState, null, depth + 1);
       else await db.update(subscriptions).set({ status: 'canceled', updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
-      return applyState(deps, state, from, depth + 1, settle);
+      return applyState(deps, state, from, depth + 1);
     }
     // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
     // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
@@ -331,17 +330,9 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
     // again, finding the same state written) does not lose it. A crash in between does.
     const report = change;
     if (deps.billing.mode === 'live' && report) afterCommit(() => reportRevenue(db, report));
-    await settlePlanPosts(deps, written.accountId, settle);
+    await settlePlanPosts(deps, written.accountId);
   }
   return written;
-}
-
-export interface SettleOptions {
-  /**
-   * The plan ended by a full refund or an approved chargeback (decided 8 Dec 2026: a refund or chargeback limits all
-   * networks to Free): the posts on the other networks past the plan's monthly posts are held ahead too.
-   */
-  allNetworks?: boolean;
 }
 
 /**
@@ -350,23 +341,23 @@ export interface SettleOptions {
  * held ahead of their time, so the person sees it days before and the plan coming back sends them. Posts that went or
  * are going count first; the rest in the order of their time. Idempotent.
  *
- * The other networks: held ahead only when a refund or a chargeback ended the plan (`allNetworks`), past the plan's
- * posts a month (Free's 15, counted as Schedule counts them, every network but X together). An ordinary cancel, a
- * pause or the end of a failed payment's 7 days hold only X. Every settle releases such holds the plan now covers,
- * so a plan taken again sends them.
+ * The other networks the same way, past the plan's posts a month (Free's 15, counted as Schedule counts them, every
+ * network but X together), whatever ended the plan: a cancel, a pause, a full refund or a chargeback (decided 11 Dec
+ * 2026, so one paid month cannot send a year of posts). A failed payment past its 7 days holds only X: the plan still
+ * runs until Paddle cancels it. Every settle releases such holds the plan now covers, so a plan taken again sends them.
  *
  * The plan is read under the plan's lock, so two jobs one after the other settle by the newest plan. It never waits
  * for a post's row (see below), so it cannot be one of two changes that wait on each other.
  */
-export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string, options: SettleOptions = {}): Promise<{ released: number; held: number }> {
-  return settleIn(deps, accountId, options).catch((error: unknown) => {
+export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number }> {
+  return settleIn(deps, accountId).catch((error: unknown) => {
     // A row or the plan's lock held past the lock's timeout: tried again, as when a row is held.
     if (codeOf(error) === '55P03') throw new ProviderError('retry', "an account's post was being changed while its plan was settled");
     throw error;
   });
 }
 
-function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string, options: SettleOptions): Promise<{ released: number; held: number }> {
+function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number }> {
   return inTransaction(deps.db, async ({ db: tx, executor }) => {
     await lockPlan(tx, accountId);
     // The plan's lock first, then the posts' rows without waiting: a claim or an edit holds a post's row and then asks
@@ -383,7 +374,7 @@ function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId
     const onX = await planOfPosts(tx, plan, accountId);
     const offX = await planOfOtherPosts(tx, plan, accountId);
     const release = [...onX.release, ...offX.release];
-    const hold = [...onX.hold, ...(options.allNetworks ? offX.hold : [])];
+    const hold = [...onX.hold, ...offX.hold];
     const released = await releasePlanHoldsIn(tx, executor as SqlExecutor, deps.queue, accountId, { only: release, noWait: true });
     const held = await holdAhead(tx, hold);
     return { released, held: held.length };

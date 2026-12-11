@@ -905,7 +905,7 @@ describe('the webhook and its job', () => {
     await live.close();
   });
 
-  // ---- A refund or chargeback limits all networks to Free (decided 8 Dec) --------------------------------------
+  // ---- Every end of a plan limits all networks to Free (decided 8 Dec, widened 11 Dec) ------------------------
 
   /** Maya on Builder, with 20 posts next month on LinkedIn and Bluesky (alternating), all ahead. */
   async function twentyAhead() {
@@ -956,10 +956,33 @@ describe('the webhook and its job', () => {
     expect((await states()).filter((row) => row.status === 'on_hold').length).toBe(5);
   });
 
-  it("an ordinary cancel holds none of the other networks' posts: only X follows the plan", async () => {
-    const { sub, states } = await twentyAhead();
+  // Decided 11 Dec: every end of a plan limits all networks to Free, so one paid month cannot send a year of posts.
+  it("an ordinary cancel holds the other networks' posts past Free's 15 the same way; a plan taken again sends them", async () => {
+    const { maya, sub, states } = await twentyAhead();
     stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: new Date(Date.now() + 1000).toISOString() });
     expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    const after = await states();
+    expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
+    expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
+    const again = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(again.id, again);
+    expect(await workBillingEvent(deps, (await recorded('subscription.created', again.id)).id)).toBe('applied');
+    expect((await states()).every((row) => row.status === 'scheduled' && row.problem === null)).toBe(true);
+  });
+
+  it('a pause holds them the same way', async () => {
+    const { sub, states } = await twentyAhead();
+    stand.subscriptions.set(sub.id, { ...sub, status: 'paused', updated_at: new Date(Date.now() + 1000).toISOString() });
+    expect(await workBillingEvent(deps, (await recorded('subscription.paused', sub.id)).id)).toBe('applied');
+    expect((await states()).filter((row) => row.status === 'on_hold').length).toBe(5);
+  });
+
+  it("a failed payment past its 7 days holds none of the other networks' posts: the plan still runs, only X waits", async () => {
+    const { maya, states } = await twentyAhead();
+    // Past due for 8 days: the worker's sweep settles the account (`graceEndedWithPostsWaiting`).
+    await handle.db.update(subscriptions).set({ status: 'past_due', pastDueSince: sql`now() - interval '8 days'` }).where(eq(subscriptions.accountId, maya.accountId));
+    await settlePlanPosts(deps, maya.accountId);
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: { postsPerMonth: null, xPostsPerMonth: 0 } });
     expect((await states()).every((row) => row.status === 'scheduled')).toBe(true);
   });
 
