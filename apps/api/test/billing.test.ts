@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
+import { planHoldRefusal } from '../src/posts.controller.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -410,6 +411,26 @@ describe('plans through the API and the worker', () => {
     expect(stand.creates).toBe(1);
   });
 
+  // Decided 11 Dec: the claim is the backstop for Free's 15 off X too, so no path (a reconnect sending posts held for
+  // it after a plan ended) can post a 16th.
+  it("at publish on Free, a post off X past the month's 15 that went waits as needs_plan; the 15th goes; a plan covers it", async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'free']]);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const masto = await account(maya, 'mastodon', 'maya');
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [due] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'one too many', publishAt: sql`now() - interval '5 seconds'`, socialAccountId: masto, network: 'mastodon', status: 'scheduled' }).returning();
+    const asked = () => handle.db.transaction((tx) => deps.holdFor!(tx as never, due!));
+    // 14 went this month on Bluesky (every network but X counts together), and later ones scheduled do not count.
+    await seed(maya, sky, 'bluesky', 14, due!.publishAt);
+    await seed(maya, sky, 'bluesky', 5, new Date(due!.publishAt.getTime() + 60_000), { status: 'scheduled' });
+    expect(await asked()).toBeUndefined();
+    await seed(maya, sky, 'bluesky', 1, due!.publishAt);
+    expect(await asked()).toBe('needs_plan');
+    onPlans([[maya, 'builder']]);
+    expect(await asked()).toBeUndefined();
+  });
+
   it("two X accounts claiming the plan's last X post at once: exactly one is sent, the other waits", async () => {
     const maya = await api.person();
     onPlans([[maya, 'builder']]);
@@ -498,6 +519,17 @@ describe('plans through the API and the worker', () => {
     expect(onFree.body.message).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
     // Move to drafts works for it.
     expect((await maya.agent.post(`/api/posts/${post.id}/cancel`)).status).toBe(200);
+  });
+
+  it("an edit of a post off X held ahead on Free says Free's 15 and the month, never 'at its time', which has not come", () => {
+    const now = Date.UTC(2026, 11, 11, 12);
+    const free = { name: 'free' as const, limits: PLANS.free };
+    expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe(
+      'Free covers 15 posts a month on networks other than X. This post is past them for December, so it will not be posted. Move it to drafts, or choose a plan.',
+    );
+    // Its time passed, or X: as before.
+    expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
   });
 
   // ---- After the independent review (8 Dec) ---------------------------------------------------------------------

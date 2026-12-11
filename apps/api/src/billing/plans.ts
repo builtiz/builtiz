@@ -212,18 +212,45 @@ export async function offXCount(
 }
 
 /**
- * At the claim of an X post (`publisher.ts`): whether the plan in force still covers it (8 Dec 2026, question 3).
+ * At the claim of a post (`publisher.ts`): whether the plan in force still covers it (8 Dec 2026, question 3; off X
+ * on a plan with posts a month, Free, 11 Dec, the same way below).
  * Counts X posts that went or are going this month, by their own time (posted, being posted, or being checked), the
  * post itself left out, under the plan lock, so two claims at once cannot both take the last one. Posts scheduled
  * later in the month are not counted: a smaller plan holds only the posts past its count, in their order. Answers
- * `needs_plan` to hold the post, or undefined to go. Off X, or with no plan counting the account: undefined.
+ * `needs_plan` to hold the post, or undefined to go. With no plan counting the account, or off X on a plan with no
+ * posts a month: undefined.
  */
 export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>) | undefined {
   if (!billing) return undefined;
   return async (tx, post) => {
-    if (post.network !== 'x' || !post.socialAccountId) return undefined;
+    if (!post.socialAccountId || post.network === 'fake') return undefined;
     const plan = await billing.planOf(tx, post.accountId);
     if (!plan) return undefined;
+    if (post.network !== 'x') {
+      // Free's posts a month off X (decided 11 Dec 2026): the backstop for a post sent by a path Schedule's count did
+      // not see, such as a reconnect sending the posts it held after a plan ended. Counted as for X: what went or is
+      // going in the post's UTC month, every network but X together.
+      const of = plan.limits.postsPerMonth;
+      if (of === null) return undefined;
+      await lockPlan(tx, post.accountId);
+      const { start, next } = monthOf(post.publishAt);
+      const went = await tx
+        .select({ id: posts.id })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.accountId, post.accountId),
+            gte(posts.publishAt, start),
+            lt(posts.publishAt, next),
+            isNotNull(posts.socialAccountId),
+            ne(posts.network, 'x'),
+            ne(posts.network, 'fake'),
+            or(inArray(posts.status, ['posted', 'publishing', 'unconfirmed']), mayStillPost),
+            ne(posts.id, post.id),
+          ),
+        );
+      return went.length >= of ? 'needs_plan' : undefined;
+    }
     if (plan.limits.xPostsPerMonth === 0) return 'needs_plan';
     await lockPlan(tx, post.accountId);
     const { start, next } = monthOf(post.publishAt);

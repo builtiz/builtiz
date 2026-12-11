@@ -205,7 +205,7 @@ export function xLimitLines(): string[] {
 const RENEWS = 'A plan renews each month or each year until you cancel.';
 
 /** What the terms say happens to scheduled posts when a plan ends (decided 11 Dec 2026), the cancel answer's rule. */
-export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free. Posts to X, and posts past ${PLANS.free.postsPerMonth} a month on other networks, wait until you choose a plan. Nothing is deleted.`;
+export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free. Posts to X, and posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan. Choose one before a post's time, and it posts then. Nothing is deleted.`;
 
 /**
  * The questions, open on the page: an even number, so two columns leave no empty cell. Each answer is what the

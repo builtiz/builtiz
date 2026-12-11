@@ -76,7 +76,9 @@ describe('the pricing page', () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
     expect(cancel).toContain(`On other networks, ${PLANS.free.postsPerMonth} posts a month still post, and the rest wait for a plan.`);
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
-    expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait until you choose a plan`);
+    expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
+    // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
+    expect(PLAN_ENDS).toContain("Choose one before a post's time, and it posts then.");
   });
 
   it('says the limits the API enforces', () => {

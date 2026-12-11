@@ -14,7 +14,7 @@ import { reportRevenue, type RevenueChange } from './revenue-events.js';
  * The work of a payment provider's webhook, queued by the route once the event is recorded (`billing_events`,
  * `received`). The event's body is never trusted for state: the job asks the provider for the subscription's current
  * state and writes it only when newer than what is stored (`provider_updated_at`), so repeats, events out of order
- * and two jobs at once all end on the newest state. Then the account's X posts follow the plan in force
+ * and two jobs at once all end on the newest state. Then the account's waiting posts follow the plan in force
  * (`settlePlanPosts`). Stress cases 1, 5 to 11 and 22 (`docs/research/2026-12-08-billing/stress-cases.md`).
  */
 export interface BillingDeps {
@@ -193,7 +193,7 @@ const UNIQUE_VIOLATION = '23505';
 type Written = { outcome: Exclude<Outcome, 'ignored'>; accountId: string | null };
 
 /**
- * Writes the provider's current state of a subscription, if newer, then settles the account's X posts. A second live
+ * Writes the provider's current state of a subscription, if newer, then settles the account's waiting posts. A second live
  * subscription for an account (two checkouts) is the newcomer's to lose, but only after the other one is read from
  * the provider: one already ended there (its own event still on its way) is written first, and the newcomer stays
  * (stress case 5). A price Builtiz does not sell: a new subscription grants nothing, and a known one keeps its stored

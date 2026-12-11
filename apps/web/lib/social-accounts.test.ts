@@ -397,7 +397,7 @@ describe('what a post says about itself', () => {
     }
   });
 
-  it('held ahead of its time on another network after a refund (decided 8 Dec): names Free, the network and the month, and offers no new time', () => {
+  it('held ahead of its time on another network after a plan ended (8 Dec, every end 11 Dec): names Free, the network and the month, and offers no new time', () => {
     const now = Date.parse('2026-12-08T12:00:00Z');
     const ahead = (publishAt: string) =>
       post({ network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt, socialAccount: { id: 'sa-li', network: 'linkedin', handle: 'maya', name: 'Maya', state: 'connected' } });
@@ -417,6 +417,9 @@ describe('what a post says about itself', () => {
     expect(heldAheadForPlan(passed, now)).toBe(false);
     expect(heldPastItsTime(passed)).toBe(false);
     expect(postLine(passed, { zone: 'UTC', now }).words).toBe('Your plan had no LinkedIn posts left for December (in universal time). Nothing was posted. Move it to drafts.');
+    // Its account disconnected: still the plan's line (a cancel can find it so, 11 Dec), never "had no posts left".
+    const away = post({ network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-20T09:00:00Z', socialAccount: { id: 'sa-li', network: 'linkedin', handle: 'maya', name: 'Maya', state: 'disconnected' } });
+    expect(postLine(away, { zone: 'UTC', now }).words).toMatch(/^Free covers 15 posts a month on networks other than X\./);
   });
 
   it('on hold with its account connected again: it needs the person, who picks a new time in the same pane', () => {

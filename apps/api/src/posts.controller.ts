@@ -90,7 +90,11 @@ const monthName = (at: Date) => at.toLocaleString('en-US', { month: 'long', time
  * and the next one offered. On a plan with no X (or none known), Schedule again and a reconnect of X are refused by
  * the same plan, so what always works is said.
  */
-export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, plan: PlanInForce | null | undefined): string {
+export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, plan: PlanInForce | null | undefined, now = Date.now()): string {
+  // Off X and still ahead: held when the plan ended, past Free's posts a month (decided 11 Dec 2026). Its time has not come.
+  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && Date.parse(post.publishAt) > now) {
+    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for ${monthName(new Date(post.publishAt))}, so it will not be posted. Move it to drafts, or choose a plan.`;
+  }
   if (plan && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
     const at = new Date(post.publishAt);
     const next = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
