@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { classifyXCreate, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { classifyXCreate, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, X_DEFAULTS, X_FIRST_WEEK, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
 import { startXStandIn } from '../src/testing/index.js';
 
 /**
@@ -527,10 +527,38 @@ describe("X before Schedule with a plan: the plan's monthly counts, across its X
     expect(await check('again https://builtiz.com', new Date('2026-11-28T00:00:00Z'), [], [...links, { text: 'x https://builtiz.com', publishAt: new Date('2026-11-03T00:00:00Z') }], pro)).toMatchObject({ kind: 'left_out', problem: 'allowance_used' });
   });
 
-  it('the daily cap stays per X account, and is said before the month', async () => {
+  it('a plan has no 25 a day: past the first week, the 26th post of a day fits (decided 11 Dec 2026)', async () => {
+    // The plan's month already bounds what X bills Builtiz, so the day's count protects nothing more.
     const day = many(25, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
-    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), day, day)).toMatchObject({ kind: 'left_out', problem: 'daily_cap' });
-    // Another X account's 25 that day do not fill this one's day.
-    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), [], day)).toMatchObject({ kind: 'fits', planUses: { used: 26 } });
+    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), day, day)).toEqual({ kind: 'fits', planUses: { used: 26, of: 150 } });
+    // The month is still the plan's limit on such a day.
+    const month = many(150, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
+    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), month, month)).toMatchObject({ kind: 'left_out', problem: 'plan_used' });
+  });
+
+  it("a plan keeps the first week: an X account's 11th post of a day in its first 7 days is left out, per account", async () => {
+    const young = new Date('2026-11-24T00:00:00Z');
+    const day = many(10, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
+    const inFirstWeek = (own: typeof day, at: Date) =>
+      xScheduleCheck(limits, {
+        account,
+        connectedAt: young,
+        text: 'one more',
+        publishAt: at,
+        now: at,
+        postsSince: async (since) => own.filter((post) => post.publishAt >= since),
+        plan: { postsPerMonth: 150, linkPostsPerMonth: 25, postsSince: async (since) => day.filter((post) => post.publishAt >= since) },
+      });
+    expect(await inFirstWeek(day, new Date('2026-11-25T23:00:00Z'))).toEqual({ kind: 'left_out', problem: 'daily_cap', until: new Date('2026-11-26T00:00:00Z'), firstWeekPerDay: 10 });
+    // Another X account's 10 that day do not fill this one's day.
+    expect(await inFirstWeek([], new Date('2026-11-25T23:00:00Z'))).toMatchObject({ kind: 'fits', planUses: { used: 11 } });
+    // The day the first week ends, the count is gone: 7 days after connecting, to the millisecond.
+    const after = many(10, 'post', new Date('2026-12-01T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 11, 1) + i * 60_000) }));
+    expect(await inFirstWeek(after, new Date('2026-12-01T00:00:00Z'))).toMatchObject({ kind: 'fits' });
+  });
+
+  it('the first week is one number, read by the check and by the pricing page', () => {
+    expect(X_FIRST_WEEK).toEqual({ days: 7, postsPerDay: 10 });
+    expect(X_DEFAULTS.postsPerDayFirstWeek).toBe(X_FIRST_WEEK.postsPerDay);
   });
 });

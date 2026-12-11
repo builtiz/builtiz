@@ -58,6 +58,11 @@ export const SITE_SEO = {
     title: 'Refund policy',
     description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
   },
+  // The plans (lib/site-pricing.ts). The description names no number, so a new price cannot leave it wrong.
+  '/pricing': {
+    title: 'Pricing',
+    description: 'Builtiz plans and prices: a free plan with no card, and two paid plans that add posting on X. Paid monthly or yearly.',
+  },
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
   '/assistants': {
     title: 'AI assistants that work with Builtiz',

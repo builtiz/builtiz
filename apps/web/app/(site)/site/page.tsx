@@ -3,17 +3,19 @@ import type { Metadata } from 'next';
 import { ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
-import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
+import { Question, Questions } from '@/components/site/questions';
+import { EarlyAccessForm } from '@/components/site/early-access-form';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, SITE_PAGES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-seo';
 import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
+import { PRICING_HREF, pricingAnswer } from '@/lib/site-pricing';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
@@ -179,7 +181,7 @@ export default function SiteHome() {
           <h2 id="questions" className={H2}>
             Questions
           </h2>
-          <dl className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+          <Questions>
             {prelaunch ? (
               <Question q="Can I use Builtiz now?">
                 {emailList ? 'Not yet. Leave your email below, and Builtiz emails you when it opens.' : 'Not yet. New accounts open at launch.'}
@@ -193,7 +195,14 @@ export default function SiteHome() {
             ) : null}
             <Question q="Will Builtiz post without asking?">{PRODUCT_LINES.asks}</Question>
             <Question q="Is the demo saved anywhere?">No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.</Question>
-          </dl>
+            <Question q="What does Builtiz cost?">
+              {pricingAnswer()}{' '}
+              <Link href={PRICING_HREF} className="font-medium text-link underline underline-offset-2 hover:text-foreground">
+                See the plans
+              </Link>
+              .
+            </Question>
+          </Questions>
         </div>
       </section>
 
@@ -210,15 +219,6 @@ export default function SiteHome() {
           </div>
         </section>
       ) : null}
-    </div>
-  );
-}
-
-function Question({ q, children }: { q: string; children: ReactNode }) {
-  return (
-    <div className="py-6">
-      <dt className="text-title font-semibold">{q}</dt>
-      <dd className={`mt-2 max-w-[38rem] ${LEAD}`}>{children}</dd>
     </div>
   );
 }

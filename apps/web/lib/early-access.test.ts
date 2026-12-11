@@ -67,3 +67,17 @@ describe('earlyAccessLine', () => {
     expect(earlyAccessLine({ kind: 'refused', sentence: 'Wait.' })).toEqual({ words: 'Wait.', problem: true });
   });
 });
+
+describe('the ids the launch links lead to', () => {
+  it('live in plain code, so a page drawn on the server gets the words and not a stand-in', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const ids = await import('./early-access');
+    expect(ids.EARLY_ACCESS_ID).toBe('early-access');
+    expect(ids.EARLY_ACCESS_FIELD_ID).toBe('early-access-email');
+    // A value exported from a 'use client' file reaches a server page as a function: `#${id}` then draws "#function…".
+    const form = readFileSync(join(__dirname, '..', 'components', 'site', 'early-access-form.tsx'), 'utf8');
+    expect(form.startsWith("'use client'")).toBe(true);
+    expect(form).not.toMatch(/export const [A-Z_]+ =/);
+  });
+});

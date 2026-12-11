@@ -1052,14 +1052,14 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   );
 }
 
-/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). The prices live at the payment provider. */
+/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). Each country's price lives at the payment provider; the US dollar prices are `PLAN_PRICES_USD`. */
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
 
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
  * own time in the UTC month (8 Dec 2026, question 5). X's two monthly counts are the plan's, across all the
- * account's X accounts; X's daily cap stays per X account (`docs/connectors.md`).
+ * account's X accounts. A plan has no X posts a day, except in an X account's first week (11 Dec 2026, `docs/connectors.md`).
  */
 export interface PlanLimits {
   /** X posts a month across the plan. 0: the plan has no X. */
@@ -1077,6 +1077,16 @@ export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
   free: { xPostsPerMonth: 0, xLinkPostsPerMonth: 0, postsPerMonth: 15, socialAccountsPerNetwork: 1 },
   builder: { xPostsPerMonth: 150, xLinkPostsPerMonth: 25, postsPerMonth: null, socialAccountsPerNetwork: 2 },
   pro: { xPostsPerMonth: 300, xLinkPostsPerMonth: 60, postsPerMonth: null, socialAccountsPerNetwork: 5 },
+};
+
+/**
+ * What a paid plan costs in US dollars, before tax, by how often it is paid (the Register's "Pricing (2 Dec, 7)" row).
+ * The pricing page reads these; the payment provider holds the same amounts, and each country's own price, and is
+ * what a person is charged. Whole dollars. A change here is a change at the provider too.
+ */
+export const PLAN_PRICES_USD: Readonly<Record<Exclude<PlanName, 'free'>, Readonly<{ month: number; year: number }>>> = {
+  builder: { month: 29, year: 290 },
+  pro: { month: 59, year: 590 },
 };
 
 /**

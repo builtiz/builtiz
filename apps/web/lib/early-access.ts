@@ -11,6 +11,13 @@ export { EARLY_ACCESS_CONSENT };
 /** The words of the consent sentence that link to the privacy page (the form draws them as the link). */
 export const CONSENT_PRIVACY_WORDS = 'privacy policy';
 
+/**
+ * The id the "Email me at launch" links lead to, and the field they put the cursor in. They live here, in plain
+ * code: a value exported from a 'use client' file reaches a page drawn on the server as a function, not its words.
+ */
+export const EARLY_ACCESS_ID = 'early-access';
+export const EARLY_ACCESS_FIELD_ID = 'early-access-email';
+
 export const EARLY_ACCESS_WORDS = {
   label: 'Your email',
   button: 'Email me at launch',

@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { legalLinks } from './legal-links';
+import { legalFooter, legalLinks } from './legal-links';
 import { siteAddress } from './site-host';
 
 describe('legal links in the app', () => {
   it('point at the public site on a copy that has one', () => {
-    expect(legalLinks('https://builtiz.com')).toEqual({ terms: 'https://builtiz.com/terms', privacy: 'https://builtiz.com/privacy' });
+    expect(legalLinks('https://builtiz.com')).toEqual({
+      terms: 'https://builtiz.com/terms',
+      privacy: 'https://builtiz.com/privacy',
+      refunds: 'https://builtiz.com/refunds',
+      pricing: 'https://builtiz.com/pricing',
+    });
+  });
+
+  it('lists the four pages under the sign-in card, in one order', () => {
+    expect(legalFooter(legalLinks('https://builtiz.com'))).toEqual([
+      { label: 'Pricing', href: 'https://builtiz.com/pricing' },
+      { label: 'Terms', href: 'https://builtiz.com/terms' },
+      { label: 'Privacy', href: 'https://builtiz.com/privacy' },
+      { label: 'Refunds', href: 'https://builtiz.com/refunds' },
+    ]);
+    expect(legalFooter(null)).toEqual([]);
   });
 
   it('are not drawn on a copy without public pages', () => {
