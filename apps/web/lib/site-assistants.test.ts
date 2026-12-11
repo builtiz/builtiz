@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
@@ -265,7 +265,10 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
   it('draws ChatGPT in 3 steps, a menu path with its fields, a button, then Builtiz\'s Allow, and then Try it', () => {
     expect(connect.steps.map((step) => step.kind)).toEqual(['path', 'press', 'allow']);
     expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom MCP server']);
-    expect(of('path').fields.map((field) => field.label)).toEqual(['Name', 'Server URL', 'Authentication']);
+    expect(of('path').fields.map((field) => field.label)).toEqual(['Icon', 'Name', 'Server URL', 'Authentication']);
+    expect(of('path').fields.find((field) => field.label === 'Icon')!.download).toBe('/brand/builtiz-icon.png');
+    // ChatGPT's form takes a PNG of at most 10 KB.
+    expect(statSync(new URL('../public/brand/builtiz-icon.png', import.meta.url)).size).toBeLessThanOrEqual(10 * 1024);
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([chatgpt.step.copy]);
     expect(of('press').line).toContain('"Continue to Builtiz"');

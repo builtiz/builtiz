@@ -229,9 +229,9 @@ function Question({ q, children }: { q: string; children: ReactNode }) {
  */
 function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['network'] }) {
   const rows = [
-    { when: 'Tomorrow, 9:05 AM', words: 'Paperkite 2.4 is out. You can now export any board as a PDF', state: 'scheduled' as const },
-    { when: 'Today, 4:30 PM', words: 'Dark mode covers every screen in Paperkite, menus too', state: 'checking' as const },
-    { when: 'Today, 9:00 AM', words: 'Big boards open twice as fast in the new version', state: 'posted' as const },
+    { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' as const },
+    { when: 'Today, 4:30 PM', words: 'On Telegram and Discord, Builtiz counts each emoji as 2', state: 'checking' as const },
+    { when: 'Today, 9:00 AM', words: 'Now one Allow is enough for an AI assistant to schedule', state: 'posted' as const },
   ];
   const failedAt = 'Yesterday, 6:15 PM';
   const name = RULES[network].name;

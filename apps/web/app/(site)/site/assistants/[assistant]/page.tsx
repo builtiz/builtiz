@@ -268,7 +268,15 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
                 <div key={field.label} className="grid gap-x-4 gap-y-1 px-3.5 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-center">
                   <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
                   <dd className="min-w-0 text-body">
-                    {field.copy ? <CopyText text={field.value.split(ADDRESS).join(address)} what={`the ${field.label}, step ${number}`} inCard /> : field.value}
+                    {field.copy ? (
+                      <CopyText text={field.value.split(ADDRESS).join(address)} what={`the ${field.label}, step ${number}`} inCard />
+                    ) : field.download ? (
+                      <a href={field.download} download className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-8 pointer-coarse:min-h-11">
+                        {field.value}
+                      </a>
+                    ) : (
+                      field.value
+                    )}
                   </dd>
                 </div>
               ))}

@@ -13,7 +13,8 @@ import { ADDRESS } from './assistant-step';
  * one line, and one thing to copy or look at. Only the page draws these; Settings keeps the assistant's tested
  * sentences (lib/site-assistants.ts), and a test holds the two to the same labels.
  * - `path`: where to start (`where`, shown), the places to open as flat labels, then the fields to fill; a field with
- *   `copy` has Copy. Labels are drawn only for a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
+ *   `copy` has Copy, and one with `download` links to a file to save (an icon the form takes). Labels are drawn only for
+ *   a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
  * - `press`: a button the assistant shows, quoted in its line.
  * - `allow`: Builtiz's own Allow screen, a real capture cropped to the choices (`allow-{id}` in lib/site-captures.json).
  * `see`, on any kind: what shows once the step is done, as the walk saw it, so a person can tell the step worked
@@ -22,7 +23,7 @@ import { ADDRESS } from './assistant-step';
  * A new kind (a command and what it prints, for a terminal) is added here, in `connectWords` and in the page's switch.
  */
 export type ConnectStep = { title: string; line: string; see?: string } & (
-  | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean }[]; picture?: AssistantScreen }
+  | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean; download?: string }[]; picture?: AssistantScreen }
   | { kind: 'press' }
   | { kind: 'allow' }
 );
@@ -257,18 +258,21 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           where: "In ChatGPT's left sidebar, open",
           path: ['Plugins', 'Add', 'Add custom MCP server'],
           fields: [
+            // ChatGPT takes an app's icon only when it is added; without one, a chat shows a broken picture beside
+            // Builtiz (10 Dec 2026). PNG only, at most 10 KB: public/brand/builtiz-icon.png is 256 px and 4 KB.
+            { label: 'Icon', value: 'Download builtiz-icon.png', copy: false, download: '/brand/builtiz-icon.png' },
             { label: 'Name', value: 'Builtiz', copy: false },
             { label: 'Server URL', value: ADDRESS, copy: true },
             { label: 'Authentication', value: 'OAuth (already chosen)', copy: false },
           ],
-          // Taken in ChatGPT on 10 Dec 2026 and marked in Builtiz's orange; nothing was created.
+          // Taken in ChatGPT on 10 Dec 2026, when Builtiz was added again with its icon; marked in Builtiz's orange.
           picture: {
-            alt: 'ChatGPT\'s form "Add custom MCP server", with 3 fields marked in orange. Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
+            alt: 'ChatGPT\'s form "Add custom MCP server", with 4 fields marked in orange. The icon is builtiz-icon.png, Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
             takenOn: '2026-12-10',
           },
           line: 'Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
-          // A first add, 9 Dec and 10 Dec 2026; a reinstall skips the card (fixes, below).
-          see: 'A card for Builtiz, with "Continue to Builtiz".',
+          // A first add, 9 Dec and 10 Dec 2026, the icon seen on the card on 10 Dec; a reinstall skips the card (fixes).
+          see: 'A card with Builtiz\'s icon and "Continue to Builtiz".',
         },
         {
           kind: 'press',
@@ -287,10 +291,10 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
         },
       ],
-      // On Builtiz's own account, 10 Dec 2026: two drafts saved, nothing scheduled. ChatGPT's header and message box
-      // were hidden, and two pieces of the chat joined at an empty row.
+      // On Builtiz's own account, 10 Dec 2026, after Builtiz was added again with its icon: one draft saved, nothing
+      // scheduled, then deleted. ChatGPT's header and message box were hidden, and two pieces joined at an empty row.
       chat: {
-        alt: 'A chat in ChatGPT. The message, after @Builtiz: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT answers with a draft for each network. Then a card says the drafts are saved in Builtiz and wait for your approval. Nothing was posted or scheduled.',
+        alt: 'A chat in ChatGPT. The message, after @Builtiz and its icon: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT drafts one for each, from Builtiz\'s accounts. Under them, a button says "Review & approve in Builtiz", and a line says nothing was scheduled.',
         takenOn: '2026-12-10',
       },
       tryIt: {
@@ -304,6 +308,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         { happens: 'ChatGPT says "An app with this name already exists".', todo: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card. Continue from step 3.' },
         // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
         { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz\'s screen did not show. To keep one Builtiz, uninstall the other in Plugins.' },
+        // 10 Dec 2026: Builtiz added without an icon showed a broken picture; deleted and added again with it, the icon showed.
+        { happens: 'In a chat, a broken picture shows beside Builtiz.', todo: 'ChatGPT takes Builtiz\'s icon only when you add Builtiz. In Plugins, press "Manage", open Builtiz and press "Delete app". Then add Builtiz again from step 1, with the icon. In our test, the icon then showed in chats.' },
         { happens: 'In a chat, ChatGPT shows a box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
         // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
         { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'Read the note. The choice in that box is still yours. In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our test message.' },

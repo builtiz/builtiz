@@ -59,7 +59,7 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(box).toBeVisible();
     return box;
   },
-  // The home page's Calendar: the sample week of 22 Nov 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
+  // The home page's Calendar: the sample week of 6 Dec 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
   // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
   'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
   'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
@@ -105,7 +105,7 @@ async function approvals(page: Page, name: string): Promise<Shot> {
   }
   // The name goes in as a psql variable, quoted by psql itself (`:'name'`), which works only on standard input.
   execFileSync('psql', ['-X', database, '-q', '-v', 'ON_ERROR_STOP=1', '-v', `name=${name}`], { input: "update assistants set name = :'name' where id = '33333333-3333-4333-8333-333333333333';" });
-  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
+  await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
   await page.goto('/approvals');
   const section = page.getByRole('region', { name: 'Drafts from your AI assistants' });
   await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
@@ -132,7 +132,7 @@ async function allowScreen(page: Page, capture: { allow?: string; returnTo?: str
   const { client_id: clientId } = (await registered.json()) as { client_id: string };
   const challenge = createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url');
   const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: capture.returnTo!, code_challenge: challenge, code_challenge_method: 'S256', state: 'capture', scope: 'openid offline_access drafts posts', resource: `${E2E.appUrl}/mcp` });
-  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
+  await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
   await page.goto(`/api/auth/oauth2/authorize?${query}`);
   await expect(page.getByRole('heading', { name: `Allow ${name} to use Builtiz?` })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
@@ -172,13 +172,13 @@ async function calendarWeek(page: Page, clip: { x: number; y: number; width: num
   seedSampleWeek();
   await page.setViewportSize({ width: 1280, height: 720 });
   // As on Thursday of that week at 9:30 AM in Los Angeles: the day marked, the Now line, and open times ahead.
-  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
-  await page.goto('/calendar?view=week&date=2026-11-22');
+  await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
+  await page.goto('/calendar?view=week&date=2026-12-06');
   // Everything the picture shows has loaded: the week's posts, the failed notice and the drafts tray.
-  await expect(page.getByText('Paperkite 2.4', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
-  await expect(page.getByText('Roadmap for December')).toBeVisible();
-  await expect(page.getByText('Share links', { exact: true })).toBeVisible();
+  await expect(page.getByText('Roadmap for January')).toBeVisible();
+  await expect(page.getByText('Threads next', { exact: true })).toBeVisible();
   return { clip };
 }
 

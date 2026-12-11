@@ -230,6 +230,15 @@ describe('moment chips', () => {
     expect(answer('milestone').notes).not.toContain('folds');
     for (const moment of DEMO_MOMENTS) expect(moment.text.length).toBeLessThan(DEMO_TEXT_MAX);
   });
+
+  it('says only what is true of Builtiz today: the live networks, in the site\'s order, and Threads next', () => {
+    // The samples are about Builtiz itself (Register 10 Dec, 11). When a network opens, this fails: rewrite them.
+    const live = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => RULES[network].name);
+    const listed = `${live.slice(0, -1).join(', ')} and ${live.at(-1)}`;
+    expect(DEMO_MOMENTS.find((moment) => moment.id === 'milestone')!.text).toContain(`posts to ${live.length} networks: ${listed}.`);
+    expect(HOSTED_NETWORKS.threads).not.toBe('live');
+    expect(SAMPLE_POST).toContain('Threads is next.');
+  });
 });
 
 describe('demoBox: the visitor\'s own words are never lost', () => {
