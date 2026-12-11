@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 10 Dec 2026 (the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, and the Mastodon limit tool). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 11 Dec 2026 (the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, the Mastodon limit tool, and the pricing page). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -51,7 +51,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | Assistant x network | `/assistants/{assistant}/{network}` | To build, tested pairs only |
 | Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit`, then `/tools/post-preview` | Mastodon limit built 9 Dec; post preview to build |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
-| Pricing | `/pricing` | With billing |
+| Pricing | `/pricing` | Built 11 Dec 2026: the plans are shown before they can be paid for |
 | Docs | `/docs`, `/docs/{page}` | With the assistant connection and the self-host guide |
 | Changelog | `/changelog` | Later |
 | Legal | `/privacy`, `/data-deletion`, `/terms`, `/refunds` | Built |
@@ -61,7 +61,7 @@ Addresses are lowercase, words joined by hyphens, with the registry's id for a n
 ### Navigation
 
 - **Today** (`SiteBar`, `docs/design-system.md`): the mark, then from 768 px the bar's places ("Networks", "AI assistants" while an assistant is shown, and the site's other pages that exist: `barLinks`, `lib/site-networks.ts`), a quiet "Sign in", and "Email me at launch". Below 768 px the bar keeps the mark and the button ("Sign in" beside it from 640 px; with no button, "Sign in" alone; always in the footer, as the founder kept it on 10 Dec), and the same places, from the same list and in the same order, sit in a row under it (`nav aria-label="Pages"`) that scrolls away with the page while the bar stays. The links never wrap or shrink: when they do not fit, the row scrolls sideways with no scroll bar, and opens on the place the visitor is in (`revealBy`). Measured 10 Dec: four places fit whole from 360 px and run 28 px too wide at 320, so the fourth place rechecks 320 px. The place the visitor is in is `aria-current` at every width ("page" on its own page, "true" on a page inside it, as a network page is inside Networks; `lib/site-bar.ts`), and underlined in the row; the wide bar shows no mark. Focus follows what is seen: the mark, "Sign in", the button, then the row. No menu yet (below). "Networks" took the place of How it works on 9 Dec 2026; "AI assistants" joined with the first tested assistants (9 Dec); the phone's row on 10 Dec.
-- **The bar's places** (Register 9 Dec, 7 and 11, and 10 Dec, 1): Networks, AI assistants (once one is shown), Pricing (with billing), Docs (once it exists), each a plain link to a list page; Free tools join at 3 tools, the GitHub link at launch. Every other new page is reached from the footer and the home page. Below 768 px a row of the bar's links goes under the bar, and a Menu button comes only with a fifth place, beside the row (10 Dec, 2). The row is built. The Menu comes with the fifth place and opens a plain link per place, no dropdown (10 Dec, 1). `barMenu` holds the rule, and its test fails once `barLinks()` reaches five.
+- **The bar's places** (Register 9 Dec, 7 and 11, and 10 Dec, 1): Networks, AI assistants (once one is shown), Pricing (in the bar since 11 Dec), Docs (once it exists), each a plain link to a list page; Free tools join at 3 tools, the GitHub link at launch. Every other new page is reached from the footer and the home page. Below 768 px a row of the bar's links goes under the bar, and a Menu button comes only with a fifth place, beside the row (10 Dec, 2). The row is built. The Menu comes with the fifth place and opens a plain link per place, no dropdown (10 Dec, 1). `barMenu` holds the rule, and its test fails once `barLinks()` reaches five.
 - **The footer lists every page that exists,** from data, never typed by hand: Builtiz (Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants ("All assistants", to `/assistants`, then each shown assistant's page by name, while an assistant is shown: Register 10 Dec, 6), Free tools, Legal, Contact. Each network's and assistant's link starts with its mark, 16 px; the two "All" links have none (Register 10 Dec, 8). A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its three groups (Builtiz, Free tools, Legal) and imports nothing; `SiteFooter` adds the Networks group ("All networks" to `/networks` first, then each page from `networkPages()`) and the AI assistants group from `footerAssistantLinks()`.
 - **Order of networks on the site:** Bluesky, Mastodon, LinkedIn, Threads, then X (decided 2 Dec: X now markets its own "post once, everywhere"). The registry's order (`NETWORKS`: bluesky, linkedin, x, mastodon, threads) is for code. The site reads `SITE_NETWORK_ORDER` in `lib/site-claims.ts` (built with the network pages, which read it, as the footer does), typed over every network, filtered by `HOSTED_NETWORKS`; Threads shows only once it is `live`. `liveNetworks()`, `liveNetworkNames()` and the demo's cards (`demoNetworks` in `lib/site-demo.ts`) switched to it with the home page's network rows (8 Dec), so the headline, the demo and the cards agree; `site-claims.test.ts` and `site-demo.test.ts` pin the site's order.
 
@@ -103,7 +103,7 @@ The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's f
 
 **Components:** `SiteBar`, `Demo`, `PreviewCard`, `EarlyAccessForm`, `LaunchButton`, `SiteFooter`. Where Builtiz posts is drawn as rows (picked 7 Dec), not a row of identical icon cards ("What Builtiz never looks like").
 
-**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders"); Organization and WebSite (exists, `lib/site-structured-data.ts`; SoftwareApplication comes with the pricing page and its offers); links to every network page, the two free tools and, once shown, the assistant pages.
+**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders"); Organization and WebSite (exists, `lib/site-structured-data.ts`; SoftwareApplication comes with its offers, once plans can be paid for); links to every network page, the two free tools and, once shown, the assistant pages.
 
 **Tests:** exists: `site-claims.test.ts` (no claim without its line, only live networks), `site-demo.test.ts`. To build: the names under the headline equal the live networks in site order; the summary line's counts equal the notes the demo draws, at 5 networks and at a made-up 40.
 
@@ -224,15 +224,19 @@ Picture (8 Dec): Builtiz's own Approvals with a sample draft marked "From {assis
 
 ### Pricing (`/pricing`)
 
-**Purpose:** the plans, the price in the person's money, and what happens at a limit. Built with billing, from Paddle's price preview on the server.
+**Built 11 Dec 2026** (`app/(site)/site/pricing/page.tsx`), before plans can be paid for: `FEATURES.plansShown` is true and `FEATURES.billing` false, so the page shows the plans and says nothing is charged yet. **Purpose:** the plans, their prices in US dollars, what each number counts, and what happens at a limit. A price in the person's own money comes with checkout, from Paddle's price preview on the server.
 
-**Sections, in order:** `h1`; Monthly or yearly (`ChoiceOfTwo`); the plan cards (`PlanCard`), the free plan first; what each plan's X limits mean in plain words; the price promise; questions (`Questions`); the main button.
+**Sections, in order:** `h1`; one sentence on what every plan has and where plans differ; the notice (`pricingNotice`: while sign-ups are closed, "Plans start when Builtiz opens." with a link to the email form; once they are open, "Plans cannot be paid for yet."); Monthly or Yearly (`ChoiceOfTwo`); one table of the three plans (`PlanTable`, the free plan first), each cell saying what its number counts; why X has its own limit; the price promise with its condition and the refund; questions (`Questions`, two columns); the email form while the list is open. No button to buy until checkout exists.
 
-**Data:** `lib/site-prices.ts` (to build) with the plan limits, read by the page, the app's limits and the questions, so the numbers are the same everywhere; `FEATURES.billing` true.
+**Monthly or Yearly works without JavaScript:** two native radios, and every word that depends on the choice is drawn twice and shown by CSS, so the server's HTML holds both prices and nothing moves when the choice changes.
 
-**Search:** title "Pricing, Builtiz"; SoftwareApplication with offers; linked from the bar and the footer.
+**Data:** `PLANS` and `PLAN_PRICES_USD` in `packages/contracts`, re-exported by `lib/site-prices.ts`; every sentence and cell comes from `lib/site-pricing.ts`, so the page, the home page's answer, the terms and the API's limits say the same numbers.
 
-**Tests:** the page's numbers equal the limits the API enforces; no price drawn while `FEATURES.billing` is false; the founding-member line only while `FEATURES.foundingOpen`.
+**Search:** title "Pricing, Builtiz"; WebPage and BreadcrumbList (`pricingStructuredData`), with no offers until `FEATURES.billing`, since a price in structured data says it can be bought; linked from the bar, the footer, the home page's last question and the app's sign-in page.
+
+**Tests (`site-pricing.test.ts`):** the page's numbers equal the limits the API enforces; yearly savings are worked out from the prices; the notice for each phase; every sentence 20 words or fewer; an even number of questions; the founding-member line only while `FEATURES.foundingOpen`.
+
+**With three places the row under the bar fits at 320 px** (checked 11 Dec); the fourth place rechecks it.
 
 ### Docs (`/docs`, `/docs/{page}`)
 
@@ -291,6 +295,6 @@ A new thing on the site touches more than one file. Check each line in the same 
 
 **A new feature:** its `FEATURES` flag set true in the pull request that makes it true; any line in `PRODUCT_LINES`; the home page section or question that names it; `apps/web/PRODUCT.md`, `README.md`; a changelog entry; `docs/ui-copy.md`.
 
-**A new price or limit:** `lib/site-prices.ts`, which the page, the app and the API read; the pricing questions; the terms and refund policy; the structured data's offers; `apps/web/PRODUCT.md`.
+**A new price or limit:** `PLANS` and `PLAN_PRICES_USD` in `packages/contracts` (`lib/site-prices.ts` re-exports them), which the page, the app and the API read; the pricing questions; the terms and refund policy; the structured data's offers; `apps/web/PRODUCT.md`.
 
 **A new page:** a line in `SITE_PAGES`; its title and description in `lib/site-seo.ts`; the sitemap and the footer (from data); its tests; a row in this guide's map.
