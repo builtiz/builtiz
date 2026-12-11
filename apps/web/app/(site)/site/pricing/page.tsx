@@ -110,7 +110,7 @@ export default function PricingPage() {
               {words.promise}
             </h2>
             <p className={`mt-3 max-w-[34rem] ${LEAD}`}>
-              {words.promiseX} {words.promiseYearly}
+              {words.promiseWhile} {words.promiseX} {words.promiseYearly}
             </p>
             <p className={`mt-3 max-w-[34rem] ${LEAD}`}>
               {words.refund} The{' '}

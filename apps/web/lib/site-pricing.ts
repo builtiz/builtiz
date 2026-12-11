@@ -173,7 +173,9 @@ export const PRICING_WORDS = {
   tax: 'Plus tax where it applies.',
   yearlyOnce: 'Yearly is one payment a year.',
   xTitle: 'Why X has its own limit',
-  promise: 'Your price stays the same while you keep your plan.',
+  promise: 'Your price stays the same.',
+  /** The promise's condition, said first under the heading. */
+  promiseWhile: 'For as long as you keep your plan.',
   promiseX: 'X limits can change if X changes its prices. You get 30 days’ notice.',
   /** Decided 11 Dec 2026; the refund policy says the same. */
   promiseYearly: 'If they go down while you pay yearly, you can ask for a refund of the unused months.',

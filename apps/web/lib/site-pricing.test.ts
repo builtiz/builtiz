@@ -57,6 +57,11 @@ describe('the pricing page', () => {
     expect(column('free').year).toEqual(column('free').month);
   });
 
+  it('keeps the price promise short and says its condition right under it', () => {
+    expect(PRICING_WORDS.promise).toBe('Your price stays the same.');
+    expect(PRICING_WORDS.promiseWhile).toBe('For as long as you keep your plan.');
+  });
+
   it('ties the refund of unused months to X limits going down', () => {
     expect(PRICING_WORDS.promiseYearly).toMatch(/^If they go down while you pay yearly/);
   });
