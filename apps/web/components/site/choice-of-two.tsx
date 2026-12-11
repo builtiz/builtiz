@@ -29,7 +29,7 @@ export interface ChoiceOption {
 
 function Option({ name, option, chosen = false, className = '' }: { name: string; option: ChoiceOption; chosen?: boolean; className?: string }) {
   return (
-    <label className="relative inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg px-4 text-lead font-semibold whitespace-nowrap text-ink-secondary ring-ring ring-offset-2 ring-offset-background hover:text-foreground has-checked:bg-card has-checked:text-foreground has-checked:shadow-card has-focus-visible:ring-2 max-[359px]:gap-1.5 max-[359px]:px-2 [&:has(:checked)>svg]:visible">
+    <label className="relative inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg px-4 text-lead font-semibold whitespace-nowrap text-ink-secondary outline-offset-2 outline-ring hover:text-foreground has-checked:bg-card has-checked:text-foreground has-checked:shadow-card has-focus-visible:outline-2 max-[359px]:gap-1.5 max-[359px]:px-2 [&:has(:checked)>svg]:visible">
       <input type="radio" name={name} value={option.value} defaultChecked={chosen} className={`absolute inset-0 m-0 size-full cursor-pointer opacity-0 ${className}`} />
       {/* The tick keeps its room in both options, so choosing moves nothing. */}
       <Check aria-hidden="true" className="invisible size-4" strokeWidth={2.5} />

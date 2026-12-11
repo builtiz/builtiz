@@ -26,8 +26,9 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
           className="sticky top-16 z-10 block rounded-t-panel bg-card shadow-[0_1px_0_rgb(139_144_160/0.6),0_8px_12px_-10px_rgb(27_29_34/0.25)] sm:top-[4.5rem] md:static md:table-header-group md:shadow-none [@media(max-height:480px)]:static"
         >
           <tr role="row" className="grid grid-cols-3 md:table-row">
-            <td role="cell" className="hidden pb-6 align-bottom text-lead text-ink-secondary md:table-cell md:w-[30%]">
-              {corner}
+            {/* Narrower than 768 px it stays in the row for a screen reader, empty, so each plan's name still heads its own column. */}
+            <td role="cell" className="pb-6 align-bottom text-lead text-ink-secondary max-md:sr-only md:table-cell md:w-[30%]">
+              <span className="max-md:hidden">{corner}</span>
             </td>
             {columns.map((column) => (
               <th

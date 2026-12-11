@@ -31,7 +31,7 @@ const SMALL = 'text-body text-ink-secondary';
 export default function PricingPage() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const emailList = prelaunch && emailListOpen();
-  const notice = pricingStatus() === 'before' ? pricingNotice({ emailList }) : null;
+  const notice = pricingStatus() === 'before' ? pricingNotice({ prelaunch, emailList }) : null;
   const words = PRICING_WORDS;
 
   return (

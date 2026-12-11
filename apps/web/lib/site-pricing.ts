@@ -6,8 +6,8 @@
  * never typed. Prices are in US dollars: each country's price comes from the payment provider, with checkout.
  *
  * The page went up before plans can be paid for (Register 8 Dec 2026, 8): while `FEATURES.billing` is false it sells
- * nothing, has no button on a plan, and says plans start when Builtiz opens. The founding-member line joins only
- * while `FEATURES.foundingOpen`.
+ * nothing, has no button on a plan, and says plans start when Builtiz opens. No founding-member line is drawn; one
+ * may join only while `FEATURES.foundingOpen`.
  */
 import { FEATURES } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
@@ -156,7 +156,9 @@ export function pricingStatus(): 'before' | 'open' {
 }
 
 /** The note under the lead while plans cannot be paid for. `email`: whether "Leave your email" follows, to the form. */
-export function pricingNotice({ emailList }: { emailList: boolean }): { strong: string; rest: string; email: boolean } {
+export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string; email: boolean } {
+  // Once accounts are open, "when Builtiz opens" would be untrue: the note then says only that plans cannot be paid for.
+  if (!prelaunch) return { strong: 'Plans cannot be paid for yet.', rest: 'Nothing is charged.', email: false };
   return { strong: 'Plans start when Builtiz opens.', rest: 'Until then nothing is charged.', email: emailList };
 }
 
@@ -174,7 +176,7 @@ export const PRICING_WORDS = {
   promise: 'Your price stays the same while you keep your plan.',
   promiseX: 'X limits can change if X changes its prices. You get 30 days’ notice.',
   /** Decided 11 Dec 2026; the refund policy says the same. */
-  promiseYearly: 'If you pay yearly, you can ask for a refund of the unused months.',
+  promiseYearly: 'If they go down while you pay yearly, you can ask for a refund of the unused months.',
   refund: 'A full refund within 14 days of your first payment, with no reason needed.',
   launchTitle: 'Get an email when Builtiz opens.',
   launchLine: 'Builtiz is not open to new accounts yet.',
@@ -211,7 +213,12 @@ export function pricingQuestions(): { q: string; a: string }[] {
       q: 'What happens when I cancel?',
       a: 'You keep the plan until the end of the time you paid for, and you pay nothing more. Then you are on Free. Posts to X wait for a plan. Posts you already scheduled on other networks still post.',
     },
-    { q: 'Who takes the payment?', a: 'Paddle sells Builtiz plans, and handles the payment and the tax. You pay inside Builtiz, after you sign in.' },
+    {
+      q: 'Who takes the payment?',
+      a: FEATURES.billing
+        ? 'Paddle sells Builtiz plans, and handles the payment and the tax. You pay inside Builtiz, after you sign in.'
+        : 'When plans start, Paddle sells them, and handles the payment and the tax. You pay inside Builtiz, after you sign in.',
+    },
     { q: 'Does Builtiz make money any other way?', a: 'No. Builtiz makes money from plans only.' },
   ];
 }

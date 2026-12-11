@@ -41,7 +41,7 @@ export default function RefundsPage() {
     },
     {
       id: 'x-limits',
-      title: 'If X limits go down on a yearly plan',
+      title: 'Yearly plans and X limits',
       body: (
         <P>
           X limits can change if X changes its prices, with 30 days' notice. If yours go down while you pay yearly, you can ask for a refund of the unused
@@ -69,8 +69,10 @@ export default function RefundsPage() {
         title: 'In short',
         body: FEATURES.billing ? (
           <P>A full refund within 14 days of your first payment. No reason needed.</P>
-        ) : (
+        ) : FEATURES.plansShown ? (
           <P>Plans cannot be paid for yet. Once they can, this policy applies: a full refund within 14 days of your first payment.</P>
+        ) : (
+          <P>Builtiz has no paid plans yet. Once it has, this policy applies: a full refund within 14 days of your first payment.</P>
         ),
       }}
       sections={sections}

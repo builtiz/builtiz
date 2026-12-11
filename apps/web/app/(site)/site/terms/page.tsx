@@ -114,7 +114,7 @@ export default function TermsPage() {
             your money back.
           </P>
         </>
-      ) : (
+      ) : FEATURES.plansShown ? (
         <>
           <P>
             <A href="/pricing">Pricing</A> shows the plans and their prices. Plans cannot be paid for yet, and nothing is charged until they can.
@@ -125,6 +125,8 @@ export default function TermsPage() {
             your money back.
           </P>
         </>
+      ) : (
+        <P>Builtiz has no paid plans yet. Before any plan costs money, these terms will say its price and how payment works.</P>
       ),
     },
     {

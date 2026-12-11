@@ -28,7 +28,18 @@ const row = (id: ReturnType<typeof planRows>[number]['id']) => rows.find((one) =
 const cell = (id: ReturnType<typeof planRows>[number]['id'], name: (typeof PLAN_NAMES)[number]) => row(id).cells[PLAN_NAMES.indexOf(name)]!;
 
 /** Every sentence the page says outside the table. */
-const prose = [...pricingQuestions().flatMap((one) => [one.q, one.a]), ...Object.values(PRICING_WORDS), ...xLimitLines(), periodNote('month'), periodNote('year')];
+const prose = [
+  ...pricingQuestions().flatMap((one) => [one.q, one.a]),
+  ...Object.values(PRICING_WORDS),
+  ...xLimitLines(),
+  periodNote('month'),
+  periodNote('year'),
+  periodAnnouncement('month'),
+  periodAnnouncement('year'),
+  pricingAnswer(),
+  ...planRows().flatMap((one) => (one.note ? [one.note] : [])),
+  ...[true, false].flatMap((prelaunch) => Object.values(pricingNotice({ prelaunch, emailList: true })).filter((part) => typeof part === 'string')),
+];
 
 describe('the pricing page', () => {
   it('has one column per plan, the free plan first, and a cell per plan in every row', () => {
@@ -44,6 +55,10 @@ describe('the pricing page', () => {
     }
     expect(column('free').month).toEqual({ price: '$0', per: 'No card', alt: null });
     expect(column('free').year).toEqual(column('free').month);
+  });
+
+  it('ties the refund of unused months to X limits going down', () => {
+    expect(PRICING_WORDS.promiseYearly).toMatch(/^If they go down while you pay yearly/);
   });
 
   it('says the limits the API enforces', () => {
@@ -92,8 +107,11 @@ describe('the pricing page', () => {
   it('sells nothing while plans cannot be paid for', () => {
     expect(FEATURES.billing).toBe(false);
     expect(pricingStatus()).toBe('before');
-    expect(pricingNotice({ emailList: true })).toEqual({ strong: 'Plans start when Builtiz opens.', rest: 'Until then nothing is charged.', email: true });
-    expect(pricingNotice({ emailList: false }).email).toBe(false);
+    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Plans start when Builtiz opens.', rest: 'Until then nothing is charged.', email: true });
+    expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
+    // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
+    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Plans cannot be paid for yet.', rest: 'Nothing is charged.', email: false });
+    expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toMatch(/^When plans start, Paddle sells them/);
   });
 
   it('keeps every sentence to 20 words', () => {

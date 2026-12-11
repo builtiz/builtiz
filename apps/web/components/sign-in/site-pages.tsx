@@ -16,7 +16,7 @@ export function SitePages() {
               href={page.href}
               target="_blank"
               rel="noopener"
-              className="inline-flex h-11 items-center rounded-sm px-2 text-body text-ink-secondary underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-11 items-center rounded-sm px-2 text-body text-ink-secondary underline-offset-2 hover:text-foreground hover:underline"
             >
               {page.label}
             </a>
