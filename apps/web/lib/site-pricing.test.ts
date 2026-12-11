@@ -4,6 +4,7 @@ import { barLinks } from './site-networks';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
   monthsFree,
+  PLAN_ENDS,
   periodAnnouncement,
   periodNote,
   planColumns,
@@ -69,6 +70,17 @@ describe('the pricing page', () => {
 
   it('says a plan renews until you cancel, as the terms do', () => {
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toContain('A plan renews each month or each year until you cancel.');
+  });
+
+  it("says a cancel limits every network to Free, with Free's own number, as the billing job does", () => {
+    const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
+    expect(cancel).toContain(`From that day, ${PLANS.free.postsPerMonth} posts a month on other networks still post, and the rest wait for a plan.`);
+    expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
+    expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
+    // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
+    expect(PLAN_ENDS).toContain("Choose one before a post's time, and it posts then.");
+    // Decided 11 Dec: Free starts when the plan ends.
+    expect(PLAN_ENDS).toContain(`Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}.`);
   });
 
   it('says the limits the API enforces', () => {

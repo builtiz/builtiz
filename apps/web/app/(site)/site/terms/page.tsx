@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { PLAN_ENDS } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-seo';
 
 /**
@@ -117,6 +118,7 @@ export default function TermsPage() {
             You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
             your money back.
           </P>
+          <P>{PLAN_ENDS}</P>
         </>
       ) : FEATURES.plansShown ? (
         <>
@@ -132,6 +134,7 @@ export default function TermsPage() {
             You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
             your money back.
           </P>
+          <P>{PLAN_ENDS}</P>
         </>
       ) : (
         <P>Builtiz has no paid plans yet. Before any plan costs money, these terms will say its price and how payment works.</P>

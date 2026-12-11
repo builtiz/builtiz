@@ -1,12 +1,13 @@
 import { PLANS } from '@builtiz/contracts';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
+import { planHoldRefusal } from '../src/posts.controller.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -410,6 +411,58 @@ describe('plans through the API and the worker', () => {
     expect(stand.creates).toBe(1);
   });
 
+  // Decided 11 Dec: the claim is the backstop for Free's 15 off X too, so no path (a reconnect sending posts held for
+  // it after a plan ended) can post a 16th.
+  it("at publish on Free, a post off X past the month's 15 that went waits as needs_plan; the 15th goes; a plan covers it", async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'free']]);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const masto = await account(maya, 'mastodon', 'maya');
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [due] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'one too many', publishAt: sql`now() - interval '5 seconds'`, socialAccountId: masto, network: 'mastodon', status: 'scheduled' }).returning();
+    const asked = () => handle.db.transaction((tx) => deps.holdFor!(tx as never, due!));
+    // 14 went this month on Bluesky (every network but X counts together), and later ones scheduled do not count.
+    await seed(maya, sky, 'bluesky', 14, due!.publishAt);
+    await seed(maya, sky, 'bluesky', 5, new Date(due!.publishAt.getTime() + 60_000), { status: 'scheduled' });
+    expect(await asked()).toBeUndefined();
+    await seed(maya, sky, 'bluesky', 1, due!.publishAt);
+    expect(await asked()).toBe('needs_plan');
+    onPlans([[maya, 'builder']]);
+    expect(await asked()).toBeUndefined();
+  });
+
+  // Decided 11 Dec: Free starts when the plan ends. Schedule's count and the claim's both leave out what went before.
+  it("after a plan ends, Free's 15 count from its end: Schedule and the claim leave out the posts sent under the plan", async () => {
+    const maya = await api.person();
+    onPlans([[maya, undefined]]);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const ended = ahead(1, 10, 12);
+    await handle.db.insert(subscriptions).values({
+      accountId: maya.accountId,
+      provider: 'paddle',
+      providerEnv: 'sandbox',
+      providerSubscriptionId: 'sub_01endedbeforethemonthsend',
+      providerCustomerId: 'ctm_01endedbeforethemonthsend',
+      plan: 'builder',
+      billingInterval: 'month',
+      status: 'canceled',
+      providerUpdatedAt: ended,
+    });
+    // 15 went under the plan an hour before it ended, the same month.
+    await seed(maya, sky, 'bluesky', 15, new Date(ended.getTime() - 3_600_000));
+    const later = new Date(ended.getTime() + 3_600_000);
+    const made = await draft(maya, 'first on free');
+    expect(await check(maya, made.id, [{ socialAccountId: sky, text: 'first on free' }], later)).toEqual([{ socialAccountId: sky, leftOut: null, uses: null, planUses: { used: 1, of: 15 } }]);
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [due] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'claimed on free', publishAt: later, socialAccountId: sky, network: 'bluesky', status: 'scheduled' }).returning();
+    const asked = () => handle.db.transaction((tx) => deps.holdFor!(tx as never, due!));
+    expect(await asked()).toBeUndefined();
+    // 15 after it ended: Free's month is used.
+    await seed(maya, sky, 'bluesky', 15, new Date(ended.getTime() + 60_000));
+    expect(await asked()).toBe('needs_plan');
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'first on free' }], later))[0]).toMatchObject({ leftOut: { problem: 'plan_used' } });
+  });
+
   it("two X accounts claiming the plan's last X post at once: exactly one is sent, the other waits", async () => {
     const maya = await api.person();
     onPlans([[maya, 'builder']]);
@@ -498,6 +551,17 @@ describe('plans through the API and the worker', () => {
     expect(onFree.body.message).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
     // Move to drafts works for it.
     expect((await maya.agent.post(`/api/posts/${post.id}/cancel`)).status).toBe(200);
+  });
+
+  it("an edit of a post off X held ahead on Free says Free's 15 and the month, never 'at its time', which has not come", () => {
+    const now = Date.UTC(2026, 11, 11, 12);
+    const free = { name: 'free' as const, limits: PLANS.free };
+    expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe(
+      'Free covers 15 posts a month on networks other than X. This post is past them for December, so it will not be posted. Move it to drafts, or choose a plan.',
+    );
+    // Its time passed, or X: as before.
+    expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
   });
 
   // ---- After the independent review (8 Dec) ---------------------------------------------------------------------

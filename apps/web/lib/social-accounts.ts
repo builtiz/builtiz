@@ -497,8 +497,8 @@ export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'pr
 }
 
 /**
- * A post on another network than X held ahead of its time because a refund or a chargeback ended the plan (decided
- * 8 Dec 2026: then every network is limited to Free). Scheduling it again would be refused the same way: the person
+ * A post on another network than X held ahead of its time because the plan ended (decided 8 Dec 2026 for a refund or
+ * a chargeback, 11 Dec for every end: then every network is limited to Free). Scheduling it again would be refused the same way: the person
  * moves it to drafts, or chooses a plan, which sends it at its time.
  */
 export function heldAheadForPlan(post: Partial<Pick<Post, 'state' | 'network' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
@@ -542,9 +542,10 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     // says what is true on every plan, names the month that was counted, and offers what always works: never Schedule
     // again or Connect again (refused on a plan with no X), never "choose a plan" (wrong on a paid plan whose month is
     // full). The API, which knows the plan, says more when an edit is refused (posts.controller.ts). The exception: a
-    // post on another network than X held ahead of its time, which only a refund or a chargeback does, so the account
-    // is on Free (decided 8 Dec 2026).
-    if (account.state === 'connected' && heldAheadForPlan(post, when?.now)) {
+    // post on another network than X held ahead of its time, which only the end of a plan does, so the account is on
+    // Free (decided 8 Dec 2026, every end 11 Dec).
+    // Whatever its account's state: a plan sends it at its time, and a reconnect after that if it needs one.
+    if (heldAheadForPlan(post, when?.now)) {
       return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${monthOf(Date.parse(post.publishAt!))}, so it will not be posted. Move it to drafts, or choose a plan.` };
     }
     if (post.problem === 'needs_plan') {
