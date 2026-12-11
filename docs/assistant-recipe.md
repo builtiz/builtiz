@@ -1,0 +1,65 @@
+# Adding or re-checking an AI assistant
+
+As of 10 Dec 2026. Read this before you add an assistant to builtiz.com/assistants and to Settings › AI assistants, or re-check one. It runs as a slice, in the phases of `docs/slice-recipe.md`; this file adds what is particular to an assistant. ChatGPT's page (#127, #128) is the worked example. The page template is in `docs/site-guide.md` ("AI assistant"), the words in `docs/ui-copy.md`.
+
+Each line below cost a back-and-forth with the founder on 10 Dec. Following it, he does four things: sends the kickoff, answers one batch of decisions, presses Allow on Builtiz's screen, and says yes to each permanent delete.
+
+## 1. Start with one message from the founder
+
+A permission written in a file does not count. His yes must be his own message, in the session that acts on it, naming each action. If the session was started without it (by another session, or with a shorter message), send him this block, with the assistant's name filled in, and wait:
+
+```text
+Add <assistant> to builtiz.com end to end, by docs/assistant-recipe.md, and do the walk yourself in my Chrome or Terminal.
+For this session you may, on my accounts: remove any old Builtiz from <assistant>, add Builtiz with everything its form
+or command takes, ask it to draft and schedule test posts a week out and unschedule each one at once, and change its row
+in Builtiz Settings. Never post now. I press Allow on Builtiz's screen myself, and I say yes to each delete when you ask.
+```
+
+Read every result yourself: the assistant's chat or terminal, Builtiz Settings, Approvals. Never ask him to report what a screen shows.
+
+## 2. The order
+
+Finish one assistant end to end before you start the next.
+
+1. **Research.** Read the maker's own setup page today and date it in `source`. Note what the person must give it: a name, an address, an icon, a sign-in setting, a config line. Write the page you would make with no limits first, then cut it to what is true. Bring both, with the connected pieces, to the founder in one batch.
+2. **Plan the walk so nothing needs deleting halfway.** Start clean: remove the old Builtiz the assistant's own way (its menu on the web; `claude mcp remove builtiz` and the like in a terminal), with his yes. Then add it once, with everything it takes. A re-add can skip screens a first add shows: ChatGPT reused the sign-in and skipped both its card and Builtiz's Allow, so a re-add never proves the first-add path.
+3. **Walk it, and capture as you go.**
+   - A web assistant: Claude in Chrome, in his Chrome.
+   - A terminal assistant: `run_in_terminal` runs one shell line in a tab he can see. Inside the assistant's own screen (Claude Code's `/mcp`, then "Authenticate"), he types: send him the exact keys in one message, then read the tab with `read_terminal`.
+   - Capture each screen the page will show: the filled form (not submitted), or the command and what it prints, or the config lines; then the first-add screens and the chat.
+   - Note the name the assistant gives itself and the address it returns to: the capture job needs both (`allow` and `returnTo` in `lib/site-captures.json`). Builtiz's own Allow screen comes from that job (`pnpm --filter @builtiz/e2e captures`), never from a walk.
+4. **Try it.** Ask the assistant: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz's Bluesky and one for its X." Then schedule one for a week out and unschedule it at once. Change its row in Settings and try again. Check that it is still signed in 20 minutes later.
+5. **Build.** Fill the data and draw nothing by hand:
+   - `lib/site-assistants.ts`: `lastTested` as the walk's day in UTC (a day ahead of UTC hides the page), the Settings step (`copy`, and `download` when it takes a file), and a dated comment on what the walk showed. Change `step` and `steps` only where the walk differed.
+   - `lib/site-assistant-pages.ts` `connect`: the steps by kind, each with a `see:` line from the walk; `tryIt`; `fixes`, one for each thing that went differently; `chat` when the assistant has one; the pictures, each with its alt and the day it was taken.
+   - A step kind that does not exist yet is added to `ConnectStep`, and the build fails until the page draws it. Still to come (`docs/PROGRESS.md`, "Next"): Claude Code's terminal kind (a command and the line it prints), Codex's file kind (the lines to add to its config).
+   - The assistant's test in `lib/site-assistants.test.ts` holds the page and Settings to the same labels and files.
+6. **Check it as a person.** Look at 375 and 1280 px, with real clicks: every Copy, every download, every link to the fixes. Then Settings › AI assistants in a local app, signed in as the e2e person (`apps/e2e/tests/person.ts`, a test account on localhost only): pick the assistant in the select.
+7. **Run the reviews unasked:** a Fable copy review (`docs/ui-copy.md`), a UX review and a design review, and a code review if code changed. Weigh each finding. Show the founder the page once they are quiet.
+8. **Clean up.** Ask once to delete the test drafts. Leave one Builtiz in the assistant and one row for it in Settings. Tell him which test chats stay in his history.
+9. **Records:** the Register row, the Task Board card, `docs/PROGRESS.md`, the pull request's body, and each doc the change makes untrue (`docs/site-guide.md`'s "AI assistant" section; `docs/design-system.md` for a new step kind).
+
+## 3. Pictures
+
+A chat, a terminal or a screen drawn in HTML is never shown as if real (`docs/design-system.md`). Each picture is a real capture, with the day of the walk.
+
+- **The browser:** Claude in Chrome's `zoom` with `save_to_disk` gives about 1.2 M pixels. Hide the assistant's header, message box and fades for the capture, and say so in the code comment. Join tall pieces at an empty row with ffmpeg `vstack`.
+- **A terminal:** `screencapture -l <window id>` of the Terminal window, cropped to the command and what it prints. No user name, folder path or other window in the frame. A step may instead quote the printed line in its `see:`, with no picture.
+- **Mark the fields:** a box round each field to fill, in Builtiz's orange (`drawbox=…:color=0xFF4F00@1:t=5`).
+- **Save:** lossless webp (`cwebp -lossless -z 9`) in `apps/web/site-pictures/assistants/`.
+- **Read every word in the picture against `docs/ui-copy.md`.** An assistant's own draft can carry a word the site keeps off; it did twice on 10 Dec. Retake with a clearer ask, or crop, rather than edit the picture.
+- **No personal details:** no names, email addresses or other people's accounts. The samples are about Builtiz itself, from Builtiz's own accounts.
+- **See how the assistant shows Builtiz in a chat.** ChatGPT showed a broken picture until Builtiz was added with its icon.
+
+## 4. Safety
+
+- Never ask an assistant to post now. Schedule test posts a week out, and unschedule each one at once.
+- Never type a password of his. A sign-in that asks for one goes to him.
+- A permanent delete (an app in the assistant, the test drafts) needs his yes at that moment, even though the kickoff names it. Ask once for each, naming what goes and that it can't be undone.
+
+## 5. Done means
+
+- The page and Settings say the same thing, and the test holds them to the same labels and files.
+- `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy` and `pnpm check:captures` pass.
+- The reviews are quiet, and the founder has seen the page once.
+- The test drafts are gone, and the records are current.
