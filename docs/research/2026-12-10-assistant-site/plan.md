@@ -4,11 +4,11 @@ As of 10 Dec 2026. Decided: on 10 Dec the founder answered the three questions i
 
 ## What to build, in order
 
-Two pull requests now and a small one after the LinkedIn tests, each with its own preview shown to the founder before merge (`docs/site-guide.md`, "Previews before code").
+Two pull requests in the build (Task Board card Launch 7) and a small one after the LinkedIn tests, each with its own preview shown to the founder before merge (`docs/site-guide.md`, "Previews before code").
 
 ### 1. Home section and the network-page sections (about 1 day)
 
-- **Home (10 Dec, 15):** one new screen after "Where Builtiz posts", before the Calendar, drawn only while `shownAssistants()` is not empty. A heading and one line, one row per shown assistant (`AssistantLogo`, name, "Last tested {date}", a link to its page), "All assistants", and the real Approvals picture the capture job already takes (`approvals-{id}.webp` of the first shown assistant). No address to copy until sign-ups open: at launch the Settings address and its Copy join the screen (about 1 hour). Home goes from 3 picture screens to 4 (the cap is 5).
+- **Home (10 Dec, 15):** one new screen after "Where Builtiz posts", before the Calendar, drawn only while `shownAssistants()` is not empty. A heading and one line, one row per shown assistant (`AssistantLogo`, name, "Last tested {date}", a link to its page), "All assistants", and the real Approvals picture the capture job already takes (`approvals-{id}.webp` of the first shown assistant). No address to copy until sign-ups open (the week of 1 Feb, Register 10 Dec, 12): then the Settings address and its Copy join the screen (about 1 hour). Home goes from 3 picture screens to 4 (the cap is 5).
   - Write the home section's words for Home. If they repeat `ASSISTANTS_WORDS` and the rows, the overlap check may find more than half of `/assistants` inside Home, since `/assistants` is a short page. Run the check on the pair before choosing the words.
 - **Network pages (10 Dec, 17):** a section "From your AI assistant" before Questions on each network page that an assistant was tested with in the last 90 days: one line, one row per tested assistant, "All AI assistants". Today that is Bluesky's page only.
 - **Assistant pages:** one line in "What {name} needs": the networks it was tested with, each linked, and the date.
@@ -29,7 +29,7 @@ Two pull requests now and a small one after the LinkedIn tests, each with its ow
 
 ### 3. Searched questions answered on the pages that exist (10 Dec, 17; about 1 day with pull request 1's sections)
 
-- **Now, from the 9 Dec Bluesky test:** Claude's and ChatGPT's pages answer "Can Claude post to social media for me?" and "Can ChatGPT post to social media for me?" in their Questions: yes, through Builtiz, with what was tested and when.
+- **In pull request 1, from the 9 Dec Bluesky test:** Claude's and ChatGPT's pages answer "Can Claude post to social media for me?" and "Can ChatGPT post to social media for me?" in their Questions: yes, through Builtiz, with what was tested and when.
 - **The LinkedIn tests, by the founder:** Claude and ChatGPT, each with LinkedIn, the way the 9 Dec tests ran (a draft, scheduled, then unscheduled; nothing posted). Each test notes what was asked, what the assistant did, the draft's words, LinkedIn's version, and anything seen only on that pair. The prompt goes in the notes folder, as the 10 Dec re-check prompts did.
 - **Then:** LinkedIn's page gets its "From your AI assistant" section, and LinkedIn's page and the two assistant pages answer "Can Claude post to LinkedIn?" and "Can ChatGPT post to LinkedIn?", each with its test date. An answer lapses with its test, after 90 days.
 - **No pair pages (10 Dec, 17).** A pair page waits for search volumes (signing in to the Ahrefs connector gives them). If volumes, or a test that finds something only one pair shows, make the case for one, it goes back to the founder as a new question; this research points to a guide written by hand from its own test (`questions.md`, option C), not the 2 Dec template. `docs/site-guide.md`'s assistant x network section says so, in place of the template filled from data, and its other mentions of pair pages (the page list, the network and assistant templates, the new-assistant checklist) follow.
@@ -60,6 +60,6 @@ The founder's 10 Dec go-ahead covers the home page, docs and assistant x network
 
 - **Search evidence is thin:** autocomplete shows that people type a phrase, not how many do. The search tool's results are not Google's order. Whether rivals' pair pages bring traffic, or are indexed, was not checked.
 - **Logos on Home:** the makers' logos move onto the most-seen page. The risk was accepted on 10 Dec: they come out if either company asks.
-- **Until launch, Home's new screen leads to steps no visitor can finish** (sign-ups are off), as the assistant and network pages already do.
+- **Until sign-ups open, Home's new screen leads to steps no visitor can finish**, as the assistant and network pages already do.
 - **The overlap check is not built as a script yet** (`scripts/check-pages.mjs`); tests check it from data.
 - **Re-tests:** every shown answer needs its test every 90 days, or it hides itself. The two LinkedIn answers add two tests a quarter to the founder's hands.
