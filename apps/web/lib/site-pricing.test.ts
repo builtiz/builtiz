@@ -63,7 +63,12 @@ describe('the pricing page', () => {
   });
 
   it('ties the refund of unused months to X limits going down', () => {
-    expect(PRICING_WORDS.promiseYearly).toMatch(/^If they go down while you pay yearly/);
+    // "they" could be read as X's prices, named in the sentence before; the refund policy says "yours".
+    expect(PRICING_WORDS.promiseYearly).toMatch(/^If your X limits go down while you pay yearly/);
+  });
+
+  it('says a plan renews until you cancel, as the terms do', () => {
+    expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toContain('A plan renews each month or each year until you cancel.');
   });
 
   it('says the limits the API enforces', () => {

@@ -178,7 +178,7 @@ export const PRICING_WORDS = {
   promiseWhile: 'For as long as you keep your plan.',
   promiseX: 'X limits can change if X changes its prices. You get 30 days’ notice.',
   /** Decided 11 Dec 2026; the refund policy says the same. */
-  promiseYearly: 'If they go down while you pay yearly, you can ask for a refund of the unused months.',
+  promiseYearly: 'If your X limits go down while you pay yearly, you can ask for a refund of the unused months.',
   refund: 'A full refund within 14 days of your first payment, with no reason needed.',
   launchTitle: 'Get an email when Builtiz opens.',
   launchLine: 'Builtiz is not open to new accounts yet.',
@@ -197,6 +197,9 @@ export function xLimitLines(): string[] {
     'Builtiz shows how many are left before you schedule. At the limit, your other networks keep posting.',
   ];
 }
+
+/** The terms say the same in "Paying for Builtiz". */
+const RENEWS = 'A plan renews each month or each year until you cancel.';
 
 /**
  * The questions, open on the page: an even number, so two columns leave no empty cell. Each answer is what the
@@ -218,8 +221,8 @@ export function pricingQuestions(): { q: string; a: string }[] {
     {
       q: 'Who takes the payment?',
       a: FEATURES.billing
-        ? 'Paddle sells Builtiz plans, and handles the payment and the tax. You pay inside Builtiz, after you sign in.'
-        : 'When plans start, Paddle sells them, and handles the payment and the tax. You pay inside Builtiz, after you sign in.',
+        ? `Paddle sells Builtiz plans, and handles the payment and the tax. You pay inside Builtiz, after you sign in. ${RENEWS}`
+        : `When plans start, Paddle sells them, and handles the payment and the tax. You pay inside Builtiz, after you sign in. ${RENEWS}`,
     },
     { q: 'Does Builtiz make money any other way?', a: 'No. Builtiz makes money from plans only.' },
   ];
