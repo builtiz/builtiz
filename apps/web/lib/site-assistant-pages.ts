@@ -270,7 +270,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
             alt: 'ChatGPT\'s form "Add custom MCP server", with 4 fields marked in orange. The icon is builtiz-icon.png, Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
             takenOn: '2026-12-10',
           },
-          line: 'Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
+          line: 'Under "Icon", choose the file you downloaded. ChatGPT takes an icon only here, and chats show a broken picture without one. Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
           // A first add, 9 Dec and 10 Dec 2026, the icon seen on the card on 10 Dec; a reinstall skips the card (fixes).
           see: 'A card with Builtiz\'s icon and "Continue to Builtiz".',
         },
@@ -291,10 +291,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
         },
       ],
-      // On Builtiz's own account, 10 Dec 2026, after Builtiz was added again with its icon: one draft saved, nothing
-      // scheduled, then deleted. ChatGPT's header and message box were hidden, and two pieces joined at an empty row.
+      // On Builtiz's own account, 10 Dec 2026, after Builtiz was added again with its icon: two drafts saved, nothing
+      // scheduled, then deleted. ChatGPT's header and message box were hidden, two pieces joined at an empty row, and
+      // its last line cut under the button (it said "platform-specific", a word the site keeps off).
       chat: {
-        alt: 'A chat in ChatGPT. The message, after @Builtiz and its icon: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT drafts one for each, from Builtiz\'s accounts. Under them, a button says "Review & approve in Builtiz", and a line says nothing was scheduled.',
+        alt: 'A chat in ChatGPT. The message, after Builtiz\'s icon and name: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT saves both as drafts in Builtiz. Below are the two drafts, each under its account\'s name. Last, a button says "Review & approve in Builtiz".',
         takenOn: '2026-12-10',
       },
       tryIt: {
@@ -309,7 +310,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
         { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz\'s screen did not show. To keep one Builtiz, uninstall the other in Plugins.' },
         // 10 Dec 2026: Builtiz added without an icon showed a broken picture; deleted and added again with it, the icon showed.
-        { happens: 'In a chat, a broken picture shows beside Builtiz.', todo: 'ChatGPT takes Builtiz\'s icon only when you add Builtiz. In Plugins, press "Manage", open Builtiz and press "Delete app". Then add Builtiz again from step 1, with the icon. In our test, the icon then showed in chats.' },
+        { happens: 'In a chat, a broken picture shows beside Builtiz.', todo: 'ChatGPT takes Builtiz\'s icon only when you add Builtiz. In Plugins, press "Manage", open Builtiz and press "Delete app" at the bottom. Press "Delete app" again to confirm. ChatGPT says this deletes Builtiz and its connections for good. Then add Builtiz again from step 1, with the icon. In our test, the icon then showed in chats. You may need to press "Allow" in Builtiz again, as in step 3. We did not test that part.' },
         { happens: 'In a chat, ChatGPT shows a box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
         // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
         { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'Read the note. The choice in that box is still yours. In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our test message.' },
