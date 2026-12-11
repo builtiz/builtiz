@@ -143,9 +143,11 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     // After a Disconnect in Builtiz, or after posting is turned on for a Drafts-only connection, ChatGPT shows this card.
     expect(words('chatgpt')).toContain('"Your Builtiz connection has expired"');
     expect(words('chatgpt')).toContain('"Reconnect"');
-    // ChatGPT once flagged Builtiz's wait-for-your-yes request on its box: said as seen once, and not about the post.
+    // ChatGPT flagged its box twice on 10 Dec: Builtiz's wait-for-your-yes request, then words in the test message.
     expect(words('chatgpt')).toContain('"Suspicious Instruction"');
-    expect(words('chatgpt')).toContain('In our test, ChatGPT once showed this red note');
+    expect(words('chatgpt')).toContain('In our test, ChatGPT showed this red note on its own box twice.');
+    // Off the main path, also from the 10 Dec walk: a second add under another name reused ChatGPT's sign-in.
+    expect(words('chatgpt')).toContain('Builtiz did not open after "Continue to Builtiz".');
     expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
     // 9 Dec's "Primary is now connected" did not show on 10 Dec; "Primary" showed on the card that asks to reconnect.
     expect(words('chatgpt')).not.toMatch(/Primary is now connected/);
@@ -284,7 +286,10 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
     expect(of('allow').line).toContain('"Reconnect"');
     // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
-    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?", with the same title as Builtiz\'s screen');
+    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
+    expect(connect.tryIt.asks).toContain('the same title as Builtiz\'s screen');
+    // One of the two 10 Dec walks showed no box before the draft, so the page does not promise one.
+    expect(connect.tryIt.asks).toMatch(/^ChatGPT may /);
     expect(connect.tryIt.asks).not.toContain('Always allow');
   });
 

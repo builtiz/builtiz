@@ -265,7 +265,15 @@ function TryItPart({ tryIt, name }: { tryIt: TryIt; name: string }) {
       <p className={`mt-2 ${STEP}`}>{tryIt.line}</p>
       <CopyText text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{tryIt.asks}</p> : null}
-      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
+      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
+      {/* What the walk showed off the main path (a name clash, a card, a note) is in Questions, so the steps lead there. */}
+      <p className={`mt-4 ${STEP}`}>
+        {`If ${name} shows something else, `}
+        <a href="#questions" className="underline underline-offset-4">
+          see Questions
+        </a>
+        .
+      </p>
     </div>
   );
 }

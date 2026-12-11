@@ -222,13 +222,13 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       steps: [
         {
           kind: 'path',
-          title: 'Add Builtiz in ChatGPT on the web',
+          title: 'Add Builtiz on the web',
           where: "In ChatGPT's left sidebar, open",
           path: ['Plugins', 'Add', 'Add custom MCP server'],
           fields: [
             { label: 'Name', value: 'Builtiz', copy: false },
             { label: 'Server URL', value: ADDRESS, copy: true },
-            { label: 'Authentication', value: 'OAuth, already chosen', copy: false },
+            { label: 'Authentication', value: 'OAuth (already chosen)', copy: false },
           ],
           line: 'Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
         },
@@ -236,13 +236,15 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
-          line: 'Sign in if you aren\'t already. Choose what ChatGPT may do, and press Allow. To let it schedule, choose "Schedule after you confirm in the chat" now. Choosing it later means pressing "Reconnect" in ChatGPT.',
+          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
+          line: 'Sign in to Builtiz if it asks. Choose what ChatGPT may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. If you choose "Drafts only" and change it later, ChatGPT shows a card. Press "Reconnect" there, then Allow in Builtiz again.',
         },
       ],
       tryIt: {
-        line: 'In a new chat, type @Builtiz and pick it from the list. Then send this.',
+        line: 'To check that it works, open a new chat, type @Builtiz and pick it from the list. Then send this.',
         prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
-        asks: 'ChatGPT first asks in its own box, "Allow ChatGPT to use Builtiz?", with the same title as Builtiz\'s screen. Press "Allow once" there.',
+        // Seen before the draft in one of the two 10 Dec walks, so "may".
+        asks: 'ChatGPT may first show its own box, "Allow ChatGPT to use Builtiz?". It has the same title as Builtiz\'s screen. If it shows, press "Allow once".',
       },
     },
     limits: [
@@ -259,15 +261,18 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // "…" and "Uninstall" as ChatGPT's Plugins page showed them on 10 Dec 2026.
     disconnect: 'In ChatGPT, open Plugins, press "…" beside Builtiz, then "Uninstall".',
     faq: [
+      // Before setting up, then in the order of the steps, then the rest.
       { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
+      { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
+      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
+      // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
+      { q: 'Builtiz did not open after "Continue to Builtiz". What now?', a: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz was connected. To keep one Builtiz, uninstall the other in Plugins.' },
       { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
-      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own. In our test, it showed before ChatGPT saved a draft or scheduled a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
+      // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
+      { q: 'ChatGPT shows "Suspicious Instruction". What now?', a: 'In our test, ChatGPT showed this red note on its own box twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our own message. You still choose in that box.' },
       { q: 'ChatGPT says "Your Builtiz connection has expired". What now?', a: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz. It also showed it after we changed ChatGPT from "Drafts only" to scheduling in Builtiz\'s Settings.' },
       { q: 'ChatGPT shows "Primary". Is that Builtiz?', a: 'Yes. In our test, ChatGPT showed "Primary" on its card that asks you to reconnect Builtiz.' },
-      { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
-      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own. In our test, it showed before ChatGPT saved a draft or scheduled a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
-      // Seen once on 10 Dec 2026, about schedule_post's request to wait for the person's yes.
-      { q: 'ChatGPT shows "Suspicious Instruction". What now?', a: 'In our test, ChatGPT once showed this red note on its own box. The note was about Builtiz telling ChatGPT to wait for your yes. It was not about your post. You still choose in that box.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
     ],
   },
