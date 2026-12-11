@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
+import { CircleCheck } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type ConnectStep, type TryIt } from '@/lib/site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ADDRESS, ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -77,6 +78,13 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           </div>
           <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
+          {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10 Dec, 10). */}
+          {connect ? (
+            <div className="mt-5 max-w-[36rem]">
+              <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
+              <CopyText text={address} what="Builtiz's address" />
+            </div>
+          ) : null}
           <p className="mt-3 text-body text-muted-foreground">
             {`Last tested in ${assistant.name} on `}
             <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
@@ -103,7 +111,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                   <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
                 ))}
               </ol>
-              <TryItPart tryIt={connect.tryIt} name={assistant.name} />
+              <TryItPart tryIt={connect.tryIt} name={assistant.name} toFixes={(connect.fixes?.length ?? 0) > 0} />
             </>
           ) : (
           /* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */
@@ -126,6 +134,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           </ol>
           )}
         </section>
+
+        {connect?.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
         <Block id="prompts" title="Things to ask" lines={page.prompts} />
@@ -190,6 +200,7 @@ function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: nu
           {step.title}
         </h3>
         <StepBody step={step} number={number} id={id} name={name} />
+        {step.see ? <SeeLine text={step.see} /> : null}
       </div>
     </li>
   );
@@ -256,8 +267,49 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
   }
 }
 
+/** What shows once a step is done, as the walk saw it, so a person can tell the step worked (Register 10 Dec, 10). */
+function SeeLine({ text }: { text: string }) {
+  return (
+    <p className="mt-4 flex items-start gap-2 text-body leading-6 text-ink-secondary">
+      <CircleCheck aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-posted-foreground" />
+      <span>
+        <span className="font-semibold text-foreground">You should see: </span>
+        {text}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * What can go differently from the steps, and what to do (Register 10 Dec, 10): a list of pairs, what happens over
+ * what to do on a phone, side by side from 640 px, as the fields card is.
+ */
+function Fixes({ fixes }: { fixes: Fix[] }) {
+  return (
+    <section aria-labelledby="different" className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
+      <h2 id="different" className={H2}>
+        If something looks different
+      </h2>
+      <div className="mt-6 rounded-lg bg-card shadow-card">
+        <p aria-hidden="true" className="hidden grid-cols-[16rem_minmax(0,1fr)] gap-x-6 border-b border-input-edge/30 px-4 py-3 text-body font-semibold text-ink-secondary sm:grid">
+          <span>What happens</span>
+          <span>What to do</span>
+        </p>
+        <dl className="flex flex-col divide-y divide-input-edge/30">
+          {fixes.map((fix) => (
+            <div key={fix.happens} className="grid gap-x-6 gap-y-1.5 px-4 py-4 sm:grid-cols-[16rem_minmax(0,1fr)]">
+              <dt className="text-body leading-6 font-semibold">{fix.happens}</dt>
+              <dd className="text-body leading-6 text-ink-secondary">{fix.todo}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+  );
+}
+
 /** After the steps: what to send, what the assistant shows first, and what Builtiz answers, as the walk showed it. */
-function TryItPart({ tryIt, name }: { tryIt: TryIt; name: string }) {
+function TryItPart({ tryIt, name, toFixes }: { tryIt: TryIt; name: string; toFixes: boolean }) {
   return (
     // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width.
     <div className="border-t border-input-edge/30 pt-6 pl-14">
@@ -266,11 +318,11 @@ function TryItPart({ tryIt, name }: { tryIt: TryIt; name: string }) {
       <CopyText text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{tryIt.asks}</p> : null}
       <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
-      {/* What the walk showed off the main path (a name clash, a card, a note) is in Questions, so the steps lead there. */}
+      {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {`If ${name} shows something else, `}
-        <a href="#questions" className="underline underline-offset-4">
-          see Questions
+        <a href={toFixes ? '#different' : '#questions'} className="underline underline-offset-4">
+          {toFixes ? 'see what to do' : 'see Questions'}
         </a>
         .
       </p>

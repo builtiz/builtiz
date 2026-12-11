@@ -16,12 +16,22 @@ import { ADDRESS } from './assistant-step';
  *   `copy` has Copy. Labels are drawn only for a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
  * - `press`: a button the assistant shows, quoted in its line.
  * - `allow`: Builtiz's own Allow screen, a real capture cropped to the choices (`allow-{id}` in lib/site-captures.json).
+ * `see`, on any kind: what shows once the step is done, as the walk saw it, so a person can tell the step worked
+ * (Register 10 Dec, 10). Left out where no walk saw it.
  * A new kind (a command and what it prints, for a terminal) is added here, in `connectWords` and in the page's switch.
  */
-export type ConnectStep =
-  | { kind: 'path'; title: string; where: string; path: string[]; fields: { label: string; value: string; copy: boolean }[]; line: string }
-  | { kind: 'press'; title: string; line: string }
-  | { kind: 'allow'; title: string; line: string };
+export type ConnectStep = { title: string; line: string; see?: string } & (
+  | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean }[] }
+  | { kind: 'press' }
+  | { kind: 'allow' }
+);
+
+/** What can go differently from the steps, as the walk saw it, and what to do (Register 10 Dec, 10). */
+export interface Fix {
+  /** What the person sees or what happens, the assistant's words quoted. */
+  happens: string;
+  todo: string;
+}
 
 /** The last part, after the steps: what to send, and what the assistant shows first (its own box), if anything. */
 export interface TryIt {
@@ -37,12 +47,13 @@ export const DRAFT_ANSWER = 'Saved the draft. Nothing was scheduled.';
 export function connectWords(connect: AssistantPage['connect']): string[] {
   if (!connect) return [];
   const steps = connect.steps.flatMap((step): string[] => {
+    const see = step.see ? [step.see] : [];
     switch (step.kind) {
       case 'path':
-        return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), step.line];
+        return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), step.line, ...see];
       case 'press':
       case 'allow':
-        return [step.title, step.line];
+        return [step.title, step.line, ...see];
       default: {
         // A new kind must say here which of its words the tests read.
         const unknown: never = step;
@@ -50,7 +61,8 @@ export function connectWords(connect: AssistantPage['connect']): string[] {
       }
     }
   });
-  return [...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : [])];
+  const fixes = (connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo]);
+  return [...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : []), ...fixes];
 }
 
 export interface AssistantPage {
@@ -64,8 +76,11 @@ export interface AssistantPage {
   disconnect: string;
   /** At least 4 questions, true and written for this assistant. */
   faq: { q: string; a: string }[];
-  /** Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. */
-  connect?: { steps: ConnectStep[]; tryIt: TryIt };
+  /**
+   * Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. Its
+   * `fixes` are drawn after "Try it", under "If something looks different"; a fact there is not also in `faq`.
+   */
+  connect?: { steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[] };
 }
 
 /**
@@ -231,13 +246,24 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
             { label: 'Authentication', value: 'OAuth (already chosen)', copy: false },
           ],
           line: 'Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
+          // A first add, 9 Dec and 10 Dec 2026; a reinstall skips the card (fixes, below).
+          see: 'A card for Builtiz, with "Continue to Builtiz".',
         },
-        { kind: 'press', title: 'Continue to Builtiz', line: 'ChatGPT then shows a card for Builtiz. Press "Continue to Builtiz" on it.' },
+        {
+          kind: 'press',
+          title: 'Continue to Builtiz',
+          line: 'Press "Continue to Builtiz" on the card.',
+          // 9 Dec 2026; a person who is signed out signs in first (the sign-in keeps the request, #124).
+          see: 'Builtiz opens and asks "Allow ChatGPT to use Builtiz?". If you\'re signed out, it asks you to sign in first.',
+        },
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
           // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Sign in to Builtiz if it asks. Choose what ChatGPT may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. If you choose "Drafts only" and change it later, ChatGPT shows a card. Press "Reconnect" there, then Allow in Builtiz again.',
+          line: 'Choose what ChatGPT may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          // 9 Dec 2026, a first add. ChatGPT's toast is not quoted: it said "Primary is now connected" on 9 Dec and
+          // "Builtiz plugin installed" on a reinstall on 10 Dec.
+          see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
         },
       ],
       tryIt: {
@@ -246,6 +272,18 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         // Seen before the draft in one of the two 10 Dec walks, so "may".
         asks: 'ChatGPT may first show its own box, "Allow ChatGPT to use Builtiz?". It has the same title as Builtiz\'s screen. If it shows, press "Allow once".',
       },
+      // In the order of the steps, then the rest. Each is from a walk on 9 or 10 Dec 2026.
+      fixes: [
+        { happens: 'ChatGPT says "An app with this name already exists".', todo: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
+        // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
+        { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz was connected. To keep one Builtiz, uninstall the other in Plugins.' },
+        { happens: 'ChatGPT shows its own box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
+        // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
+        { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our own message. You still choose in that box.' },
+        // 10 Dec 2026: ChatGPT read "Drafts only" and would not schedule, even when asked to.
+        { happens: 'ChatGPT drafts but does not schedule.', todo: 'In our test, this happened when ChatGPT was allowed "Drafts only". In Builtiz, open Settings, then AI assistants, and change what ChatGPT may do. The next time you ask, ChatGPT asks you to reconnect.' },
+        { happens: 'ChatGPT says "Your Builtiz connection has expired".', todo: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz, and after a change from "Drafts only". It named Builtiz "Primary" on that card.' },
+      ],
     },
     limits: [
       // Tested on the founder's Plus plan, 9 Dec 2026: the page names only that plan (Register 9 Dec, 15).
@@ -261,18 +299,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // "…" and "Uninstall" as ChatGPT's Plugins page showed them on 10 Dec 2026.
     disconnect: 'In ChatGPT, open Plugins, press "…" beside Builtiz, then "Uninstall".',
     faq: [
-      // Before setting up, then in the order of the steps, then the rest.
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
       { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
       { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
-      { q: 'ChatGPT says "An app with this name already exists". What now?', a: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card.' },
-      // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
-      { q: 'Builtiz did not open after "Continue to Builtiz". What now?', a: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz was connected. To keep one Builtiz, uninstall the other in Plugins.' },
       { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
-      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own. In our test, it showed before ChatGPT saved a draft or scheduled a post. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
-      // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
-      { q: 'ChatGPT shows "Suspicious Instruction". What now?', a: 'In our test, ChatGPT showed this red note on its own box twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our own message. You still choose in that box.' },
-      { q: 'ChatGPT says "Your Builtiz connection has expired". What now?', a: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after a Disconnect in Builtiz. It also showed it after we changed ChatGPT from "Drafts only" to scheduling in Builtiz\'s Settings.' },
-      { q: 'ChatGPT shows "Primary". Is that Builtiz?', a: 'Yes. In our test, ChatGPT showed "Primary" on its card that asks you to reconnect Builtiz.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own. Builtiz also tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
     ],
   },

@@ -145,9 +145,9 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(words('chatgpt')).toContain('"Reconnect"');
     // ChatGPT flagged its box twice on 10 Dec: Builtiz's wait-for-your-yes request, then words in the test message.
     expect(words('chatgpt')).toContain('"Suspicious Instruction"');
-    expect(words('chatgpt')).toContain('In our test, ChatGPT showed this red note on its own box twice.');
+    expect(words('chatgpt')).toContain('In our test, ChatGPT showed this note twice.');
     // Off the main path, also from the 10 Dec walk: a second add under another name reused ChatGPT's sign-in.
-    expect(words('chatgpt')).toContain('Builtiz did not open after "Continue to Builtiz".');
+    expect(words('chatgpt')).toContain('Builtiz does not open after "Continue to Builtiz".');
     expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
     // 9 Dec's "Primary is now connected" did not show on 10 Dec; "Primary" showed on the card that asks to reconnect.
     expect(words('chatgpt')).not.toMatch(/Primary is now connected/);
@@ -284,13 +284,35 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
 
   it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
     expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
-    expect(of('allow').line).toContain('"Reconnect"');
+    // Choosing "Drafts only" and changing it later is off the main path: a fix, which ends at "Reconnect".
+    const draftsOnly = connect.fixes!.find((fix) => fix.happens === 'ChatGPT drafts but does not schedule.')!;
+    expect(draftsOnly.todo).toContain('"Drafts only"');
+    expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", then Allow in Builtiz\./);
     // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
     expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
     expect(connect.tryIt.asks).toContain('the same title as Builtiz\'s screen');
     // One of the two 10 Dec walks showed no box before the draft, so the page does not promise one.
     expect(connect.tryIt.asks).toMatch(/^ChatGPT may /);
     expect(connect.tryIt.asks).not.toContain('Always allow');
+  });
+
+  it('says after each step what shows next, as the walks saw it (Register 10 Dec, 10)', () => {
+    expect(connect.steps.every((step) => step.see)).toBe(true);
+    // The card is what step 1 leads to; step 2 presses it, and its line no longer says the card shows.
+    expect(of('path').see).toContain('"Continue to Builtiz"');
+    expect(of('press').line).not.toMatch(/shows a card/);
+    expect(of('press').see).toContain('"Allow ChatGPT to use Builtiz?"');
+    // ChatGPT's toast differed by day ("Primary is now connected" on 9 Dec, "Builtiz plugin installed" on 10 Dec): not quoted.
+    expect(of('allow').see).toBe('Back in ChatGPT, Builtiz is listed in Plugins.');
+  });
+
+  it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
+    const page = ASSISTANT_PAGES.chatgpt!;
+    const faq = page.faq.map((item) => `${item.q} ${item.a}`).join(' ');
+    for (const fix of connect.fixes!) {
+      const quoted = fix.happens.match(/"[^"]+"/g) ?? [];
+      for (const label of quoted) expect(faq, label).not.toContain(label === '"Allow ChatGPT to use Builtiz?"' ? 'In our test' : label);
+    }
   });
 
   it('quotes Builtiz\'s own answer to a new draft, word for word as the API sends it', () => {
