@@ -1,6 +1,6 @@
 # AI assistants on the site: questions for the founder
 
-As of 10 Dec 2026. Three questions, one per piece; each is answered with one letter. Each answer becomes its own Register row before anything is built on it. The facts and their sources are in `study.md`, what each answer builds is in `plan.md`, and the wireframes are on the design canvas, one canvas page per question.
+As of 10 Dec 2026. **Answered 10 Dec: A, A, B** (the founder: "4: A A B"), recorded as the Register rows 10 Dec, 15, 16 and 17; `plan.md` follows them. Three questions, one per piece; each is answered with one letter. Each answer becomes its own Register row before anything is built on it. The facts and their sources are in `study.md`, what each answer builds is in `plan.md`, and the wireframes are on the design canvas, one canvas page per question.
 
 ## 1. Home: how, and from when, do the tested assistants show on the home page?
 
