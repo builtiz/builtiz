@@ -93,10 +93,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     // scheduling allowed in Settings took a second sign-in ("needs additional permissions"). Still signed in 20
     // minutes after Allow, so it renews Builtiz's 15-minute key itself.
     lastTested: '2026-12-12',
-    step: { words: 'In your terminal, run this command. It adds Builtiz to Claude Code for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
+    step: { words: 'In your terminal, outside Claude Code, run this command. It adds Builtiz to Claude Code for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
     steps: [
       { words: 'Then run this command to sign in. Builtiz opens in your browser.', copy: 'claude mcp login builtiz' },
-      { words: 'Sign in to Builtiz, choose what Claude Code may do, and press Allow. Claude Code then says Builtiz\'s tools are available.', copy: null },
+      { words: 'Sign in to Builtiz, choose what Claude Code may do, and press Allow. Then return to your terminal, which says Builtiz\'s tools are available.', copy: null },
     ],
     source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-12' },
   },

@@ -176,6 +176,9 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(claudeCode.steps[0]!.copy).toBe('claude mcp login builtiz');
     // Nobody types inside Claude Code: /mcp is only a fix, for someone already in it.
     expect(steps('claude-code')).not.toContain('/mcp');
+    // The page's steps too: no command, line or printed line of a step sends a person to /mcp.
+    const pageSteps = ASSISTANT_PAGES['claude-code']!.connect!.steps.flatMap((step) => [step.line, step.see ?? '', step.prints ?? '', step.kind === 'command' ? step.command : '']);
+    expect(pageSteps.join(' ')).not.toContain('/mcp');
     expect(ASSISTANT_PAGES['claude-code']!.connect!.fixes!.map((fix) => fix.todo).join(' ')).toContain('Type /mcp, choose builtiz, then "Authenticate".');
   });
 });
@@ -397,6 +400,9 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     // The page's steps are the data's: filling the address changes nothing else.
     const chatgpt = ASSISTANT_PAGES.chatgpt!.connect!;
     expect(connectWith(chatgpt, ADDRESS)).toEqual(chatgpt);
+    // A printed line on any kind is filled too, not only a command's (no page has one on an Allow step yet).
+    const made = { ...chatgpt, steps: [{ kind: 'allow' as const, title: 'Allow in Builtiz', line: 'Press Allow.', prints: `Connected to ${ADDRESS}` }] };
+    expect(connectWith(made, 'https://app.builtiz.com/mcp').steps[0]!.prints).toBe('Connected to https://app.builtiz.com/mcp');
   });
 
   it('keeps the other assistants in their tested sentences until each is walked again', () => {
@@ -438,17 +444,17 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
     // Already inside Claude Code: the 9 Dec way, kept as a fix.
     expect(fix('already inside Claude Code').todo).toContain('Type /mcp, choose builtiz, then "Authenticate".');
     // Drafts only at Allow, then scheduling allowed in Settings: Claude Code's own words, and a second sign-in (proven 12 Dec).
-    expect(fix('"needs additional permissions"').todo).toContain('Run claude mcp login builtiz again.');
-    // Moving from the one-folder add: the order was not walked, so the page says so.
-    expect(fix('one folder only').todo).toContain('claude mcp remove builtiz -s local');
-    expect(fix('one folder only').todo).toContain('You may need to sign in again');
-    expect(fix('one folder only').todo).toContain('We did not test that order.');
+    expect(fix('"needs additional permissions"').todo).toContain('run claude mcp login builtiz again.');
+    // Moving from the one-project add: the order was not walked, so the page says so.
+    expect(fix('one project only').todo).toContain('claude mcp remove builtiz -s local');
+    expect(fix('one project only').todo).toContain('You may need to sign in again');
+    expect(fix('one project only').todo).toContain('We did not test these steps in this order.');
     // The link is printed every time, for a browser that does not open.
     expect(fix('browser does not open').todo).toContain('"If the browser didn\'t open, visit:"');
     // Connected is not signed in: Builtiz's free tools answer without an account.
     expect(fix('"Connected"').todo).toContain('step 2');
     // Claude Code's own box, as 2.1.346 showed it in manual mode; not seen in auto mode, so "may".
-    expect(connect.tryIt.asks).toMatch(/^Claude Code may first ask "Do you want to proceed\?"/);
+    expect(connect.tryIt.asks).toMatch(/^Claude Code may ask "Do you want to proceed\?"/);
     expect(connect.tryIt.asks).toContain('"Yes, and don\'t ask again"');
   });
 

@@ -104,7 +104,7 @@ export function connectWith(connect: NonNullable<AssistantPage['connect']>, addr
       case 'allow':
         return { ...step, ...prints };
       case 'command':
-        return { ...step, command: withAddress(step.command, address), prints: withAddress(step.prints, address) };
+        return { ...step, ...prints, command: withAddress(step.command, address) };
       default: {
         // A new kind must say here where Builtiz's address may stand in it.
         const unknown: never = step;
@@ -187,7 +187,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'command',
           title: 'Add Builtiz for all your projects',
-          line: 'In your terminal, run this command.',
+          line: 'In your terminal, outside Claude Code, run this command.',
           command: `claude mcp add --transport http --scope user builtiz ${ADDRESS}`,
           // 12 Dec 2026, Claude Code 2.1.346. From then on Claude Code used this Builtiz in every folder, and hid the
           // one from Claude on the web (claude mcp list showed only "builtiz" in an empty folder).
@@ -200,7 +200,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           command: 'claude mcp login builtiz',
           // Seen in both walks (11 and 12 Dec 2026). It also printed the link to open (fixes).
           prints: 'Starting authentication for "builtiz"…',
-          see: 'Then Builtiz\'s screen in your browser, "Allow Claude Code to use Builtiz?". If you\'re signed out, sign in to Builtiz first.',
+          see: 'Your browser then shows Builtiz\'s screen, "Allow Claude Code to use Builtiz?". If you\'re signed out of Builtiz, sign in first.',
         },
         {
           kind: 'allow',
@@ -209,21 +209,23 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           line: 'Choose what Claude Code may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. Then return to your terminal.',
           // The command of step 2 waits for Allow, then prints this (11 and 12 Dec 2026).
           prints: 'Authenticated with "builtiz". Its tools are now available in Claude Code.',
+          see: 'Claude Code prints this in your terminal, under the command of step 2.',
         },
       ],
-      // 12 Dec 2026, Claude Code 2.1.346 in Terminal, on Builtiz's own account: one draft saved with no account and no
-      // time, nothing scheduled, then left for the founder to delete. Cropped to the chat: no name, folder or plan, and
-      // no time it finished. Run with only Builtiz's servers loaded (--strict-mcp-config) and its draft tools allowed,
+      // 12 Dec 2026, Claude Code 2.1.346 in Terminal, 64 columns wide so its words stay readable at 34rem (a 104-column
+      // take drew them at 8 px), on Builtiz's own account: one draft saved with no account and no time, nothing
+      // scheduled, then left for the founder to delete. Cropped to the chat: no name, folder or plan, and no time it
+      // finished. Run with only Builtiz's servers loaded (--strict-mcp-config) and its draft tools allowed,
       // so no box of Claude Code's own shows; the words are the chat a person gets.
       chat: {
-        alt: "A chat in Claude Code, in a terminal. It asks for a draft in Builtiz, with no accounts and no time. The draft says that Builtiz now posts to Telegram channels and Discord channels too. Claude Code calls Builtiz twice. It answers that it saved the draft with no accounts and no time, so nothing is scheduled. Below are the draft's words, its link and the link to Approvals.",
+        alt: "A chat in Claude Code, in a terminal. The person asks for a draft in Builtiz, with no social accounts and no time. The draft says that Builtiz now posts to Telegram channels and Discord channels too. Claude Code uses Builtiz twice. It answers that it saved the draft with no social accounts and no time yet. Below are the draft's words, its link and the link to Approvals. Nothing is scheduled or posted until you approve it.",
         takenOn: '2026-12-12',
       },
       tryIt: {
-        line: 'To check that it works, run claude in any folder to start Claude Code. Then send this.',
+        line: 'To check that it works, run claude in any project\'s folder to start Claude Code. Then send this.',
         prompt: 'Save a draft in Builtiz that says: "Fixed the sign-in bug today."',
         // 2.1.346 in manual mode, as a new person has it, before "builtiz — Write a draft". Not seen in auto mode, so "may".
-        asks: 'Claude Code may first ask "Do you want to proceed?" before it uses a Builtiz tool. Choose "Yes". "Yes, and don\'t ask again" stops it asking for that tool in that folder.',
+        asks: 'Claude Code may ask "Do you want to proceed?" before it uses a Builtiz tool. Choose "Yes". "Yes, and don\'t ask again" stops it asking for that tool in that project.',
       },
       // In the order of the steps, then the rest. Each is from the walks of 11 and 12 Dec 2026 unless it says otherwise.
       fixes: [
@@ -232,13 +234,13 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         // Printed by every run of claude mcp login; in both walks the browser opened by itself.
         { happens: 'The browser does not open after step 2.', todo: 'Open the link Claude Code printed after "If the browser didn\'t open, visit:". It prints the link every time.' },
         // The /mcp way was the page's step on 9 Dec 2026 (Claude Code 2.1.339 and 2.1.340); not walked again since.
-        { happens: 'You are already inside Claude Code.', todo: 'Type /mcp, choose builtiz, then "Authenticate". Builtiz opens in your browser, as in step 2. In our earlier test, this worked too.' },
+        { happens: 'You are already inside Claude Code.', todo: 'Type /mcp, choose builtiz, then "Authenticate". Builtiz opens in your browser, as in step 2. We tested this on an earlier Claude Code, 2.1.340.' },
         // 12 Dec 2026: "Drafts only" at Allow, then scheduling allowed in Settings; Builtiz asked for more access, and a
         // second sign-in with scheduling chosen let the same draft schedule.
-        { happens: 'Claude Code says Builtiz "needs additional permissions".', todo: 'This happens when you chose "Drafts only" at Allow, then allowed scheduling in Settings. Run claude mcp login builtiz again. Keep "Schedule after you confirm in the chat" chosen, and press Allow. In our test, Claude Code could then schedule.' },
+        { happens: 'Claude Code says Builtiz "needs additional permissions".', todo: 'This happens if you chose "Drafts only" in step 3 and later allowed scheduling in Settings. Claude Code names /mcp, but this works too: run claude mcp login builtiz again. Keep "Schedule after you confirm in the chat" chosen, and press Allow. In our test, Claude Code could then schedule.' },
         // 12 Dec 2026: added for every project beside the one-folder add, it used the earlier sign-in. The walk signed out
         // before it removed the one-folder add, then signed in again; removing it without signing out was not walked.
-        { happens: 'You added Builtiz in one folder only, with our earlier steps.', todo: 'Run the command in step 1. Then, in that folder, run claude mcp remove builtiz -s local. You may need to sign in again, as in step 2. We did not test that order.' },
+        { happens: 'You added Builtiz for one project only, with this page\'s earlier steps.', todo: 'Run the command in step 1. Then, in that project\'s folder, run claude mcp remove builtiz -s local. You may need to sign in again, as in step 2. We did not test these steps in this order.' },
       ],
     },
     limits: [
@@ -257,11 +259,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
       // 12 Dec 2026: from an empty folder, a draft showed "From Claude Code" in Approvals.
-      { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. In our test, a draft saved from another folder showed "From Claude Code" in Approvals.' },
+      { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. In our test, a draft saved from another project showed "From Claude Code" in Approvals.' },
       // 12 Dec 2026: once added, claude mcp list showed only "builtiz" in any folder, no longer "claude.ai Builtiz".
       { q: 'I connected Builtiz in Claude on the web too. Which one does Claude Code use?', a: 'The Builtiz you add in step 1. In our test, Claude Code then stopped using the one from Claude on the web.' },
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
-      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the terminal. Claude Code also asks before it uses a tool, unless you allowed it. You can unschedule the post in Builtiz.' },
+      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the chat. Claude Code may also ask before it uses a Builtiz tool. You can unschedule the post in Builtiz.' },
     ],
   },
   codex: {

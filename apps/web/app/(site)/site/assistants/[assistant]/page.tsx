@@ -102,8 +102,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
           {picture ? (
             <figure className="m-0 w-full max-w-[42.5rem] lg:min-w-0 lg:flex-1">
-              {/* The first picture loads first: the chat, where there is one. */}
-              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading={connect?.chat ? 'lazy' : 'eager'} fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
+              {/* Both pictures are in the first screen from 1024 px, so neither waits; the chat, where there is one, goes first. */}
+              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
               <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
             </figure>
           ) : null}

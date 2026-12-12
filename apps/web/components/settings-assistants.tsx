@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantMark } from '@/components/assistant-mark';
+import { commandWords } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -299,7 +300,7 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
                 {more.map((one, index) => (
                   <li key={one.words} className="flex flex-col gap-1">
                     <p className="text-body text-ink-secondary">{`${index + 2}. ${one.words}`}</p>
-                    {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{one.copy}</code> : null}
+                    {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(one.copy)}</code> : null}
                   </li>
                 ))}
               </ol>
@@ -324,7 +325,7 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
 function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: () => void }) {
   return (
     <div className="flex min-w-0 items-start gap-2">
-      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</code>
+      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(text)}</code>
       <Button variant="secondary" onClick={onCopy}>
         <Copy className="size-4" aria-hidden="true" />
         Copy<span className="sr-only">{` ${what}`}</span>
