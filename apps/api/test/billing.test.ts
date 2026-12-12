@@ -23,6 +23,9 @@ import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_TOK
 
 const ID = '00000000-0000-4000-8000-000000000001';
 
+/** The first instant of the UTC month after `at`: a month counted from a sign-up on 1 January at midnight UTC. */
+const utcNext = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
+
 describe('BILLING and BILLING_ACCOUNTS at start-up', () => {
   it('is off by default and when set to off: no plan counts anything', () => {
     expect(readBilling({})).toBeUndefined();
@@ -193,7 +196,7 @@ describe('plans through the API and the worker', () => {
     await seed(maya, other, 'x', 25, at, { text: (i) => `link ${i} https://builtiz.com`, stepMs: 7 * 3_600_000 });
     const made = await draft(maya, 'see builtiz.com');
     // 25 links on the other X account do not touch this one: per account, as before.
-    expect(await check(maya, made.id, [{ socialAccountId: id, text: 'see builtiz.com' }], at)).toEqual([{ socialAccountId: id, leftOut: null, uses: { kind: 'link_posts', used: 1, of: 25 } }]);
+    expect(await check(maya, made.id, [{ socialAccountId: id, text: 'see builtiz.com' }], at)).toEqual([{ socialAccountId: id, leftOut: null, uses: { kind: 'link_posts', used: 1, of: 25 }, monthUntil: expect.any(String) }]);
     // And the claim asks nothing: a due post goes out.
     const listed = await account(maya, 'bluesky', 'maya');
     await seed(maya, listed, 'bluesky', 40, at, { stepMs: 3_600_000 });
@@ -278,7 +281,7 @@ describe('plans through the API and the worker', () => {
     await seed(maya, sky, 'bluesky', 1, new Date(start.getTime() + 3_600_000), { status: 'on_hold', problem: 'needs_plan' });
     const made = await draft(maya, 'number fifteen');
     // At the first millisecond of the month, the 15th fits and says so.
-    expect(await check(maya, made.id, [{ socialAccountId: sky, text: 'number fifteen' }], start)).toEqual([{ socialAccountId: sky, leftOut: null, uses: null, planUses: { used: 15, of: 15 } }]);
+    expect(await check(maya, made.id, [{ socialAccountId: sky, text: 'number fifteen' }], start)).toEqual([{ socialAccountId: sky, leftOut: null, uses: null, planUses: { used: 15, of: 15 }, monthUntil: utcNext(start).toISOString() }]);
     // The month before is full of its own (5 plus these): still a month apart.
     await seed(maya, sky, 'bluesky', 1, start);
     const full = await check(maya, made.id, [{ socialAccountId: sky, text: 'number fifteen' }], start);
@@ -365,7 +368,7 @@ describe('plans through the API and the worker', () => {
     await seed(maya, one, 'x', 24, at, { text: (i) => `link ${i} https://builtiz.com`, stepMs: 7 * 3_600_000 });
     const made = await draft(maya, 'see builtiz.com');
     expect(await check(maya, made.id, [{ socialAccountId: two, text: 'see builtiz.com' }], at)).toEqual([
-      { socialAccountId: two, leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 }, planUses: { used: 25, of: 150 } },
+      { socialAccountId: two, leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 }, planUses: { used: 25, of: 150 }, monthUntil: utcNext(at).toISOString() },
     ]);
     await seed(maya, one, 'x', 1, at, { text: () => 'one more https://builtiz.com' });
     expect((await check(maya, made.id, [{ socialAccountId: two, text: 'see builtiz.com' }], at))[0]).toMatchObject({ leftOut: { problem: 'allowance_used' } });
@@ -464,7 +467,7 @@ describe('plans through the API and the worker', () => {
     await seed(maya, sky, 'bluesky', 15, new Date(ended.getTime() - 3_600_000));
     const later = new Date(ended.getTime() + 3_600_000);
     const made = await draft(maya, 'first on free');
-    expect(await check(maya, made.id, [{ socialAccountId: sky, text: 'first on free' }], later)).toEqual([{ socialAccountId: sky, leftOut: null, uses: null, planUses: { used: 1, of: 15 } }]);
+    expect(await check(maya, made.id, [{ socialAccountId: sky, text: 'first on free' }], later)).toEqual([{ socialAccountId: sky, leftOut: null, uses: null, planUses: { used: 1, of: 15 }, monthUntil: addMonths(ended, 1).toISOString() }]);
     const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
     const [due] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'claimed on free', publishAt: later, socialAccountId: sky, network: 'bluesky', status: 'scheduled' }).returning();
     const asked = () => handle.db.transaction((tx) => deps.holdFor!(tx as never, due!));

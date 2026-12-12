@@ -385,12 +385,12 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
     if (monthPosts.length >= plan.postsPerMonth) return { kind: 'left_out', problem: 'plan_used', from: month, until: nextMonth };
     planUses = { used: monthPosts.length + 1, of: plan.postsPerMonth };
   }
-  const withPlan = planUses ? { planUses } : {};
+  const withPlan = planUses ? { planUses, monthUntil: nextMonth } : {};
   if (xLinks(text).length === 0) return { kind: 'fits', ...withPlan };
   const allowance = plan ? plan.linkPostsPerMonth : config.linkPostsPerMonth;
   const linked = monthPosts.filter((post) => xLinks(post.text).length > 0).length;
   if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth };
-  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan };
+  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan, monthUntil: nextMonth };
 }
 
 /**

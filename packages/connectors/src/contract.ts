@@ -309,6 +309,8 @@ export type ScheduleCheck =
       uses?: { kind: AllowanceKind; used: number; of: number } | undefined;
       /** What the post uses of the plan's posts that month, when `ScheduleInput.plan` was given. */
       planUses?: { used: number; of: number } | undefined;
+      /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words can name it. */
+      monthUntil?: Date | undefined;
     }
   | {
       kind: 'left_out';

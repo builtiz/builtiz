@@ -532,7 +532,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const saved = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'Now with https://example.com', revision: made.revision }), 200);
       for (const path of [`/api/posts/${post.id}/update`, `/api/drafts/${made.id}/update`]) {
         const refused = expectStatus(await person.agent.post(path).send({ revision: saved.body.revision }), 400);
-        expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. The post was not changed. Remove the link to post it on Mastodon, or schedule it for next month.');
+        expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. The post was not changed. Remove the link to post it on Mastodon, or schedule it for a later month.');
       }
       const [kept] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
       expect(kept!.text).toBe('No link yet');
@@ -543,7 +543,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
       const test = await seedPost(handle, { text: 'see https://example.com', publishAt: dayAhead(), accountId: person.accountId });
       const refused = expectStatus(await person.agent.post(`/api/social-accounts/${account.id}/test-network-posts`).send({}), 400);
-      expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. Nothing was moved. Remove the link to post it on Mastodon, or schedule it for next month.');
+      expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. Nothing was moved. Remove the link to post it on Mastodon, or schedule it for a later month.');
       const [still] = await handle.db.select().from(posts).where(eq(posts.id, test.id));
       expect(still!.socialAccountId).toBeNull();
     });

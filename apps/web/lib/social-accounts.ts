@@ -10,7 +10,7 @@ import { countText, overLimit, RULES, type CountFunction, type PostNetwork } fro
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { usableLink } from './account-picture';
 import { shownName } from './shown-name';
-import { timeWords } from './schedule-times';
+import { rowWords as timeRowWords, timeWords } from './schedule-times';
 import { possessive } from './possessive';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
@@ -479,10 +479,16 @@ export interface PostLineWords {
   settle?: { yes: string; no: string } | null;
 }
 
-type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt'>>;
+type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
 
-/** A month's name, in universal time: a plan counts posts by the UTC month. */
-const monthOf = (at: number) => new Date(at).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+/**
+ * When the plan month a held post was counted in ends, in the person's zone ("Mon, Dec 14, 9:30 AM"): the month is
+ * the person's own (Register 11 Dec 2026, 8), which only the API knows (`Post.planUntil`). Null without it.
+ */
+function planEnd(post: LinePost, when: { zone: string; now: number } | undefined): string | null {
+  const at = post.planUntil ? Date.parse(post.planUntil) : NaN;
+  return when && Number.isFinite(at) ? timeRowWords(at, when.zone, when.now).replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase()) : null;
+}
 
 /** How long after a send its result may still arrive at the network (the API's own wait, `LATE_SUCCESS_MINUTES`). */
 const LATE_MS = 15 * 60_000;
@@ -546,10 +552,14 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     // Free (decided 8 Dec 2026, every end 11 Dec).
     // Whatever its account's state: a plan sends it at its time, and a reconnect after that if it needs one.
     if (heldAheadForPlan(post, when?.now)) {
-      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${monthOf(Date.parse(post.publishAt!))}, so it will not be posted. Move it to drafts, or choose a plan.` };
+      const end = planEnd(post, when);
+      const month = end ? `the month that ends ${end}` : 'its month';
+      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${month}, so it will not be posted. Move it to drafts, or choose a plan.` };
     }
     if (post.problem === 'needs_plan') {
-      const month = post.publishAt ? ` for ${monthOf(Date.parse(post.publishAt))} (in universal time)` : ' at its time';
+      const end = planEnd(post, when);
+      // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.
+      const month = end ? ` for the month that ends ${end}` : " at this post's time";
       return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
     }
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };

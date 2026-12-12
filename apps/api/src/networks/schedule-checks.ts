@@ -63,6 +63,7 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     // A new time inside the post's plan month adds nothing to the plan's counts.
     const keeps = kept || (plan !== null && publishAtBefore !== undefined && planMonth(plan, publishAtBefore).start.getTime() === planMonth(plan, publishAt).start.getTime());
     let planUses: { used: number; of: number } | undefined;
+    let monthUntil: Date | undefined;
     // A change that adds nothing to the plan's counts of posts (`keeps`) skips those counts. X's daily cap is still
     // asked, and its posts with links only when the new words add a link the stored post lacked: a post kept as it
     // was, with the link it had, is not counted against itself. X's claim counts the post again at its time.
@@ -72,9 +73,12 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     if (plan && place.network !== 'x' && !keeps) {
       const off = await offXCount(tx, plan, { accountId: place.accountId, socialAccountId: place.id, draftId, publishAt, earlier: earlier.filter((network) => network !== 'x').length, ...(postId ? { postId } : {}) });
       if (off?.kind === 'full') return { kind: 'left_out', problem: 'plan_used', from: off.from, until: off.until };
-      if (off) planUses = { used: off.used, of: off.of };
+      if (off) {
+        planUses = { used: off.used, of: off.of };
+        monthUntil = planMonth(plan, publishAt).next;
+      }
     }
-    if (!connector.beforeSchedule) return { kind: 'fits', ...(planUses ? { planUses } : {}) };
+    if (!connector.beforeSchedule) return { kind: 'fits', ...(planUses ? { planUses, monthUntil } : {}) };
     // Two drafts scheduled at once on one account take turns here, so both cannot take the last post of an
     // allowance. A lock of its own, not the account's row: Schedule already holds that row shared, and two
     // presses each turning a shared lock into a stronger one would wait on each other.
@@ -109,7 +113,7 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
           }
         : {}),
     });
-    if (answer.kind === 'fits' && planUses) return { ...answer, planUses };
+    if (answer.kind === 'fits' && planUses) return { ...answer, planUses, monthUntil: answer.monthUntil ?? monthUntil };
     // A plan with no X never answers "posts with links used": X itself needs the plan.
     if (answer.kind === 'left_out' && answer.problem === 'allowance_used' && plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0) return { kind: 'left_out', problem: 'needs_plan', until: null };
     return answer;

@@ -471,6 +471,7 @@ export async function checkPlaces(
         leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
         ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
+        ...(answer.kind === 'fits' && answer.monthUntil ? { monthUntil: answer.monthUntil.toISOString() } : {}),
       });
     }
     return { kind: 'done', places: answers };

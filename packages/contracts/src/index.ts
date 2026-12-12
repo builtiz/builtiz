@@ -313,6 +313,8 @@ export interface PlaceCheck {
    * this month"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
    */
   planUses?: { used: number; of: number } | null;
+  /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words name it. */
+  monthUntil?: string;
 }
 
 export interface ScheduleCheckAnswer {
@@ -329,7 +331,8 @@ export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAns
         isText(place.socialAccountId) &&
         (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)) && (place.leftOut.from === undefined || isText(place.leftOut.from)))) &&
         (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')) &&
-        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')),
+        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')) &&
+        (place.monthUntil === undefined || isText(place.monthUntil)),
     )
   );
 }
