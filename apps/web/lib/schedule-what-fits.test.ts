@@ -75,6 +75,14 @@ describe('an account the API leaves out at the press', () => {
     ]);
   });
 
+  it('names the account a full plan month leaves out when another account on its network still goes', () => {
+    const after = leftByApi({ targets: [MAYA, SAM], left: [] }, [{ socialAccountId: 'sam', problem: 'plan_used', until: null, reason: 'x' }]);
+    expect(after.left[0]?.reason).toBe("Your plan's posts for this post's month are used, so @sam@small.example will not post this on Mastodon. Choose a later time.");
+    // Both left out: the network, as before.
+    const both = leftByApi({ targets: [MAYA, SAM], left: [] }, [{ socialAccountId: 'maya', problem: 'plan_used', until: null, reason: 'x' }, { socialAccountId: 'sam', problem: 'plan_used', until: null, reason: 'x' }]);
+    expect(both.left.map((row) => row.reason)).toEqual(Array(2).fill("Your plan's posts for this post's month are used, so this will not post on Mastodon. Choose a later time."));
+  });
+
   it('after Post now speaks of today, since no day was chosen', () => {
     const after = leftByApi({ targets: [MAYA], left: [] }, [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }], true);
     expect(after.left[0]?.reason).toBe('@maya@big.example has no Mastodon posts left today, so this did not post there. Schedule it for another day.');

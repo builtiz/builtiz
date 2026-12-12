@@ -98,6 +98,11 @@ export function PostPreviews({
   }
   const all = shown === 'all' && nets.length > 1;
   const current = nets.find((one) => one.network === shown) ?? nets[0]!;
+  const labelOf = (one: (typeof nets)[number]) => `${RULES[one.network].name}: ${one.state}`;
+  // The mark under the pointer or the keyboard, else the one shown: in words beside the marks, so a touch or a Tab
+  // shows a mark's name and state too (a tooltip shows them only to a mouse, and would cover the next mark).
+  const [hint, setHint] = useState<string | null>(null);
+  const hintShown = hint ?? (all ? null : labelOf(current));
   const frameSwitch = (
     <div role="group" aria-label="Show it as on" className="inline-flex h-8 items-center rounded-lg bg-muted p-[3px]">
       {(['phone', 'computer'] as const).map((value) => (
@@ -128,16 +133,18 @@ export function PostPreviews({
             {nets.map((one) => {
               const on = !all && one.network === current.network;
               const red = !!one.problem?.leftOut;
-              // One string for the name and the tooltip: two that differ make screen readers read the state twice.
-              const label = `${RULES[one.network].name}: ${one.state}`;
+              const label = labelOf(one);
               return (
                 <button
                   key={one.network}
                   type="button"
                   aria-pressed={on}
                   aria-label={label}
-                  title={label}
                   onClick={() => onShow(one.network)}
+                  onPointerEnter={() => setHint(label)}
+                  onPointerLeave={() => setHint(null)}
+                  onFocus={() => setHint(label)}
+                  onBlur={() => setHint(null)}
                   className={`relative flex size-9 items-center justify-center rounded-[10px] outline-none hover:bg-card hover:ring-1 hover:ring-input-edge focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11 ${on ? 'bg-card ring-[1.5px] ring-foreground' : ''}`}
                 >
                   <NetworkIcon network={one.network} className="size-6" />
@@ -150,6 +157,12 @@ export function PostPreviews({
               );
             })}
           </div>
+        )}
+        {/* Said by the marks' own names to screen readers; this is for the eyes. */}
+        {solo || !hintShown ? null : (
+          <span aria-hidden="true" className="min-w-0 flex-1 truncate px-1 text-xs text-ink-secondary">
+            {hintShown}
+          </span>
         )}
         {all ? null : <span className="ml-auto flex flex-none py-0.5 pl-2">{frameSwitch}</span>}
       </div>

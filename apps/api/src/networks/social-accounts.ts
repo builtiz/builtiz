@@ -414,6 +414,10 @@ export async function planRefusesConnect(
   if (first) await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, first.id), inArray(posts.status, ['on_hold', 'unconfirmed']))).orderBy(asc(posts.id)).for('update');
   if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
   await lockPlan(tx, accountId);
+  // The plan read again under its lock: a change of plan written meanwhile (a smaller one) decides, as at Schedule.
+  const current = await networks.billing!.planOf(tx, accountId);
+  if (!current) return undefined;
+  if (network === 'x' && current.limits.xPostsPerMonth === 0) return 'needs_plan';
   // Asked again under the plan's lock: the same account connected meanwhile (a second tab) is a reconnect now.
   const again = await mine();
   if (again && again.status !== 'disconnected') return undefined;
@@ -421,7 +425,7 @@ export async function planRefusesConnect(
     .select({ total: sql<number>`count(*)::int` })
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
-  return (here?.total ?? 0) >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
+  return (here?.total ?? 0) >= current.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
 }
 
 

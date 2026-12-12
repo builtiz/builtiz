@@ -12,7 +12,7 @@ import { cityTime, dayTime } from '../src/city-time.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { releasePlanHolds, saveConnection, UNREADABLE, type Networks } from '../src/networks/social-accounts.js';
+import { planRefusesConnect, releasePlanHolds, saveConnection, UNREADABLE, type Networks } from '../src/networks/social-accounts.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
 import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
@@ -1288,6 +1288,30 @@ describe('plans through the API and the worker', () => {
       expect(scheduled.body.posts).toHaveLength(1);
     } finally {
       // A failed step leaves the transaction open with the plan's lock: end it, so nothing later waits on it.
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+    }
+  });
+
+  it('a connect racing a smaller plan counts by the new plan: the limits are read again under its lock', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 5 * DAY);
+    await subscribe(maya, { plan: 'pro', startsAt, endsAt: addMonths(startsAt, 1) });
+    await account(maya, 'bluesky', 'one');
+    await account(maya, 'bluesky', 'two');
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      // The connect reads Pro (5 a network), then waits for the plan's lock.
+      const connecting = inTransaction(handle.db, ({ db: tx }) => planRefusesConnect(tx, networks, maya.accountId, 'bluesky', 'bluesky-three'));
+      await waitingOnPlanLock();
+      // Meanwhile the plan becomes Builder (2 a network): the third account is past it.
+      await client.query("update subscriptions set plan = 'builder' where account_id = $1", [maya.accountId]);
+      await client.query('commit');
+      expect(await connecting).toBe('plan_accounts_used');
+    } finally {
       await client.query('rollback').catch(() => undefined);
       client.release();
     }
