@@ -48,9 +48,9 @@ export const TEST_GOOD_DAYS = 90;
 
 /**
  * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
- * its maker's documentation on 8 Dec 2026 (Claude Code's again on 12 Dec). Claude, Claude Code, Codex and ChatGPT were
- * tested by the founder on 9 Dec 2026 against the hosted copy (Register 9 Dec, 15 and 21), ChatGPT again on 10 Dec and
- * Claude Code again on 12 Dec, and their steps follow those tests. The other six are UNTESTED.
+ * its maker's documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's on 12 Dec). Claude, Claude Code, Codex
+ * and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted copy (Register 9 Dec, 15 and 21), ChatGPT again
+ * on 10 Dec, Codex on 11 Dec and Claude Code on 12 Dec, and their steps follow those tests. The other six are UNTESTED.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
@@ -103,17 +103,24 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'codex',
     name: 'Codex',
-    // Tested 9 Dec 2026. Its page shows both this settings form and `codex mcp add <name> --url`; the form needs no
-    // other option. Codex 0.144.1 failed after Allow (it drops the `iss` Builtiz returns, openai/codex#31573, fixed in
-    // 0.147.0), and 0.175.0 signed in, so the first step asks for 0.147 or later. Settings shows only the first step
-    // unfolded, and it must hold the address, so the version check is in its words.
-    lastTested: '2026-12-09',
-    step: { words: 'You need Codex 0.147 or later, so first run codex --version and update an older Codex. Then add these lines to ~/.codex/config.toml, the settings file of Codex.', copy: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
-    steps: [
-      { words: 'In your terminal, run this command to sign in.', copy: 'codex mcp login builtiz' },
-      { words: 'Builtiz opens. Sign in, choose what Codex may do, and press Allow.', copy: null },
-    ],
-    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-08' },
+    // Tested 9 Dec 2026 with the settings lines and `codex mcp login builtiz`. Codex 0.144.1 failed after Allow (it
+    // drops the `iss` Builtiz returns, openai/codex#31573, fixed in 0.147.0), and 0.175.0 signed in, so the first step
+    // asks for 0.147 or later. Settings shows only the first step unfolded, and it must hold the address, so the version
+    // check is in its words.
+    // Walked again on 11 Dec 2026 (UTC) on codex-cli 0.175.0 (Register 12 Dec, 1 to 4): `codex mcp add builtiz --url`
+    // writes the same two lines to ~/.codex/config.toml and signs in at once, opening Builtiz in the browser, so one
+    // command does both. Codex signs in with a client metadata document named "Codex" (every Codex is one client to
+    // Builtiz), so Allow and Settings say "Codex · an app on this computer", one row. It drafted, scheduled and
+    // unscheduled at once. "Drafts only" made it save the time on the draft and send the person to Approvals; after
+    // Drafts only at Allow, scheduling allowed in Settings took `codex mcp login builtiz` and a new Allow ("Insufficient
+    // scope" before it). With approval_policy = "never", Codex refused schedule_post rather than ask. Still signed in
+    // 20 minutes after Allow, so it renews Builtiz's 15-minute key itself. On 12 Dec, Codex signed in with the ChatGPT
+    // account that added Builtiz used ChatGPT's Builtiz with no setup, and its draft said "From ChatGPT" (Register 12
+    // Dec, 3).
+    lastTested: '2026-12-11',
+    step: { words: 'You need Codex 0.147 or later, so first run `codex --version` and update an older Codex. Then run this command in your terminal. It adds Builtiz to Codex and opens Builtiz in your browser.', copy: `codex mcp add builtiz --url ${ADDRESS}` },
+    steps: [{ words: 'Sign in to Builtiz, choose what Codex may do, and press Allow. Your terminal then says "Successfully logged in." under the command.', copy: null }],
+    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-11' },
   },
   {
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.

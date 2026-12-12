@@ -113,8 +113,12 @@ const hardCoded = [
 ];
 /** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Discord's settings, Claude's and VS Code's connect labels). */
 const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
-/** The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`). */
-const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
+/**
+ * The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`), and the
+ * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only
+ * sign-in (11 Dec 2026). A printed line (`prints`) is read as quoted, as the page draws it as the terminal's words.
+ */
+const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope'];
 /**
  * A network's own words for its places, allowed only in a sentence that names the network (decided 8 Dec 2026,
  * "Allow, scoped"): a Discord channel and its server, and a Mastodon server (Mastodon's own word, and the free tool's
@@ -145,7 +149,7 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = ['Connectors', 'Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
+const SETTINGS_STEP_LABELS = ['Connectors', 'Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
@@ -363,7 +367,10 @@ if (ts) {
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;
       if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
-      const text = literalText(n);
+      const literal = literalText(n);
+      // A line an assistant prints is its words, drawn quoted on its page: only the quoted labels above may hold a barred word.
+      const printed = literal !== null && fileKey === 'site.assistants.page' && ts.isPropertyAssignment(n.parent) && n.parent.name.getText() === 'prints';
+      const text = printed ? `"${literal.trim()}"` : literal;
       if (text !== null && isSentence(text.trim())) {
         checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
         if (alsoKey) checkText(`${relative(root, file)}:${lineOf(src, n)}`, alsoKey, text.trim());

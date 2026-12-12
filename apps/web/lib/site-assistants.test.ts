@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, faqWith, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -42,15 +42,16 @@ describe('which assistants are shown', () => {
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
   });
 
-  it('shows the four the founder tested, in the list\'s order and in Settings: tested 9 Dec 2026; Claude and Codex shown through 8 Mar 2027, ChatGPT (10 Dec) through 9 Mar, Claude Code (12 Dec) through 11 Mar', () => {
+  it('shows the four the founder tested, in the list\'s order and in Settings: Claude tested 9 Dec 2026 and shown through 8 Mar 2027, ChatGPT (10 Dec) through 9 Mar, Codex (11 Dec) through 10 Mar, Claude Code (12 Dec) through 11 Mar', () => {
     const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
     expect(shownAssistants(day('2026-12-12')).map((one) => one.id)).toEqual(four);
     expect(pickerChoices(day('2026-12-12')).map((choice) => choice.id)).toEqual(four);
     expect(assistantPaths(day('2027-03-08')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
-    // A test day ahead of the day shown hides the assistant: Claude Code's walk was on 12 Dec.
+    // A test day ahead of the day shown hides the assistant: Claude Code's walk was on 12 Dec, Codex's on 11 Dec.
     expect(shownAssistants(day('2026-12-11')).map((one) => one.id)).toEqual(['claude', 'codex', 'chatgpt']);
-    expect(shownAssistants(day('2027-03-09')).map((one) => one.id)).toEqual(['claude-code', 'chatgpt']);
-    expect(shownAssistants(day('2027-03-10')).map((one) => one.id)).toEqual(['claude-code']);
+    expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(['claude', 'chatgpt']);
+    expect(shownAssistants(day('2027-03-09')).map((one) => one.id)).toEqual(['claude-code', 'codex', 'chatgpt']);
+    expect(shownAssistants(day('2027-03-10')).map((one) => one.id)).toEqual(['claude-code', 'codex']);
     expect(shownAssistants(day('2027-03-11')).map((one) => one.id)).toEqual(['claude-code']);
     expect(shownAssistants(day('2027-03-12'))).toEqual([]);
     // The six not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed.
@@ -179,7 +180,7 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     // The page's steps too: no command, line or printed line of a step sends a person to /mcp.
     const pageSteps = ASSISTANT_PAGES['claude-code']!.connect!.steps.flatMap((step) => [step.line, step.see ?? '', step.prints ?? '', step.kind === 'command' ? step.command : '']);
     expect(pageSteps.join(' ')).not.toContain('/mcp');
-    expect(ASSISTANT_PAGES['claude-code']!.connect!.fixes!.map((fix) => fix.todo).join(' ')).toContain('Type /mcp, choose builtiz, then "Authenticate".');
+    expect(ASSISTANT_PAGES['claude-code']!.connect!.fixes!.map((fix) => fix.todo).join(' ')).toContain('Type `/mcp`, choose builtiz, then "Authenticate".');
   });
 });
 
@@ -406,7 +407,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
   });
 
   it('keeps the other assistants in their tested sentences until each is walked again', () => {
-    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['claude-code', 'chatgpt']);
+    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['claude-code', 'codex', 'chatgpt']);
   });
 });
 
@@ -442,9 +443,9 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
     const fixes = connect.fixes!;
     const fix = (words: string) => fixes.find((one) => one.happens.includes(words))!;
     // Already inside Claude Code: the 9 Dec way, kept as a fix.
-    expect(fix('already inside Claude Code').todo).toContain('Type /mcp, choose builtiz, then "Authenticate".');
+    expect(fix('already inside Claude Code').todo).toContain('Type `/mcp`, choose builtiz, then "Authenticate".');
     // Drafts only at Allow, then scheduling allowed in Settings: Claude Code's own words, and a second sign-in (proven 12 Dec).
-    expect(fix('"needs additional permissions"').todo).toContain('run claude mcp login builtiz again.');
+    expect(fix('"needs additional permissions"').todo).toContain('run `claude mcp login builtiz` again.');
     // Moving from the one-project add: the order was not walked, so the page says so.
     expect(fix('one project only').todo).toContain('claude mcp remove builtiz -s local');
     expect(fix('one project only').todo).toContain('You may need to sign in again');
@@ -461,5 +462,115 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
   it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
     const faq = ASSISTANT_PAGES['claude-code']!.faq.map((item) => `${item.q} ${item.a}`).join(' ');
     expect(faq).not.toMatch(/browser does not open|\/mcp|needs additional permissions/);
+  });
+});
+
+describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (Register 12 Dec, 1 to 4)', () => {
+  const codex = ASSISTANTS.find((one) => one.id === 'codex')!;
+  const page = ASSISTANT_PAGES.codex!;
+  const connect = page.connect!;
+  const fix = (words: string) => connect.fixes!.find((one) => one.happens.includes(words))!;
+
+  it('draws one command that adds Builtiz and signs in, then Builtiz\'s Allow, each with the line the terminal printed', () => {
+    expect(connect.steps.map((step) => step.kind)).toEqual(['command', 'allow']);
+    const command = connect.steps[0] as Extract<ConnectStep, { kind: 'command' }>;
+    expect(command.command).toBe(`codex mcp add builtiz --url ${ADDRESS}`);
+    // The command Settings copies is the page's.
+    expect(codex.step.copy).toBe(command.command);
+    expect(command.prints.split('\n')[0]).toBe("Added global MCP server 'builtiz'.");
+    // The command waits in the terminal for Allow, then prints this; `codex mcp login builtiz` prints a longer line.
+    expect(connect.steps[1]!.prints).toBe('Successfully logged in.');
+    expect(command.see).toContain('"Allow Codex to use Builtiz?"');
+    expect(connect.steps[1]!.line).toContain('"Schedule after you confirm in the chat"');
+    // The version is in the step a person runs, not only under "What Codex needs".
+    expect(command.line).toContain('0.147 or later');
+    expect(codex.lastTested).toBe('2026-12-11');
+  });
+
+  it('says in Settings what the page says: the version check, the one command, then Allow', () => {
+    expect(codex.step.words).toContain('`codex --version`');
+    expect(codex.steps).toEqual([{ words: expect.stringContaining('press Allow'), copy: null }]);
+    expect(codex.steps[0]!.words).toContain('"Successfully logged in."');
+    // The settings lines and the separate sign-in are the old way: they live in Questions now (Register 12 Dec, 1).
+    expect([codex.step.words, ...codex.steps.map((step) => step.words)].join(' ')).not.toContain('config.toml');
+    expect(connectWords(connect).join(' ')).not.toContain('[mcp_servers.builtiz]');
+    const lines = page.faq.find((item) => item.q === 'Where does Codex keep Builtiz?')!.a;
+    expect(lines).toContain('`[mcp_servers.builtiz]`');
+    expect(lines).toContain('`url = "{address}"`');
+    expect(lines).toContain('`codex mcp login builtiz`');
+  });
+
+  it('answers what went differently in the walks, each with what to do (Register 12 Dec, 4)', () => {
+    // Drafts only at Allow, then scheduling allowed in Settings: Codex's own words, and a new sign-in.
+    expect(fix('"Insufficient scope"').todo).toContain('Run `codex mcp login builtiz`');
+    expect(fix('"Insufficient scope"').todo).toContain('"Schedule after you confirm in the chat"');
+    expect(fix('awaiting approval').todo).toContain('"Drafts only"');
+    // Approvals set to never: the fix keeps a yes before any post, and was not walked.
+    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('`codex -a on-request`');
+    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('We did not test this.');
+    // An old Codex, seen on 9 Dec: a fix now, no longer a question.
+    expect(fix('"Authorization server response missing required issuer"').todo).toContain('`codex mcp login builtiz`');
+    expect(fix('browser does not open').todo).toContain('"by opening this URL in your browser:"');
+    // No fix says to approve schedule_post in Codex's settings, which would drop the yes before a post (Register 12 Dec, 4).
+    expect(connectWords(connect).join(' ')).not.toMatch(/approval_mode|approve"/);
+  });
+
+  it('says that Codex already has the Builtiz added in ChatGPT, and only what the 12 Dec test showed (Register 12 Dec, 3)', () => {
+    const chatgpt = page.faq.find((item) => item.q.includes('ChatGPT'))!;
+    expect(chatgpt.a).toMatch(/^Yes, if you sign in to Codex with that ChatGPT account\./);
+    expect(chatgpt.a).toContain('"From ChatGPT"');
+    expect(chatgpt.a).not.toMatch(/schedul|asdk_|app id/i);
+  });
+
+  it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
+    const faq = page.faq.map((item) => `${item.q} ${item.a}`).join(' ');
+    expect(faq).not.toMatch(/Insufficient scope|issuer|approval policy|awaiting approval|browser does not open/);
+  });
+
+  it('shows no chat picture: the walk took none, and one is never taken on its own (Register 12 Dec, 6)', () => {
+    expect(connect.chat).toBeUndefined();
+  });
+});
+
+describe('commands inside sentences (written between backticks, drawn in monospace)', () => {
+  const sentences = (id: string) => {
+    const assistant = ASSISTANTS.find((one) => one.id === id)!;
+    const page = ASSISTANT_PAGES[id]!;
+    // The commands to copy are drawn whole in their own block, so they are not sentences.
+    const commands = new Set(page.connect?.steps.flatMap((step) => (step.kind === 'command' ? [step.command] : [])) ?? []);
+    return [assistant.step.words, ...assistant.steps.map((step) => step.words), ...connectWords(page.connect).filter((words) => !commands.has(words)), ...page.limits, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])];
+  };
+
+  it('closes every backtick it opens, so no sentence draws the rest of itself as code', () => {
+    for (const assistant of ASSISTANTS) {
+      for (const sentence of sentences(assistant.id)) expect((sentence.match(/`/g) ?? []).length % 2, `${assistant.id}: ${sentence}`).toBe(0);
+    }
+    // A command to copy, a printed line and a message to send are drawn whole, never between backticks.
+    for (const assistant of ASSISTANTS) {
+      const connect = ASSISTANT_PAGES[assistant.id]!.connect;
+      if (!connect) continue;
+      for (const step of connect.steps) {
+        expect(step.prints ?? '', assistant.id).not.toContain('`');
+        if (step.kind === 'command') expect(step.command, assistant.id).not.toContain('`');
+      }
+      expect(connect.tryIt.prompt, assistant.id).not.toContain('`');
+    }
+  });
+
+  it('marks the commands of the terminal assistants\' sentences, so none reads as plain words', () => {
+    for (const id of ['claude-code', 'codex']) {
+      for (const sentence of sentences(id)) {
+        const plain = sentence.replace(/`[^`]*`/g, '');
+        expect(plain, `${id}: ${sentence}`).not.toMatch(/\b(claude|codex) (mcp|--version|-a)\b|~\/\.codex|\/mcp\b/);
+      }
+    }
+  });
+
+  it('fills Builtiz\'s address into every answer, and leaves no placeholder', () => {
+    for (const assistant of ASSISTANTS) {
+      const faq = faqWith(ASSISTANT_PAGES[assistant.id]!.faq, 'https://app.builtiz.com/mcp');
+      expect(faq.map((item) => `${item.q} ${item.a}`).join(' '), assistant.id).not.toContain(ADDRESS);
+    }
+    expect(faqWith(ASSISTANT_PAGES.codex!.faq, 'https://app.builtiz.com/mcp').find((item) => item.q === 'Where does Codex keep Builtiz?')!.a).toContain('`url = "https://app.builtiz.com/mcp"`');
   });
 });

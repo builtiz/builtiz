@@ -4,9 +4,10 @@ import Link from 'next/link';
 import { Eye } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
+import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -61,6 +62,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   // its tested sentences.
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
   const count = connect ? connect.steps.length : steps.length;
+  const faq = faqWith(page.faq, address);
 
   return (
     <>
@@ -144,7 +146,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                   <p className={STEP}>
                     {/* The big number is hidden from screen readers, so they hear the step's number here, as "Copy step 1" names it. */}
                     <span className="sr-only">{`Step ${index + 1}. `}</span>
-                    {step.words}
+                    {wordsWithCode(step.words)}
                   </p>
                   {step.copy ? <CopyText text={step.copy} what={`step ${index + 1}`} /> : null}
                 </div>
@@ -166,10 +168,10 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             Questions
           </h2>
           <dl className="mt-6 flex flex-col divide-y divide-input-edge/30">
-            {page.faq.map((item) => (
+            {faq.map((item) => (
               <div key={item.q} className="py-5 first:pt-0">
-                <dt className="text-title font-semibold">{item.q}</dt>
-                <dd className={`mt-2 ${LEAD}`}>{item.a}</dd>
+                <dt className="text-title font-semibold">{wordsWithCode(item.q)}</dt>
+                <dd className={`mt-2 ${LEAD}`}>{wordsWithCode(item.a)}</dd>
               </div>
             ))}
           </dl>
@@ -188,7 +190,7 @@ function Block({ id, title, lines }: { id: string; title: string; lines: readonl
       <ul className="mt-6 flex flex-col gap-3">
         {lines.map((line) => (
           <li key={line} className={`relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`}>
-            {line}
+            {wordsWithCode(line)}
           </li>
         ))}
       </ul>
@@ -284,11 +286,11 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
             </dl>
           ) : null}
           {step.picture ? <FormPicture id={id} name={name} picture={step.picture} /> : null}
-          <p className={`mt-4 ${STEP}`}>{step.line}</p>
+          <p className={`mt-4 ${STEP}`}>{wordsWithCode(step.line)}</p>
         </>
       );
     case 'press':
-      return <p className={`mt-2 ${STEP}`}>{step.line}</p>;
+      return <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>;
     case 'allow': {
       // The page does not build without the picture: a step that names Builtiz's screen must show it.
       const picture = ALLOW_PICTURES[id];
@@ -296,7 +298,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       if (!picture || !alt) throw new Error(`No picture of Builtiz's Allow screen for ${id}: add allow-${id} to site-captures.json and pictures.ts.`);
       return (
         <>
-          <p className={`mt-2 ${STEP}`}>{step.line}</p>
+          <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
           <figure className="m-0 mt-5 w-full max-w-card">
             {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
             <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
@@ -309,7 +311,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       // The line first, then the command to copy: what it prints is in the line after it (`SeeLine`).
       return (
         <>
-          <p className={`mt-2 ${STEP}`}>{step.line}</p>
+          <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
           <CopyText text={step.command} what={`the command, step ${number}`} />
         </>
       );
@@ -345,12 +347,12 @@ function SeeLine({ text, prints }: { text?: string; prints?: string }) {
       <div className="min-w-0 flex-1">
         <p>
           <span className="font-semibold">You should see:</span>
-          {prints ? null : ` ${text}`}
+          {prints ? null : <> {wordsWithCode(text ?? '')}</>}
         </p>
         {prints ? (
           <samp className="mt-2 block border-l-2 border-input-edge/60 py-0.5 pl-4 font-mono text-body leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{prints}</samp>
         ) : null}
-        {prints && text ? <p className="mt-2">{text}</p> : null}
+        {prints && text ? <p className="mt-2">{wordsWithCode(text)}</p> : null}
       </div>
     </div>
   );
@@ -374,8 +376,8 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
         <dl className="flex flex-col divide-y divide-input-edge/30">
           {fixes.map((fix) => (
             <div key={fix.happens} className="grid gap-x-6 gap-y-1.5 px-4 py-4 sm:grid-cols-[16rem_minmax(0,1fr)]">
-              <dt className="text-body leading-6 font-semibold">{fix.happens}</dt>
-              <dd className="text-body leading-6 text-ink-secondary">{fix.todo}</dd>
+              <dt className="text-body leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
+              <dd className="text-body leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
             </div>
           ))}
         </dl>
@@ -390,9 +392,9 @@ function TryItPart({ tryIt, name, toFixes }: { tryIt: TryIt; name: string; toFix
     // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width.
     <div className="border-t border-input-edge/30 pt-6 pl-14">
       <h3 className="text-title font-semibold">Try it</h3>
-      <p className={`mt-2 ${STEP}`}>{tryIt.line}</p>
+      <p className={`mt-2 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
       <CopyText text={tryIt.prompt} what="the message to send" />
-      {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{tryIt.asks}</p> : null}
+      {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{wordsWithCode(tryIt.asks)}</p> : null}
       <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
