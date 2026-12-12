@@ -4,7 +4,7 @@ import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAcc
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
+import { addMonths, CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
 import { planHoldRefusal } from '../src/posts.controller.js';
@@ -83,7 +83,7 @@ describe('plans through the API and the worker', () => {
     stand.signInAs('1001');
     networks.billing = undefined;
     delete deps.holdFor;
-    await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts} cascade`);
+    await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts}, ${subscriptions} cascade`);
     await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
   });
   afterAll(async () => {
@@ -981,5 +981,244 @@ describe('plans through the API and the worker', () => {
     expect(await releasePlanHolds(handle.db, queue, maya.accountId)).toBe(0);
     const rows = await handle.db.select().from(posts).where(eq(posts.socialAccountId, x));
     expect(Object.fromEntries(rows.map((row) => [row.text, row.problem]))).toEqual({ passed: 'needs_plan', ahead: 'needs_reconnecting' });
+  });
+
+  // ---- Each person's own month (Launch 1b, Register 11 Dec 2026, 8 and 10 to 12) ----------------------------------
+
+  const LA = 'America/Los_Angeles';
+  const DAY = 86_400_000;
+
+  /** The first edge of the months from `anchor` that is at least `days` ahead: a month boundary to test on either side. */
+  const edgeAhead = (anchor: string, days = 40) => {
+    const from = new Date(anchor);
+    let n = 0;
+    while (addMonths(from, n).getTime() < Date.now() + days * DAY) n += 1;
+    return { start: addMonths(from, n - 1), edge: addMonths(from, n), next: addMonths(from, n + 1) };
+  };
+
+  /** A subscription row as the billing job writes it, in the sandbox's world. */
+  async function subscribe(person: TestPerson, values: { plan?: 'builder' | 'pro'; interval?: 'month' | 'year'; status?: 'active' | 'past_due' | 'paused' | 'canceled'; startsAt?: Date | null; endsAt?: Date | null; stoppedAt?: Date | null; updatedAt?: Date; pastDueSince?: Date }) {
+    const id = `sub_${Array.from({ length: 26 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('')}`;
+    await handle.db.insert(subscriptions).values({
+      accountId: person.accountId,
+      provider: 'paddle',
+      providerEnv: 'sandbox',
+      providerSubscriptionId: id,
+      providerCustomerId: 'ctm_01hv8x2p0000000000000000aa',
+      plan: values.plan ?? 'builder',
+      billingInterval: values.interval ?? 'month',
+      status: values.status ?? 'active',
+      currentPeriodStartsAt: values.startsAt === undefined ? null : values.startsAt,
+      currentPeriodEndsAt: values.endsAt === undefined ? null : values.endsAt,
+      stoppedAt: values.stoppedAt ?? null,
+      pastDueSince: values.pastDueSince ?? null,
+      providerUpdatedAt: values.updatedAt ?? new Date(),
+    });
+    return id;
+  }
+
+  async function inZone(person: TestPerson, zone: string) {
+    await handle.db.execute(sql`update accounts set time_zone = ${zone} where id = ${person.accountId}::uuid`);
+  }
+
+  it("Free, signed up on the 14th at 3:32 PM: the 16th post 1 ms before the 14th is refused, on the 14th it fits; the words name the day in the person's zone", async () => {
+    const maya = await api.person();
+    await onPlans([[maya, 'free']], '2026-01-14T23:32:00.000Z');
+    await inZone(maya, LA);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const { start, edge } = edgeAhead('2026-01-14T23:32:00.000Z');
+    await seed(maya, sky, 'bluesky', 15, new Date(start.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
+    const made = await draft(maya, 'sixteenth');
+    const before = await check(maya, made.id, [{ socialAccountId: sky, text: 'sixteenth' }], new Date(edge.getTime() - 1));
+    expect(before[0]).toMatchObject({ leftOut: { problem: 'plan_used', from: start.toISOString(), until: edge.toISOString() } });
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'sixteenth' }], edge))[0]).toMatchObject({ leftOut: null, planUses: { used: 1, of: 15 } });
+    // A post weeks ahead: the month by its days, from and to, with the zone once.
+    const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [sky] }), 400);
+    expect(refused.body.message).toBe(`Your plan's posts from ${dayTime(start, LA)} to ${cityTime(edge, LA)} are used. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
+    expect(refused.body.message).toContain('3:32 PM (Los Angeles time)');
+    expect(refused.body.message).not.toContain('universal time');
+  });
+
+  it('Free, signed up on 31 January: the count starts again on the last day of February (not 1 March, not 3 March)', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, 'free']], '2026-01-31T09:00:00.000Z');
+    const sky = await account(maya, 'bluesky', 'maya');
+    let year = new Date().getUTCFullYear();
+    while (Date.UTC(year, 0, 31, 9) < Date.now() + DAY) year += 1;
+    const january = new Date(Date.UTC(year, 0, 31, 9));
+    const lastOfFebruary = new Date(Date.UTC(year, 2, 0, 9));
+    await seed(maya, sky, 'bluesky', 15, new Date(january.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
+    const made = await draft(maya, 'february');
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'february' }], new Date(lastOfFebruary.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'plan_used', until: lastOfFebruary.toISOString() } });
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'february' }], lastOfFebruary))[0]).toMatchObject({ leftOut: null });
+  });
+
+  it("Builder monthly: X posts follow the billing period, whatever its length; past its end, months from the end", async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 10 * DAY);
+    const endsAt = new Date(startsAt.getTime() + 30 * DAY + 3_600_000);
+    await subscribe(maya, { startsAt, endsAt });
+    const x = await account(maya, 'x', 'maya');
+    await seed(maya, x, 'x', 150, new Date(endsAt.getTime() - 2 * DAY), { status: 'scheduled', stepMs: 3_600_000 });
+    const made = await draft(maya, 'at the edge');
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'at the edge' }], new Date(endsAt.getTime() - 60_000)))[0]).toMatchObject({ leftOut: { problem: 'plan_used', until: endsAt.toISOString() } });
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'at the edge' }], endsAt))[0]).toMatchObject({ leftOut: null, planUses: { used: 1, of: 150 } });
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'builder', monthFrom: startsAt, period: { startsAt, endsAt, interval: 'month' } });
+  });
+
+  it('Builder yearly: an X post in month 4 counts only against month 4', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 10 * DAY);
+    await subscribe(maya, { interval: 'year', startsAt, endsAt: addMonths(startsAt, 12) });
+    const x = await account(maya, 'x', 'maya');
+    const [m3, m4, m5] = [addMonths(startsAt, 3), addMonths(startsAt, 4), addMonths(startsAt, 5)];
+    await seed(maya, x, 'x', 150, new Date(m3.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
+    const made = await draft(maya, 'yearly');
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'yearly' }], new Date(m4.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'plan_used', from: m3.toISOString(), until: m4.toISOString() } });
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'yearly' }], m4))[0]).toMatchObject({ leftOut: null, planUses: { used: 1 } });
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'yearly' }], new Date(m3.getTime() - 1)))[0]).toMatchObject({ leftOut: null, planUses: { used: 1 } });
+    expect(m5 > m4).toBe(true);
+  });
+
+  it("after a plan stopped, Free's month starts at the stop, not at the provider's later update; the next starts on the same day of the next month", async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const stoppedAt = new Date(Date.now() - 3 * DAY);
+    // A row changed again later (a pause, then the cancel): the stop is kept.
+    await subscribe(maya, { status: 'canceled', stoppedAt, updatedAt: new Date() });
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: stoppedAt });
+    const sky = await account(maya, 'bluesky', 'maya');
+    // 10 sent under the plan before the stop take none of Free's month; 15 after it fill it.
+    await seed(maya, sky, 'bluesky', 10, new Date(stoppedAt.getTime() - 60_000), { status: 'posted', stepMs: 60_000 });
+    await seed(maya, sky, 'bluesky', 15, new Date(Date.now() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
+    const next = addMonths(stoppedAt, 1);
+    const made = await draft(maya, 'after the stop');
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'after the stop' }], new Date(next.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'plan_used', until: next.toISOString() } });
+    expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'after the stop' }], next))[0]).toMatchObject({ leftOut: null });
+  });
+
+  it('a plan that ended, then a new plan the same day: the new period is the anchor', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    await subscribe(maya, { status: 'canceled', stoppedAt: new Date(Date.now() - 2 * 3_600_000) });
+    const startsAt = new Date(Date.now() - 3_600_000);
+    await subscribe(maya, { plan: 'pro', startsAt, endsAt: addMonths(startsAt, 1) });
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'pro', monthFrom: startsAt, period: { startsAt } });
+  });
+
+  it('past due: X follows the same period window, within the 7 days and past them; past them X has none, and the window does not move', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    const endsAt = addMonths(startsAt, 1);
+    await subscribe(maya, { status: 'past_due', startsAt, endsAt, pastDueSince: new Date(Date.now() - 2 * DAY) });
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ limits: PLANS.builder, period: { startsAt, endsAt } });
+    await handle.db.update(subscriptions).set({ pastDueSince: new Date(Date.now() - 8 * DAY) }).where(eq(subscriptions.accountId, maya.accountId));
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ limits: { xPostsPerMonth: 0 }, period: { startsAt, endsAt } });
+  });
+
+  it('a listed account with no subscription counts from its sign-up, on Free and on a named plan; a row without a period start falls back to its end less one interval', async () => {
+    const maya = await api.person();
+    const sam = await api.person();
+    await onPlans([[maya, undefined], [sam, 'builder']], '2026-03-14T15:32:00.000Z');
+    const signedUp = new Date('2026-03-14T15:32:00.000Z');
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: signedUp });
+    expect(await networks.billing!.planOf(handle.db, sam.accountId)).toEqual({ name: 'builder', limits: PLANS.builder, monthFrom: signedUp });
+    // Written before migration 0027: no period start.
+    const endsAt = new Date('2027-01-20T10:00:00.000Z');
+    await subscribe(maya, { endsAt });
+    expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'builder', period: { startsAt: new Date('2026-12-20T10:00:00.000Z'), endsAt, interval: 'month' } });
+    await subscribe(sam, { plan: 'pro', interval: 'year', endsAt });
+    expect(await networks.billing!.planOf(handle.db, sam.accountId)).toMatchObject({ name: 'pro', period: { startsAt: new Date('2026-01-20T10:00:00.000Z'), endsAt, interval: 'year' } });
+    // No period at all: months from the sign-up.
+    await handle.db.update(subscriptions).set({ currentPeriodEndsAt: null }).where(eq(subscriptions.accountId, sam.accountId));
+    expect(await networks.billing!.planOf(handle.db, sam.accountId)).toEqual({ name: 'pro', limits: PLANS.pro, monthFrom: signedUp });
+  });
+
+  it("with BILLING off, X's 25 posts with links count from the sign-up time: the 26th 1 ms before the 14th is refused, on the 14th it fits", async () => {
+    const maya = await api.person();
+    await signedUpAt(maya, '2026-01-14T15:32:00.000Z');
+    await inZone(maya, 'Europe/London');
+    const x = await account(maya, 'x', 'maya');
+    const { start, edge } = edgeAhead('2026-01-14T15:32:00.000Z');
+    await seed(maya, x, 'x', 25, new Date(start.getTime() + DAY), { status: 'scheduled', text: (i) => `link ${i} https://builtiz.com`, stepMs: -7 * 3_600_000 });
+    const made = await draft(maya, 'see builtiz.com');
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'see builtiz.com' }], new Date(edge.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', from: start.toISOString(), until: edge.toISOString() } });
+    expect((await check(maya, made.id, [{ socialAccountId: x, text: 'see builtiz.com' }], edge))[0]).toMatchObject({ leftOut: null, uses: { used: 1, of: 25 } });
+    const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [x] }), 400);
+    expect(refused.body.message).toBe(`Your X posts with links from ${dayTime(start, 'Europe/London')} to ${cityTime(edge, 'Europe/London')} are used. Nothing was scheduled. Remove the link to post it on X, or schedule it for ${dayTime(edge, 'Europe/London')} or later.`);
+    // Signed up on the 31st: the month after January's ends on the last day of February.
+    const sam = await api.person();
+    await signedUpAt(sam, '2026-01-31T09:00:00.000Z');
+    const samX = await account(sam, 'x', 'sam');
+    let year = new Date().getUTCFullYear();
+    while (Date.UTC(year, 0, 31, 9) < Date.now() + DAY) year += 1;
+    await seed(sam, samX, 'x', 25, new Date(Date.UTC(year, 1, 2, 9)), { status: 'scheduled', text: (i) => `link ${i} https://builtiz.com`, stepMs: -7 * 3_600_000 });
+    const second = await draft(sam, 'see builtiz.com');
+    const lastOfFebruary = new Date(Date.UTC(year, 2, 0, 9));
+    expect((await check(sam, second.id, [{ socialAccountId: samX, text: 'see builtiz.com' }], new Date(lastOfFebruary.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', until: lastOfFebruary.toISOString() } });
+  });
+
+  it('a new time inside the same plan month adds nothing; across its edge into a full month it is refused', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, 'free']], '2026-01-14T15:32:00.000Z');
+    const sky = await account(maya, 'bluesky', 'maya');
+    const { start, edge, next } = edgeAhead('2026-01-14T15:32:00.000Z');
+    // 14 seeded in the month, then the person's own 15th.
+    await seed(maya, sky, 'bluesky', 14, new Date(start.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
+    const made = await draft(maya, 'mine');
+    const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(start.getTime() + 2 * DAY).toISOString(), socialAccountIds: [sky] }), 201);
+    const postId = scheduled.body.posts[0].id as string;
+    // A smaller count since (a 14-post Free): a time inside the month keeps its place.
+    expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() - 60_000).toISOString() }), 200);
+    // The next month full: across the edge is refused.
+    await seed(maya, sky, 'bluesky', 15, new Date(edge.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
+    const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() + 2 * DAY).toISOString() });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(400);
+    expect(moved.body.message).toContain(`to ${cityTime(next, null)} are used`);
+  });
+
+  it('a claim racing a renewal counts by the new period: the plan is read again under its lock', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    await subscribe(maya, { startsAt, endsAt: addMonths(startsAt, 1) });
+    const x = await connectedX(maya);
+    const post = await dueOnX(maya, x.id, 'racing the renewal');
+    await seed(maya, x.id, 'x', 150, new Date(Date.now() - 2 * 3_600_000), { stepMs: 3_600_000 });
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      // The claim reads the old period, then waits for the plan's lock.
+      const claim = publishPost(deps, post.id);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The renewal lands meanwhile: a new period that started a minute ago, with none of the 150 in it.
+      await client.query("update subscriptions set current_period_starts_at = now() - interval '1 minute', current_period_ends_at = now() - interval '1 minute' + interval '1 month' where account_id = $1", [maya.accountId]);
+      await client.query('commit');
+      expect(await claim).toBe('posted');
+    } finally {
+      client.release();
+    }
+  });
+
+  it('a post held for a plan says the day its plan month ends (planUntil), on its own read and in its draft', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    const endsAt = addMonths(startsAt, 1);
+    await subscribe(maya, { startsAt, endsAt });
+    const x = await connectedX(maya);
+    const post = await dueOnX(maya, x.id, 'held with a day');
+    await seed(maya, x.id, 'x', 150, new Date(Date.now() - 2 * 3_600_000), { stepMs: 3_600_000 });
+    expect(await publishPost(deps, post.id)).toBe('on_hold');
+    expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', planUntil: endsAt.toISOString() });
+    const shown = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(shown.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    // With billing off, no plan, no day.
+    networks.billing = undefined;
+    expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body.planUntil).toBeUndefined();
   });
 });
