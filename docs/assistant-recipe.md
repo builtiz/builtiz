@@ -49,6 +49,13 @@ Finish one assistant end to end before you start the next.
 
 A chat, a terminal or a screen drawn in HTML is never shown as if real (`docs/design-system.md`). Each picture is a real capture, with the day of the walk.
 
+One rule for every assistant's page (Register 12 Dec, 6):
+
+1. Anything typed is text with Copy: a command, an address, a message to send. No picture of a terminal.
+2. A click in the assistant's own app gets a picture only where one line of words cannot say it.
+3. Builtiz's own screens (Allow, Approvals) are each a real capture, from the capture job.
+4. One chat picture per page, taken during the walk. It is never retaken on its own, only with the next walk.
+
 - **The browser:** Claude in Chrome's `zoom` with `save_to_disk` gives about 1.2 M pixels. Hide the assistant's header, message box and fades for the capture, and say so in the code comment. Join tall pieces at an empty row with ffmpeg `vstack`.
 - **A terminal:** `screencapture -l <window id>` of the Terminal window, cropped to the command and what it prints. It works only once he gives Claude Screen Recording in macOS's settings (his one toggle; ask in the decisions batch); without it, `screencapture` prints "could not create image from display". No user name, folder path or other window in the frame. A chat goes on the page at 34rem, so take it about 64 columns wide: a 104-column take drew its words at 8 px (12 Dec). A step may instead quote the printed line in its `prints:`, with no picture, as Claude Code's do (Register 12 Dec).
 - **Mark the fields:** a box round each field to fill, in Builtiz's orange (`drawbox=…:color=0xFF4F00@1:t=5`).
