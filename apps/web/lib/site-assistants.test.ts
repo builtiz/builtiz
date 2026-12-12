@@ -486,7 +486,7 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     // command waits for Allow, so nobody stops it early.
     expect(command.line).toContain('0.147 or later');
     expect(command.line).toContain('`codex --version`');
-    expect(command.line).toContain('waits until you press Allow');
+    expect(command.line).toContain('waits for you to press Allow');
     expect(codex.lastTested).toBe('2026-12-11');
   });
 
@@ -494,8 +494,8 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect(codex.step.words).toContain('`codex --version`');
     expect(codex.steps).toEqual([{ words: expect.stringContaining('press Allow'), copy: null }]);
     expect(codex.steps[0]!.words).toContain('prints "Successfully logged in."');
-    // A person in Settings is often signed in already, so the sign-in is only if Builtiz asks.
-    expect(codex.steps[0]!.words).toMatch(/^Sign in to Builtiz if it asks,/);
+    // A person in Settings is often signed in already, so the sign-in is only for someone signed out, as on the page.
+    expect(codex.steps[0]!.words).toMatch(/^If you're signed out of Builtiz, sign in first\./);
     // The settings lines and the separate sign-in are the old way: they live in Questions now (Register 12 Dec, 1).
     expect([codex.step.words, ...codex.steps.map((step) => step.words)].join(' ')).not.toContain('config.toml');
     expect(connectWords(connect).join(' ')).not.toContain('[mcp_servers.builtiz]');
@@ -539,7 +539,7 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect(page.limits.join(' ')).toContain('sending each message with `codex exec`');
     expect(page.faq.find((item) => item.q === 'Will I have to sign in again?')!.a).toMatch(/^Not in our test\..*20 minutes/);
     // Walked in this order: logout, then remove.
-    expect(page.disconnect).toMatch(/^In your terminal, run `codex mcp logout builtiz`.*To remove it too, run `codex mcp remove builtiz`\.$/);
+    expect(page.disconnect).toMatch(/^In your terminal, run `codex mcp logout builtiz`.*To remove Builtiz from Codex too, run `codex mcp remove builtiz`\.$/);
     // "What Codex can do" answers whether it posts on its own (docs/site-guide.md, "AI assistant", section 7).
     expect(page.faq.map((item) => item.q).join(' ')).not.toMatch(/on its own|without asking/i);
   });

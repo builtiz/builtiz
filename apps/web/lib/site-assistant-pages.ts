@@ -290,7 +290,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'command',
           title: 'Add Builtiz and sign in',
-          line: 'In your terminal, run this command. You need Codex 0.147 or later: to check, run `codex --version` first. The command adds Builtiz to Codex, opens Builtiz in your browser and waits until you press Allow.',
+          line: 'In your terminal, run this command. You need Codex 0.147 or later: to check, run `codex --version` first. The command adds Builtiz to Codex, opens Builtiz in your browser and waits for you to press Allow.',
           command: `codex mcp add builtiz --url ${ADDRESS}`,
           // 11 Dec 2026, a first add: this line, then "Detected OAuth support. Starting OAuth flow…" (left out: "OAuth" is
           // not a word the site says), then the link to open (fixes), then a wait for Allow.
@@ -348,7 +348,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
     // Walked in this order on 11 Dec 2026: `codex mcp logout builtiz` printed "Removed OAuth credentials for 'builtiz'.",
     // then `codex mcp remove builtiz` printed "Removed global MCP server 'builtiz'.". Remove alone was not walked.
-    disconnect: 'In your terminal, run `codex mcp logout builtiz` to sign Codex out of Builtiz. To remove it too, run `codex mcp remove builtiz`.',
+    disconnect: 'In your terminal, run `codex mcp logout builtiz` to sign Codex out of Builtiz. To remove Builtiz from Codex too, run `codex mcp remove builtiz`.',
     faq: [
       // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
       // 12 Dec 2026, Register 12 Dec, 3: Codex signed in with the ChatGPT account that added Builtiz listed the accounts
@@ -359,7 +359,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'I added Builtiz in ChatGPT. Does Codex have it already?', a: 'Yes, if you sign in to Codex with that ChatGPT account. In our test, Codex saved a draft through it with no setup, and Approvals showed it "From ChatGPT". It follows what you chose for ChatGPT in Settings in Builtiz. If you also add Builtiz with the steps above, Codex has it twice, each with its own choices. We did not test which one Codex uses.' },
       // 11 Dec 2026: `codex mcp add` wrote exactly these two lines; the walk's first run wrote them by hand, then signed
       // in with `codex mcp login builtiz` (Register 12 Dec, 1: the lines go here, not in the steps).
-      { q: 'Where does Codex keep Builtiz?', a: 'In `~/.codex/config.toml`, its settings file. Step 1 writes these two lines there. If you keep that file by hand, add them yourself. Then run `codex mcp login builtiz` to sign in.', lines: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
+      { q: 'Where does Codex keep Builtiz?', a: 'In `~/.codex/config.toml`, its settings file. Step 1 writes these two lines there. If you keep that file by hand, add them yourself, then run `codex mcp login builtiz` to sign in.', lines: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
       { q: 'Can I use it in the Codex app and the editor too?', a: 'Yes. They read the same settings file as Codex in your terminal, so Builtiz is there once step 1 has run. We tested the terminal only.' },
       // 11 Dec 2026: still signed in at 20 minutes, past Builtiz's 15-minute key, with no new Allow. Watched no longer.
       // No "Does Codex post on its own?": "What Codex can do" answers it (docs/site-guide.md, section 7).
