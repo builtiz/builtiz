@@ -32,9 +32,11 @@ export function leftOutSentence(
   when?: { zone: string; now: number },
   /** Another network is chosen too: the fix for used-up posts with links is a version of its own without the link. */
   withOthers = false,
+  /** Another chosen account on this network still posts: a full plan month names this account, not the network. */
+  partly = false,
 ): string {
   const name = RULES[network].name;
-  const { fact, action } = said(network, leftOut, account, now, when, withOthers);
+  const { fact, action } = said(network, leftOut, account, now, when, withOthers, partly);
   // A new account's smaller day count is the reason: said before what to do.
   const young = leftOut.problem === 'daily_cap' && leftOut.firstWeekPerDay ? ` In its first week on Builtiz, ${account} posts at most ${leftOut.firstWeekPerDay} times a day on ${name}.` : '';
   return `${fact}${young} ${action}`;
@@ -47,6 +49,7 @@ function said(
   now: boolean,
   when: { zone: string; now: number } | undefined,
   withOthers: boolean,
+  partly: boolean,
 ): { fact: string; action: string } {
   const name = RULES[network].name;
   const resetAt = leftOut.until ? Date.parse(leftOut.until) : NaN;
@@ -62,9 +65,10 @@ function said(
   if (leftOut.problem === 'needs_plan') return { fact: `${name} needs a plan, so this will not post there.`, action: 'Post it on your other networks.' };
   if (leftOut.problem === 'plan_used') {
     const what = network === 'x' ? `${name} posts` : 'posts';
-    if (from) return { fact: `Your plan has no ${what} left from ${from} to ${until}, so this will not post on ${name}.`, action: 'Choose an earlier or later time.' };
-    if (until) return { fact: `Your plan has no ${what} left until ${until}, so this will not post on ${name}.`, action: 'Choose a later time.' };
-    return { fact: `Your plan's ${what} for this post's month are used, so this will not post on ${name}.`, action: 'Choose a later time.' };
+    const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
+    if (from) return { fact: `Your plan has no ${what} left from ${from} to ${until}, so ${outcome}.`, action: 'Choose an earlier or later time.' };
+    if (until) return { fact: `Your plan has no ${what} left until ${until}, so ${outcome}.`, action: 'Choose a later time.' };
+    return { fact: `Your plan's ${what} for this post's month are used, so ${outcome}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
     const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
