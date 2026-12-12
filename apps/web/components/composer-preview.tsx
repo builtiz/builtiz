@@ -133,8 +133,9 @@ export function PostPreviews({
                   key={one.network}
                   type="button"
                   aria-pressed={on}
-                  aria-label={`${RULES[one.network].name}: ${one.state}`}
-                  title={`${RULES[one.network].name} · ${one.state}`}
+                  // The title alone names the button (its mark is hidden), so the state is read once, never again as
+                  // a description.
+                  title={`${RULES[one.network].name}: ${one.state}`}
                   onClick={() => onShow(one.network)}
                   className={`relative flex size-9 items-center justify-center rounded-[10px] outline-none hover:bg-card hover:ring-1 hover:ring-input-edge focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11 ${on ? 'bg-card ring-[1.5px] ring-foreground' : ''}`}
                 >

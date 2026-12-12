@@ -347,7 +347,7 @@ export interface PlanMonthsFill {
   filled: number;
   /** A newer state at the provider: written as the job writes one, which settles its posts (only with `confirm`). */
   applied: number;
-  /** Nothing to fill. */
+  /** Nothing to fill, or a newer state written meanwhile (a webhook) left the fill nothing to write. */
   unchanged: number;
   /** The provider could not be asked, or does not have it: left as it was. */
   failed: number;
@@ -396,13 +396,22 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
       tally.unchanged += 1;
       continue;
     }
-    tally.filled += 1;
-    if (!confirm) continue;
-    // Only while the stored state is still the one read: a webhook written meanwhile wins.
-    await db
+    if (!confirm) {
+      tally.filled += 1;
+      continue;
+    }
+    // Only while the stored state is still the one read: a webhook written meanwhile wins, and the row counts as
+    // unchanged (its own write settled its posts).
+    const written = await db
       .update(subscriptions)
       .set({ currentPeriodStartsAt: state.currentPeriodStartsAt, stoppedAt, updatedAt: sql`now()` })
-      .where(and(eq(subscriptions.id, row.id), eq(subscriptions.providerUpdatedAt, row.providerUpdatedAt)));
+      .where(and(eq(subscriptions.id, row.id), eq(subscriptions.providerUpdatedAt, row.providerUpdatedAt)))
+      .returning({ id: subscriptions.id });
+    if (written.length === 0) {
+      tally.unchanged += 1;
+      continue;
+    }
+    tally.filled += 1;
     toSettle.add(row.accountId);
   }
   for (const accountId of toSettle) {

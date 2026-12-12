@@ -752,7 +752,7 @@ describe('the webhook and its job', () => {
     expect(readSubscription({ ...standInSubscription(PRICES.proYear, null), scheduled_change: { action: 'pause', effective_at: at, resume_at: null } }, prices).endsAt).toBeNull();
   });
 
-  it("reads the period's start, and when the plan stopped only while it is ended: the cancel time, else the pause time, else the state's time", () => {
+  it("reads the period's start, and when the plan stopped only while it is ended: the earlier of the pause and the cancel, else the state's time", () => {
     const prices = readPaddle(paddleEnv(stand), 'sandbox').prices;
     const base = standInSubscription(PRICES.builderMonth, null, { current_billing_period: { starts_at: '2026-12-20T10:00:00.000Z', ends_at: '2027-01-20T10:00:00.000Z' }, updated_at: '2026-12-25T00:00:00.000Z' });
     expect(readSubscription(base, prices)).toMatchObject({ currentPeriodStartsAt: new Date('2026-12-20T10:00:00.000Z'), currentPeriodEndsAt: new Date('2027-01-20T10:00:00.000Z'), stoppedAt: null });
@@ -760,7 +760,9 @@ describe('the webhook and its job', () => {
     expect(readSubscription({ ...base, paused_at: '2026-12-01T00:00:00.000Z' }, prices).stoppedAt).toBeNull();
     const ended = { ...base, current_billing_period: null };
     expect(readSubscription({ ...ended, status: 'paused', paused_at: '2026-12-22T08:00:00.000Z' }, prices)).toMatchObject({ currentPeriodStartsAt: null, stoppedAt: new Date('2026-12-22T08:00:00.000Z') });
-    expect(readSubscription({ ...ended, status: 'canceled', paused_at: '2026-12-22T08:00:00.000Z', canceled_at: '2026-12-23T08:00:00.000Z' }, prices).stoppedAt).toEqual(new Date('2026-12-23T08:00:00.000Z'));
+    // Paused, then canceled while paused: the plan stopped at the pause.
+    expect(readSubscription({ ...ended, status: 'canceled', paused_at: '2026-12-22T08:00:00.000Z', canceled_at: '2026-12-23T08:00:00.000Z' }, prices).stoppedAt).toEqual(new Date('2026-12-22T08:00:00.000Z'));
+    expect(readSubscription({ ...ended, status: 'canceled', canceled_at: '2026-12-23T08:00:00.000Z' }, prices).stoppedAt).toEqual(new Date('2026-12-23T08:00:00.000Z'));
     expect(readSubscription({ ...ended, status: 'canceled' }, prices).stoppedAt).toEqual(new Date('2026-12-25T00:00:00.000Z'));
   });
 
@@ -874,6 +876,49 @@ describe('the webhook and its job', () => {
     // Paddle says the cancel time; the job kept the pause's, and so does the fill, however often it runs.
     expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 1, filled: 0, applied: 0, unchanged: 1, failed: 0, settled: 0 });
     expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, sub.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: paused });
+  });
+
+  it("the one-off fill takes the pause's time over a later cancel's when the migration's stand-in is all the row has", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    // Signed up before the plan: Free's month never starts before the sign-up.
+    await handle.db.update(accounts).set({ createdAt: new Date(now - 40 * 86_400_000) }).where(eq(accounts.id, maya.accountId));
+    const paused = new Date(now - 4 * 86_400_000);
+    // Paused, then canceled while paused; the job saw only the cancel's state (before migration 0027).
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, paused_at: paused.toISOString(), canceled_at: new Date(now - 2 * 86_400_000).toISOString(), updated_at: new Date(now - 86_400_000).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    // The migration's stand-in stop: the stored state's time.
+    await handle.db.update(subscriptions).set({ stoppedAt: new Date(now - 86_400_000) }).where(eq(subscriptions.providerSubscriptionId, sub.id));
+    expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 1, filled: 1, applied: 0, unchanged: 0, failed: 0, settled: 1 });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, sub.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: paused });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: paused });
+  });
+
+  it('the one-off fill counts only the rows it wrote: a webhook written while Paddle was asked wins, and the fill says so', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const start = new Date(now - 5 * 86_400_000);
+    const running = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() } });
+    stand.subscriptions.set(running.id, running);
+    await workBillingEvent(deps, (await recorded('subscription.created', running.id)).id);
+    await handle.db.update(subscriptions).set({ currentPeriodStartsAt: null }).where(eq(subscriptions.providerSubscriptionId, running.id));
+    // While the fill asks Paddle, a webhook writes a newer state to the row: the fill's guarded write matches nothing.
+    const racing: BillingDeps = {
+      ...deps,
+      provider: {
+        ...deps.provider,
+        subscription: async (id: string) => {
+          const state = await deps.provider.subscription(id);
+          await handle.db.update(subscriptions).set({ providerUpdatedAt: new Date(now + 60_000) }).where(eq(subscriptions.providerSubscriptionId, id));
+          return state;
+        },
+      },
+    };
+    expect(await fillPlanMonths(racing, { confirm: true })).toEqual({ read: 1, filled: 0, applied: 0, unchanged: 1, failed: 0, settled: 0 });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, running.id)))[0]).toMatchObject({ currentPeriodStartsAt: null });
   });
 
   it('a shared account is never deleted, and its plan is left alone', async () => {

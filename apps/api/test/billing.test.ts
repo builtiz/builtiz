@@ -1218,6 +1218,27 @@ describe('plans through the API and the worker', () => {
     expect(moved.body.message).toContain(`to ${cityTime(next, null)}. Nothing was changed.`);
   });
 
+  it("X's twin: a full plan month on X, a waiting X post moved inside the same month is still allowed; a new one there is refused", async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 10 * DAY);
+    const endsAt = new Date(startsAt.getTime() + 30 * DAY + 3_600_000);
+    await subscribe(maya, { startsAt, endsAt });
+    const x = await account(maya, 'x', 'maya');
+    // Past the account's first week throughout, so only the plan's month counts (no daily cap).
+    await seed(maya, x, 'x', 149, new Date(endsAt.getTime() - 2 * DAY), { status: 'scheduled', stepMs: 3_600_000 });
+    const made = await draft(maya, 'mine on X');
+    const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 9 * DAY).toISOString(), socialAccountIds: [x] }), 201);
+    const postId = scheduled.body.posts[0].id as string;
+    // The month full without it too (150 others): a time inside the period keeps its place. Without `keeps` this
+    // move would be refused.
+    await seed(maya, x, 'x', 1, new Date(Date.now() + 10 * DAY), { status: 'scheduled' });
+    const other = await draft(maya, 'a new one');
+    expect((await check(maya, other.id, [{ socialAccountId: x, text: 'a new one' }], new Date(endsAt.getTime() - DAY)))[0]).toMatchObject({ leftOut: { problem: 'plan_used', until: endsAt.toISOString() } });
+    expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(endsAt.getTime() - DAY).toISOString() }), 200);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'scheduled', publishAt: new Date(endsAt.getTime() - DAY) });
+  });
+
   it('a claim racing a renewal counts by the new period: the plan is read again under its lock', async () => {
     const maya = await api.person();
     await onPlans([[maya, undefined]]);
