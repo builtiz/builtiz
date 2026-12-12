@@ -163,6 +163,37 @@ export const ASSISTANT_CAN = [
 /** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */
 export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Press "…" beside the assistant, then Disconnect. That assistant can no longer read or write anything in Builtiz.';
 
+/** The account line's words, in the phase they are true in. */
+export const ACCOUNT_WORDS = {
+  need: 'You need a Builtiz account.',
+  closed: 'Builtiz is not open to new accounts yet.',
+  /** Drawn after "Leave your email", which links to the form on the home page, as on the pricing page. */
+  email: 'and Builtiz emails you when it opens.',
+  open: 'Any plan works, the free one too.',
+} as const;
+
+/**
+ * Builtiz's own need, first under "What {name} needs" on every assistant page (Fable's review of #138): the steps sign
+ * in to Builtiz, so a person needs an account there. Said in the site's phase (`SIGNUPS`, docs/ui-copy.md "Public
+ * pages"): before launch, that Builtiz is not open to new accounts yet, with the way to the email form while the list
+ * is open; once open, that every plan has the assistant connection (apps/web/PRODUCT.md, the free plan's row).
+ */
+export function accountLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } {
+  if (!prelaunch) return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`, email: false };
+  return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.closed}`, email: emailList };
+}
+
+/**
+ * What the page offers to copy under its lead. Builtiz's address, for someone who has added an MCP server before
+ * (Register 10 Dec, 10 (1)); but where the first step is a command to run in a terminal, that command comes first
+ * (Register 12 Dec, 7): a person there runs a command, and the address alone is nothing they can paste. Read from the
+ * steps with the address filled in (`connectWith`), so it is the same command as step 1's.
+ */
+export function leadCommand(connect: AssistantPage['connect']): string | null {
+  const first = connect?.steps[0];
+  return first?.kind === 'command' ? first.command : null;
+}
+
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   claude: {
     lead: 'Ask Claude, in the chat, to draft a post about what you shipped. You approve it in Builtiz.',
