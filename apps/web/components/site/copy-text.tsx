@@ -2,6 +2,7 @@
 
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { commandWords } from '@/components/command-words';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -37,7 +38,7 @@ export function CopyText({ text, what, inCard = false }: { text: string; what: s
         tabIndex={lines ? 0 : undefined}
         className={`min-w-0 flex-1 rounded-lg px-3.5 py-3 font-mono text-body leading-6 ${inCard ? 'bg-secondary' : 'bg-card shadow-card'} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
       >
-        <code>{text}</code>
+        <code>{commandWords(text)}</code>
       </pre>
       {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. */}
       <Button type="button" variant="outline" className="h-11 shrink-0 self-start" onClick={() => void copy()}>

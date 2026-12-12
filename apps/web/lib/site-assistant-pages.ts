@@ -6,26 +6,33 @@
  * (lib/site-assistants.ts says which were tested, and when).
  */
 
-import { ADDRESS } from './assistant-step';
+import { ADDRESS, withAddress } from './assistant-step';
 
 /**
  * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
  * one line, and one thing to copy or look at. Only the page draws these; Settings keeps the assistant's tested
  * sentences (lib/site-assistants.ts), and a test holds the two to the same labels.
- * - `path`: where to start (`where`, shown), the places to open as flat labels, then the fields to fill; a field with
- *   `copy` has Copy, and one with `download` links to a file to save (an icon the form takes). Labels are drawn only for
- *   a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
+ * - `path`: where to start (`where`, shown), the places to open as flat labels, then the fields to fill (no card when
+ *   there are none); a field with `copy` has Copy, and one with `download` links to a file to save (an icon the form
+ *   takes). Labels are drawn only for a path: a button inside a sentence is quoted (docs/ui-copy.md, rule 11).
  * - `press`: a button the assistant shows, quoted in its line.
  * - `allow`: Builtiz's own Allow screen, a real capture cropped to the choices (`allow-{id}` in lib/site-captures.json).
+ * - `command`: a command to run in a terminal, with Copy, after its line (Claude Code's two, 12 Dec 2026; Codex's one
+ *   next). It must say what the terminal prints back (`prints`).
  * `see`, on any kind: what shows once the step is done, as the walk saw it, so a person can tell the step worked
  * (Register 10 Dec, 10). Left out where no walk saw it.
+ * `prints`, on any kind: the line a terminal prints once the step is done, word for word as the walk saw it, drawn as
+ * a quoted line in the terminal's monospace before `see`, never as a picture of a terminal (docs/design-system.md,
+ * "Drawn stand-ins"). On `allow` too, as a command waits in the terminal until Allow is pressed.
+ * `{address}` in a field's value, a command or a printed line is Builtiz's address, filled in by `connectWith`.
  * A `path` may carry `picture`: the assistant's own form with the fields to fill marked (`form-{id}`).
- * A new kind (a command and what it prints, for a terminal) is added here, in `connectWords` and in the page's switch.
+ * A new kind is added here, in `connectWords`, in `connectWith` and in the page's switch.
  */
-export type ConnectStep = { title: string; line: string; see?: string } & (
+export type ConnectStep = { title: string; line: string; see?: string; prints?: string } & (
   | { kind: 'path'; where: string; path: string[]; fields: { label: string; value: string; copy: boolean; download?: string }[]; picture?: AssistantScreen }
   | { kind: 'press' }
   | { kind: 'allow' }
+  | { kind: 'command'; command: string; prints: string }
 );
 
 /**
@@ -62,13 +69,15 @@ export const DRAFT_ANSWER = 'Saved the draft. Nothing was scheduled.';
 export function connectWords(connect: AssistantPage['connect']): string[] {
   if (!connect) return [];
   const steps = connect.steps.flatMap((step): string[] => {
-    const see = step.see ? [step.see] : [];
+    const see = [...(step.prints ? [step.prints] : []), ...(step.see ? [step.see] : [])];
     switch (step.kind) {
       case 'path':
         return [step.title, step.where, ...step.path, ...step.fields.map((field) => `${field.label} ${field.value}`), ...(step.picture ? [step.picture.alt] : []), step.line, ...see];
       case 'press':
       case 'allow':
         return [step.title, step.line, ...see];
+      case 'command':
+        return [step.title, step.line, step.command, ...see];
       default: {
         // A new kind must say here which of its words the tests read.
         const unknown: never = step;
@@ -79,6 +88,31 @@ export function connectWords(connect: AssistantPage['connect']): string[] {
   const fixes = (connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo]);
   const chat = connect.chat ? [connect.chat.alt] : [];
   return [...chat, ...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : []), ...fixes];
+}
+
+/**
+ * An assistant's steps with Builtiz's address filled in, as the page shows them: in every field's value, every command
+ * and every printed line (`withAddress`, the same swap as Settings' `stepWith`).
+ */
+export function connectWith(connect: NonNullable<AssistantPage['connect']>, address: string): NonNullable<AssistantPage['connect']> {
+  const steps = connect.steps.map((step): ConnectStep => {
+    const prints = step.prints === undefined ? {} : { prints: withAddress(step.prints, address) };
+    switch (step.kind) {
+      case 'path':
+        return { ...step, ...prints, fields: step.fields.map((field) => ({ ...field, value: withAddress(field.value, address) })) };
+      case 'press':
+      case 'allow':
+        return { ...step, ...prints };
+      case 'command':
+        return { ...step, ...prints, command: withAddress(step.command, address) };
+      default: {
+        // A new kind must say here where Builtiz's address may stand in it.
+        const unknown: never = step;
+        throw new Error(`No address for the step ${JSON.stringify(unknown)}`);
+      }
+    }
+  });
+  return { ...connect, steps };
 }
 
 export interface AssistantPage {
@@ -145,9 +179,73 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   },
   'claude-code': {
     lead: 'Ask Claude Code, as you finish a change, to draft a post about it. You approve it in Builtiz.',
+    // Walked on 11 and 12 Dec 2026 on the founder's Mac, Claude Code 2.1.345 and 2.1.346 (Register 12 Dec, 1 to 4):
+    // shell commands only, added for every project, steps in words. Each printed line is word for word from the walk
+    // (Claude Code's check mark left out); `{address}` stands for the address it printed.
+    connect: {
+      steps: [
+        {
+          kind: 'command',
+          title: 'Add Builtiz for all your projects',
+          line: 'In your terminal, outside Claude Code, run this command.',
+          command: `claude mcp add --transport http --scope user builtiz ${ADDRESS}`,
+          // 12 Dec 2026, Claude Code 2.1.346. From then on Claude Code used this Builtiz in every folder, and hid the
+          // one from Claude on the web (claude mcp list showed only "builtiz" in an empty folder).
+          prints: `Added HTTP MCP server builtiz with URL: ${ADDRESS} to user config`,
+        },
+        {
+          kind: 'command',
+          title: 'Sign in',
+          line: 'Then run this command. It opens Builtiz in your browser.',
+          command: 'claude mcp login builtiz',
+          // Seen in both walks (11 and 12 Dec 2026). It also printed the link to open (fixes).
+          prints: 'Starting authentication for "builtiz"…',
+          see: 'Your browser then shows Builtiz\'s screen, "Allow Claude Code to use Builtiz?". If you\'re signed out of Builtiz, sign in first.',
+        },
+        {
+          kind: 'allow',
+          title: 'Allow in Builtiz',
+          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
+          line: 'Choose what Claude Code may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. Then return to your terminal.',
+          // The command of step 2 waits for Allow, then prints this (11 and 12 Dec 2026).
+          prints: 'Authenticated with "builtiz". Its tools are now available in Claude Code.',
+          see: 'Claude Code prints this in your terminal, under the command of step 2.',
+        },
+      ],
+      // 12 Dec 2026, Claude Code 2.1.346 in Terminal, 64 columns wide so its words stay readable at 34rem (a 104-column
+      // take drew them at 8 px), on Builtiz's own account: one draft saved with no account and no time, nothing
+      // scheduled, then left for the founder to delete. Cropped to the chat: no name, folder or plan, and no time it
+      // finished. Run with only Builtiz's servers loaded (--strict-mcp-config) and its draft tools allowed,
+      // so no box of Claude Code's own shows; the words are the chat a person gets.
+      chat: {
+        alt: "A chat in Claude Code, in a terminal. The person asks for a draft in Builtiz, with no social accounts and no time. The draft says that Builtiz now posts to Telegram channels and Discord channels too. Claude Code uses Builtiz twice. It answers that it saved the draft with no social accounts and no time yet. Below are the draft's words, its link and the link to Approvals. Nothing is scheduled or posted until you approve it.",
+        takenOn: '2026-12-12',
+      },
+      tryIt: {
+        line: 'To check that it works, run claude in any project\'s folder to start Claude Code. Then send this.',
+        prompt: 'Save a draft in Builtiz that says: "Fixed the sign-in bug today."',
+        // 2.1.346 in manual mode, as a new person has it, before "builtiz — Write a draft". Not seen in auto mode, so "may".
+        asks: 'Claude Code may ask "Do you want to proceed?" before it uses a Builtiz tool. Choose "Yes". "Yes, and don\'t ask again" stops it asking for that tool in that project.',
+      },
+      // In the order of the steps, then the rest. Each is from the walks of 11 and 12 Dec 2026 unless it says otherwise.
+      fixes: [
+        // 11 Dec 2026: Builtiz's free tools answer without an account, so Claude Code's health check passes.
+        { happens: 'claude mcp list says builtiz is "Connected" before you sign in.', todo: 'Builtiz answers some questions without an account, so Claude Code sees it as connected. Run the command in step 2 to sign in.' },
+        // Printed by every run of claude mcp login; in both walks the browser opened by itself.
+        { happens: 'The browser does not open after step 2.', todo: 'Open the link Claude Code printed after "If the browser didn\'t open, visit:". It prints the link every time.' },
+        // The /mcp way was the page's step on 9 Dec 2026 (Claude Code 2.1.339 and 2.1.340); not walked again since.
+        { happens: 'You are already inside Claude Code.', todo: 'Type /mcp, choose builtiz, then "Authenticate". Builtiz opens in your browser, as in step 2. We tested this on an earlier Claude Code, 2.1.340.' },
+        // 12 Dec 2026: "Drafts only" at Allow, then scheduling allowed in Settings; Builtiz asked for more access, and a
+        // second sign-in with scheduling chosen let the same draft schedule.
+        { happens: 'Claude Code says Builtiz "needs additional permissions".', todo: 'This happens if you chose "Drafts only" in step 3 and later allowed scheduling in Settings. Claude Code names /mcp, but this works too: run claude mcp login builtiz again. Keep "Schedule after you confirm in the chat" chosen, and press Allow. In our test, Claude Code could then schedule.' },
+        // 12 Dec 2026: added for every project beside the one-folder add, it used the earlier sign-in. The walk signed out
+        // before it removed the one-folder add, then signed in again; removing it without signing out was not walked.
+        { happens: 'You added Builtiz for one project only, with this page\'s earlier steps.', todo: 'Run the command in step 1. Then, in that project\'s folder, run claude mcp remove builtiz -s local. You may need to sign in again, as in step 2. We did not test these steps in this order.' },
+      ],
+    },
     limits: [
-      'Claude Code runs in your terminal. You run one command to add Builtiz, and sign in once in your browser.',
-      'Each project can have its own list of servers. Add Builtiz where you want to use it.',
+      'Claude Code runs in your terminal. You run 2 commands, and press Allow once in your browser.',
+      'We tested Builtiz on Claude Code 2.1.346, on a Mac.',
     ],
     prompts: [
       'Draft a post about the commits on this branch, for Bluesky and Mastodon.',
@@ -155,13 +253,17 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'Schedule the draft about the PDF export for tomorrow morning.',
       'Write a short post about the bug I fixed today, and keep it under 300 characters.',
     ],
-    // Both commands ran in the 9 Dec 2026 test; the "Clear authentication" label of its page was not seen there.
+    // Both commands ran in the 9 Dec 2026 test, and again on 11 and 12 Dec. On 12 Dec remove ran with "-s local" only;
+    // without it, Claude Code's help (2.1.346) says it removes Builtiz from whichever place has it.
     disconnect: 'In your terminal, run claude mcp logout builtiz to sign Claude Code out of Builtiz. To remove it too, run claude mcp remove builtiz.',
     faq: [
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
+      // 12 Dec 2026: from an empty folder, a draft showed "From Claude Code" in Approvals.
+      { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. In our test, a draft saved from another project showed "From Claude Code" in Approvals.' },
+      // 12 Dec 2026: once added, claude mcp list showed only "builtiz" in any folder, no longer "claude.ai Builtiz".
+      { q: 'I connected Builtiz in Claude on the web too. Which one does Claude Code use?', a: 'The Builtiz you add in step 1. In our test, Claude Code then stopped using the one from Claude on the web.' },
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
-      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the terminal. Claude Code also asks before it uses a tool, unless you allowed it. You can unschedule the post in Builtiz.' },
-      { q: 'What if the browser does not open?', a: 'Type /mcp again and choose builtiz. Claude Code shows the sign-in link to open yourself.' },
-      { q: 'Does it work in every project?', a: 'It works where you added Builtiz. Add it once more in a project that has its own list.' },
+      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the chat. Claude Code may also ask before it uses a Builtiz tool. You can unschedule the post in Builtiz.' },
     ],
   },
   codex: {

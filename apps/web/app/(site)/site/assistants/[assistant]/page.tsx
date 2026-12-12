@@ -6,8 +6,8 @@ import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
-import { ADDRESS, ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { possessive } from '@/lib/possessive';
@@ -57,8 +57,9 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const steps = [assistant.step, ...assistant.steps].map((step) => stepWith(step, address));
   const picture = ASSISTANT_PICTURES[assistant.id];
   const pictureAlt = captureList.captures.find((one) => one.id === `approvals-${assistant.id}`)?.alt ?? '';
-  // Its steps in the form you copy and see, once walked in it (Register 10 Dec, 9); else its tested sentences.
-  const connect = page.connect;
+  // Its steps in the form you copy and see, once walked in it (Register 10 Dec, 9), with the address filled in; else
+  // its tested sentences.
+  const connect = page.connect ? connectWith(page.connect, address) : undefined;
   const count = connect ? connect.steps.length : steps.length;
 
   return (
@@ -101,8 +102,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
           {picture ? (
             <figure className="m-0 w-full max-w-[42.5rem] lg:min-w-0 lg:flex-1">
-              {/* The first picture loads first: the chat, where there is one. */}
-              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading={connect?.chat ? 'lazy' : 'eager'} fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
+              {/* Both pictures are in the first screen from 1024 px, so neither waits; the chat, where there is one, goes first. */}
+              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
               <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
             </figure>
           ) : null}
@@ -235,7 +236,7 @@ function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: nu
           {step.title}
         </h3>
         <StepBody step={step} number={number} id={id} name={name} />
-        {step.see ? <SeeLine text={step.see} /> : null}
+        {step.see || step.prints ? <SeeLine text={step.see} prints={step.prints} /> : null}
       </div>
     </li>
   );
@@ -269,7 +270,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
                   <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
                   <dd className="min-w-0 text-body">
                     {field.copy ? (
-                      <CopyText text={field.value.split(ADDRESS).join(address)} what={`the ${field.label}, step ${number}`} inCard />
+                      <CopyText text={field.value} what={`the ${field.label}, step ${number}`} inCard />
                     ) : field.download ? (
                       <a href={field.download} download className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-8 pointer-coarse:min-h-11">
                         {field.value}
@@ -304,6 +305,14 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
         </>
       );
     }
+    case 'command':
+      // The line first, then the command to copy: what it prints is in the line after it (`SeeLine`).
+      return (
+        <>
+          <p className={`mt-2 ${STEP}`}>{step.line}</p>
+          <CopyText text={step.command} what={`the command, step ${number}`} />
+        </>
+      );
     default: {
       const unknown: never = step;
       throw new Error(`No drawing for the step ${JSON.stringify(unknown)}`);
@@ -325,17 +334,25 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
 
 /**
  * What shows once a step is done, as the walk saw it, so a person can tell the step worked (Register 10 Dec, 10). An
- * eye in grey, not a green tick: green means done, and this shows before anything is.
+ * eye in grey, not a green tick: green means done, and this shows before anything is. `prints`, a line a terminal
+ * prints, comes first on a line of its own: monospace behind the home page's thin quote rule, as `<samp>` (the output
+ * of a program), with no Copy, no prompt and no box, so it reads as a quoted line, never as a terminal drawn as if real.
  */
-function SeeLine({ text }: { text: string }) {
+function SeeLine({ text, prints }: { text?: string; prints?: string }) {
   return (
-    <p className={`mt-4 flex items-start gap-2 ${STEP}`}>
+    <div className={`mt-4 flex items-start gap-2 ${STEP}`}>
       <Eye aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-secondary" />
-      <span>
-        <span className="font-semibold">You should see: </span>
-        {text}
-      </span>
-    </p>
+      <div className="min-w-0 flex-1">
+        <p>
+          <span className="font-semibold">You should see:</span>
+          {prints ? null : ` ${text}`}
+        </p>
+        {prints ? (
+          <samp className="mt-2 block border-l-2 border-input-edge/60 py-0.5 pl-4 font-mono text-body leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{prints}</samp>
+        ) : null}
+        {prints && text ? <p className="mt-2">{text}</p> : null}
+      </div>
+    </div>
   );
 }
 
