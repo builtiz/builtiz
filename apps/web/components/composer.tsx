@@ -287,7 +287,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         else next.set(account.id, before);
       }
     }
-    const said = [...fresh, ...back].join(' ');
+    // Two accounts on one network left out for the same reason share one sentence: said once.
+    const said = [...new Set([...fresh, ...back])].join(' ');
     if (!said) {
       checkSaid.current = next;
       return;
