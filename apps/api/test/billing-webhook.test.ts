@@ -245,13 +245,13 @@ describe('the webhook and its job', () => {
   it("applies Paddle's current state, not the event's: a listed account on Builder, past due, then canceled", async () => {
     const maya = await api.person();
     listed(maya);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toMatchObject({ name: 'free', limits: PLANS.free });
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
     stand.subscriptions.set(sub.id, sub);
     // The event's body says paused: the job reads Paddle, which says active.
     const event = await received('subscription.created', { ...sub, status: 'paused' });
     expect(await workBillingEvent(deps, event.id)).toBe('applied');
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
     expect((await handle.db.select().from(billingEvents).where(eq(billingEvents.id, event.id)))[0]).toMatchObject({ outcome: 'applied', accountId: maya.accountId });
     // Past due: the plan stays, and the day it started is kept across repeats.
     stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: new Date(Date.now() + 1000).toISOString() });
@@ -262,19 +262,19 @@ describe('the webhook and its job', () => {
     stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: new Date(Date.now() + 2000).toISOString() });
     await workBillingEvent(deps, (await received('subscription.updated', sub)).id);
     expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince!.getTime()).toBe(row!.pastDueSince!.getTime());
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
     stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: new Date(Date.now() + 3000).toISOString() });
     await workBillingEvent(deps, (await received('subscription.canceled', sub)).id);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
   });
 
   it('a failed payment keeps X for 7 days by the database clock, then X waits; the other networks keep the plan', async () => {
     const maya = await api.person();
     listed(maya);
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'pro', billingInterval: 'month', status: 'past_due', pastDueSince: sql`now() - interval '7 days' + interval '1 minute'`, providerUpdatedAt: new Date() });
-    expect(await planOf(maya)).toEqual({ name: 'pro', limits: PLANS.pro });
+    expect(await planOf(maya)).toMatchObject({ name: 'pro', limits: PLANS.pro });
     await handle.db.update(subscriptions).set({ pastDueSince: sql`now() - interval '7 days' - interval '1 minute'` });
-    expect(await planOf(maya)).toEqual({ name: 'pro', limits: { ...PLANS.pro, xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } });
+    expect(await planOf(maya)).toMatchObject({ name: 'pro', limits: { ...PLANS.pro, xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } });
   });
 
   it('events out of order end on the newest state: an older state read later changes nothing', async () => {
@@ -306,7 +306,7 @@ describe('the webhook and its job', () => {
     // A simulated event names a subscription Paddle does not have.
     expect(await workBillingEvent(deps, (await received('subscription.created', standInSubscription(PRICES.builderMonth, maya.accountId))).id)).toBe('refused');
     expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toMatchObject({ name: 'free', limits: PLANS.free });
   });
 
   it("a simulated event never changes a subscription: a sample Paddle lacks is set aside, and a real one named in it is left alone", async () => {
@@ -369,7 +369,7 @@ describe('the webhook and its job', () => {
     expect(stand.subscriptions.get(second.id)!.status).toBe('canceled');
     expect(stand.subscriptions.get(first.id)!.status).toBe('active');
     expect(stand.calls).toContain(`POST /subscriptions/${second.id}/cancel`);
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 
   it('only an approved full refund or an approved chargeback ends the plan; pending, partial, credits, warnings and reversals do not', async () => {
@@ -411,7 +411,7 @@ describe('the webhook and its job', () => {
     const maya = await api.person();
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'pro', billingInterval: 'year', status: 'active', providerUpdatedAt: new Date() });
     const live = billingFor('live');
-    expect(await live.planOf(handle.db, maya.accountId)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await live.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'free', limits: PLANS.free });
     const [other] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'live', eventId: paddleId('evt'), eventType: 'subscription.created', occurredAt: new Date(), providerSubscriptionId: paddleId('sub'), detail: { kind: 'subscription' } }).returning();
     expect(await workBillingEvent(deps, other!.id)).toBe('refused');
     expect(stand.calls).toHaveLength(0);
@@ -569,7 +569,7 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(deps, (await recorded('subscription.created', again.id)).id)).toBe('applied');
     expect(stand.subscriptions.get(again.id)!.status).toBe('active');
     expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(0);
-    expect(await planOf(maya)).toEqual({ name: 'pro', limits: PLANS.pro });
+    expect(await planOf(maya)).toMatchObject({ name: 'pro', limits: PLANS.pro });
   });
 
   it("a failure after the write leaves the event received; the next try settles the account's posts and ends it", async () => {
@@ -609,7 +609,7 @@ describe('the webhook and its job', () => {
     deps.billing = networks.billing!;
     expect(await planOf(maya)).toMatchObject({ name: 'pro' });
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'builder', billingInterval: 'month', status: 'canceled', providerUpdatedAt: new Date() });
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
   });
 
   it('the sweep finds an account past its 7 days with X posts waiting, however long the worker was away; once settled, not again', async () => {
@@ -848,7 +848,7 @@ describe('the webhook and its job', () => {
     const [old] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due', occurredAt: new Date(Date.now() - 10 * 86_400_000), providerSubscriptionId: sub.id, detail: { kind: 'subscription' } }).returning();
     await workBillingEvent(deps, old!.id);
     expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(active);
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 
   it('refunds end the plan only when the running period is refunded in full: partials adding up do; a full refund of an older payment does not', async () => {
@@ -871,7 +871,7 @@ describe('the webhook and its job', () => {
     current.adjustments.push({ id: paddleId('adj'), action: 'refund', status: 'approved', type: 'partial', transaction_id: current.id, totals: { total: '500' } });
     expect(await refund(current, 'partial')).toBe('applied');
     expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
   });
 
   it("on the sandbox, the sweep lists only the accounts plans apply to; live is refused at start-up until checkout exists", async () => {
@@ -937,7 +937,7 @@ describe('the webhook and its job', () => {
   it("a full refund holds the other networks' posts past Free's 15 in a month and keeps the first 15; a plan taken again sends them", async () => {
     const { maya, states, adjustment } = await twentyAhead();
     expect(await workBillingEvent(deps, (await adjustment('refund')).id)).toBe('applied');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: expect.any(Date) });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
     const after = await states();
     expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
     expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
@@ -984,7 +984,7 @@ describe('the webhook and its job', () => {
     }
     stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: ended.toISOString() });
     expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, freeSince: ended });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: ended });
     const after = await states();
     expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
     expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);

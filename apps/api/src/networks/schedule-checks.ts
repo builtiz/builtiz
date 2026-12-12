@@ -1,7 +1,7 @@
 import { RULES, xLinks, type ScheduleCheck } from '@builtiz/connectors';
 import { accounts, posts, socialAccounts, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, gte, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
-import { cityTime } from '../city-time.js';
+import { cityTime, dayTime } from '../city-time.js';
 import { lockPlan, offXCount, planMonth, planPostsSince, signUpMonths } from '../billing/plans.js';
 import { asNetworkAccount, type Networks } from './social-accounts.js';
 
@@ -144,9 +144,11 @@ export interface Said {
 export function monthWords(check: Pick<Extract<ScheduleCheck, { kind: 'left_out' }>, 'from' | 'until'>, said: Said): { span: string; again: string } | null {
   if (!check.until) return null;
   const now = said.now ?? new Date();
-  const until = cityTime(check.until, said.timeZone, now);
-  if (check.from && check.from > now) return { span: `from ${cityTime(check.from, said.timeZone, now)} to ${until}`, again: until };
-  return { span: `until ${until}`, again: 'then' };
+  if (check.from && check.from > now) {
+    // The zone once, at the end of the span; then the day it starts again, without it.
+    return { span: `from ${dayTime(check.from, said.timeZone, now)} to ${cityTime(check.until, said.timeZone, now)}`, again: dayTime(check.until, said.timeZone, now) };
+  }
+  return { span: `until ${cityTime(check.until, said.timeZone, now)}`, again: 'then' };
 }
 
 /**
