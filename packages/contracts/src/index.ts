@@ -1094,13 +1094,13 @@ export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
 };
 
 /**
- * What a paid plan costs in US dollars, before tax, by how often it is paid (the Register's "Pricing (2 Dec, 7)" row).
+ * What a paid plan costs in US dollars, before tax, by how often it is paid (the Register's "Pricing (2 Dec, 7)" row; Pro went from $59 to $49 on 12 Dec 2026).
  * The pricing page reads these; the payment provider holds the same amounts, and each country's own price, and is
  * what a person is charged. Whole dollars. A change here is a change at the provider too.
  */
 export const PLAN_PRICES_USD: Readonly<Record<Exclude<PlanName, 'free'>, Readonly<{ month: number; year: number }>>> = {
   builder: { month: 29, year: 290 },
-  pro: { month: 59, year: 590 },
+  pro: { month: 49, year: 490 },
 };
 
 /**
