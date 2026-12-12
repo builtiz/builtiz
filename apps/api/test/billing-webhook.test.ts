@@ -786,6 +786,21 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: paused });
   });
 
+  it("a pause time older than the running plan's stored state is stale (paused, resumed, canceled): the stop is the cancel's state, never the old pause", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const start = new Date(now - 5 * 86_400_000);
+    const running = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() }, updated_at: new Date(now - 86_400_000).toISOString() });
+    stand.subscriptions.set(running.id, running);
+    await workBillingEvent(deps, (await recorded('subscription.created', running.id)).id);
+    // Paddle still holds a pause from before a resume (its docs say it should not): older than the running state stored.
+    const canceledState = new Date(now + 2000);
+    stand.subscriptions.set(running.id, { ...running, status: 'canceled', current_billing_period: null, paused_at: new Date(now - 60 * 86_400_000).toISOString(), canceled_at: new Date(now + 1000).toISOString(), updated_at: canceledState.toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', running.id)).id);
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, running.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: canceledState });
+  });
+
   it('a resume empties the stop: the plan runs again from its new period', async () => {
     const maya = await api.person();
     listed(maya);

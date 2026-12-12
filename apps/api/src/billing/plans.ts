@@ -235,7 +235,8 @@ export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: D
   if (at >= period.endsAt) return monthAround(period.endsAt, at);
   if (at < period.startsAt) return monthAround(period.startsAt, at);
   if (period.interval === 'month') return { start: period.startsAt, next: period.endsAt };
-  // Twelve months, never a 13th short one: a period longer than 12 months (a date change) adds its extra to month 12.
+  // Twelve months, never a 13th short one: a period longer than 12 months (a date change) adds its extra to month 12,
+  // which keeps one month's count however long it runs.
   const twelfth = addMonths(period.startsAt, 11);
   if (at >= twelfth) return { start: twelfth, next: period.endsAt };
   const month = monthAround(period.startsAt, at);

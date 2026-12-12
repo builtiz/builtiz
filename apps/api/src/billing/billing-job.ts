@@ -276,8 +276,9 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
       currentPeriodStartsAt: state.currentPeriodStartsAt,
       currentPeriodEndsAt: state.currentPeriodEndsAt,
       // Set once when the row ends and kept while it stays ended (a pause, then a cancel, keeps the pause's time), so
-      // Free's month never moves; emptied when it runs again. The row is locked above.
-      stoppedAt: state.stoppedAt ? (existing?.stoppedAt ?? state.stoppedAt) : null,
+      // Free's month never moves; emptied when it runs again. The row is locked above. A stop before the stored state
+      // of a running row is stale (a pause Paddle kept after a resume): the new state's own time stands in.
+      stoppedAt: state.stoppedAt ? (existing?.stoppedAt ?? (existing && state.stoppedAt < existing.providerUpdatedAt ? state.updatedAt : state.stoppedAt)) : null,
       endsAt: state.endsAt,
       pastDueSince,
       founding,
@@ -401,7 +402,8 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
       continue;
     }
     // Only while the stored state is still the one read: a webhook written meanwhile wins, and the row counts as
-    // unchanged (its own write settled its posts).
+    // unchanged (its own write settled its posts). On an ended row that webhook keeps the migration's stand-in stop,
+    // which a later run no longer recognises: accepted, as the fill runs once, straight after the deploy.
     const written = await db
       .update(subscriptions)
       .set({ currentPeriodStartsAt: state.currentPeriodStartsAt, stoppedAt, updatedAt: sql`now()` })
