@@ -306,11 +306,11 @@ export interface PlaceCheck {
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
   leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number } | null;
-  /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links until …". */
+  /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
   /**
-   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts
-   * until …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
+   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts.
+   * The count starts again …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
    */
   planUses?: { used: number; of: number } | null;
   /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words name it. */

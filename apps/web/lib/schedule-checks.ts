@@ -62,14 +62,14 @@ function said(
   if (leftOut.problem === 'needs_plan') return { fact: `${name} needs a plan, so this will not post there.`, action: 'Post it on your other networks.' };
   if (leftOut.problem === 'plan_used') {
     const what = network === 'x' ? `${name} posts` : 'posts';
-    if (from) return { fact: `Your plan's ${what} from ${from} to ${until} are used, so this will not post on ${name}.`, action: `Schedule it for ${until} or later.` };
-    if (until) return { fact: `Your plan's ${what} are used until ${until}, so this will not post on ${name}.`, action: 'Schedule it for then or later.' };
+    if (from) return { fact: `Your plan has no ${what} left from ${from} to ${until}, so this will not post on ${name}.`, action: 'Choose an earlier or later time.' };
+    if (until) return { fact: `Your plan has no ${what} left until ${until}, so this will not post on ${name}.`, action: 'Choose a later time.' };
     return { fact: `Your plan's ${what} for this post's month are used, so this will not post on ${name}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
     const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
-    if (from) return { fact: `${account} used its ${name} posts with links from ${from} to ${until}, so this will not post there.`, action: `${without}, or schedule it for ${until} or later.` };
-    if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or schedule it for then or later.` };
+    if (from) return { fact: `${account} has no ${name} posts with links left from ${from} to ${until}, so this will not post there.`, action: `${without}, or choose an earlier or later time.` };
+    if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
     return { fact: `${account} used all its ${name} posts with links for this post's month, so this will not post there.`, action: `${without}, or choose a later time.` };
   }
   // Post now chose no day: the count is today's.
@@ -84,31 +84,32 @@ function dayWords(instant: number, when: { zone: string; now: number }): string 
 }
 
 /**
- * Which month a count is of: "until Thu, Jan 14, 9:00 AM" when the answer gives its end and the zone is known (the
- * person's own month, Register 11 Dec 2026, 8), else "this month".
+ * When a month's count starts again, as its own sentence: " The count starts again Thu, Jan 14, 9:00 AM." when the
+ * answer gives the month's end and the zone is known (the person's own month, Register 11 Dec 2026, 8), else nothing:
+ * "this month" could name the wrong month for a post far ahead.
  */
-function monthWords(monthUntil: string | undefined, when: { zone: string; now: number } | undefined): string {
+function againWords(monthUntil: string | undefined, when: { zone: string; now: number } | undefined): string {
   const at = monthUntil ? Date.parse(monthUntil) : NaN;
-  return when && Number.isFinite(at) ? `until ${dayWords(at, when)}` : 'this month';
+  return when && Number.isFinite(at) ? ` The count starts again ${dayWords(at, when)}.` : '';
 }
 
-/** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links until Thu, Jan 14, 9:00 AM." */
+/** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links. The count starts again Thu, Jan 14, 9:00 AM." */
 export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>, monthUntil?: string, when?: { zone: string; now: number }): string {
-  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links ${monthWords(monthUntil, when)}.`;
+  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links.${againWords(monthUntil, when)}`;
 }
 
 /**
- * What a post uses, shown where it is spent: the allowance alone ("This is post 1 of your 25 X posts with links until
- * Thu, Jan 14, 9:00 AM."), or with billing on the plan's month beside it ("Post 12 of your 150 X posts until Thu, Jan
- * 14, 9:00 AM, 3 of your 25 with links."; on Free elsewhere, "Post 4 of your 15 posts until …"). Null when it uses
- * nothing counted.
+ * What a post uses, shown where it is spent: the allowance alone ("This is post 1 of your 25 X posts with links. The
+ * count starts again Thu, Jan 14, 9:00 AM."), or with billing on the plan's month beside it ("Post 12 of your 150 X
+ * posts, 3 of your 25 with links. The count starts again …"; on Free elsewhere, "Post 4 of your 15 posts. …"). Null
+ * when it uses nothing counted.
  */
 export function spendWords(network: SocialNetwork, check: Pick<PlaceCheck, 'uses' | 'planUses' | 'monthUntil'>, when?: { zone: string; now: number }): string | null {
   const plan = check.planUses ?? null;
   if (!plan) return check.uses ? usesWords(network, check.uses, check.monthUntil, when) : null;
   const what = network === 'x' ? `${RULES[network].name} posts` : 'posts';
   const links = check.uses ? `, ${check.uses.used} of your ${check.uses.of} with links` : '';
-  return `Post ${plan.used} of your ${plan.of} ${what} ${monthWords(check.monthUntil, when)}${links}.`;
+  return `Post ${plan.used} of your ${plan.of} ${what}${links}.${againWords(check.monthUntil, when)}`;
 }
 
 /**

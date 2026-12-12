@@ -301,7 +301,7 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 
 /**
  * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("This is post 1
- * of your 25 X posts with links until …", with `monthUntil`); or `left_out`, with why, and when it fits again where that is known.
+ * of your 25 X posts with links. The count starts again …", with `monthUntil`); or `left_out`, with why, and when it fits again where that is known.
  */
 export type ScheduleCheck =
   | {

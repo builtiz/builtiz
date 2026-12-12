@@ -143,7 +143,8 @@ export interface Said {
 /**
  * The month a monthly count is used up for, said by its days (Register 11 Dec 2026, 8 and 10): "until <day, time>"
  * while it is the month running now; "from <day> to <day>" for a month ahead, where "until" would wrongly say the days
- * before it are full too. Null: no date.
+ * before it are full too. `again`: the day it starts again, without the zone, said in full so the sentence that offers
+ * it stands on its own. Null: no date.
  */
 export function monthWords(check: Pick<Extract<ScheduleCheck, { kind: 'left_out' }>, 'from' | 'until'>, said: Said): { span: string; again: string } | null {
   if (!check.until) return null;
@@ -152,7 +153,7 @@ export function monthWords(check: Pick<Extract<ScheduleCheck, { kind: 'left_out'
     // The zone once, at the end of the span; then the day it starts again, without it.
     return { span: `from ${dayTime(check.from, said.timeZone, now)} to ${cityTime(check.until, said.timeZone, now)}`, again: dayTime(check.until, said.timeZone, now) };
   }
-  return { span: `until ${cityTime(check.until, said.timeZone, now)}`, again: 'then' };
+  return { span: `until ${cityTime(check.until, said.timeZone, now)}`, again: dayTime(check.until, said.timeZone, now) };
 }
 
 /**
@@ -167,17 +168,15 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   const month = monthWords(check, said);
   if (check.problem === 'plan_used') {
     const what = network === 'x' ? 'X posts' : 'posts';
-    if (!month) return { reason: `Your plan's ${what} for this month are used.`, more: 'Schedule it for a later month.' };
-    if (month.again === 'then') return { reason: `Your plan's ${what} are used ${month.span}.`, more: 'Schedule it for then or later.' };
-    return { reason: `Your plan's ${what} ${month.span} are used.`, more: `Schedule it for ${month.again} or later.` };
+    if (!month) return { reason: `Your plan's ${what} for this post's month are used.`, more: 'Choose a later time.' };
+    return { reason: `Your plan has no ${what} left ${month.span}.`, more: `Schedule it for ${month.again} or later.` };
   }
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
     const fix = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
-    if (!month) return { reason: `You used all your ${name} posts with links for this month.`, more: `${fix}, or schedule it for a later month.` };
-    if (month.again === 'then') return { reason: `You have no ${name} posts with links left ${month.span}.`, more: `${fix}, or schedule it for then or later.` };
-    return { reason: `Your ${name} posts with links ${month.span} are used.`, more: `${fix}, or schedule it for ${month.again} or later.` };
+    if (!month) return { reason: `You used all your ${name} posts with links for this post's month.`, more: `${fix}, or choose a later time.` };
+    return { reason: `You have no ${name} posts with links left ${month.span}.`, more: `${fix}, or schedule it for ${month.again} or later.` };
   }
   // A new account's smaller count is said with its reason, so the person knows it grows after the first week.
   const young = check.firstWeekPerDay ? ` In its first week on Builtiz, this account posts at most ${check.firstWeekPerDay} times a day on ${name}.` : '';

@@ -5,7 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
-import { placeChecker } from '../src/networks/schedule-checks.js';
+import { leftOutReason, placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
 import { planHoldRefusal } from '../src/posts.controller.js';
 import { cityTime, dayTime } from '../src/city-time.js';
@@ -291,7 +291,7 @@ describe('plans through the API and the worker', () => {
     // Scheduling it anyway is refused in the API's words.
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: start.toISOString(), socialAccountIds: [sky] }), 400);
     // The month by its days: the post is two months ahead, so "until" would wrongly say the days before are full too.
-    expect(refused.body.message).toBe(`Your plan's posts from ${dayTime(start, null)} to ${said(ahead(3, 1, 0))} are used. Nothing was scheduled. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
+    expect(refused.body.message).toBe(`Your plan has no posts left from ${dayTime(start, null)} to ${said(ahead(3, 1, 0))}. Nothing was scheduled. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
   });
 
   it('one press to two networks with one post left on Free: the first goes, the second is left out by name', async () => {
@@ -341,7 +341,7 @@ describe('plans through the API and the worker', () => {
     const postId = scheduled.body.posts[0].id as string;
     const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: full.toISOString() });
     expect(moved.status, JSON.stringify(moved.body)).toBe(400);
-    expect(moved.body.message).toBe(`Your plan's posts from ${dayTime(ahead(2, 1, 0), null)} to ${said(ahead(3, 1, 0))} are used. Nothing was changed. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
+    expect(moved.body.message).toBe(`Your plan has no posts left from ${dayTime(ahead(2, 1, 0), null)} to ${said(ahead(3, 1, 0))}. Nothing was changed. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.publishAt.toISOString()).toBe(at.toISOString());
   });
 
@@ -558,7 +558,7 @@ describe('plans through the API and the worker', () => {
     expect(moved.status).toBe(409);
     // On a paid plan whose month was full: the day it starts again, never "choose a plan".
     const next = new Date(Date.UTC(post.publishAt.getUTCFullYear(), post.publishAt.getUTCMonth() + 1, 1));
-    expect(moved.body.message).toBe(`Your plan's X posts were used up at this post's time, until ${said(next)}. Nothing was posted. Schedule it for then or later, or move it to drafts.`);
+    expect(moved.body.message).toBe(`Your plan had no X posts left for the month ending ${said(next)}. Nothing was posted. Schedule it for ${dayTime(next, null)} or later, or move it to drafts.`);
     // On a plan with no X, Schedule again would be refused by the same plan: what always works.
     await onPlans([[maya, 'free']]);
     const onFree = await maya.agent.patch(`/api/posts/${post.id}`).send({ publishAt: ahead().toISOString() });
@@ -573,11 +573,44 @@ describe('plans through the API and the worker', () => {
     // Signed up on 14 Nov at 23:32 UTC: the month holding 20 Dec ends on 14 Jan, said in the person's zone.
     const free = { name: 'free' as const, limits: PLANS.free, monthFrom: new Date('2026-11-14T23:32:00.000Z') };
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-20T09:00:00.000Z' }, free, now, 'America/Los_Angeles')).toBe(
-      'Free covers 15 posts a month on networks other than X. This post is past them for the month that ends Thu, Jan 14, 2027, 3:32 PM (Los Angeles time), so it will not be posted. Move it to drafts, or choose a plan.',
+      'Free covers 15 posts a month on networks other than X. This post is past them for the month ending Thu, Jan 14, 2027, 3:32 PM (Los Angeles time), so it will not be posted. Move it to drafts, or choose a plan.',
     );
     // Its time passed, or X: as before.
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
     expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+  });
+
+  it("an X post held on a paid plan names the month's end while it is ahead, and never offers a time that has passed", () => {
+    const now = Date.UTC(2026, 11, 11, 12);
+    const builder = { name: 'builder' as const, limits: PLANS.builder, monthFrom: new Date('2026-11-14T23:32:00.000Z'), period: { startsAt: new Date('2026-11-14T23:32:00.000Z'), endsAt: new Date('2026-12-14T23:32:00.000Z'), interval: 'month' as const } };
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-10T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
+      'Your plan had no X posts left for the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was posted. Schedule it for Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
+    );
+    // Its month is over: a new one has room, so no day is offered.
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-11-10T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
+      "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.",
+    );
+  });
+
+  it('a refusal before Schedule says the day the count starts again, in the zone, or no day without one', () => {
+    const now = new Date('2026-12-10T18:00:00.000Z');
+    const LA = 'America/Los_Angeles';
+    const until = new Date('2026-12-14T17:30:00.000Z');
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: LA, now })).toEqual({
+      reason: 'Your plan has no X posts left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      more: 'Schedule it for Mon, Dec 14, 9:30 AM or later.',
+    });
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until }, false, false, { timeZone: LA, now })).toEqual({
+      reason: 'You have no X posts with links left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
+    });
+    // No zone yet (Register 11 Dec, 10): universal time, named.
+    expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan has no posts left until Mon, Dec 14, 5:30 PM (universal time).');
+    // No day known: the post's own month, never "this month".
+    expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until: null }, false, false, { timeZone: LA, now })).toEqual({
+      reason: "Your plan's posts for this post's month are used.",
+      more: 'Choose a later time.',
+    });
   });
 
   // ---- After the independent review (8 Dec) ---------------------------------------------------------------------
@@ -867,7 +900,7 @@ describe('plans through the API and the worker', () => {
     try {
       const refused = await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, now: true, socialAccountIds: [sky] });
       expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-      expect(refused.body.message).toContain("Your plan's posts");
+      expect(refused.body.message).toContain('Your plan has no posts left');
     } finally {
       vi.useRealTimers();
     }
@@ -1037,7 +1070,7 @@ describe('plans through the API and the worker', () => {
     expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'sixteenth' }], edge))[0]).toMatchObject({ leftOut: null, planUses: { used: 1, of: 15 } });
     // A post weeks ahead: the month by its days, from and to, with the zone once.
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [sky] }), 400);
-    expect(refused.body.message).toBe(`Your plan's posts from ${dayTime(start, LA)} to ${cityTime(edge, LA)} are used. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
+    expect(refused.body.message).toBe(`Your plan has no posts left from ${dayTime(start, LA)} to ${cityTime(edge, LA)}. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
     expect(refused.body.message).toContain('3:32 PM (Los Angeles time)');
     expect(refused.body.message).not.toContain('universal time');
   });
@@ -1151,7 +1184,7 @@ describe('plans through the API and the worker', () => {
     expect((await check(maya, made.id, [{ socialAccountId: x, text: 'see builtiz.com' }], new Date(edge.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', from: start.toISOString(), until: edge.toISOString() } });
     expect((await check(maya, made.id, [{ socialAccountId: x, text: 'see builtiz.com' }], edge))[0]).toMatchObject({ leftOut: null, uses: { used: 1, of: 25 } });
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [x] }), 400);
-    expect(refused.body.message).toBe(`Your X posts with links from ${dayTime(start, 'Europe/London')} to ${cityTime(edge, 'Europe/London')} are used. Nothing was scheduled. Remove the link to post it on X, or schedule it for ${dayTime(edge, 'Europe/London')} or later.`);
+    expect(refused.body.message).toBe(`You have no X posts with links left from ${dayTime(start, 'Europe/London')} to ${cityTime(edge, 'Europe/London')}. Nothing was scheduled. Remove the link to post it on X, or schedule it for ${dayTime(edge, 'Europe/London')} or later.`);
     // Signed up on the 31st: the month after January's ends on the last day of February.
     const sam = await api.person();
     await signedUpAt(sam, '2026-01-31T09:00:00.000Z');
@@ -1174,13 +1207,15 @@ describe('plans through the API and the worker', () => {
     const made = await draft(maya, 'mine');
     const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(start.getTime() + 2 * DAY).toISOString(), socialAccountIds: [sky] }), 201);
     const postId = scheduled.body.posts[0].id as string;
-    // A smaller count since (a 14-post Free): a time inside the month keeps its place.
+    // The month full without it too (15 others, as after a smaller count since): a time inside the month keeps its
+    // place, because it was counted there already. Without `keeps` this move would be refused.
+    await seed(maya, sky, 'bluesky', 1, new Date(start.getTime() + 3 * DAY), { status: 'scheduled' });
     expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() - 60_000).toISOString() }), 200);
     // The next month full: across the edge is refused.
     await seed(maya, sky, 'bluesky', 15, new Date(edge.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
     const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() + 2 * DAY).toISOString() });
     expect(moved.status, JSON.stringify(moved.body)).toBe(400);
-    expect(moved.body.message).toContain(`to ${cityTime(next, null)} are used`);
+    expect(moved.body.message).toContain(`to ${cityTime(next, null)}. Nothing was changed.`);
   });
 
   it('a claim racing a renewal counts by the new period: the plan is read again under its lock', async () => {
@@ -1197,15 +1232,56 @@ describe('plans through the API and the worker', () => {
       await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
       // The claim reads the old period, then waits for the plan's lock.
       const claim = publishPost(deps, post.id);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await waitingOnPlanLock();
       // The renewal lands meanwhile: a new period that started a minute ago, with none of the 150 in it.
       await client.query("update subscriptions set current_period_starts_at = now() - interval '1 minute', current_period_ends_at = now() - interval '1 minute' + interval '1 month' where account_id = $1", [maya.accountId]);
       await client.query('commit');
       expect(await claim).toBe('posted');
     } finally {
+      // A failed step leaves the transaction open with the plan's lock: end it, so nothing later waits on it.
+      await client.query('rollback').catch(() => undefined);
       client.release();
     }
   });
+
+  it('Schedule racing a renewal counts by the new period: the plan is read again under its lock', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    await subscribe(maya, { startsAt, endsAt: addMonths(startsAt, 1) });
+    const x = await connectedX(maya);
+    // The old period is full: 150 X posts on one day of it, days before now (X's own day cap counts only that day).
+    await seed(maya, x.id, 'x', 150, new Date(startsAt.getTime() + DAY), { stepMs: 60_000 });
+    const made = await draft(maya, 'racing the renewal at Schedule');
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      // Schedule reads the old period, then waits for the plan's lock.
+      const scheduling = maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [x.id] }).then((response) => response);
+      await waitingOnPlanLock();
+      // The renewal lands meanwhile: a new period that started a minute ago, with none of the 150 in it.
+      await client.query("update subscriptions set current_period_starts_at = now() - interval '1 minute', current_period_ends_at = now() - interval '1 minute' + interval '1 month' where account_id = $1", [maya.accountId]);
+      await client.query('commit');
+      const scheduled = expectStatus(await scheduling, 201);
+      expect(scheduled.body.posts).toHaveLength(1);
+    } finally {
+      // A failed step leaves the transaction open with the plan's lock: end it, so nothing later waits on it.
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+    }
+  });
+
+  /** Until another transaction waits on an advisory lock (the plan's): so a race test knows its other side has read. */
+  async function waitingOnPlanLock() {
+    for (let tries = 0; tries < 200; tries += 1) {
+      // This database's own advisory locks only, so a demo or the queue on the same server cannot answer for it.
+      const result = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())");
+      if (result.rows[0]!.waiting > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('Nothing waited on the plan lock.');
+  }
 
   it('a post held for a plan says the day its plan month ends (planUntil), on its own read and in its draft', async () => {
     const maya = await api.person();
@@ -1220,6 +1296,10 @@ describe('plans through the API and the worker', () => {
     expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', planUntil: endsAt.toISOString() });
     const shown = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
     expect(shown.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    // On a plan with no X, no day: no X posts come back when that month ends.
+    await onPlans([[maya, 'free']]);
+    await handle.db.update(subscriptions).set({ status: 'canceled', stoppedAt: new Date(Date.now() - DAY) }).where(eq(subscriptions.accountId, maya.accountId));
+    expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body.planUntil).toBeUndefined();
     // With billing off, no plan, no day.
     networks.billing = undefined;
     expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body.planUntil).toBeUndefined();

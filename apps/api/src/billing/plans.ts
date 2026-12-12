@@ -222,7 +222,9 @@ export function monthAround(anchor: Date, at: Date): { start: Date; next: Date }
  *   racing a renewal), months counted back from it.
  * - Otherwise (Free, or a plan named without a subscription on the sandbox), months from `monthFrom`, exact to the
  *   millisecond. Never a month before it: a post timed before a paid plan ended counts in the first Free month, so
- *   posts sent under the plan take none of Free's posts.
+ *   posts sent under the plan take none of Free's posts. Such a post is checked in that month but not counted in it
+ *   (the counts read from the month's start): only a claim that runs after the end for a post due before it reaches
+ *   this, and a reconnect does not send posts whose time passed. Accepted (code review, 11 Dec 2026).
  */
 export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: Date): { start: Date; next: Date } {
   const period = plan.period;

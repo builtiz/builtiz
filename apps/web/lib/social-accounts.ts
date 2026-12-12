@@ -553,13 +553,13 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     // Whatever its account's state: a plan sends it at its time, and a reconnect after that if it needs one.
     if (heldAheadForPlan(post, when?.now)) {
       const end = planEnd(post, when);
-      const month = end ? `the month that ends ${end}` : 'its month';
+      const month = end ? `the month ending ${end}` : 'its month';
       return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${month}, so it will not be posted. Move it to drafts, or choose a plan.` };
     }
     if (post.problem === 'needs_plan') {
       const end = planEnd(post, when);
       // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.
-      const month = end ? ` for the month that ends ${end}` : " at this post's time";
+      const month = end ? ` for the month ending ${end}` : " at this post's time";
       return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
     }
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };

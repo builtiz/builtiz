@@ -483,12 +483,15 @@ export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } 
  * Posts on hold because the plan did not cover them, each with the end of its plan month (`Post.planUntil`), so the
  * screen names the day the count starts again. One plan read for the whole list; with billing off, the list as it is.
  */
-export async function withPlanUntil<T extends Pick<Post, 'state' | 'problem' | 'publishAt'>>(db: Reader, billing: Billing | undefined, accountId: string, list: T[]): Promise<T[]> {
+export async function withPlanUntil<T extends Pick<Post, 'state' | 'problem' | 'publishAt' | 'network'>>(db: Reader, billing: Billing | undefined, accountId: string, list: T[]): Promise<T[]> {
   const held = (post: T) => post.state === 'on_hold' && post.problem === 'needs_plan';
   if (!billing || !list.some(held)) return list;
   const plan = await billing.planOf(db, accountId);
   if (!plan) return list;
-  return list.map((post) => (held(post) ? { ...post, planUntil: planMonth(plan, new Date(post.publishAt)).next.toISOString() } : post));
+  // Only where the plan in force counts that network by the month: on a plan with no X, an X post's month says
+  // nothing about when it could post, and a month from an ended plan would be a wrong day.
+  const counted = (post: T) => (post.network === 'x' ? plan.limits.xPostsPerMonth > 0 : plan.limits.postsPerMonth !== null);
+  return list.map((post) => (held(post) && counted(post) ? { ...post, planUntil: planMonth(plan, new Date(post.publishAt)).next.toISOString() } : post));
 }
 
 /** The account's zone, for the day a monthly count starts again in a refusal; null until the first schedule. */

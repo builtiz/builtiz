@@ -74,9 +74,9 @@ describe('the pricing page', () => {
 
   it("says a cancel limits every network to Free, with Free's own number, as the billing job does", () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
-    expect(cancel).toContain(`Then you are on Free, and a new Free month starts that day. Posts to X wait for a plan. Each month, ${PLANS.free.postsPerMonth} posts on other networks still post, and the rest wait for a plan.`);
-    // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a new Free month.
-    expect(PLAN_ENDS).toContain('a new Free month starts that day.');
+    expect(cancel).toContain(`Then you are on Free, and your month on Free starts then. Posts to X wait for a plan. Each month, ${PLANS.free.postsPerMonth} posts on other networks still post, and the rest wait for a plan.`);
+    // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
+    expect(PLAN_ENDS).toContain('your month on Free starts then.');
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
     expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
     // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
@@ -149,7 +149,8 @@ describe('the pricing page', () => {
   it("answers what one post is with the same example as the table's note", () => {
     const counts = pricingQuestions().find((one) => one.q === 'What counts as one post?')!;
     expect(counts.a).toContain('A post sent to 3 networks counts as 3.');
-    expect(row('other').note).toBe('A post to 3 networks counts as 3. Your month starts on the day you sign up.');
+    expect(row('other').note).toBe('A post to 3 networks counts as 3. On Free, your month starts when you create your account.');
+    expect(row('x').note).toBe('Counted across all your X accounts. Your month starts when your plan starts.');
   });
 
   it("answers the home page's question from the lowest paid price", () => {

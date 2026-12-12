@@ -21,7 +21,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
-import { cityTime } from './city-time.js';
+import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
 import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
@@ -92,13 +92,16 @@ function readRevision(value: unknown, nothing: string): number {
  */
 export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, plan: PlanInForce | null | undefined, now = Date.now(), timeZone: string | null = null): string {
   const at = new Date(post.publishAt);
-  const until = plan ? cityTime(planMonth(plan, at).next, timeZone, new Date(now)) : '';
+  const end = plan ? planMonth(plan, at).next : null;
+  const until = end ? cityTime(end, timeZone, new Date(now)) : '';
   // Off X and still ahead: held when the plan ended, past Free's posts a month (decided 11 Dec 2026). Its time has not come.
   if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && at.getTime() > now) {
-    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for the month that ends ${until}, so it will not be posted. Move it to drafts, or choose a plan.`;
+    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for the month ending ${until}, so it will not be posted. Move it to drafts, or choose a plan.`;
   }
-  if (plan && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
-    return `Your plan's X posts were used up at this post's time, until ${until}. Nothing was posted. Schedule it for then or later, or move it to drafts.`;
+  if (plan && end && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
+    // Its month is over: the month running now has its own count, so no day that has passed is offered.
+    if (end.getTime() <= now) return "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.";
+    return `Your plan had no X posts left for the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
   }
   return 'Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.';
 }
