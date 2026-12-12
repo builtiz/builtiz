@@ -8,7 +8,7 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCommand, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsBesideLead, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -67,9 +67,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
   const count = connect ? connect.steps.length : steps.length;
   const faq = faqWith(page.faq, address);
-  const command = leadCommand(connect);
-  // With no chat picture, Approvals sits beside the lead from 1024 px, where the chat would have stood beside it.
-  const besideLead = Boolean(picture) && !connect?.chat;
+  const lead = leadCopy(connect, address);
+  const besideLead = approvalsBesideLead(page.connect, Boolean(picture));
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const account = accountLine({ prelaunch, emailList: prelaunch && emailListOpen() });
   const approvals = picture ? (
@@ -87,7 +86,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
         {/* The words first, then the picture beside them: a screen reader and the keyboard meet the lead before it. */}
         <div className={besideLead ? 'flex flex-col gap-10 lg:flex-row lg:items-start' : undefined}>
-          <header className={`max-w-[44rem] ${besideLead ? 'lg:min-w-0 lg:flex-1' : ''}`}>
+          <header className={besideLead ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
             <p className="text-body font-semibold text-ink-secondary">
               <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
                 AI assistants
@@ -100,23 +99,23 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
             <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
             {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10
-                Dec, 10 (1)). A terminal assistant's first command instead, and its address after the steps (12 Dec, 7):
-                what a person copies first there is what they run, and two Copy boxes of the same address crowd a phone. */}
-            {command ? (
+                Dec, 10 (1)). A terminal assistant's first command instead, and its address after "Try it" (12 Dec, 7):
+                what a person copies first there is what they run, and a second Copy box above the steps crowds a phone. */}
+            {lead?.kind === 'command' ? (
               <div className="mt-5 max-w-[36rem]">
-                <p className="text-body font-semibold">Run this in your terminal to start.</p>
-                <CopyText text={command} what="the command that adds Builtiz" />
+                <p className="text-body font-semibold">{`Step 1 of ${count}: run this in your terminal.`}</p>
+                <CopyText text={lead.text} what="the command that adds Builtiz" />
               </div>
-            ) : connect ? (
+            ) : lead ? (
               <div className="mt-5 max-w-[36rem]">
                 <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
-                <CopyText text={address} what="Builtiz's address" />
+                <CopyText text={lead.text} what="Builtiz's address" />
               </div>
             ) : null}
-            <p className="mt-3 text-body text-muted-foreground">
+            <p className="mt-3 max-w-[36rem] text-body text-muted-foreground">
               {`Last tested in ${assistant.name} on `}
               <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-              {`. What ${assistant.name} needs comes from ${possessive(assistant.name)} help page, read on `}
+              {`. What ${assistant.name} itself needs comes from ${possessive(assistant.name)} help page, read on `}
               <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
             </p>
           </header>
@@ -156,9 +155,9 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                 ))}
               </ol>
               <TryItPart tryIt={connect.tryIt} name={assistant.name} toFixes={(connect.fixes?.length ?? 0) > 0} />
-              {command ? (
+              {lead?.kind === 'command' ? (
                 <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
-                  <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
+                  <p className="text-body font-semibold">Adding Builtiz another way? Here is Builtiz's address.</p>
                   <CopyText text={address} what="Builtiz's address" />
                 </div>
               ) : null}
@@ -240,9 +239,9 @@ function AccountLine({ account }: { account: { words: string; email: boolean } }
       {account.email ? (
         <>
           {' '}
-          <a href={`/#${EARLY_ACCESS_ID}`} className="underline underline-offset-4">
+          <Link href={`/#${EARLY_ACCESS_ID}`} className="underline underline-offset-4">
             Leave your email
-          </a>{' '}
+          </Link>{' '}
           {ACCOUNT_WORDS.email}
         </>
       ) : null}
