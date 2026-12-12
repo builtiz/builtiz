@@ -11,6 +11,7 @@ import approvalsGeminiCli from '@/site-pictures/assistants/approvals-gemini-cli.
 import approvalsZed from '@/site-pictures/assistants/approvals-zed.webp';
 import allowChatgpt from '@/site-pictures/assistants/allow-chatgpt.webp';
 import allowClaudeCode from '@/site-pictures/assistants/allow-claude-code.webp';
+import allowCodex from '@/site-pictures/assistants/allow-codex.webp';
 import chatChatgpt from '@/site-pictures/assistants/chat-chatgpt.webp';
 import chatClaudeCode from '@/site-pictures/assistants/chat-claude-code.webp';
 import formChatgpt from '@/site-pictures/assistants/form-chatgpt.webp';
@@ -44,6 +45,7 @@ export const ASSISTANT_PICTURES: Record<string, StaticImageData> = {
  */
 export const ALLOW_PICTURES: Record<string, StaticImageData> = {
   'claude-code': allowClaudeCode,
+  'codex': allowCodex,
   'chatgpt': allowChatgpt,
 };
 

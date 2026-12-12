@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantMark } from '@/components/assistant-mark';
-import { commandWords } from '@/components/command-words';
+import { commandWords, wordsWithCode } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -281,7 +281,7 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
       {choice && step ? (
         <div className="flex flex-col gap-2.5">
           {/* Numbered like the steps under "More steps", which go on from 2. */}
-          <p className="text-body text-ink-secondary">{more.length > 0 ? `1. ${step.words}` : step.words}</p>
+          <p className="text-body text-ink-secondary">{more.length > 0 ? <>1. {wordsWithCode(step.words)}</> : wordsWithCode(step.words)}</p>
           {/* A file the step asks for, saved before the assistant's form is open (ChatGPT's icon); the same file as the page's. */}
           {step.download ? (
             <a
@@ -299,7 +299,7 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
               <ol className="mt-2 flex flex-col gap-2">
                 {more.map((one, index) => (
                   <li key={one.words} className="flex flex-col gap-1">
-                    <p className="text-body text-ink-secondary">{`${index + 2}. ${one.words}`}</p>
+                    <p className="text-body text-ink-secondary">{`${index + 2}. `}{wordsWithCode(one.words)}</p>
                     {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(one.copy)}</code> : null}
                   </li>
                 ))}
