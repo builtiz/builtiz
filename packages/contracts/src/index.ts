@@ -306,11 +306,11 @@ export interface PlaceCheck {
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
   leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number } | null;
-  /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
+  /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links until …". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
   /**
    * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts
-   * this month"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
+   * until …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
    */
   planUses?: { used: number; of: number } | null;
   /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words name it. */
@@ -1071,7 +1071,8 @@ export type PlanName = (typeof PLAN_NAMES)[number];
 
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
- * own time in the UTC month (8 Dec 2026, question 5). X's two monthly counts are the plan's, across all the
+ * own time in the person's own month: Free's from the sign-up, a paid plan's by its billing period (Register 11 Dec
+ * 2026, 8; it replaced the UTC month of 8 Dec). X's two monthly counts are the plan's, across all the
  * account's X accounts. A plan has no X posts a day, except in an X account's first week (11 Dec 2026, `docs/connectors.md`).
  */
 export interface PlanLimits {

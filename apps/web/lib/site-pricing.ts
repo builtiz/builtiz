@@ -104,13 +104,14 @@ export function planRows(): PlanRow[] {
     {
       id: 'other',
       name: 'Every network but X',
-      note: 'A post to 3 networks counts as 3.',
+      // Each person's own month (Register 11 Dec 2026, 8): Free's from the sign-up, a paid plan's by its billing period.
+      note: 'A post to 3 networks counts as 3. Your month starts on the day you sign up.',
       cells: cells((limits) => (limits.postsPerMonth === null ? { value: 'No limit', unit: 'on posts' } : { value: String(limits.postsPerMonth), unit: 'posts a month' })),
     },
     {
       id: 'x',
       name: 'X',
-      note: 'Counted across all your X accounts.',
+      note: 'Counted across all your X accounts, per billing month.',
       cells: cells((limits) => (limits.xPostsPerMonth === 0 ? noX : { value: String(limits.xPostsPerMonth), unit: 'posts a month' })),
     },
     {
@@ -205,7 +206,7 @@ export function xLimitLines(): string[] {
 const RENEWS = 'A plan renews each month or each year until you cancel.';
 
 /** What the terms say happens to scheduled posts when a plan ends (decided 11 Dec 2026), the cancel answer's rule. */
-export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free from that day. Posts to X, and posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan. Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
+export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free, and a new Free month starts that day. Posts to X, and posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan. Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
 
 /**
  * The questions, open on the page: an even number, so two columns leave no empty cell. Each answer is what the
@@ -223,7 +224,7 @@ export function pricingQuestions(): { q: string; a: string }[] {
     },
     {
       q: 'What happens when I cancel?',
-      a: `You keep the plan until the end of the time you paid for, and you pay nothing more. Then you are on Free. Posts to X wait for a plan. From that day, ${PLANS.free.postsPerMonth} posts a month on other networks still post, and the rest wait for a plan.`,
+      a: `You keep the plan until the end of the time you paid for, and you pay nothing more. Then you are on Free, and a new Free month starts that day. Posts to X wait for a plan. Each month, ${PLANS.free.postsPerMonth} posts on other networks still post, and the rest wait for a plan.`,
     },
     {
       q: 'Who takes the payment?',
