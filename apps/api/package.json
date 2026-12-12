@@ -29,6 +29,7 @@
     "address-network-stand-in": "node dist/dev-address-network.js",
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
     "delete-account": "node --env-file-if-exists=../../.env dist/delete-account-command.js",
+    "fill-plan-months": "node --env-file-if-exists=../../.env dist/plan-months-command.js",
     "test": "vitest run"
   },
   "dependencies": {

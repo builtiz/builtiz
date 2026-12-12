@@ -339,6 +339,76 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
   return written;
 }
 
+/** What `fillPlanMonths` found and did, in counts. */
+export interface PlanMonthsFill {
+  /** Stored subscriptions of this provider's world, each read from the provider. */
+  read: number;
+  /** The same state as stored, with the period start or the stop time to fill (with `confirm`: filled). */
+  filled: number;
+  /** A newer state at the provider: written as the job writes one, which settles its posts (only with `confirm`). */
+  applied: number;
+  /** Nothing to fill. */
+  unchanged: number;
+  /** The provider could not be asked, or does not have it: left as it was. */
+  failed: number;
+  /** Accounts whose posts were settled after their columns were filled. */
+  settled: number;
+}
+
+/**
+ * Once, after migration 0027: each stored subscription read from the provider, for the two columns the migration
+ * could not know (`current_period_starts_at`, and the real `stopped_at`). The same state as stored (the job's "same
+ * or older" check would skip it) writes only those two columns, and the account's posts are settled by the new
+ * months; a newer state goes through the job's own write. Without `confirm` it reads and counts, and writes nothing.
+ * Run by `pnpm --filter @builtiz/api fill-plan-months` (src/plan-months-command.ts).
+ */
+export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: boolean }): Promise<PlanMonthsFill> {
+  const { db, provider } = deps;
+  const tally: PlanMonthsFill = { read: 0, filled: 0, applied: 0, unchanged: 0, failed: 0, settled: 0 };
+  const rows = await db
+    .select()
+    .from(subscriptions)
+    .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env)))
+    .orderBy(asc(subscriptions.createdAt));
+  const toSettle = new Set<string>();
+  for (const row of rows) {
+    tally.read += 1;
+    const state = await provider.subscription(row.providerSubscriptionId).catch((error: unknown) => {
+      if (error instanceof ProviderError) return undefined;
+      throw error;
+    });
+    if (!state) {
+      tally.failed += 1;
+      continue;
+    }
+    const stored = row.providerUpdatedAt.getTime();
+    const given = state.updatedAt.getTime();
+    if (given > stored) {
+      tally.applied += 1;
+      if (confirm) await applyState(deps, state, null);
+      continue;
+    }
+    const same = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
+    if (given < stored || (same(row.currentPeriodStartsAt, state.currentPeriodStartsAt) && same(row.stoppedAt, state.stoppedAt))) {
+      tally.unchanged += 1;
+      continue;
+    }
+    tally.filled += 1;
+    if (!confirm) continue;
+    // Only while the stored state is still the one read: a webhook written meanwhile wins.
+    await db
+      .update(subscriptions)
+      .set({ currentPeriodStartsAt: state.currentPeriodStartsAt, stoppedAt: state.stoppedAt, updatedAt: sql`now()` })
+      .where(and(eq(subscriptions.id, row.id), eq(subscriptions.providerUpdatedAt, row.providerUpdatedAt)));
+    toSettle.add(row.accountId);
+  }
+  for (const accountId of toSettle) {
+    await settlePlanPosts(deps, accountId);
+    tally.settled += 1;
+  }
+  return tally;
+}
+
 /**
  * The account's X posts follow the plan in force now (8 Dec 2026, question 3): held for a plan and still ahead,
  * they go back to waiting when the plan covers them; waiting past what the plan covers in their plan month (`planMonth`), they are

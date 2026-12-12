@@ -5,7 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory } from '../src/billing/billing-job.js';
+import { fillPlanMonths, settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory } from '../src/billing/billing-job.js';
 import { loadBillingProvider, paddleProvider, readPaddle, readPaddleEnvelope, readSubscription } from '../src/billing/paddle.js';
 import { billingFor, graceEndedWithPostsWaiting, lockPlan, readBilling } from '../src/billing/plans.js';
 import { ProviderError, type BillingProvider } from '../src/billing/provider.js';
@@ -818,6 +818,45 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(deps, (await recorded('subscription.updated', sub.id)).id)).toBe('applied');
     expect((await handle.db.select().from(posts).where(eq(posts.id, waiting!.id)))[0]).toMatchObject({ status: 'scheduled', problem: null });
     expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 0 });
+  });
+
+  it('the one-off fill reads each stored subscription from Paddle: the two new columns, or the whole state when newer; a dry run changes nothing', async () => {
+    const maya = await api.person();
+    const sam = await api.person();
+    listed(maya);
+    listed(sam);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    // Sam signed up before the plan: Free's month never starts before the sign-up.
+    await handle.db.update(accounts).set({ createdAt: new Date(now - 40 * 86_400_000) }).where(eq(accounts.id, sam.accountId));
+    // Maya's runs; written before migration 0027, so the period start is empty.
+    const start = new Date(now - 5 * 86_400_000);
+    const running = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() } });
+    stand.subscriptions.set(running.id, running);
+    await workBillingEvent(deps, (await recorded('subscription.created', running.id)).id);
+    // Sam's was canceled: the migration's stand-in stop is the time of the stored state, later than Paddle's cancel.
+    const canceledAt = new Date(now - 3 * 86_400_000);
+    const ended = standInSubscription(PRICES.builderMonth, sam.accountId, { status: 'canceled', current_billing_period: null, canceled_at: canceledAt.toISOString(), updated_at: new Date(now - 86_400_000).toISOString() });
+    stand.subscriptions.set(ended.id, ended);
+    await workBillingEvent(deps, (await recorded('subscription.canceled', ended.id)).id);
+    await handle.db.update(subscriptions).set({ currentPeriodStartsAt: null, stoppedAt: null }).where(eq(subscriptions.providerSubscriptionId, running.id));
+    await handle.db.update(subscriptions).set({ stoppedAt: new Date(now - 86_400_000) }).where(eq(subscriptions.providerSubscriptionId, ended.id));
+    const row = async (id: string) => (await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, id)))[0]!;
+
+    expect(await fillPlanMonths(deps, { confirm: false })).toEqual({ read: 2, filled: 2, applied: 0, unchanged: 0, failed: 0, settled: 0 });
+    expect(await row(running.id)).toMatchObject({ currentPeriodStartsAt: null, stoppedAt: null });
+
+    expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 2, filled: 2, applied: 0, unchanged: 0, failed: 0, settled: 2 });
+    expect(await row(running.id)).toMatchObject({ currentPeriodStartsAt: start, stoppedAt: null });
+    expect(await row(ended.id)).toMatchObject({ status: 'canceled', stoppedAt: canceledAt });
+    expect(await planOf(sam)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: canceledAt });
+    // Run again: nothing left to fill.
+    expect(await fillPlanMonths(deps, { confirm: true })).toMatchObject({ read: 2, filled: 0, applied: 0, unchanged: 2 });
+
+    // Paddle holds a newer state (a cancel the webhook never brought): it is written as the job writes it.
+    const later = new Date(now + 5000);
+    stand.subscriptions.set(running.id, { ...running, status: 'canceled', current_billing_period: null, canceled_at: later.toISOString(), updated_at: new Date(now + 6000).toISOString() });
+    expect(await fillPlanMonths(deps, { confirm: true })).toMatchObject({ read: 2, filled: 0, applied: 1, unchanged: 1, failed: 0 });
+    expect(await row(running.id)).toMatchObject({ status: 'canceled', stoppedAt: later });
   });
 
   it('a shared account is never deleted, and its plan is left alone', async () => {
