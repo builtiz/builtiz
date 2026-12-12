@@ -171,7 +171,11 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             {faq.map((item) => (
               <div key={item.q} className="py-5 first:pt-0">
                 <dt className="text-title font-semibold">{wordsWithCode(item.q)}</dt>
-                <dd className={`mt-2 ${LEAD}`}>{wordsWithCode(item.a)}</dd>
+                <dd className={`mt-2 ${LEAD}`}>
+                  {wordsWithCode(item.a)}
+                  {/* Settings lines keep their lines with Copy, so `url = "…"` never breaks after its `=` on a phone. */}
+                  {item.lines ? <CopyText text={item.lines} what="the settings lines" /> : null}
+                </dd>
               </div>
             ))}
           </dl>

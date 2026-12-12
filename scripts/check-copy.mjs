@@ -348,8 +348,9 @@ if (ts) {
   }
 
   // 5. Sentences in plain code (see SENTENCE_DIRS). Comments are not read; strings in tests are not either.
-  // A sentence ends with ".", "?" or "…", or with ":" where it leads to what follows (an email's link).
-  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“])/.test(t) && /[.?…:]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
+  // A sentence ends with ".", "?" or "…", or with ":" where it leads to what follows (an email's link). It may open with
+  // a command between backticks ("`claude mcp list` says…", an assistant page's fix), read as code like any other.
+  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“`])/.test(t) && /[.?…:]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
   for (const file of SENTENCE_DIRS.flatMap((d) => walk(join(root, d), '.ts'))) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);

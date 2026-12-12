@@ -119,7 +119,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // Dec, 3).
     lastTested: '2026-12-11',
     step: { words: 'You need Codex 0.147 or later, so first run `codex --version` and update an older Codex. Then run this command in your terminal. It adds Builtiz to Codex and opens Builtiz in your browser.', copy: `codex mcp add builtiz --url ${ADDRESS}` },
-    steps: [{ words: 'Sign in to Builtiz, choose what Codex may do, and press Allow. Your terminal then says "Successfully logged in." under the command.', copy: null }],
+    steps: [{ words: 'Sign in to Builtiz if it asks, choose what Codex may do, and press Allow. Your terminal then prints "Successfully logged in." under the command.', copy: null }],
     source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-11' },
   },
   {

@@ -121,7 +121,7 @@ export function connectWith(connect: NonNullable<AssistantPage['connect']>, addr
 
 /** An assistant's questions with Builtiz's address filled in, as the page shows them (Codex's settings lines). */
 export function faqWith(faq: AssistantPage['faq'], address: string): AssistantPage['faq'] {
-  return faq.map((item) => ({ q: item.q, a: withAddress(item.a, address) }));
+  return faq.map((item) => ({ ...item, a: withAddress(item.a, address), ...(item.lines ? { lines: withAddress(item.lines, address) } : {}) }));
 }
 
 export interface AssistantPage {
@@ -133,8 +133,12 @@ export interface AssistantPage {
   prompts: string[];
   /** How to remove Builtiz in the assistant itself; Builtiz's own side is the same for every assistant. */
   disconnect: string;
-  /** At least 4 questions, true and written for this assistant. `{address}` in an answer is filled by `faqWith`. */
-  faq: { q: string; a: string }[];
+  /**
+   * At least 4 questions, true and written for this assistant. `lines`: settings lines the answer names, drawn under it
+   * with Copy, one per line (Codex's two in its settings file). `{address}` in an answer or its lines is filled by
+   * `faqWith`.
+   */
+  faq: { q: string; a: string; lines?: string }[];
   /**
    * Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. Its
    * `fixes` are drawn after "Try it", under "If something looks different"; a fact there is not also in `faq`. `chat`
@@ -286,7 +290,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'command',
           title: 'Add Builtiz and sign in',
-          line: 'In your terminal, run this command. You need Codex 0.147 or later. The command adds Builtiz to Codex and opens Builtiz in your browser.',
+          line: 'In your terminal, run this command. You need Codex 0.147 or later: to check, run `codex --version` first. The command adds Builtiz to Codex, opens Builtiz in your browser and waits until you press Allow.',
           command: `codex mcp add builtiz --url ${ADDRESS}`,
           // 11 Dec 2026, a first add: this line, then "Detected OAuth support. Starting OAuth flow…" (left out: "OAuth" is
           // not a word the site says), then the link to open (fixes), then a wait for Allow.
@@ -315,49 +319,51 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       // In the order of the steps, then the rest. Each is from the walk of 11 Dec 2026 unless it says otherwise.
       fixes: [
         // 9 Dec 2026, Codex 0.144.1, after Allow (openai/codex#31573, fixed in 0.147.0).
-        { happens: 'Codex says "Authorization server response missing required issuer".', todo: 'Your Codex is older than 0.147 and cannot finish the sign-in. Update Codex, then run `codex mcp login builtiz` and press Allow.' },
+        { happens: 'Codex says "Authorization server response missing required issuer".', todo: 'Your Codex is older than 0.147 and cannot finish the sign-in. Update Codex, then run `codex mcp login builtiz`. If Builtiz\'s Allow screen opens, press Allow.' },
         // Printed by every sign-in of the walk, step 1's and both `codex mcp login builtiz`; the browser opened by itself.
-        { happens: 'The browser does not open after step 1.', todo: 'Open the link Codex printed under "by opening this URL in your browser:". In our test, it printed the link every time.' },
+        // The walk saw `codex mcp add` sign in on 0.175 only; an earlier Codex that adds without signing in prints no link.
+        { happens: 'The browser does not open after step 1.', todo: 'Open the link Codex printed under "by opening this URL in your browser:". If it printed no link, run `codex mcp login builtiz`.' },
         // "Drafts only" at Allow: Codex saved the proposed time with update_draft and did not call schedule_post. Its
         // words differed by run ("awaiting approval", "Awaiting approval.").
-        { happens: 'Codex says the post is awaiting approval and saves the time on the draft.', todo: 'You chose "Drafts only" in step 2, so Codex may only draft. Approve the draft in Approvals in Builtiz. To let Codex schedule, change what it may do in Settings, then run `codex mcp login builtiz` and press Allow.' },
+        { happens: 'Codex says the post is awaiting approval and saves the time on the draft.', todo: 'You chose "Drafts only" in step 2, so Codex may only draft. Approve the draft in Approvals in Builtiz. To let Codex schedule, change what it may do in Settings. Then run `codex mcp login builtiz`, keep "Schedule after you confirm in the chat" chosen, and press Allow.' },
         // "Drafts only" at Allow, then scheduling allowed in Settings: Codex 0.175.0 does not ask for more access and
         // shows its own transport error. A new sign-in with scheduling chosen let the same draft schedule.
         { happens: 'Codex says "Insufficient scope" when it schedules.', todo: 'This happens if you chose "Drafts only" in step 2 and later allowed scheduling in Settings. Run `codex mcp login builtiz`, keep "Schedule after you confirm in the chat" chosen, and press Allow. In our test, Codex could then schedule.' },
         // approval_policy = "never" (the founder's own setting): Codex stopped schedule_post before it reached Builtiz.
         // The fix line is Register 12 Dec, 4; `-a on-request` is in codex --help (0.175.0) but was not walked.
-        { happens: 'Codex says "MCP tool call requires approval, but approval policy is never".', todo: 'Your Codex is set to never ask you, so it refuses to schedule. Start Codex with `codex -a on-request`, so it asks you before it schedules. We did not test this.' },
+        { happens: 'Codex says "MCP tool call requires approval, but approval policy is never".', todo: 'Your Codex is set to never ask you, so it refuses to schedule. Start Codex with `codex -a on-request`, so it can ask you. We did not test this.' },
       ],
     },
     limits: [
-      'Codex reads one settings file for its command line, its editor extension and its desktop app. Add Builtiz once for all three.',
-      'You run one command, and press Allow once in your browser.',
       // Tested 9 Dec 2026: 0.144.1 failed after Allow, 0.175.0 signed in. Codex's own issue (openai/codex#31573) puts the
       // fix in 0.147.0 (Register 9 Dec, 21).
       'Codex 0.147 or later signs in to Builtiz. Older versions, such as 0.144, stop after you press Allow. To see your version, run `codex --version`.',
-      'We tested Builtiz on Codex 0.175, in the terminal on a Mac.',
+      // The walk sent every message with `codex exec`, one command per message, not inside Codex's own screen.
+      'We tested Builtiz on Codex 0.175 on a Mac, sending each message with `codex exec` in the terminal.',
     ],
     prompts: [
       'Draft a post about the pull request we finished, for LinkedIn.',
       'Turn these release notes into a short post for X and save it as a draft.',
       'Show me my scheduled posts for this week in Builtiz.',
     ],
-    // Both seen on 11 Dec 2026: "Removed global MCP server 'builtiz'." and "Removed OAuth credentials for 'builtiz'.".
-    disconnect: 'To remove Builtiz from Codex, run `codex mcp remove builtiz` in your terminal. To sign Codex out but keep Builtiz, run `codex mcp logout builtiz`.',
+    // Walked in this order on 11 Dec 2026: `codex mcp logout builtiz` printed "Removed OAuth credentials for 'builtiz'.",
+    // then `codex mcp remove builtiz` printed "Removed global MCP server 'builtiz'.". Remove alone was not walked.
+    disconnect: 'In your terminal, run `codex mcp logout builtiz` to sign Codex out of Builtiz. To remove it too, run `codex mcp remove builtiz`.',
     faq: [
       // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
       // 12 Dec 2026, Register 12 Dec, 3: Codex signed in with the ChatGPT account that added Builtiz listed the accounts
       // and saved a draft through ChatGPT's Builtiz, with no command; all 8 accounts came back as ChatGPT's row allows,
       // and Approvals said "From ChatGPT". Scheduling through it from Codex was not tried, and nor was Codex signed in
-      // with a key in place of a ChatGPT account, so the answer names only the account and the draft.
-      { q: 'I added Builtiz in ChatGPT. Does Codex have it already?', a: 'Yes, if you sign in to Codex with that ChatGPT account. In our test, Codex saved a draft through it with no setup, and Approvals showed it "From ChatGPT". It follows what you chose for ChatGPT in Builtiz Settings. To give Codex its own choices, add Builtiz with the steps above as well.' },
+      // with a key in place of a ChatGPT account, so the answer names only the account and the draft. With both added, Codex
+      // listed both sets of tools (11 Dec, run 1); which one it uses was not tested.
+      { q: 'I added Builtiz in ChatGPT. Does Codex have it already?', a: 'Yes, if you sign in to Codex with that ChatGPT account. In our test, Codex saved a draft through it with no setup, and Approvals showed it "From ChatGPT". It follows what you chose for ChatGPT in Settings in Builtiz. If you also add Builtiz with the steps above, Codex has it twice, each with its own choices. We did not test which one Codex uses.' },
       // 11 Dec 2026: `codex mcp add` wrote exactly these two lines; the walk's first run wrote them by hand, then signed
       // in with `codex mcp login builtiz` (Register 12 Dec, 1: the lines go here, not in the steps).
-      { q: 'Where does Codex keep Builtiz?', a: 'In `~/.codex/config.toml`, its settings file. Step 1 writes two lines there: `[mcp_servers.builtiz]` and `url = "{address}"`. If you keep that file by hand, add the two lines yourself, then run `codex mcp login builtiz` to sign in.' },
-      { q: 'Can I use it in the Codex app and the editor too?', a: 'Yes. They read the same settings file as the command line, so Builtiz is there once step 1 has run. We tested the command line only.' },
-      // 11 Dec 2026: still signed in at 20 minutes, past Builtiz's 15-minute key, with no new Allow.
-      { q: 'Will I have to sign in again?', a: 'No. Codex keeps its sign-in fresh by itself. In our test, it still worked 20 minutes later, with no new Allow.' },
-      { q: 'Does Codex post on its own?', a: 'It saves drafts for you to approve. Before it schedules, Builtiz tells it to wait for your yes in the chat, and Codex may ask you too. You can unschedule any post in Builtiz.' },
+      { q: 'Where does Codex keep Builtiz?', a: 'In `~/.codex/config.toml`, its settings file. Step 1 writes these two lines there. If you keep that file by hand, add them yourself. Then run `codex mcp login builtiz` to sign in.', lines: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
+      { q: 'Can I use it in the Codex app and the editor too?', a: 'Yes. They read the same settings file as Codex in your terminal, so Builtiz is there once step 1 has run. We tested the terminal only.' },
+      // 11 Dec 2026: still signed in at 20 minutes, past Builtiz's 15-minute key, with no new Allow. Watched no longer.
+      // No "Does Codex post on its own?": "What Codex can do" answers it (docs/site-guide.md, section 7).
+      { q: 'Will I have to sign in again?', a: 'Not in our test. Codex renews its sign-in by itself, and it still worked 20 minutes later with no new Allow.' },
     ],
   },
   'grok-build': {
