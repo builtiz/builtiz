@@ -48,9 +48,9 @@ export const TEST_GOOD_DAYS = 90;
 
 /**
  * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
- * its maker's documentation on 8 Dec 2026. Claude, Claude Code, Codex and ChatGPT were tested by the founder on 9 Dec
- * 2026 against the hosted copy (Register 9 Dec, 15 and 21), and their steps follow those tests. The other six are
- * UNTESTED.
+ * its maker's documentation on 8 Dec 2026 (Claude Code's again on 12 Dec). Claude, Claude Code, Codex and ChatGPT were
+ * tested by the founder on 9 Dec 2026 against the hosted copy (Register 9 Dec, 15 and 21), ChatGPT again on 10 Dec and
+ * Claude Code again on 12 Dec, and their steps follow those tests. The other six are UNTESTED.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
@@ -83,16 +83,22 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'claude-code',
     name: 'Claude Code',
-    // Tested 9 Dec 2026 on Claude Code 2.1.339 and 2.1.340: the command, then /mcp, builtiz and "Authenticate". Its
-    // words matched the test; after Allow it says "Signed in and connected to builtiz.". `claude mcp add` adds a server
-    // for the folder it runs in (its default scope, "local"), so the first step names the project's folder.
-    lastTested: '2026-12-09',
-    step: { words: "In your terminal, in your project's folder, run this command.", copy: `claude mcp add --transport http builtiz ${ADDRESS}` },
+    // Tested 9 Dec 2026 on Claude Code 2.1.339 and 2.1.340: the command, then /mcp, builtiz and "Authenticate".
+    // Walked again on 11 and 12 Dec 2026 on 2.1.345 and 2.1.346 (Register 12 Dec, 1 to 4): `claude mcp login builtiz`
+    // signs in from the shell, so nobody types inside Claude Code; it prints the link too. Claude Code has no app of its
+    // own in Builtiz: its client id is a metadata document whose name is "Claude Code", so Allow and Settings say
+    // "Claude Code · an app on this computer". With `--scope user`, Builtiz is added for every project: in another
+    // folder Claude Code no longer used the Builtiz from Claude on the web, and its drafts said "From Claude Code".
+    // It drafted, scheduled and unscheduled at once; "Drafts only" refused to schedule; after Drafts only at Allow,
+    // scheduling allowed in Settings took a second sign-in ("needs additional permissions"). Still signed in 20
+    // minutes after Allow, so it renews Builtiz's 15-minute key itself.
+    lastTested: '2026-12-12',
+    step: { words: 'In your terminal, run this command. It adds Builtiz to Claude Code for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
     steps: [
-      { words: 'In Claude Code, type /mcp, choose builtiz, then choose "Authenticate".', copy: '/mcp' },
-      { words: 'Builtiz opens in your browser. Sign in, choose what Claude Code may do, and press Allow. Claude Code then shows "Signed in and connected to builtiz".', copy: null },
+      { words: 'Then run this command to sign in. Builtiz opens in your browser.', copy: 'claude mcp login builtiz' },
+      { words: 'Sign in to Builtiz, choose what Claude Code may do, and press Allow. Claude Code then says Builtiz\'s tools are available.', copy: null },
     ],
-    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-08' },
+    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-12' },
   },
   {
     id: 'codex',

@@ -31,13 +31,16 @@ export function CopyText({ text, what, inCard = false }: { text: string; what: s
   // Lines of settings keep their lines and scroll sideways on a phone: `url = "…"` broken after `=` reads as 3 lines.
   // A one-line command wraps instead. A block that scrolls takes the keyboard's focus, so keys can scroll it too.
   const lines = text.includes('\n');
+  // A one-line command may wrap after any hyphen, so `--scope` broke as "-" over "-scope" on a phone (12 Dec): each flag
+  // stays whole, and the line wraps at its spaces. Copy takes `text` itself, so what is copied never changes.
+  const shown = lines ? text : text.split(/( )/).map((part, i) => (part.startsWith('-') ? <span key={i} className="whitespace-nowrap">{part}</span> : part));
   return (
     <div className={`${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
       <pre
         tabIndex={lines ? 0 : undefined}
         className={`min-w-0 flex-1 rounded-lg px-3.5 py-3 font-mono text-body leading-6 ${inCard ? 'bg-secondary' : 'bg-card shadow-card'} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
       >
-        <code>{text}</code>
+        <code>{shown}</code>
       </pre>
       {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. */}
       <Button type="button" variant="outline" className="h-11 shrink-0 self-start" onClick={() => void copy()}>

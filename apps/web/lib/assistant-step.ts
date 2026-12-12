@@ -31,8 +31,16 @@ export interface PickerChoice {
   more: AssistantStep[];
 }
 
+/**
+ * Text with Builtiz's address filled in for every `{address}`: the one place the address is swapped in, for Settings'
+ * steps (`stepWith`) and the assistant pages' steps (`connectWith` in lib/site-assistant-pages.ts).
+ */
+export function withAddress(text: string, address: string): string {
+  return text.split(ADDRESS).join(address);
+}
+
 /** A step with Builtiz's address filled in. */
 export function stepWith(step: AssistantStep, address: string): AssistantStep {
-  const copy = step.copy === null ? null : step.copy.split(ADDRESS).join(address);
+  const copy = step.copy === null ? null : withAddress(step.copy, address);
   return step.download ? { words: step.words, copy, download: step.download } : { words: step.words, copy };
 }

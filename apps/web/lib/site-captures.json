@@ -500,6 +500,35 @@
       ]
     },
     {
+      "id": "allow-claude-code",
+      "allow": "Claude Code",
+      "returnTo": "http://localhost:65453/callback",
+      "file": "apps/web/site-pictures/assistants/allow-claude-code.webp",
+      "alt": "The top of Builtiz's own screen, Allow Claude Code to use Builtiz?: the signed-in account, that Claude Code connects through an app on this computer, and what Claude Code may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "sources": [
+        "apps/web/components/assistant-allow.tsx",
+        "apps/web/components/assistant-choices.tsx",
+        "apps/web/app/(sign-in)/assistants/allow/page.tsx",
+        "apps/web/app/(sign-in)/layout.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/allow-choices.ts",
+        "apps/web/components/brand-mark.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/schedule-times.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "apps/api/src/assistants.controller.ts",
+        "apps/api/src/sign-in/assistant-sign-in.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "scripts/site-demo-seed.sql"
+      ]
+    },
+    {
       "id": "approvals-devin-desktop",
       "assistant": "Devin Desktop",
       "file": "apps/web/site-pictures/assistants/approvals-devin-desktop.webp",

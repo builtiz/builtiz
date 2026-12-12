@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -42,13 +42,17 @@ describe('which assistants are shown', () => {
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
   });
 
-  it('shows the four the founder tested, in the list\'s order and in Settings: tested 9 Dec 2026; three shown through 8 Mar 2027, and ChatGPT, re-checked on 10 Dec, through 9 Mar', () => {
+  it('shows the four the founder tested, in the list\'s order and in Settings: tested 9 Dec 2026; Claude and Codex shown through 8 Mar 2027, ChatGPT (10 Dec) through 9 Mar, Claude Code (12 Dec) through 11 Mar', () => {
     const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
-    expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(four);
-    expect(pickerChoices(day('2026-12-10')).map((choice) => choice.id)).toEqual(four);
+    expect(shownAssistants(day('2026-12-12')).map((one) => one.id)).toEqual(four);
+    expect(pickerChoices(day('2026-12-12')).map((choice) => choice.id)).toEqual(four);
     expect(assistantPaths(day('2027-03-08')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
-    expect(shownAssistants(day('2027-03-09')).map((one) => one.id)).toEqual(['chatgpt']);
-    expect(shownAssistants(day('2027-03-10'))).toEqual([]);
+    // A test day ahead of the day shown hides the assistant: Claude Code's walk was on 12 Dec.
+    expect(shownAssistants(day('2026-12-11')).map((one) => one.id)).toEqual(['claude', 'codex', 'chatgpt']);
+    expect(shownAssistants(day('2027-03-09')).map((one) => one.id)).toEqual(['claude-code', 'chatgpt']);
+    expect(shownAssistants(day('2027-03-10')).map((one) => one.id)).toEqual(['claude-code']);
+    expect(shownAssistants(day('2027-03-11')).map((one) => one.id)).toEqual(['claude-code']);
+    expect(shownAssistants(day('2027-03-12'))).toEqual([]);
     // The six not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed.
     expect(ASSISTANTS.filter((one) => one.lastTested === null).map((one) => one.id)).toEqual(['grok-build', 'vs-code', 'antigravity', 'devin-desktop', 'gemini-cli', 'zed']);
   });
@@ -67,7 +71,7 @@ describe('the step in Settings', () => {
     const choices = pickerChoices(day('2026-12-08'), all);
     expect(choices.map((choice) => choice.id)).toEqual(['claude-code']);
     // One step with Copy (Register 7 Dec 6), the rest under "More steps".
-    expect(stepWith(choices[0]!.step, 'https://app.builtiz.com/mcp').copy).toBe('claude mcp add --transport http builtiz https://app.builtiz.com/mcp');
+    expect(stepWith(choices[0]!.step, 'https://app.builtiz.com/mcp').copy).toBe('claude mcp add --transport http --scope user builtiz https://app.builtiz.com/mcp');
     expect(choices[0]!.more).toEqual(one.steps);
     expect(pickerChoices(day('2027-06-01'), all)).toEqual([]);
   });
@@ -96,18 +100,18 @@ describe('the step in Settings', () => {
 
 describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
   it('lists "All assistants", then each shown assistant by name in the list\'s order, and nothing once every test lapsed', () => {
-    expect(footerAssistantLinks(new Date('2026-12-10T12:00:00Z'))).toEqual([
+    expect(footerAssistantLinks(new Date('2026-12-12T12:00:00Z'))).toEqual([
       { href: '/assistants', label: 'All assistants' },
       { href: '/assistants/claude', label: 'Claude', id: 'claude' },
       { href: '/assistants/claude-code', label: 'Claude Code', id: 'claude-code' },
       { href: '/assistants/codex', label: 'Codex', id: 'codex' },
       { href: '/assistants/chatgpt', label: 'ChatGPT', id: 'chatgpt' },
     ]);
-    expect(footerAssistantLinks(new Date('2027-03-10T12:00:00Z'))).toEqual([]);
+    expect(footerAssistantLinks(new Date('2027-03-12T12:00:00Z'))).toEqual([]);
   });
 
   it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
-    const day = new Date('2026-12-10T12:00:00Z');
+    const day = new Date('2026-12-12T12:00:00Z');
     expect(footerAssistantLinks(day).map((link) => link.href)).toEqual(assistantPaths(day).map((path) => path.href));
   });
 });
@@ -164,8 +168,15 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(ASSISTANT_PAGES.claude!.faq.map((item) => item.q).join(' ')).toContain('"Allow additional access to continue"');
   });
 
-  it('tells Claude Code to add Builtiz in the project\'s folder, as its "local" scope is that folder', () => {
-    expect(ASSISTANTS.find((one) => one.id === 'claude-code')!.step.words).toContain("in your project's folder");
+  it('adds Builtiz to Claude Code for all projects and signs in from the shell, as the 12 Dec walk did (Register 12 Dec, 1 and 3)', () => {
+    const claudeCode = ASSISTANTS.find((one) => one.id === 'claude-code')!;
+    // Settings shows only the first step unfolded: it says the add is for every project, as `--scope user` makes it.
+    expect(claudeCode.step.copy).toContain('--scope user');
+    expect(claudeCode.step.words).toContain('for all your projects');
+    expect(claudeCode.steps[0]!.copy).toBe('claude mcp login builtiz');
+    // Nobody types inside Claude Code: /mcp is only a fix, for someone already in it.
+    expect(steps('claude-code')).not.toContain('/mcp');
+    expect(ASSISTANT_PAGES['claude-code']!.connect!.fixes!.map((fix) => fix.todo).join(' ')).toContain('Type /mcp, choose builtiz, then "Authenticate".');
   });
 });
 
@@ -373,7 +384,76 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     expect(chatgpt.steps.filter((step) => step.kind === 'path' && step.picture)).toHaveLength(1);
   });
 
+  it('fills Builtiz\'s address into every field, command and printed line, and leaves no placeholder', () => {
+    for (const assistant of ASSISTANTS) {
+      const connect = ASSISTANT_PAGES[assistant.id]!.connect;
+      if (!connect) continue;
+      const filled = connectWith(connect, 'https://app.builtiz.com/mcp');
+      expect(connectWords(filled).join(' '), assistant.id).not.toContain(ADDRESS);
+      // The same swap as Settings: a command the page copies is the one Settings copies.
+      const copies = filled.steps.flatMap((step) => (step.kind === 'command' ? [step.command] : step.kind === 'path' ? step.fields.filter((field) => field.copy).map((field) => field.value) : []));
+      expect(copies[0], assistant.id).toBe(stepWith(assistant.step, 'https://app.builtiz.com/mcp').copy);
+    }
+    // The page's steps are the data's: filling the address changes nothing else.
+    const chatgpt = ASSISTANT_PAGES.chatgpt!.connect!;
+    expect(connectWith(chatgpt, ADDRESS)).toEqual(chatgpt);
+  });
+
   it('keeps the other assistants in their tested sentences until each is walked again', () => {
-    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['chatgpt']);
+    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['claude-code', 'chatgpt']);
+  });
+});
+
+describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks showed them (Register 12 Dec, 1 to 4)', () => {
+  const claudeCode = ASSISTANTS.find((one) => one.id === 'claude-code')!;
+  const connect = ASSISTANT_PAGES['claude-code']!.connect!;
+  const commands = connect.steps.flatMap((step) => (step.kind === 'command' ? [step] : []));
+
+  it('draws 2 commands, then Builtiz\'s Allow, each with the line the terminal printed', () => {
+    expect(connect.steps.map((step) => step.kind)).toEqual(['command', 'command', 'allow']);
+    // The commands are the ones Settings copies, in the same order.
+    expect(commands.map((step) => step.command)).toEqual([claudeCode.step.copy, claudeCode.steps[0]!.copy]);
+    expect(commands[0]!.prints).toBe(`Added HTTP MCP server builtiz with URL: ${ADDRESS} to user config`);
+    expect(commands[1]!.prints).toBe('Starting authentication for "builtiz"…');
+    // The command of step 2 waits in the terminal for Allow, then prints this.
+    expect(connect.steps[2]!.prints).toBe('Authenticated with "builtiz". Its tools are now available in Claude Code.');
+    expect(connect.steps.every((step) => step.see || step.prints)).toBe(true);
+    expect(connect.steps[1]!.see).toContain('"Allow Claude Code to use Builtiz?"');
+    expect(connect.steps[2]!.line).toContain('"Schedule after you confirm in the chat"');
+  });
+
+  it('says in Settings what the page says: the add for every project, the sign-in command, then Allow', () => {
+    const tested = [claudeCode.step.words, ...claudeCode.steps.map((step) => step.words)].join(' ');
+    expect(tested).toContain('for all your projects');
+    expect(tested).toContain('press Allow');
+    expect(connect.steps[0]!.title).toBe('Add Builtiz for all your projects');
+    // The step Settings shows unfolded holds the address; the sign-in has its command, shown under "More steps".
+    expect(claudeCode.step.copy).toContain(ADDRESS);
+    expect(claudeCode.steps.map((step) => step.copy)).toEqual(['claude mcp login builtiz', null]);
+  });
+
+  it('answers what went differently in the walks, each with what to do', () => {
+    const fixes = connect.fixes!;
+    const fix = (words: string) => fixes.find((one) => one.happens.includes(words))!;
+    // Already inside Claude Code: the 9 Dec way, kept as a fix.
+    expect(fix('already inside Claude Code').todo).toContain('Type /mcp, choose builtiz, then "Authenticate".');
+    // Drafts only at Allow, then scheduling allowed in Settings: Claude Code's own words, and a second sign-in (proven 12 Dec).
+    expect(fix('"needs additional permissions"').todo).toContain('Run claude mcp login builtiz again.');
+    // Moving from the one-folder add: the order was not walked, so the page says so.
+    expect(fix('one folder only').todo).toContain('claude mcp remove builtiz -s local');
+    expect(fix('one folder only').todo).toContain('You may need to sign in again');
+    expect(fix('one folder only').todo).toContain('We did not test that order.');
+    // The link is printed every time, for a browser that does not open.
+    expect(fix('browser does not open').todo).toContain('"If the browser didn\'t open, visit:"');
+    // Connected is not signed in: Builtiz's free tools answer without an account.
+    expect(fix('"Connected"').todo).toContain('step 2');
+    // Claude Code's own box, as 2.1.346 showed it in manual mode; not seen in auto mode, so "may".
+    expect(connect.tryIt.asks).toMatch(/^Claude Code may first ask "Do you want to proceed\?"/);
+    expect(connect.tryIt.asks).toContain('"Yes, and don\'t ask again"');
+  });
+
+  it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
+    const faq = ASSISTANT_PAGES['claude-code']!.faq.map((item) => `${item.q} ${item.a}`).join(' ');
+    expect(faq).not.toMatch(/browser does not open|\/mcp|needs additional permissions/);
   });
 });
