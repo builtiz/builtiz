@@ -129,7 +129,7 @@ export function planRows(): PlanRow[] {
   ];
 }
 
-/** "Builder $290, Pro $590": each paid plan with a figure, as the notes under the table list them. */
+/** "Builder $290, Pro $490": each paid plan with a figure, as the notes under the table list them. */
 function eachPaid(figure: (plan: PaidPlan) => string): string {
   return PAID.map((plan) => `${LABELS[plan]} ${figure(plan)}`).join(', ');
 }
