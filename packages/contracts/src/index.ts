@@ -35,6 +35,8 @@ export interface ScheduleLeftOut {
   /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
   problem: ScheduleProblem;
   until: string | null;
+  /** For a monthly count: when the full month started (the person's own month), so its words can name it. */
+  from?: string;
   /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
   firstWeekPerDay?: number;
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
@@ -137,6 +139,12 @@ export interface Post {
   changed: boolean;
   /** The name of the AI assistant that scheduled it ("Scheduled by Claude"), or null when the person did. */
   scheduledBy: string | null;
+  /**
+   * Only on a post on hold because the plan did not cover it (`needs_plan`), with billing on: when the plan's month
+   * that holds its time ends, so the screen can name the day the count starts again (each person's own month, 11 Dec
+   * 2026). Absent otherwise, and from an API older than the web app.
+   */
+  planUntil?: string;
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
@@ -296,7 +304,8 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
-  leftOut: { problem: ScheduleProblem; until: string | null; firstWeekPerDay?: number } | null;
+  /** `from`: for a monthly count, when the full month started (the person's own month). */
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number } | null;
   /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
   /**
@@ -318,7 +327,7 @@ export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAns
       (place: unknown) =>
         isRecord(place) &&
         isText(place.socialAccountId) &&
-        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)))) &&
+        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)) && (place.leftOut.from === undefined || isText(place.leftOut.from)))) &&
         (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')) &&
         (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')),
     )
@@ -381,7 +390,7 @@ function isVersions(value: unknown): value is DraftVersions {
 }
 
 function isScheduleLeftOut(left: unknown): left is ScheduleLeftOut {
-  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && typeof left.reason === 'string';
+  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && (left.from === undefined || isText(left.from)) && typeof left.reason === 'string';
 }
 
 export function isScheduled(value: unknown): value is Scheduled {
@@ -481,7 +490,8 @@ export function isPost(value: unknown): value is Post {
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil))
   );
 }
 

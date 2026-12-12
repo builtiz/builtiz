@@ -1083,10 +1083,20 @@ export const subscriptions = pgTable(
     plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
     billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
     status: text('status').$type<(typeof SUBSCRIPTION_STATUSES)[number]>().notNull(),
+    /**
+     * When the time paid for now started (the provider's billing period): the plan's months are counted from it
+     * (11 Dec 2026). Empty while paused or canceled, and on rows written before it was kept (migration 0027).
+     */
+    currentPeriodStartsAt: timestamp('current_period_starts_at', { withTimezone: true, precision: 3 }),
     /** When the time paid for ends (the next renewal). Empty while paused or canceled. */
     currentPeriodEndsAt: timestamp('current_period_ends_at', { withTimezone: true, precision: 3 }),
     /** A cancel the person scheduled for this time; the plan runs until then. Empty if none. */
     endsAt: timestamp('ends_at', { withTimezone: true, precision: 3 }),
+    /**
+     * When the plan stopped being paid for (a cancel or a pause): Free's month starts then. Set once when the row ends,
+     * kept while it stays ended, and emptied when it runs again (a resume). Empty while the plan runs.
+     */
+    stoppedAt: timestamp('stopped_at', { withTimezone: true, precision: 3 }),
     /** When a payment first failed in this spell of `past_due`: X keeps the plan for 7 days from it (8 Dec 2026). */
     pastDueSince: timestamp('past_due_since', { withTimezone: true, precision: 3 }),
     /** The founding-member discount applies. */

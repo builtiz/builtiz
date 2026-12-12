@@ -22,7 +22,9 @@ import { SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from 
 import { refusalSentence } from './networks/schedule-checks.js';
 import { chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
 import { characters, isStorableText } from './draft-input.js';
-import { DB } from './tokens.js';
+import type { Networks } from './networks/social-accounts.js';
+import { withPlanUntil } from './posts.js';
+import { DB, NETWORKS } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The largest number the `revision` column holds. A larger one cannot name a real save. */
@@ -74,7 +76,10 @@ function parseContent(body: unknown): { fields: Record<string, unknown>; title?:
 
 @Controller('drafts')
 export class DraftsController {
-  constructor(@Inject(DB) private readonly db: Database) {}
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @Inject(NETWORKS) private readonly networks: Networks,
+  ) {}
 
   /**
    * One page of the drafts, newest edit first. `?q=` keeps only drafts whose
@@ -123,7 +128,8 @@ export class DraftsController {
   async read(@Req() request: object, @Param('id') id: string): Promise<Draft> {
     const draft = UUID.test(id) ? await readDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
-    return draft;
+    // A post held for a plan says the day its plan month ends (`Post.planUntil`).
+    return { ...draft, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), draft.posts) };
   }
 
   /** Saves a new title, a new text, or both. `revision` is the number from the caller's last read of the draft. */

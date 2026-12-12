@@ -314,6 +314,8 @@ export type ScheduleCheck =
       kind: 'left_out';
       problem: ScheduleProblem;
       until: Date | null;
+      /** For a monthly count (`plan_used`, `allowance_used`): when the full month started, so its words can name it. */
+      from?: Date;
       /** A day full at a smaller count because the account is new to Builtiz (X: 10 a day for 7 days): that count. */
       firstWeekPerDay?: number;
     };
@@ -332,6 +334,12 @@ export interface ScheduleInput {
    * checked not among them. Read by the engine; the connector counts them its own way.
    */
   postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  /**
+   * The person's month that holds an instant, for every count by the month (X's posts with links, a plan's posts):
+   * the plan's month, or without a plan the months from the person's sign-up (Register 11 Dec 2026, 8 and 12). The
+   * engine says it; a connector never counts months itself.
+   */
+  month(at: Date): { start: Date; next: Date };
   /**
    * The person's plan, where billing counts this account's posts: its monthly counts replace the connector's own
    * defaults (X: 25 posts with links per account), and are counted across the plan, not the one account. Left out:
