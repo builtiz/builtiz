@@ -160,7 +160,7 @@ export function PostPreviews({
         )}
         {/* Said by the marks' own names to screen readers; this is for the eyes. */}
         {solo || !hintShown ? null : (
-          <span aria-hidden="true" className="min-w-0 flex-1 truncate px-1 text-xs text-ink-secondary">
+          <span aria-hidden="true" className="order-last w-full min-w-0 truncate px-1 text-xs text-ink-secondary sm:order-none sm:w-auto sm:flex-1">
             {hintShown}
           </span>
         )}
