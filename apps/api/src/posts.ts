@@ -337,6 +337,9 @@ export async function schedule(
       // typing, a Calendar drop, Post now on a day that filled up).
       const leftOut: ScheduleLeftOut[] = [];
       let firstRefusal: Refusal | null = null;
+      // The account's zone, read once for every place this press leaves out.
+      let zone: Promise<string | null> | undefined;
+      const zoneOnce = () => (zone ??= zoneOf(tx, accountId));
       const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
       // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
       // The check counts the UTC day and month of the time the posts are written at, read from that one clock: never
@@ -357,7 +360,7 @@ export async function schedule(
           }
           // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
-          const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOf(tx, accountId) });
+          const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOnce() });
           firstRefusal ??= refusal;
           leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);

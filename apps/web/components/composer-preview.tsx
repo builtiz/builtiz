@@ -78,6 +78,11 @@ export function PostPreviews({
   solo?: boolean;
 }) {
   const [frame, setFrame] = useState<Frame>('computer');
+  // The mark under the pointer and the one with the keyboard's focus, by network: their words beside the marks, so a
+  // touch or a Tab shows a mark's name and state too (a tooltip shows them only to a mouse, and would cover the next
+  // mark). Kept as networks, so the words follow a state that changes and fall back when a mark goes away.
+  const [hovered, setHovered] = useState<SocialNetwork | null>(null);
+  const [focused, setFocused] = useState<SocialNetwork | null>(null);
   const nets = rail.filter((one) => one.on > 0 && items.some((item) => item.network === one.network));
   // A network's preview is of an account that gets the post, when one does: one left out by its own limit is not shown.
   const first = (network: SocialNetwork) => {
@@ -98,6 +103,10 @@ export function PostPreviews({
   }
   const all = shown === 'all' && nets.length > 1;
   const current = nets.find((one) => one.network === shown) ?? nets[0]!;
+  const labelOf = (one: (typeof nets)[number]) => `${RULES[one.network].name}: ${one.state}`;
+  // The hovered mark first, then the focused one, else the one shown.
+  const pointed = nets.find((one) => one.network === hovered) ?? nets.find((one) => one.network === focused);
+  const hintShown = pointed ? labelOf(pointed) : all ? null : labelOf(current);
   const frameSwitch = (
     <div role="group" aria-label="Show it as on" className="inline-flex h-8 items-center rounded-lg bg-muted p-[3px]">
       {(['phone', 'computer'] as const).map((value) => (
@@ -128,16 +137,18 @@ export function PostPreviews({
             {nets.map((one) => {
               const on = !all && one.network === current.network;
               const red = !!one.problem?.leftOut;
-              // One string for the name and the tooltip: two that differ make screen readers read the state twice.
-              const label = `${RULES[one.network].name}: ${one.state}`;
+              const label = labelOf(one);
               return (
                 <button
                   key={one.network}
                   type="button"
                   aria-pressed={on}
                   aria-label={label}
-                  title={label}
                   onClick={() => onShow(one.network)}
+                  onPointerEnter={() => setHovered(one.network)}
+                  onPointerLeave={() => setHovered(null)}
+                  onFocus={() => setFocused(one.network)}
+                  onBlur={() => setFocused(null)}
                   className={`relative flex size-9 items-center justify-center rounded-[10px] outline-none hover:bg-card hover:ring-1 hover:ring-input-edge focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11 ${on ? 'bg-card ring-[1.5px] ring-foreground' : ''}`}
                 >
                   <NetworkIcon network={one.network} className="size-6" />
@@ -150,6 +161,12 @@ export function PostPreviews({
               );
             })}
           </div>
+        )}
+        {/* Said by the marks' own names to screen readers; this is for the eyes. */}
+        {solo || !hintShown ? null : (
+          <span aria-hidden="true" className="order-last w-full px-1 text-xs text-ink-secondary">
+            {hintShown}
+          </span>
         )}
         {all ? null : <span className="ml-auto flex flex-none py-0.5 pl-2">{frameSwitch}</span>}
       </div>

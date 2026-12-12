@@ -403,7 +403,9 @@ export function leftByApi(
   const full = leftOut.flatMap((row) => {
     const account = plan.targets.find((target) => target.id === row.socialAccountId);
     const withOthers = account ? [...chosen].some((network) => network !== account.network) : false;
-    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when, withOthers) }] : [];
+    // Another account on this network still goes: the sentence names this one.
+    const partly = account ? plan.targets.some((target) => target.id !== account.id && target.network === account.network && !leftOut.some((left) => left.socialAccountId === target.id)) : false;
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when, withOthers, partly) }] : [];
   });
   return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }

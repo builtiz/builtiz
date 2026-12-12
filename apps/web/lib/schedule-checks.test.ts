@@ -86,4 +86,11 @@ describe('the check before Schedule with a plan (billing on)', () => {
     // A month ahead: from its start to its end, never "universal time".
     expect(leftOutSentence('bluesky', { problem: 'plan_used', from: '2027-02-14T17:30:00.000Z', until: '2027-03-14T16:30:00.000Z' }, '@maya', false, when)).toBe("Your plan has no posts left from Sun, Feb 14, 2027, 9:30 AM to Sun, Mar 14, 2027, 9:30 AM, so this will not post on Bluesky. Choose an earlier or later time.");
   });
+
+  it('names the account when another chosen account on the same network still posts', () => {
+    const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-12-10T18:00:00Z') };
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: '2026-12-14T17:30:00.000Z' }, '@work', false, when, false, true)).toBe('Your plan has no posts left until Mon, Dec 14, 9:30 AM, so @work will not post this on Bluesky. Choose a later time.');
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', from: '2027-02-14T17:30:00.000Z', until: '2027-03-14T16:30:00.000Z' }, '@work', false, when, false, true)).toBe('Your plan has no posts left from Sun, Feb 14, 2027, 9:30 AM to Sun, Mar 14, 2027, 9:30 AM, so @work will not post this on Bluesky. Choose an earlier or later time.');
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: null }, '@work', false, undefined, false, true)).toBe("Your plan's posts for this post's month are used, so @work will not post this on Bluesky. Choose a later time.");
+  });
 });
