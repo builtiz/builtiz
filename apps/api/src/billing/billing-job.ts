@@ -360,7 +360,7 @@ export interface PlanMonthsFill {
  * could not know (`current_period_starts_at`, and the real `stopped_at`). The same state as stored (the job's "same
  * or older" check would skip it) writes only those two columns, and the account's posts are settled by the new
  * months; a newer state goes through the job's own write. Without `confirm` it reads and counts, and writes nothing.
- * Run by `pnpm --filter @builtiz/api fill-plan-months` (src/plan-months-command.ts).
+ * Run by `node apps/api/dist/plan-months-command.js` on the API's host (src/plan-months-command.ts).
  */
 export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: boolean }): Promise<PlanMonthsFill> {
   const { db, provider } = deps;

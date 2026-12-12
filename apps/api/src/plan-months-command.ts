@@ -11,8 +11,10 @@ import { loadNetworks } from './networks/networks.js';
  * stored subscription from Paddle and fills its period start and its real stop time, then settles each account's
  * waiting posts by the new months (`fillPlanMonths`). Run it on the API's host, where BILLING and Paddle's keys are set.
  *
- *   pnpm --filter @builtiz/api fill-plan-months             what it would fill; changes nothing
- *   pnpm --filter @builtiz/api fill-plan-months -- --confirm   fills them
+ *   node apps/api/dist/plan-months-command.js             what it would fill; changes nothing (Render's shell: no pnpm)
+ *   node apps/api/dist/plan-months-command.js --confirm   fills them
+ *
+ * On a machine with the repo, `pnpm --filter @builtiz/api fill-plan-months [-- --confirm]` does the same.
  *
  * It prints counts only. Running it again is safe: a filled row is left alone. Exit code 0 when done, 1 on wrong use,
  * no billing here, or a subscription Paddle could not be asked about (run it again).
