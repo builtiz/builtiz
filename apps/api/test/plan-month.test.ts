@@ -76,4 +76,28 @@ describe('planMonth', () => {
     const short = { ...plan, period: { ...plan.period, endsAt: at('2027-06-10T00:00:00.000Z') } };
     expect(iso(planMonth(short, at('2027-06-05T00:00:00.000Z')))).toEqual({ start: '2027-05-31T09:00:00.000Z', next: '2027-06-10T00:00:00.000Z' });
   });
+
+  it('a yearly period longer than 12 months has 12 months, never a 13th short one: the 12th runs to the period end', () => {
+    // Paddle's year ends 2 days and an hour after 12 months from the start (a date change): those 2 days join month 12.
+    const plan = { monthFrom: at('2027-01-31T09:00:00.000Z'), period: { startsAt: at('2027-01-31T09:00:00.000Z'), endsAt: at('2028-02-02T10:00:00.000Z'), interval: 'year' as const } };
+    expect(iso(planMonth(plan, at('2027-12-31T09:00:00.000Z')))).toEqual({ start: '2027-12-31T09:00:00.000Z', next: '2028-02-02T10:00:00.000Z' });
+    expect(iso(planMonth(plan, at('2028-01-31T09:00:00.000Z')))).toEqual({ start: '2027-12-31T09:00:00.000Z', next: '2028-02-02T10:00:00.000Z' });
+    expect(iso(planMonth(plan, at('2028-02-02T09:59:59.999Z')))).toEqual({ start: '2027-12-31T09:00:00.000Z', next: '2028-02-02T10:00:00.000Z' });
+    // The period end itself: months from the end, as before.
+    expect(planMonth(plan, at('2028-02-02T10:00:00.000Z')).start.toISOString()).toBe('2028-02-02T10:00:00.000Z');
+    // Every hour of the period: exactly 12 windows, each starting where the one before ends, the last at the period end.
+    const windows = new Map<number, number>();
+    for (let t = plan.period.startsAt.getTime(); t < plan.period.endsAt.getTime(); t += 3_600_000) {
+      const window = planMonth(plan, new Date(t));
+      windows.set(window.start.getTime(), window.next.getTime());
+    }
+    const tiles = [...windows].sort(([a], [b]) => a - b);
+    expect(tiles).toHaveLength(12);
+    expect(tiles[0]![0]).toBe(plan.period.startsAt.getTime());
+    for (let i = 1; i < tiles.length; i += 1) expect(tiles[i]![0]).toBe(tiles[i - 1]![1]);
+    expect(tiles[11]![1]).toBe(plan.period.endsAt.getTime());
+    // A period that ends on the 12th month's start: 11 months, none empty.
+    const eleven = { ...plan, period: { ...plan.period, endsAt: addMonths(plan.period.startsAt, 11) } };
+    expect(iso(planMonth(eleven, at('2027-12-30T09:00:00.000Z')))).toEqual({ start: '2027-11-30T09:00:00.000Z', next: '2027-12-31T09:00:00.000Z' });
+  });
 });

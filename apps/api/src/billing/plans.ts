@@ -217,7 +217,7 @@ export function monthAround(anchor: Date, at: Date): { start: Date; next: Date }
  * The plan's month that holds `at` (11 Dec 2026, 8, 10 and 11): every count of a plan's posts a month (Schedule, the
  * claim, the billing job's settle, X's check) asks this one function, so none of them can disagree on an edge.
  * - A paid plan with a period: inside it, the period itself on a monthly plan, or its months from its start on a
- *   yearly one (the last one ending with the period). Past its end, months from the end, so the next renewal falls
+ *   yearly one (the last one ending with the period, so never more than 12). Past its end, months from the end, so the next renewal falls
  *   on the provider's own date (a forecast: each renewal's event settles the posts again). Before its start (a claim
  *   racing a renewal), months counted back from it.
  * - Otherwise (Free, or a plan named without a subscription on the sandbox), months from `monthFrom`, exact to the
@@ -235,6 +235,10 @@ export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: D
   if (at >= period.endsAt) return monthAround(period.endsAt, at);
   if (at < period.startsAt) return monthAround(period.startsAt, at);
   if (period.interval === 'month') return { start: period.startsAt, next: period.endsAt };
+  // Twelve months, never a 13th short one: a period longer than 12 months (a date change) adds its extra to month 12,
+  // which keeps one month's count however long it runs.
+  const twelfth = addMonths(period.startsAt, 11);
+  if (at >= twelfth) return { start: twelfth, next: period.endsAt };
   const month = monthAround(period.startsAt, at);
   return { start: month.start, next: month.next > period.endsAt ? period.endsAt : month.next };
 }

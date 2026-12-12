@@ -41,7 +41,7 @@ const queue = await createQueue(connectionString, { role: 'api', ...(ssl ? { ssl
 try {
   const tally = await fillPlanMonths({ db, queue, billing: networks.billing, provider: paddle.provider }, { confirm });
   console.log(
-    `[fill-plan-months] Subscriptions read: ${tally.read}. ${confirm ? 'Filled' : 'To fill'}: ${tally.filled}. Newer at Paddle, ${confirm ? 'written' : 'to write'}: ${tally.applied}. Nothing to fill: ${tally.unchanged}. Paddle could not be asked: ${tally.failed}. Accounts settled: ${tally.settled}.`,
+    `[fill-plan-months] Subscriptions read: ${tally.read}. ${confirm ? 'Filled' : 'To fill'}: ${tally.filled}. Newer at Paddle, ${confirm ? 'written' : 'to write'}: ${tally.applied}. Nothing to fill, or written meanwhile by a webhook: ${tally.unchanged}. Paddle could not be asked: ${tally.failed}. Accounts settled: ${tally.settled}.`,
   );
   if (!confirm && tally.filled + tally.applied > 0) console.log('[fill-plan-months] Dry run: nothing was changed. Add --confirm to fill.');
   if (tally.failed > 0) process.exitCode = 1;
