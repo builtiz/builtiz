@@ -389,7 +389,10 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
       continue;
     }
     const same = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
-    if (given < stored || (same(row.currentPeriodStartsAt, state.currentPeriodStartsAt) && same(row.stoppedAt, state.stoppedAt))) {
+    // A stop the job kept stays (a pause, then a cancel, keeps the pause's time): only an empty one, or the stand-in
+    // migration 0027 wrote (the stored state's time), takes the provider's.
+    const stoppedAt = row.stoppedAt === null || same(row.stoppedAt, row.providerUpdatedAt) ? state.stoppedAt : row.stoppedAt;
+    if (given < stored || (same(row.currentPeriodStartsAt, state.currentPeriodStartsAt) && same(row.stoppedAt, stoppedAt))) {
       tally.unchanged += 1;
       continue;
     }
@@ -398,7 +401,7 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
     // Only while the stored state is still the one read: a webhook written meanwhile wins.
     await db
       .update(subscriptions)
-      .set({ currentPeriodStartsAt: state.currentPeriodStartsAt, stoppedAt: state.stoppedAt, updatedAt: sql`now()` })
+      .set({ currentPeriodStartsAt: state.currentPeriodStartsAt, stoppedAt, updatedAt: sql`now()` })
       .where(and(eq(subscriptions.id, row.id), eq(subscriptions.providerUpdatedAt, row.providerUpdatedAt)));
     toSettle.add(row.accountId);
   }

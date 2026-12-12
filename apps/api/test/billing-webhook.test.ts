@@ -859,6 +859,23 @@ describe('the webhook and its job', () => {
     expect(await row(running.id)).toMatchObject({ status: 'canceled', stoppedAt: later });
   });
 
+  it('the one-off fill keeps a stop the job kept: a pause, then a cancel, stays stopped at the pause', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const paused = new Date(now + 1000);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'paused', current_billing_period: null, paused_at: paused.toISOString(), updated_at: new Date(now + 2000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.paused', sub.id)).id);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', current_billing_period: null, paused_at: paused.toISOString(), canceled_at: new Date(now + 3000).toISOString(), updated_at: new Date(now + 4000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    // Paddle says the cancel time; the job kept the pause's, and so does the fill, however often it runs.
+    expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 1, filled: 0, applied: 0, unchanged: 1, failed: 0, settled: 0 });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, sub.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: paused });
+  });
+
   it('a shared account is never deleted, and its plan is left alone', async () => {
     const maya = await api.person();
     const [other] = await handle.db.insert(authUsers).values({ email: `colleague-${paddleId('x')}@builtiz.test`, name: '' }).returning();
