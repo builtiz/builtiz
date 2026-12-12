@@ -100,7 +100,10 @@ export function readSubscription(data: unknown, prices: PaddleConfig['prices']):
     accountId,
     status,
     priceId,
+    currentPeriodStartsAt: date(record(sub.current_billing_period).starts_at),
     currentPeriodEndsAt: date(record(sub.current_billing_period).ends_at),
+    // Only while ended: whether Paddle keeps `paused_at` after a resume is not stated, so a running plan has none.
+    stoppedAt: status === 'paused' || status === 'canceled' ? (date(sub.canceled_at) ?? date(sub.paused_at) ?? updatedAt) : null,
     endsAt,
     discountId: text(record(sub.discount).id),
     discountEndsAt: date(record(sub.discount).ends_at),

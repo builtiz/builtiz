@@ -559,7 +559,11 @@ describe('X through the API', () => {
     const at = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 10, 12));
     const made = await draft(person, 'see builtiz.com');
     const fits = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'see builtiz.com' }], publishAt: at.toISOString() }), 200);
-    expect(fits.body.places).toEqual([{ socialAccountId: id, leftOut: null, uses: { kind: 'link_posts', used: 1, of: 25 } }]);
+    expect(fits.body.places).toEqual([{ socialAccountId: id, leftOut: null, uses: { kind: 'link_posts', used: 1, of: 25 }, monthUntil: expect.any(String) }]);
+    // The month it counts in is the person's own, from the sign-up: it ends after the post, within a month of it.
+    const until = Date.parse(fits.body.places[0].monthUntil);
+    expect(until).toBeGreaterThan(at.getTime());
+    expect(until - at.getTime()).toBeLessThanOrEqual(31 * 86_400_000);
     // 25 posts with a link that month, spread over days so the day's cap is not what stops it.
     for (let i = 0; i < 25; i += 1) {
       // Each its own draft: a draft has one live post per account, and the check leaves out the draft's own.

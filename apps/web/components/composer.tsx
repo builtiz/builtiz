@@ -193,7 +193,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check) } : account;
+            const when = { zone: zone.shown, now: Date.now() };
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check, when) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);

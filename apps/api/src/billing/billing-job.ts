@@ -6,7 +6,7 @@ import { afterCommit } from '../analytics-events.js';
 import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
 import { releasePlanHoldsIn } from '../networks/social-accounts.js';
-import { lockPlan, type Billing, type PlanInForce } from './plans.js';
+import { lockPlan, planMonth, type Billing, type PlanInForce } from './plans.js';
 import { ProviderError, type BillingProvider, type ProviderSubscription } from './provider.js';
 import { reportRevenue, type RevenueChange } from './revenue-events.js';
 
@@ -273,7 +273,11 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
       plan: price.plan,
       billingInterval: price.billingInterval,
       status: state.status,
+      currentPeriodStartsAt: state.currentPeriodStartsAt,
       currentPeriodEndsAt: state.currentPeriodEndsAt,
+      // Set once when the row ends and kept while it stays ended (a pause, then a cancel, keeps the pause's time), so
+      // Free's month never moves; emptied when it runs again. The row is locked above.
+      stoppedAt: state.stoppedAt ? (existing?.stoppedAt ?? state.stoppedAt) : null,
       endsAt: state.endsAt,
       pastDueSince,
       founding,
@@ -314,7 +318,7 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
     // Only an ended one makes room: a paused one still holds the account's one live place, so the new one is canceled.
     if (!otherState || otherState.status === 'canceled') {
       if (otherState) await applyState(deps, otherState, null, depth + 1);
-      else await db.update(subscriptions).set({ status: 'canceled', updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
+      else await db.update(subscriptions).set({ status: 'canceled', stoppedAt: sql`coalesce(${subscriptions.stoppedAt}, date_trunc('milliseconds', now()))`, updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
       return applyState(deps, state, from, depth + 1);
     }
     // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
@@ -335,9 +339,82 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
   return written;
 }
 
+/** What `fillPlanMonths` found and did, in counts. */
+export interface PlanMonthsFill {
+  /** Stored subscriptions of this provider's world, each read from the provider. */
+  read: number;
+  /** The same state as stored, with the period start or the stop time to fill (with `confirm`: filled). */
+  filled: number;
+  /** A newer state at the provider: written as the job writes one, which settles its posts (only with `confirm`). */
+  applied: number;
+  /** Nothing to fill. */
+  unchanged: number;
+  /** The provider could not be asked, or does not have it: left as it was. */
+  failed: number;
+  /** Accounts whose posts were settled after their columns were filled. */
+  settled: number;
+}
+
+/**
+ * Once, after migration 0027: each stored subscription read from the provider, for the two columns the migration
+ * could not know (`current_period_starts_at`, and the real `stopped_at`). The same state as stored (the job's "same
+ * or older" check would skip it) writes only those two columns, and the account's posts are settled by the new
+ * months; a newer state goes through the job's own write. Without `confirm` it reads and counts, and writes nothing.
+ * Run by `node apps/api/dist/plan-months-command.js` on the API's host (src/plan-months-command.ts).
+ */
+export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: boolean }): Promise<PlanMonthsFill> {
+  const { db, provider } = deps;
+  const tally: PlanMonthsFill = { read: 0, filled: 0, applied: 0, unchanged: 0, failed: 0, settled: 0 };
+  const rows = await db
+    .select()
+    .from(subscriptions)
+    .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env)))
+    .orderBy(asc(subscriptions.createdAt));
+  const toSettle = new Set<string>();
+  for (const row of rows) {
+    tally.read += 1;
+    const state = await provider.subscription(row.providerSubscriptionId).catch((error: unknown) => {
+      if (error instanceof ProviderError) return undefined;
+      throw error;
+    });
+    if (!state) {
+      tally.failed += 1;
+      continue;
+    }
+    const stored = row.providerUpdatedAt.getTime();
+    const given = state.updatedAt.getTime();
+    if (given > stored) {
+      tally.applied += 1;
+      if (confirm) await applyState(deps, state, null);
+      continue;
+    }
+    const same = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
+    // A stop the job kept stays (a pause, then a cancel, keeps the pause's time): only an empty one, or the stand-in
+    // migration 0027 wrote (the stored state's time), takes the provider's.
+    const stoppedAt = row.stoppedAt === null || same(row.stoppedAt, row.providerUpdatedAt) ? state.stoppedAt : row.stoppedAt;
+    if (given < stored || (same(row.currentPeriodStartsAt, state.currentPeriodStartsAt) && same(row.stoppedAt, stoppedAt))) {
+      tally.unchanged += 1;
+      continue;
+    }
+    tally.filled += 1;
+    if (!confirm) continue;
+    // Only while the stored state is still the one read: a webhook written meanwhile wins.
+    await db
+      .update(subscriptions)
+      .set({ currentPeriodStartsAt: state.currentPeriodStartsAt, stoppedAt, updatedAt: sql`now()` })
+      .where(and(eq(subscriptions.id, row.id), eq(subscriptions.providerUpdatedAt, row.providerUpdatedAt)));
+    toSettle.add(row.accountId);
+  }
+  for (const accountId of toSettle) {
+    await settlePlanPosts(deps, accountId);
+    tally.settled += 1;
+  }
+  return tally;
+}
+
 /**
  * The account's X posts follow the plan in force now (8 Dec 2026, question 3): held for a plan and still ahead,
- * they go back to waiting when the plan covers them; waiting past what the plan covers in their UTC month, they are
+ * they go back to waiting when the plan covers them; waiting past what the plan covers in their plan month (`planMonth`), they are
  * held ahead of their time, so the person sees it days before and the plan coming back sends them. Posts that went or
  * are going count first; the rest in the order of their time. Idempotent.
  *
@@ -392,7 +469,7 @@ async function holdAhead(tx: TxDatabase, ids: string[]): Promise<string[]> {
 }
 
 /**
- * Which of the account's waiting X posts the plan covers in their UTC month: posts that went or are going take their
+ * Which of the account's waiting X posts the plan covers in their plan month: posts that went or are going take their
  * place first, then the waiting ones (and those held ahead for a plan) in the order of their time. Answers the held
  * ones it now covers (`release`) and the waiting ones it does not (`hold`): each post is placed once, so a second
  * settle changes nothing.
@@ -401,7 +478,8 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
   // The database's clock, the one `holdAhead` and the claim read.
   const [clock] = await tx.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
   const now = new Date(clock!.now);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  // From the start of the plan's month running now (`planMonth`): earlier months are settled.
+  const monthStart = planMonth(plan, now).start;
   const rows = await tx
     .select({ id: posts.id, text: posts.text, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
     .from(posts)
@@ -416,7 +494,7 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
   const release: string[] = [];
   const hold: string[] = [];
   for (const row of ordered) {
-    const month = `${row.publishAt.getUTCFullYear()}-${row.publishAt.getUTCMonth()}`;
+    const month = planMonth(plan, row.publishAt).start.toISOString();
     const count = used.get(month) ?? { all: 0, links: 0 };
     used.set(month, count);
     const linked = xLinks(row.text).length > 0;
@@ -442,10 +520,9 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
 async function planOfOtherPosts(tx: TxDatabase, plan: PlanInForce, accountId: string): Promise<{ release: string[]; hold: string[] }> {
   const [clock] = await tx.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
   const now = new Date(clock!.now);
-  // From this month's start, or from when a paid plan ended if later: posts sent under the plan take none of Free's
-  // month (decided 11 Dec 2026). Later months count whole.
-  const thisMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const monthStart = plan.freeSince && plan.freeSince > thisMonth ? plan.freeSince : thisMonth;
+  // From the start of the plan's month running now (`planMonth`); after a paid plan ended that is no earlier than its
+  // end, so posts sent under the plan take none of Free's month (decided 11 Dec 2026).
+  const monthStart = planMonth(plan, now).start;
   const rows = await tx
     .select({ id: posts.id, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
     .from(posts)
@@ -472,7 +549,7 @@ async function planOfOtherPosts(tx: TxDatabase, plan: PlanInForce, accountId: st
   const release: string[] = [];
   const hold: string[] = [];
   for (const row of ordered) {
-    const month = `${row.publishAt.getUTCFullYear()}-${row.publishAt.getUTCMonth()}`;
+    const month = planMonth(plan, row.publishAt).start.toISOString();
     const count = used.get(month) ?? 0;
     if (count < of || went(row.status)) {
       used.set(month, count + 1);

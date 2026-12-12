@@ -353,13 +353,12 @@ export function xConnector(config: XConfig): Connector {
   return connector;
 }
 
-/** A post this month with a link, by the calendar month in UTC (X bills by the post, so the month is Builtiz's own). */
-const monthStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
 const dayStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
 
 /**
  * X's counts before Schedule (decided 25 Nov 2026): posts with a link a month, and posts a day (fewer in the
- * account's first week on Builtiz). Counted by the post's own time, in UTC: the month and the day the post goes in.
+ * account's first week on Builtiz). Counted by the post's own time: the month is the person's own (`input.month`, the
+ * plan's month or months from the sign-up, Register 11 Dec 2026, 8 and 12); the day is the UTC day (a daily cap).
  * With a plan (`input.plan`, billing on for the person): the plan's X posts a month and its posts with a link, both
  * counted across every X account of the plan, in place of the 25 per account. A plan has no posts a day past the
  * first week (decided 11 Dec 2026): its month already bounds what X bills Builtiz. The first week's fewer posts a
@@ -369,8 +368,7 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
   const { text, publishAt, postsSince, plan } = input;
   const day = dayStart(publishAt);
   const nextDay = new Date(day.getTime() + 86_400_000);
-  const month = monthStart(publishAt);
-  const nextMonth = new Date(Date.UTC(publishAt.getUTCFullYear(), publishAt.getUTCMonth() + 1, 1));
+  const { start: month, next: nextMonth } = input.month(publishAt);
   const inMonth = (post: { publishAt: Date }) => post.publishAt >= month && post.publishAt < nextMonth;
   // Without a plan, one read covers the day and the month; with one, the month is the plan's own read.
   const since = plan ? day : new Date(Math.min(day.getTime(), month.getTime()));
@@ -384,15 +382,15 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
   const monthPosts = plan ? (await plan.postsSince(month)).filter(inMonth) : all.filter(inMonth);
   let planUses: { used: number; of: number } | undefined;
   if (plan) {
-    if (monthPosts.length >= plan.postsPerMonth) return { kind: 'left_out', problem: 'plan_used', until: nextMonth };
+    if (monthPosts.length >= plan.postsPerMonth) return { kind: 'left_out', problem: 'plan_used', from: month, until: nextMonth };
     planUses = { used: monthPosts.length + 1, of: plan.postsPerMonth };
   }
-  const withPlan = planUses ? { planUses } : {};
+  const withPlan = planUses ? { planUses, monthUntil: nextMonth } : {};
   if (xLinks(text).length === 0) return { kind: 'fits', ...withPlan };
   const allowance = plan ? plan.linkPostsPerMonth : config.linkPostsPerMonth;
   const linked = monthPosts.filter((post) => xLinks(post.text).length > 0).length;
-  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', until: nextMonth };
-  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan };
+  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth };
+  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan, monthUntil: nextMonth };
 }
 
 /**

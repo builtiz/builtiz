@@ -19,6 +19,9 @@ export interface StandInSubscription {
   scheduled_change: { action: 'cancel' | 'pause' | 'resume'; effective_at: string; resume_at: string | null } | null;
   discount: { id: string; starts_at: string; ends_at: string | null; type: string } | null;
   updated_at: string;
+  /** When it was canceled, or paused; Paddle's own fields, null otherwise. */
+  canceled_at?: string | null;
+  paused_at?: string | null;
 }
 
 /** A payment as Paddle holds one, read with its adjustments (`include=adjustments`). */

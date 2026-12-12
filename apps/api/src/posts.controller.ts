@@ -20,9 +20,10 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
-import type { PlanInForce } from './billing/plans.js';
+import { planMonth, type PlanInForce } from './billing/plans.js';
+import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
+import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,22 +84,24 @@ function readRevision(value: unknown, nothing: string): number {
   return value;
 }
 
-const monthName = (at: Date) => at.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
-
 /**
- * A post held for a plan, said by the plan in force now. With X on the plan, its month was full: the month is named
- * and the next one offered. On a plan with no X (or none known), Schedule again and a reconnect of X are refused by
- * the same plan, so what always works is said.
+ * A post held for a plan, said by the plan in force now, with the day its plan month ends in the person's zone (each
+ * person's own month, 11 Dec 2026). With X on the plan, its month was full: the day it starts again is offered. On a
+ * plan with no X (or none known), Schedule again and a reconnect of X are refused by the same plan, so what always
+ * works is said.
  */
-export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, plan: PlanInForce | null | undefined, now = Date.now()): string {
+export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, plan: PlanInForce | null | undefined, now = Date.now(), timeZone: string | null = null): string {
+  const at = new Date(post.publishAt);
+  const end = plan ? planMonth(plan, at).next : null;
+  const until = end ? cityTime(end, timeZone, new Date(now)) : '';
   // Off X and still ahead: held when the plan ended, past Free's posts a month (decided 11 Dec 2026). Its time has not come.
-  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && Date.parse(post.publishAt) > now) {
-    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for ${monthName(new Date(post.publishAt))}, so it will not be posted. Move it to drafts, or choose a plan.`;
+  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && at.getTime() > now) {
+    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for the month ending ${until}, so it will not be posted. Move it to drafts, or choose a plan.`;
   }
-  if (plan && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
-    const at = new Date(post.publishAt);
-    const next = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
-    return `Your plan's X posts for ${monthName(at)} (in universal time) were used up at this post's time. Nothing was posted. Schedule it for ${monthName(next)} or later, or move it to drafts.`;
+  if (plan && end && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
+    // Its month is over: the month running now has its own count, so no day that has passed is offered.
+    if (end.getTime() <= now) return "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.";
+    return `Your plan had no X posts left for the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
   }
   return 'Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.';
 }
@@ -128,8 +131,10 @@ export class PostsController {
   /** `tooLate`, with a post held for a plan said by the person's plan in force (billing on). */
   private async late(request: object, post: ApiPost, edit = false): Promise<ConflictException> {
     if (post.state === 'on_hold' && post.problem === 'needs_plan') {
-      const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, currentAccount(request)) : null;
-      return new ConflictException(planHoldRefusal(post, plan));
+      const account = currentAccount(request);
+      const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, account) : null;
+      const [row] = await this.db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, account));
+      return new ConflictException(planHoldRefusal(post, plan, Date.now(), row?.timeZone ?? null));
     }
     return tooLate(post, edit);
   }
@@ -250,7 +255,8 @@ export class PostsController {
   async read(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     const post = UUID.test(id) ? await readPost(this.db, currentAccount(request), id) : undefined;
     if (!post) throw postNotFound();
-    return post;
+    const [shown] = await withPlanUntil(this.db, this.networks.billing, currentAccount(request), [post]);
+    return shown!;
   }
 
   /** Change time: only a post that is still waiting for its time. */

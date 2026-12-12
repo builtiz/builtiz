@@ -5,6 +5,7 @@ import { accounts, assistantActions, assistants, assistantSocialAccounts, authUs
 import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { LiveAssistant } from './assistants.js';
+import { cityTime } from './city-time.js';
 import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
@@ -107,15 +108,6 @@ function placeName(network: string, handle: string | null | undefined, given?: s
 function list(names: string[]): string {
   if (names.length <= 1) return names.join('');
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-}
-
-/** A time as the person reads it, in the account's zone with its city: "Tue, Dec 8, 9:03 AM (Los Angeles time)". */
-export function cityTime(at: Date, timeZone: string | null, now = new Date()): string {
-  const zone = timeZone ?? 'UTC';
-  const year = (d: Date) => new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: zone }).format(d);
-  const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(year(at) === year(now) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(at);
-  const city = timeZone ? `${timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
-  return `${when} (${city})`;
 }
 
 /** The time alone, for Post now on the same day: "2:08 PM (Los Angeles time)". */

@@ -191,7 +191,7 @@ export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post ke
 /**
  * A chosen account. `textMax`: its own text limit, where it has one (a Mastodon server's); left out, the network's.
  * `leftOut`: why its network leaves it out before Schedule (X's allowance or daily cap), from the API's check.
- * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links this month.").
+ * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links. The count starts again …").
  */
 export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & {
   textMax?: number | null;
