@@ -4,6 +4,9 @@
 //   1. Nobody pushes to dev or main directly (CLAUDE.md, "Branches and deploys").
 //   2. Every commit carries a GitHub noreply address, never a personal one (docs/public-repo.md, "Commit address").
 //   3. Work already in a merged or closed pull request takes no more pushes: late work goes on a fresh branch.
+// It also asks the person first (a permission prompt, even where .claude/settings.json allows the command) before a
+// push that forces, deletes or prunes a branch on GitHub, and before a `git add` that forces in files .gitignore keeps
+// out, such as .env. The rules in settings.json match text, so they miss these inside bundled flags (`-uf`).
 // It judges only what it can read. When git or gh cannot answer (no repository, no network), or a name is only known
 // when the shell runs (`"$BRANCH"`), it lets the push through. A push inside `sh -c "…"` or a script is not seen.
 import { execFileSync } from 'node:child_process';
@@ -16,6 +19,13 @@ const VALUE_OPTIONS = new Set(['-o', '--push-option', '--repo', '--receive-pack'
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', 'time', 'command', 'exec']);
 const MAKES_COMMITS = new Set(['commit', 'merge', 'cherry-pick', 'rebase', 'revert', 'am', 'pull']);
 const CREATE_FLAGS = new Set(['-c', '-C', '-b', '-B', '--create', '--force-create']);
+const asks = [];
+
+/** Whether a word is a bundle of short options (`-uf`) that holds the letter. */
+const shortHas = (arg, letter) => /^-[A-Za-z0-9]+$/.test(arg) && arg.includes(letter);
+
+/** A destination as git reads it on GitHub: `refs/heads/dev` and `heads/dev` both name dev. */
+const branchName = (ref) => ref.replace(/^refs\//, '').replace(/^heads\//, '');
 
 /** Runs a command and returns its output, or null when it fails or takes over 10 seconds. */
 function run(cmd, args, cwd) {
@@ -155,8 +165,10 @@ function check(args, cwd, earlier) {
   for (let k = 0; k < args.length; k++) {
     const arg = args[k];
     if (arg === '--all' || arg === '--mirror') problems.push(`\`git push ${arg}\` would push dev and main too.`);
-    else if (arg === '-d' || arg === '--delete') deleting = true;
     else if (VALUE_OPTIONS.has(arg)) k++;
+    else if (arg.startsWith('--de') || shortHas(arg, 'd')) deleting = true;
+    else if (arg.startsWith('--forc') || shortHas(arg, 'f')) asks.push('It force-pushes, which can overwrite commits on GitHub.');
+    else if (arg.startsWith('--pru')) asks.push('`--prune` deletes branches on GitHub that are not on this computer.');
     else if (!arg.startsWith('-')) positional.push(arg);
   }
   const refspecs = positional.slice(1);
@@ -168,7 +180,8 @@ function check(args, cwd, earlier) {
     let dst = deleting || colon === -1 ? plain : plain.slice(colon + 1);
     if (src === 'HEAD' || (switched && src === switched.branch)) src = head;
     if (dst === 'HEAD') dst = branch ?? '';
-    return { src, dst: dst.replace(/^refs\/heads\//, '') };
+    if (spec.startsWith('+')) asks.push(`It force-pushes ${dst || 'a branch'}, which can overwrite commits on GitHub.`);
+    return { src, dst: branchName(dst) };
   });
 
   if (earlier.commitEmails.some((email) => !NOREPLY.test(email))) {
@@ -184,6 +197,7 @@ function check(args, cwd, earlier) {
       problems.push(`It ${deleting ? 'deletes' : 'pushes to'} ${dst}. Nobody pushes to dev or main: push a claude/… branch and open a pull request.`);
       continue;
     }
+    if (!src && dst) asks.push(`It deletes the branch ${dst} on GitHub.`);
     if (!inRepo || !src || !dst || /[$`]/.test(src + dst)) continue;
     if (hasDev) {
       const log = run('git', ['log', '--format=%h %ae %ce', `origin/dev..${src}`], cwd);
@@ -253,6 +267,12 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
   const sub = words[w];
   const args = words.slice(w + 1);
   if (sub === 'push') problems.push(...check(args, gitDir, earlier));
+  else if (sub === 'add') {
+    const end = args.indexOf('--');
+    if ((end === -1 ? args : args.slice(0, end)).some((arg) => arg.startsWith('--forc') || shortHas(arg, 'f'))) {
+      asks.push('`git add -f` stages files that .gitignore keeps out of the repository, such as .env.');
+    }
+  }
   else if ((sub === 'switch' || sub === 'checkout') && !args.includes('--')) {
     const flag = args.findIndex((arg) => CREATE_FLAGS.has(arg));
     if (flag !== -1 && args[flag + 1]) {
@@ -275,4 +295,8 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
 if (problems.length) {
   process.stderr.write(`Push blocked by .claude/hooks/guard-push.mjs:\n- ${[...new Set(problems)].join('\n- ')}\n`);
   process.exit(2);
+}
+if (asks.length) {
+  const reason = `Asked by .claude/hooks/guard-push.mjs: ${[...new Set(asks)].join(' ')}`;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } }));
 }

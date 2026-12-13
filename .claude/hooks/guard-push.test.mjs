@@ -1,0 +1,92 @@
+// Tests for guard-push.mjs. CI runs them: node --test .claude/hooks/guard-push.test.mjs
+// Each runs the hook as Claude Code does, with the Bash call on stdin, from a folder that is not a repository, so git
+// and gh have nothing to answer and only the words of the command decide.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const hook = new URL('./guard-push.mjs', import.meta.url).pathname;
+const outside = mkdtempSync(join(tmpdir(), 'guard-push-'));
+
+/** What the hook decides for one command: blocked, asked or let through, with its words. */
+function decide(command) {
+  const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: outside });
+  const result = spawnSync(process.execPath, [hook], { input, encoding: 'utf8' });
+  if (result.status === 2) return { decision: 'block', reason: result.stderr };
+  assert.equal(result.status, 0, result.stderr);
+  if (!result.stdout.trim()) return { decision: 'through' };
+  const out = JSON.parse(result.stdout).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'PreToolUse');
+  return { decision: out.permissionDecision, reason: out.permissionDecisionReason };
+}
+
+test('a push to dev or main is blocked, however the destination is written', () => {
+  for (const command of [
+    'git push origin dev',
+    'git push origin HEAD:dev',
+    'git push origin HEAD:refs/heads/main',
+    'git push -q origin HEAD:heads/dev',
+    'git push origin refs/heads/dev',
+    'git push origin +HEAD:main',
+  ]) {
+    assert.equal(decide(command).decision, 'block', command);
+  }
+});
+
+test('a force push asks first, in every spelling', () => {
+  for (const command of [
+    'git push --force origin claude/x',
+    'git push origin claude/x --force-with-lease',
+    'git push -f origin claude/x',
+    'git push -q origin -uf claude/x',
+    'git push -q origin -fu claude/x',
+    'git push -uqf origin claude/x',
+    'git push origin claude/x -uf',
+    'git push origin +claude/x',
+    'git push origin +HEAD:claude/x',
+  ]) {
+    const { decision, reason } = decide(command);
+    assert.equal(decision, 'ask', command);
+    assert.match(reason, /force/i, command);
+  }
+});
+
+test('deleting a branch on GitHub asks first, in every spelling', () => {
+  for (const command of [
+    'git push origin --delete claude/x',
+    'git push -d origin claude/x',
+    'git push -qd origin claude/x',
+    'git push origin -qd claude/x',
+    'git push origin :claude/x',
+    'git push --prune origin',
+  ]) {
+    assert.equal(decide(command).decision, 'ask', command);
+  }
+});
+
+test('a forced git add asks first, in every spelling', () => {
+  for (const command of ['git add -f .env', 'git add -fA .', 'git add -Af .', 'git add . --force', 'git -c core.x=y add -vf x']) {
+    const { decision, reason } = decide(command);
+    assert.equal(decision, 'ask', command);
+    assert.match(reason, /\.gitignore/, command);
+  }
+});
+
+test('everyday pushes and adds pass without a question', () => {
+  for (const command of [
+    'git push',
+    'git push -u origin claude/fix-perf',
+    'git push -q -u origin claude/fix-feed',
+    'git push --set-upstream origin claude/forms',
+    'git push -n origin HEAD:refs/heads/claude/defer',
+    'git add -A',
+    'git add apps/web/lib/site-footer.ts docs/PROGRESS.md',
+    'git add -- -file-that-starts-with-a-dash',
+    'git commit -m "Ask before git push --force"',
+  ]) {
+    assert.deepEqual(decide(command), { decision: 'through' }, command);
+  }
+});

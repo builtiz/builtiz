@@ -41,6 +41,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:copy
+      - run: node --test .claude/hooks/guard-push.test.mjs
       - run: pnpm check:captures
       - run: pnpm typecheck
       - run: pnpm build
