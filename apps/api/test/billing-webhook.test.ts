@@ -1534,6 +1534,18 @@ describe('the webhook and its job', () => {
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
     stand.subscriptions.set(sub.id, sub);
     const row = await stored(maya, sub);
+    // Each order by itself first. The job wrote first: the sweep writes nothing, counts nothing, reports nothing.
+    const reset = () => handle.db.update(subscriptions).set({ status: 'active', providerUpdatedAt: new Date(Date.now() - 86_400_000) }).where(eq(subscriptions.id, row.id));
+    await reset();
+    alarms.length = 0;
+    expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    expect(await reconcilePlans(deps, fresh())).toMatchObject({ read: 0, applied: 0, failed: 0, unsettled: 0 });
+    expect(alarms).toEqual([]);
+    // The sweep wrote first: it counts and reports, once; the late job after it reports nothing more.
+    await reset();
+    expect(await reconcilePlans(deps, fresh())).toMatchObject({ read: 1, applied: 1 });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
     // The race itself: the late event's job and the sweep have both read the same state from Paddle before either
     // writes it. One write wins; the sweep counts and reports only if the write was its own.
     for (let round = 0; round < 4; round += 1) {

@@ -483,6 +483,25 @@ describe('the allowlist', () => {
     ]);
   });
 
+  it("answers 'dropped', and says so, when Sentry refuses the report itself: a caller that says a thing once says it again", async () => {
+    await closeErrorReports();
+    const real = await import('@sentry/nestjs');
+    const refusing = { ...real, captureException: () => { throw new TypeError(CANARY); } } as typeof real;
+    await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'worker', async () => refusing);
+    expect(errorReportsOn()).toBe(true);
+    const lines: string[] = [];
+    const error = console.error;
+    console.error = (line: string) => void lines.push(line);
+    try {
+      expect(reportBillingAlarm('BILLING_PLAN_NOT_READ')).toBe('dropped');
+    } finally {
+      console.error = error;
+      await closeErrorReports();
+    }
+    expect(lines.join('\n')).not.toContain(CANARY);
+    expect(lines.filter((line) => line.includes('not sent to Sentry'))).toHaveLength(1);
+  });
+
   it('is off without SENTRY_DSN', async () => {
     await closeErrorReports();
     expect(errorReportsOn()).toBe(false);
