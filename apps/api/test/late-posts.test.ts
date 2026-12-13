@@ -240,6 +240,16 @@ describe('24 hours late', () => {
     expect(slotWhenTold).not.toBeNull();
   });
 
+  it('a later step that fails does not lose the tell: the posts are stopped already, and the next sweep would tell nobody', async () => {
+    const place = await socialAccount();
+    await latePost(place, 25 * 60);
+    await latePost(place, 60);
+    const broken = Object.assign(Object.create(queue) as typeof queue, { schedulePublish: async () => Promise.reject(new Error('the queue is down')) });
+    await expect(sweep(deps({ queue: broken }))).rejects.toThrow('the queue is down');
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ tooLate: 1 });
+  });
+
   // The two orders of the one race, each made to happen with a row lock held on a second connection: the claim and
   // the sweeper read the clock at different moments, so either can reach a post at the 24-hour line first.
   it('the sweeper skips a post a claim holds: the post is taken, never also held', async () => {

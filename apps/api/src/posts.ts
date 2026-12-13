@@ -603,7 +603,7 @@ export async function settle(db: Database, accountId: string, id: string, posted
   return { kind: 'not_unclear', post };
 }
 
-export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_paused'; post: Post } | { kind: 'time_passed'; post: Post };
+export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_paused'; post: Post } | { kind: 'time_passed'; post: Post } | ({ kind: 'refused' } & Refusal);
 
 /**
  * "Post as planned": the person's yes for a post Builtiz paused after a restore from a backup (restore-settle.ts). The
@@ -611,9 +611,11 @@ export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_fo
  * since Builtiz never posts at a moment the person did not choose (then they pick a new time). A post whose social
  * account is not connected stays on hold for that reason, and goes at the reconnect if that comes before its time.
  * Only a post still paused changes: a second press, or two at once, find it done and queue nothing more.
+ * The plan and the network's counts are asked again, as for a post brought back: the restore's hold may have taken the
+ * place of one for the plan, and a post the plan does not cover must not read "Scheduled". Refused, it stays paused.
  */
-export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string): Promise<PostAsPlannedResult> {
-  return inTransaction(db, async ({ db: tx, executor }): Promise<PostAsPlannedResult> => {
+export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string, check?: CheckPlace): Promise<PostAsPlannedResult> {
+  return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<PostAsPlannedResult> => {
     // The social account first, shared, then the post: the order a reconnect takes them in (social-accounts.ts).
     const [place] = await tx
       .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem, restoredAt: posts.restoredAt })
@@ -628,7 +630,11 @@ export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePu
       .set(waits ? { problem: waitsFor } : { status: 'scheduled', problem: null, notBefore: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'), sql`${posts.publishAt} > now()`))
       .returning({ publishAt: posts.publishAt, socialAccountId: posts.socialAccountId });
-    if (row && !waits) await queue.schedulePublish(id, laneOf({ socialAccountId: row.socialAccountId, accountId }), row.publishAt, executor);
+    if (row && !waits) {
+      const over = await overCount(tx, check, [id]);
+      if (over) throw new Undone<PostAsPlannedResult>({ kind: 'refused', ...over });
+      await queue.schedulePublish(id, laneOf({ socialAccountId: row.socialAccountId, accountId }), row.publishAt, executor);
+    }
     const post = await readPost(tx, accountId, id);
     if (!post) return { kind: 'not_found' };
     if (row) return { kind: 'done', post };
@@ -638,7 +644,7 @@ export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePu
     if (waits && place?.restoredAt && post.state === 'on_hold' && post.problem === waitsFor && Date.parse(post.publishAt) > Date.now()) return { kind: 'done', post };
     if (post.state === 'on_hold' && post.problem === 'posting_paused') return { kind: 'time_passed', post };
     return { kind: 'not_paused', post };
-  });
+  }));
 }
 
 export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | ({ kind: 'refused' } & Refusal);

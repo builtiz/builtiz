@@ -127,75 +127,84 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
   const tooLate = stopped.filter((r) => r.status === 'on_hold').length;
   const unreachable = stopped.length - tooLate;
 
-  // The late drain: a post on a social account that missed its moment (its time, or a wait that ended) by more than
-  // 10 minutes can no longer be claimed. Each gets a new moment: the first now, or 30 minutes behind the last moment
-  // given or still waiting on its social account, then 30 minutes apart, oldest first. Its job starts at that
-  // moment. Not while Builtiz paused posting: nothing can be claimed, so a moment given now would only pass.
-  const spaced = deps.paused?.()
-    ? 0
-    : await inTransaction(deps.db, async ({ executor }) => {
-        const { rows } = await executor.executeSql(
-          `with need as (
-             select id, social_account_id, publish_at from posts
-             where status = 'scheduled' and social_account_id is not null
-               and greatest(publish_at, coalesce(not_before, publish_at)) <= now() - make_interval(mins => $1)
-               and publish_at > now() - make_interval(hours => $2)
-             order by publish_at
-             limit $3
-             for update skip locked),
-           first as (
-             select n.social_account_id,
-               greatest(now(), (
-                 select max(o.not_before) + make_interval(mins => $4) from posts o
-                 where o.social_account_id = n.social_account_id and o.not_before > now() - make_interval(mins => $4)
-                   and o.status in ('scheduled', 'publishing', 'unconfirmed', 'posted') and o.id not in (select id from need))) as at
-             from need n group by n.social_account_id),
-           slot as (
-             select n.id, f.at + make_interval(mins => $4 * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
-             from need n join first f on f.social_account_id = n.social_account_id)
-           update posts set not_before = slot.at, requeued_at = now()
-           from slot
-           where posts.id = slot.id and posts.status = 'scheduled'
-           returning posts.id, posts.social_account_id as lane, posts.not_before`,
-          [LATE_MINUTES, TOO_LATE_HOURS, LATE_BATCH, LATE_SPACING_MINUTES],
-        );
-        for (const r of rows as Array<Row & { not_before: Date }>) await queue.schedulePublish(r.id, r.lane, new Date(r.not_before), executor);
-        return rows.length;
-      });
+  // The steps after the stop run inside one function, so the people whose posts were stopped are told even when a
+  // later step fails (a lock that times out, a dropped connection): the next sweep finds nothing left to stop, and
+  // would tell nobody.
+  const rest = async () => {
 
-  const requeued = await inTransaction(deps.db, async ({ executor }) => {
-    const { rows } = await executor.executeSql(
-      `update posts set requeued_at = now()
-       where id in (
-         select id from posts
-         where status = 'scheduled' and social_account_id is null and publish_at < now() - make_interval(mins => $1)
-           and (not_before is null or not_before <= now())
+    // The late drain: a post on a social account that missed its moment (its time, or a wait that ended) by more than
+    // 10 minutes can no longer be claimed. Each gets a new moment: the first now, or 30 minutes behind the last moment
+    // given or still waiting on its social account, then 30 minutes apart, oldest first. Its job starts at that
+    // moment. Not while Builtiz paused posting: nothing can be claimed, so a moment given now would only pass.
+    const spaced = deps.paused?.()
+      ? 0
+      : await inTransaction(deps.db, async ({ executor }) => {
+          const { rows } = await executor.executeSql(
+            `with need as (
+               select id, social_account_id, publish_at from posts
+               where status = 'scheduled' and social_account_id is not null
+                 and greatest(publish_at, coalesce(not_before, publish_at)) <= now() - make_interval(mins => $1)
+                 and publish_at > now() - make_interval(hours => $2)
+               order by publish_at
+               limit $3
+               for update skip locked),
+             first as (
+               select n.social_account_id,
+                 greatest(now(), (
+                   select max(o.not_before) + make_interval(mins => $4) from posts o
+                   where o.social_account_id = n.social_account_id and o.not_before > now() - make_interval(mins => $4)
+                     and o.status in ('scheduled', 'publishing', 'unconfirmed', 'posted') and o.id not in (select id from need))) as at
+               from need n group by n.social_account_id),
+             slot as (
+               select n.id, f.at + make_interval(mins => $4 * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
+               from need n join first f on f.social_account_id = n.social_account_id)
+             update posts set not_before = slot.at, requeued_at = now()
+             from slot
+             where posts.id = slot.id and posts.status = 'scheduled'
+             returning posts.id, posts.social_account_id as lane, posts.not_before`,
+            [LATE_MINUTES, TOO_LATE_HOURS, LATE_BATCH, LATE_SPACING_MINUTES],
+          );
+          for (const r of rows as Array<Row & { not_before: Date }>) await queue.schedulePublish(r.id, r.lane, new Date(r.not_before), executor);
+          return rows.length;
+        });
+
+    const requeued = await inTransaction(deps.db, async ({ executor }) => {
+      const { rows } = await executor.executeSql(
+        `update posts set requeued_at = now()
+         where id in (
+           select id from posts
+           where status = 'scheduled' and social_account_id is null and publish_at < now() - make_interval(mins => $1)
+             and (not_before is null or not_before <= now())
+             and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
+           order by publish_at
+           limit $2
+           for update skip locked)
+         returning id, coalesce(social_account_id, account_id) as lane`,
+        [LATE_MINUTES, LATE_BATCH],
+      );
+      for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.lane, new Date(), executor);
+      return rows.length;
+    });
+
+    const checks = await inTransaction(deps.db, async ({ executor }) => {
+      const { rows } = await executor.executeSql(
+        `update posts set requeued_at = now()
+         where status = 'unconfirmed' and problem is distinct from 'unclear'
            and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
-         order by publish_at
-         limit $2
-         for update skip locked)
-       returning id, coalesce(social_account_id, account_id) as lane`,
-      [LATE_MINUTES, LATE_BATCH],
-    );
-    for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.lane, new Date(), executor);
-    return rows.length;
-  });
+         returning id, coalesce(social_account_id, account_id) as lane`,
+        [RECHECK_MINUTES],
+      );
+      for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);
+      return rows.length;
+    });
+    return { requeued, spaced, checks };
+  };
 
-  const checks = await inTransaction(deps.db, async ({ executor }) => {
-    const { rows } = await executor.executeSql(
-      `update posts set requeued_at = now()
-       where status = 'unconfirmed' and problem is distinct from 'unclear'
-         and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
-       returning id, coalesce(social_account_id, account_id) as lane`,
-      [RECHECK_MINUTES],
-    );
-    for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);
-    return rows.length;
-  });
-
-  // Told last, once every step has committed, one account at a time: a slow mail server holds up no post, and a
-  // failure to tell never undoes the sweep.
-  for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
-
-  return { released, unconfirmed, requeued, spaced, tooLate, unreachable, checks };
+  try {
+    const { requeued, spaced, checks } = await rest();
+    return { released, unconfirmed, requeued, spaced, tooLate, unreachable, checks };
+  } finally {
+    // Told last, one account at a time: a slow mail server holds up no post, and a failure to tell never undoes the sweep.
+    for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
+  }
 }

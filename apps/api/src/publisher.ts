@@ -407,7 +407,9 @@ export async function checkPost(
           eq(posts.id, postId),
           eq(posts.status, 'unconfirmed'),
           sql`${posts.problem} is distinct from 'unclear'`,
-          sql`not exists (select 1 from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id} and ${publishAttempts.armedAt} > ${posts.restoredAt})`,
+          // The mark is kept to the millisecond and a try's time to the microsecond: a try armed in the mark's own
+          // millisecond was before the restore, so "since" starts a millisecond after it.
+          sql`not exists (select 1 from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id} and ${publishAttempts.armedAt} > ${posts.restoredAt} + interval '1 millisecond')`,
         ),
       )
       .returning({ id: posts.id, at: sql<Date>`now()` });

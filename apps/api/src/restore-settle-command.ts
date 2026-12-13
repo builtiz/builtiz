@@ -25,6 +25,7 @@ import { smtpMailer } from './sign-in/mailer.js';
  * again with `--email`).
  */
 const NAME = '[restore-settle]';
+const utc = (at: Date): string => `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(at)} UTC`;
 const args = process.argv.slice(2).filter((arg) => arg !== '--');
 const confirm = args.includes('--confirm');
 const emailOnly = args.includes('--email');
@@ -81,12 +82,14 @@ try {
     const result = await settleRestore({ db, queue }, { backupAt, confirm });
     if (result.alreadySettled) {
       const marked = (await restoredAccounts(db, backupAt)).length;
-      console.log(`${NAME} This restore was already settled: posts of ${marked} ${marked === 1 ? 'account' : 'accounts'} are marked. Nothing was changed and nobody was emailed. If the first run's emails did not all go, run it with --email in place of --confirm.`);
+      console.log(`${NAME} This copy was already settled, at ${utc(result.settledAt!)}: posts of ${marked} ${marked === 1 ? 'account' : 'accounts'} are marked. Nothing was changed and nobody was emailed.`);
+      console.log(`${NAME} If the database was restored again after that time, --backup-at is too early and NOTHING IS SETTLED: give the time of the backup it was restored from, never an earlier one. If the first run's emails did not all go, run it with --email in place of --confirm.`);
     } else {
       console.log(`${NAME} ${confirm ? 'Sent' : 'To send'} to be checked on their network (due before now, being sent, or checking): ${byNetwork(result.checking)}.`);
       console.log(`${NAME} ${confirm ? 'Put' : 'To put'} on hold for "Post as planned" (due in the next 24 hours): ${byNetwork(result.held)}.`);
       console.log(`${NAME} ${confirm ? 'Left' : 'To leave'} at their times (due later): ${byNetwork(result.later)}.`);
       console.log(`${NAME} Accounts ${confirm ? 'affected' : 'that would be emailed'}: ${result.accounts.length}.`);
+      if (result.workerRanAt) console.log(`${NAME} Look: a worker last reported at ${utc(result.workerRanAt)}, after the backup's time. If --backup-at is right, a worker ran on this copy before it was settled, and a post it was sending at the backup may read Failed though it was posted: look at the posts failed since then.`);
       if (!confirm) {
         console.log(`${NAME} Dry run: nothing was changed and nobody was emailed. Stop the worker, then add --confirm to settle.`);
       } else {
@@ -100,10 +103,10 @@ try {
     console.error(`${NAME} The worker reported in the last 2 minutes, so it is running. Nothing was changed. Stop the worker (pausing posting is not enough), wait 2 minutes, and run this again.`);
   } else {
     const kind = error instanceof Error ? error.name : typeof error;
-    console.error(`${NAME} Failed: ${kind}, code ${codeOf(error) ?? 'none'}. ${settled ? 'The posts were settled, but not everyone was emailed: run it again with --email in place of --confirm.' : 'Nothing was changed.'}`);
+    console.error(`${NAME} Failed: ${kind}, code ${codeOf(error) ?? 'none'}. ${settled ? 'The posts were settled, but not everyone was emailed: run it again with --email in place of --confirm.' : confirm ? 'Run it again: it says whether the posts were settled.' : 'Nothing was changed.'}`);
   }
   process.exitCode = 1;
 } finally {
-  await queue?.stop();
+  await queue?.stop().catch(() => undefined);
   await pool?.end();
 }

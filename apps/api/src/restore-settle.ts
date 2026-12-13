@@ -18,7 +18,14 @@ export interface RestoreSettled {
   accounts: string[];
   /** True when an earlier run already settled this restore: this run changed nothing. */
   alreadySettled: boolean;
+  /** With `alreadySettled`: when that run was, by its record or its newest mark. */
+  settledAt?: Date;
+  /** The worker's last report, when it is newer than the backup's time: a worker ran on this copy before it was settled. */
+  workerRanAt?: Date;
 }
+
+/** The settle step's own record in `job_runs`: when it last settled a copy. */
+const SETTLED_RECORD = 'restore-settle';
 
 /** The worker reported this lately, so it is running: the settle step refuses to change anything beside it. */
 export class WorkerRunning extends Error {
@@ -68,10 +75,16 @@ export async function settleRestore(deps: { db: Database; queue: Pick<Queue, 'sc
       await executor.executeSql('lock table posts in share row exclusive mode');
       const at = backupAt.toISOString();
       // By the database's clock too: the marks are its `now()`, and one at or before the backup's time would not count.
-      const { rows: clock } = await executor.executeSql(`select now() > $1::timestamptz as past, exists (select 1 from posts where restored_at >= $1) as settled`, [at]);
-      const { past, settled } = clock[0] as { past: boolean; settled: boolean };
+      // Settled already: this step's own record (a copy with nothing to settle leaves no mark), or a mark.
+      const { rows: clock } = await executor.executeSql(
+        `select now() > $1::timestamptz as past,
+           greatest((select max(restored_at) from posts where restored_at >= $1), (select last_run_at from job_runs where name = $2 and last_run_at >= $1)) as settled_at,
+           (select last_run_at from job_runs where name = 'worker' and last_run_at > $1) as worker_ran_at`,
+        [at, SETTLED_RECORD],
+      );
+      const { past, settled_at: settledAt, worker_ran_at: workerRanAt } = clock[0] as { past: boolean; settled_at: Date | null; worker_ran_at: Date | null };
       if (!past) throw new Error("The backup's time must be in the past.");
-      if (settled) return { checking: {}, held: {}, later: {}, accounts: [], alreadySettled: true };
+      if (settledAt) return { checking: {}, held: {}, later: {}, accounts: [], alreadySettled: true, settledAt: new Date(settledAt) };
       // A worker beside it, even with posting paused, sweeps and checks the copy before it is settled: a send left
       // open in the copy would be read with the copy's key and failed as "not there". The worker's last report came
       // back with the copy, so one from before the backup's time is not a running worker.
@@ -96,6 +109,8 @@ export async function settleRestore(deps: { db: Database; queue: Pick<Queue, 'sc
       const { rows: held } = await executor.executeSql(
         `update posts set status = 'on_hold', problem = 'posting_paused', restored_at = now(), not_before = null
          where status in ('scheduled', 'on_hold') and publish_at > now() and publish_at <= now() + make_interval(hours => $1)
+           -- Not a post on Builtiz's test network: it posts nowhere, and has no line or button for a pause.
+           and social_account_id is not null
          returning id, account_id, network`,
         [RESTORE_HOLD_HOURS],
       );
@@ -114,7 +129,9 @@ export async function settleRestore(deps: { db: Database; queue: Pick<Queue, 'sc
         later: tally(later as Row[]),
         accounts: [...new Set([...(checking as Row[]), ...(held as Row[]), ...(later as Row[])].map((row) => row.account_id))].sort(),
         alreadySettled: false,
+        ...(workerRanAt ? { workerRanAt: new Date(workerRanAt) } : {}),
       };
+      await executor.executeSql(`insert into job_runs (name, period_seconds) values ($1, 0) on conflict (name) do update set last_run_at = now()`, [SETTLED_RECORD]);
       if (!confirm) throw new DryRun(result);
       return result;
     });

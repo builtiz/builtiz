@@ -144,12 +144,19 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
     if (settling) return;
     setSettling(true);
     // Once it worked the button goes: the keyboard stays on this row, which then says Scheduled, or on the rows'
-    // one line when the rows fold into it. Refused, the keyboard stays where it is, on the button or what replaced it.
+    // one line when the rows fold into it. Refused, the keyboard stays on the button; if the post was read again and
+    // the button went with it (its time passed), on this row, never nowhere.
     const section = rowRef.current?.closest('section');
-    void postAsPlannedShown(post, owner).then((worked) => {
-      setSettling(false);
-      if (worked) requestAnimationFrame(() => (rowRef.current?.isConnected ? rowRef.current : section?.querySelector<HTMLElement>('[data-rows-line]'))?.focus());
-    });
+    const toRow = () => (rowRef.current?.isConnected ? rowRef.current : section?.querySelector<HTMLElement>('[data-rows-line]'))?.focus();
+    void postAsPlannedShown(post, owner)
+      .catch(() => false)
+      .then((worked) => {
+        setSettling(false);
+        requestAnimationFrame(() => {
+          const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+          if (worked || lost) toRow();
+        });
+      });
   };
   const { line, next } = row;
   // Said after each button's label, for screen readers: two accounts can offer the same button.

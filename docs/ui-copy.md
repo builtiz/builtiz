@@ -346,6 +346,7 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | Not posted after 24 hours of tries | Builtiz could not post this on {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. (No "could not reach": a try fails for more reasons than a network that is down.) |
 | Pressed after its time | This post's time has passed. Nothing was scheduled. Pick a time and schedule it again. |
 | Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. |
+| Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |
 | A paused post edited or moved by a route | Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again. |
 | Email after a restore | Subject: Builtiz paused {2} of your posts · Builtiz is checking {3} of your posts (none paused) · Builtiz went back to a copy of its data (only later posts). It says "a copy", "due soon" and "whose time has passed", never "backup" or "Nothing is posted twice". The body is in `apps/api/src/restore-settle.ts`. |
 | Email for late posts | Subject: {3} posts were not posted. It names no network and links to Scheduled (Failed when every post failed). The body is in `apps/api/src/late-posts-email.ts`. |
