@@ -1,10 +1,29 @@
+/**
+ * The shared connector suite: the cases every network's connector passes before it posts for anyone.
+ *
+ * A network's test gives `describeConnector` a `Harness` (below): its connector, a way to sign in, and counts of what
+ * the network itself stored.
+ *
+ * Images. A network whose rules have `images` also runs the shared image cases. Its test says so twice:
+ *   1. `describeConnector(name, makeHarness, { images: true })`, and
+ *   2. `images` on its harness (`ImageHarness`, four small functions: count the uploads, read a post's image
+ *      descriptions back, fail the next upload, make the next create find an upload gone).
+ * The suite brings the rest: image storage (a stand-in), the files, and the posts that carry them.
+ * A network without `images` in its rules runs no image case and shows one skipped line that says so. A case that
+ * always runs compares the option with the connector's rules, so a network that starts taking images cannot stay
+ * green without its image cases, and one cannot ask for them before its rules take images.
+ */
+import { randomUUID } from 'node:crypto';
 import { connectors as realConnectors, type Connection, type Connector, type Network } from '@builtiz/connectors';
-import { FakeConnector, startBlueskyStandIn, startLinkedInStandIn } from '@builtiz/connectors/testing';
-import { accounts, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle, type SocialAccountRow } from '@builtiz/db';
+import { FakeConnector, startBlueskyStandIn, startLinkedInStandIn, type FakeOptions } from '@builtiz/connectors/testing';
+import { accounts, media, postMedia, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle, type SocialAccountRow } from '@builtiz/db';
 import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
-import { eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
+import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage, type Storage } from '../src/media/storage.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
@@ -35,7 +54,21 @@ export interface Harness {
   records(post: { postKey: string | null; text: string }): number;
   /** The network names each post itself before it is published (Threads' container): a new try may get a new key. */
   networkKey?: boolean;
+  /** Only on a network whose rules have `images`: what the shared image cases ask of it. */
+  images?: ImageHarness;
   close(): Promise<void>;
+}
+
+/** What the shared image cases need from a network that takes images, besides the `Harness` itself. */
+export interface ImageHarness {
+  /** How many image uploads the network took in so far. */
+  uploads(): number;
+  /** The image descriptions the network holds for this post, in the post's order; undefined when it holds no such post. */
+  descriptions(post: { postKey: string | null; text: string }): string[] | undefined;
+  /** The next upload fails, and the network keeps nothing of it. */
+  failNextUpload(): void;
+  /** The next create is refused because the network no longer has an upload it was given; it writes nothing. */
+  forgetUploads(): void;
 }
 
 export async function blueskyHarness(): Promise<Harness> {
@@ -53,6 +86,17 @@ export async function blueskyHarness(): Promise<Harness> {
     creates: () => stand.creates,
     refreshes: () => stand.refreshes,
     records: ({ postKey }) => (postKey ? stand.recordsOf(account.did, postKey) : 0),
+    images: {
+      uploads: () => stand.uploads,
+      // The record's own embed (app.bsky.embed.images): each image's `alt`, in the record's order.
+      descriptions: ({ postKey }) => {
+        const record = stand.records.find((one) => one.did === account.did && one.rkey === postKey)?.record;
+        return record ? ((record.embed as { images?: Array<{ alt: string }> } | undefined)?.images ?? []).map((image) => image.alt) : undefined;
+      },
+      failNextUpload: () => stand.failUploads(1, 502),
+      // Bluesky deletes an upload no post uses within minutes: the create answers `BlobNotFound`.
+      forgetUploads: () => stand.next('blob_gone'),
+    },
     close: () => stand.close(),
   };
 }
@@ -84,11 +128,20 @@ export async function linkedinHarness(): Promise<Harness> {
   };
 }
 
-export async function fakeHarness(check: 'exact' | 'words' | 'none', options: { networkKey?: boolean } = {}): Promise<Harness> {
+export async function fakeHarness(check: 'exact' | 'words' | 'none', options: FakeOptions = {}): Promise<Harness> {
   const fake = new FakeConnector(check, options);
+  /** The fake network's post for one of ours: by the key, or by the words where it is read by them. */
+  const held = ({ postKey, text }: { postKey: string | null; text: string }) => fake.posts.find((post) => (check === 'words' ? post.text === text : post.key === postKey));
+  const images: ImageHarness = {
+    uploads: () => fake.uploads.length,
+    descriptions: (post) => held(post)?.images?.map((id) => fake.uploads.find((upload) => upload.networkMediaId === id)?.description ?? `no upload ${id}`),
+    failNextUpload: () => void (fake.uploadFailsOnce = true),
+    forgetUploads: () => void fake.next('stale_media'),
+  };
   return {
     network: 'bluesky',
     ...(options.networkKey ? { networkKey: true } : {}),
+    ...(options.images ? { images } : {}),
     connector: fake,
     signIn: () => fake.connect({ handle: 'fake.test' }),
     next: (...steps) => void fake.next(...steps),
@@ -109,10 +162,12 @@ export async function fakeHarness(check: 'exact' | 'words' | 'none', options: { 
  * The cases every network's connector must pass, run through the real publisher against real Postgres.
  * A new network passes this suite before it posts for anyone.
  */
-export function describeConnector(name: string, makeHarness: () => Promise<Harness>): void {
+export function describeConnector(name: string, makeHarness: () => Promise<Harness>, options: { images?: boolean } = {}): void {
   describe(`connector suite: ${name}`, () => {
     let handle: DbHandle;
     let queue: Queue;
+    let files: StorageStandIn;
+    let storage: Storage;
     let harness: Harness;
     let networks: Networks;
     let deps: PublisherDeps;
@@ -121,9 +176,12 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     beforeAll(async () => {
       handle = await freshDb();
       queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+      files = await startStorageStandIn();
+      storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
     });
     afterAll(async () => {
       await queue.stop();
+      await files.stop();
       await handle.pool.end();
     });
 
@@ -137,6 +195,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         offered: [harness.network],
         connectors: { ...real, [harness.network]: harness.connector },
         base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() },
+        storage,
       };
       fallback = new FakeNetwork();
       deps = { db: handle.db, network: networkRouter(handle.db, networks, fallback), queue };
@@ -480,6 +539,185 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       if (harness.networkKey) expect((await row(id)).postKey).not.toBe(first);
       else expect((await row(id)).postKey).toBe(first);
       expect(harness.records(await row(id))).toBe(1);
+    });
+
+    // The image cases (the comment at the top of this file says how a network asks for them).
+
+    /** A checked image of the account, stored as the convert job leaves it. */
+    async function storedImage(accountId: string, side: number) {
+      const bytes = await sharp({ create: { width: side, height: side, channels: 3, background: { r: 200, g: 30, b: side % 255 } } }).jpeg().toBuffer();
+      const storageKey = `images/${randomUUID()}.jpg`;
+      const etag = await storage.put(storageKey, bytes, 'image/jpeg');
+      const [file] = await handle.db.insert(media).values({ accountId, contentType: 'image/jpeg', bytes: bytes.length, width: side, height: side, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
+      return file!;
+    }
+    /** A post due now with this many images on it, described "Image 1", "Image 2" and so on. */
+    async function newImagePost(social: SocialAccountRow, count: number) {
+      const id = await newPost(social);
+      const stored = [];
+      for (let position = 0; position < count; position += 1) {
+        const file = await storedImage(social.accountId, 40 + position);
+        await handle.db.insert(postMedia).values({ postId: id, mediaId: file.id, position, description: `Image ${position + 1}` });
+        stored.push(file);
+      }
+      return { id, files: stored, descriptions: stored.map((_, at) => `Image ${at + 1}`) };
+    }
+    const savedUploads = (id: string) => handle.db.select().from(postMedia).where(eq(postMedia.postId, id)).orderBy(asc(postMedia.position));
+    /** The next try, now: what the queue does when the wait is over. */
+    const again = async (id: string) => {
+      await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+      return publishPost(deps, id);
+    };
+    const imagesOf = () => {
+      if (!harness.images) throw new Error(`${name}: the image cases need \`images\` on the harness (connector-suite.ts, at the top).`);
+      return harness.images;
+    };
+
+    it('says whether it takes images as its rules do, so the image cases run exactly where Builtiz sends images', async () => {
+      await start();
+      const takes = Boolean(harness.connector.rules.images);
+      expect(Boolean(options.images), takes ? `${name}'s rules take images: pass { images: true } to describeConnector, and give its harness \`images\`.` : `${name}'s rules take no images: leave { images: true } out.`).toBe(takes);
+      expect(Boolean(harness.images), takes ? `${name}'s rules take images: its harness needs \`images\`.` : `${name}'s rules take no images: leave \`images\` off its harness.`).toBe(takes);
+    });
+
+    if (!options.images) {
+      it.skip(`images: no image case runs, since Builtiz sends no images to ${name}`, () => undefined);
+
+      it('a post with images is failed before the network is called, never sent without them', async () => {
+        const account = await start();
+        const post = await newImagePost(account, 1);
+        expect(await publishPost(deps, post.id)).toBe('failed');
+        expect(await row(post.id)).toMatchObject({ status: 'failed', problem: 'refused' });
+        expect(harness.creates()).toBe(0);
+        expect(files.calls.filter((line) => line.startsWith('GET '))).toHaveLength(0);
+      });
+      return;
+    }
+
+    it('images: uploads each image, then creates the post once, with its images in order and their descriptions', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 3);
+      expect(await publishPost(deps, post.id)).toBe('posted');
+      expect(await publishPost(deps, post.id)).toBe('skipped');
+      expect([imagesOf().uploads(), harness.creates()]).toEqual([3, 1]);
+      const sent = await row(post.id);
+      expect(harness.records(sent)).toBe(1);
+      expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
+      expect(fallback.calls).toBe(0);
+    });
+
+    it('images: an upload that fails sends nothing, the try is never armed, and the next try posts once', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 2);
+      imagesOf().failNextUpload();
+      expect(await publishPost(deps, post.id)).toBe('not_sent');
+      expect(harness.creates()).toBe(0);
+      expect(harness.records(await row(post.id))).toBe(0);
+      expect((await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, post.id))).map((one) => one.armedAt)).toEqual([null]);
+      expect(await again(post.id)).toBe('posted');
+      const sent = await row(post.id);
+      expect([harness.creates(), harness.records(sent)]).toEqual([1, 1]);
+      expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
+    });
+
+    it('images: a create whose answer was lost is never sent again, and the post is there once with its images', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 2);
+      harness.next('lost_reply');
+      expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+      expect(await publishPost(deps, post.id)).toBe('skipped');
+      const checked = await checkPost(deps, post.id);
+      if (exact()) {
+        expect(checked).toBe('posted');
+        expect((await row(post.id)).status).toBe('posted');
+      } else {
+        // A network that cannot be asked: the person is, and nothing is sent again.
+        expect(checked).toBe('skipped');
+        expect(await row(post.id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+      }
+      const sent = await row(post.id);
+      expect([harness.creates(), imagesOf().uploads(), harness.records(sent)]).toEqual([1, 2, 1]);
+      expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
+    });
+
+    it('images: a post an earlier try already put on the network reads no file, uploads nothing and is not sent again', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 2);
+      harness.next('lost_reply');
+      expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+      const reads = files.calls.filter((line) => line.startsWith('GET ')).length;
+      // Put back to be sent again, as a try that was taken back is (it should never happen after a send; if it does, no second post).
+      await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, post.id));
+      const result = await publishPost(deps, post.id);
+      const sent = await row(post.id);
+      if (exact()) {
+        expect(result).toBe('posted');
+        expect([harness.creates(), imagesOf().uploads(), files.calls.filter((line) => line.startsWith('GET ')).length]).toEqual([1, 2, reads]);
+        expect(harness.records(sent)).toBe(1);
+      }
+      // A network that cannot check has no way to know (as in the case without images): Builtiz never puts such a
+      // post back itself. Every try used one key.
+      expect(sent.postKey).toBeTruthy();
+    });
+
+    it('images: a send whose outcome was unclear and that the network does not have is failed, with nothing sent again', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 1);
+      harness.next('unknown_unsent');
+      expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+      const checked = await checkPost(deps, post.id);
+      const after = await row(post.id);
+      if (exact()) {
+        expect(checked).toBe('failed');
+        expect(after).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+      } else {
+        expect(after.status).toBe('unconfirmed');
+      }
+      expect([harness.creates(), harness.records(after)]).toEqual([1, 0]);
+    });
+
+    it('images: a create refused for an upload the network no longer has sends nothing; the next try uploads again and posts once', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 2);
+      imagesOf().forgetUploads();
+      expect(await publishPost(deps, post.id)).toBe('not_sent');
+      expect(await row(post.id)).toMatchObject({ status: 'scheduled' });
+      expect(harness.records(await row(post.id))).toBe(0);
+      // Whatever was saved of the forgotten uploads is gone, so none is named again.
+      expect((await savedUploads(post.id)).map((one) => [one.networkMediaId, one.networkMediaSavedAt])).toEqual([
+        [null, null],
+        [null, null],
+      ]);
+      expect(await again(post.id)).toBe('posted');
+      const sent = await row(post.id);
+      expect([imagesOf().uploads(), harness.records(sent)]).toEqual([4, 1]);
+      expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
+    });
+
+    it('images: a try after one the network made wait uploads again only what the network no longer keeps', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 2);
+      harness.next('limited');
+      expect(await publishPost(deps, post.id)).toBe('limited');
+      expect(imagesOf().uploads()).toBe(2);
+      const keeps = Boolean(harness.connector.rules.images?.keptSeconds);
+      // Where the network keeps an upload for a time, what it called each is saved before the create; where it
+      // states no time (Bluesky), nothing is saved.
+      expect((await savedUploads(post.id)).map((one) => one.networkMediaId !== null && one.networkMediaSavedAt !== null)).toEqual([keeps, keeps]);
+      expect(await again(post.id)).toBe('posted');
+      const sent = await row(post.id);
+      expect(imagesOf().uploads()).toBe(keeps ? 2 : 4);
+      expect([harness.creates(), harness.records(sent)]).toEqual([2, 1]);
+      expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
+    });
+
+    it('images: a file that changed in storage fails the post in words before any call to the network', async () => {
+      const account = await start();
+      const post = await newImagePost(account, 2);
+      files.bucket('files').set(post.files[1]!.storageKey!, { body: Buffer.from('another file'), contentType: 'image/jpeg', etag: 'another-mark' });
+      expect(await publishPost(deps, post.id)).toBe('failed');
+      expect(await row(post.id)).toMatchObject({ status: 'failed', problem: 'image_changed' });
+      expect([imagesOf().uploads(), harness.creates()]).toEqual([0, 0]);
     });
   });
 }

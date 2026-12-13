@@ -227,7 +227,13 @@ A network takes images once its `rules.ts` has `images` (how many, the most byte
 |---|---|---|
 | Bluesky | 4, 2,000,000 bytes each, no GIF, description up to 2,000 characters | `com.atproto.repo.uploadBlob` per image in `prepare`, then `app.bsky.embed.images` with each image's `alt` and `aspectRatio`. One embed per post: with images there is no link preview. Nothing is kept for a retry (Bluesky deletes an upload no post uses "within a time window (eg, minutes)"), so every try uploads again, and a create answered `BlobNotFound` is not sent. Read 13 Dec 2026 from Bluesky's schema and published server code; the description's 2,000 is its own app's limit (the schema states none). Not yet checked on real Bluesky. |
 
-Tests: `apps/api/test/send-images.test.ts` (the engine, on the fake connector) and `bluesky-images.test.ts` (against the stand-in).
+**Schedule again with images.** A post scheduled again is a new post with a key of its own. Before an image post that replaces an earlier one is armed for the first time, the engine reads the network once for each earlier post of the same draft and account that failed or was set aside after a try that may have reached the network, by that post's own key, words, time and image count. One that is there after all becomes this post (nothing is sent again); one the network cannot speak for sends the new post to `unclear` for the person; a read that fails sends nothing and the next try reads again. Only image posts get this read, and only on a network that can check.
+
+**The test network** takes images by its own rules (`RULES.test`): the files are read and compared before the try is armed, as for a real network, and the stand-in records each image's id, description, type and size. With `FAKE_NETWORK_URL` set, the files are checked but the words alone are sent.
+
+**The shared suite** (`apps/api/test/connector-suite.ts`): `describeConnector(name, makeHarness, { images: true })` with `images` on the harness runs eight image cases against a network (upload then one create in order with descriptions, a failed upload, a lost answer, a post already there, an unclear send, a forgotten upload, a kept upload after a limit, a changed file). A guard fails when the option disagrees with the connector's rules; a network without images shows one skipped case by name and proves a post with images is failed before the network is called. A new network's image work starts by turning the option on.
+
+Tests: `apps/api/test/send-images.test.ts` (the engine, on the fake connector), `bluesky-images.test.ts` (against the stand-in), `test-network-images.test.ts`, `schedule-again-images.test.ts`, and the suite's image cases in `connectors.test.ts`.
 
 ## The contract
 

@@ -1,6 +1,7 @@
-import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { RULES } from '@builtiz/connectors/rules';
 import { heldNetworks, inTransaction, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
-import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, saveUploads } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
@@ -21,6 +22,11 @@ interface Ready {
   imageCount: number;
   /** Set when an earlier try already reached the network: the post is there, so nothing is sent. */
   already?: { externalId: string; url: string; text?: string };
+}
+
+/** What `prepare` hands the test network for a post with images: the files as read and checked, in the post's order. */
+export interface TestNetworkPrepared {
+  media: ContentMedia[];
 }
 
 /** Tries of one post refused from in front of the network (an hour apart) before the network is held: a day. */
@@ -174,6 +180,20 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     return fail(outcome);
   }
 
+  /**
+   * A post's images as its network takes them (`imagesToSend`), with what went wrong said in the publisher's terms:
+   * a file that changed, is gone or cannot fit fails the post; anything else sent nothing, and the post is tried again.
+   */
+  async function readImages(postId: string, rules: ImageRules, count: number, signal?: AbortSignal): Promise<ContentMedia[]> {
+    if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
+    try {
+      return await imagesToSend(db, networks.storage, postId, rules, count, signal);
+    } catch (error) {
+      if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
+      throw new SendError('not_sent', `an image could not be read: ${text(error)}`);
+    }
+  }
+
   /** The account's sign-in, renewed when due. A refusal for good marks the account and puts the post on hold. */
   async function signIn(account: SocialAccountRow, after?: Secrets): Promise<Secrets> {
     let secrets: Secrets | undefined;
@@ -229,6 +249,27 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     return false;
   }
 
+  /**
+   * The posts an image post replaces: earlier posts of the same draft on this account that failed or were set aside
+   * (Schedule again, or Move to drafts and then Schedule) after a try that may have reached the network, newest
+   * first. "May have reached" is what it is for a post's own earlier tries (`prepare`): any armed try, or, on a
+   * network that refuses before it writes (X), an armed try with no answer or a lost one. One with no key was never
+   * prepared for this account, so nothing of it was sent.
+   */
+  async function replacedPosts(post: Post, connector: Connector): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'publishAt'>>> {
+    if (!post.socialAccountId) return [];
+    const siblings = await db
+      .select({ id: posts.id, postKey: posts.postKey, text: posts.text, publishAt: posts.publishAt })
+      .from(posts)
+      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey)))
+      .orderBy(desc(posts.createdAt));
+    const reached = [];
+    for (const sibling of siblings) {
+      if (connector.rules.refusesBeforeWriting ? await mayHavePosted(sibling.id) : Boolean(await lastArmed(db, sibling.id))) reached.push(sibling);
+    }
+    return reached;
+  }
+
   /** A read with the sign-in given; a pass the network refused as ended is renewed once, under the row lock, and read again. */
   async function readOnce(account: SocialAccountRow, connector: Connector, ctx: CallContext, ask: Parameters<Connector['findPost']>[1]) {
     try {
@@ -249,7 +290,15 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     name: 'networks',
 
     async prepare(post: Post, signal?: AbortSignal): Promise<unknown> {
-      if (!post.socialAccountId) return fallback.prepare?.(post, signal);
+      if (!post.socialAccountId) {
+        // The test network takes images by its own rules (`RULES.test`): each file is read and compared with what
+        // was checked, as for a real network, before the try is armed. A post with none goes as it always did.
+        const count = await countPostImages(db, post.id);
+        if (count === 0 || !RULES.test.images) return fallback.prepare?.(post, signal);
+        const clock = AbortSignal.timeout(networks.imagesMs ?? IMAGES_MS);
+        const media = await readImages(post.id, RULES.test.images, count, signal ? AbortSignal.any([signal, clock]) : clock);
+        return { ...((await fallback.prepare?.(post, signal)) as object | undefined), media } satisfies TestNetworkPrepared;
+      }
       const account = await readForPosting(db, post.socialAccountId);
       if (!account || account.status !== 'connected') {
         const problem = account?.status === 'needs_reconnecting' && account.problem === 'account_cannot_post' ? 'account_cannot_post' : account?.status === 'disconnected' || !account ? 'disconnected' : 'needs_reconnecting';
@@ -308,6 +357,32 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (found === 'cannot_check') throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
         if (typeof found === 'object') return { ...unprepared, already: found } satisfies Ready;
       }
+      // "Schedule again" with images: the post that failed (or was moved to drafts) was set aside and this one written
+      // in its place, with a key of its own and no try, so the look above finds nothing to ask about. Before its
+      // images go out, the network is read once for each post it replaces whose try may have reached it, by that
+      // post's own key, words, time and number of images. One that is there after all (a create that landed after the
+      // check called it absent, a post stored and still answered with a limit) is this post: nothing is sent again.
+      // Only until this post has an armed try of its own; from then on the look above asks about its own key. A read
+      // that fails sends nothing, and the next try reads again.
+      if (imageCount > 0 && connector.rules.check !== 'none' && !(await lastArmed(db, post.id))) {
+        for (const earlier of await replacedPosts(post, connector)) {
+          const earlierImages = await countPostImages(db, earlier.id);
+          const triedAt = await lastArmed(db, earlier.id);
+          let found;
+          try {
+            found = await readOnce(account, connector, ctx, { postKey: earlier.postKey!, text: earlier.text, sentAfter: earlier.publishAt, ...(triedAt ? { triedAt } : {}), ...(earlierImages > 0 ? { imageCount: earlierImages } : {}) });
+          } catch (error) {
+            if (error instanceof SendError) throw error;
+            throw new SendError('not_sent', `could not check for a send of the post this one replaces: ${text(error)}`);
+          }
+          // Found but held by another post here, or the network cannot say: the earlier post may be up, so nothing is
+          // sent and the person is asked to look, as for a lost reply.
+          if (typeof found === 'object' && (await heldElsewhere(post, found.externalId))) found = 'cannot_check';
+          if (found === 'cannot_check') throw new SendError('unknown', 'the post this one replaces may have posted, and the network cannot say', undefined, { problem: 'unclear' });
+          // The words the network holds are the earlier post's, when the person changed them since.
+          if (typeof found === 'object') return { ...unprepared, already: { ...found, ...(found.text === undefined && earlier.text !== post.text ? { text: earlier.text } : {}) } } satisfies Ready;
+        }
+      }
       // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After
       // that the connector stops asking and the post is sent without what was not found in time: a mention
       // stays plain text, a link has no preview. A slow site never holds a post back.
@@ -318,15 +393,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // One clock over everything the images need, the job's own beside it: the uploads stop on either.
       const imagesClock = imageCount > 0 ? AbortSignal.timeout(networks.imagesMs ?? IMAGES_MS) : undefined;
       const uploadSignal = imagesClock ? (signal ? AbortSignal.any([signal, imagesClock]) : imagesClock) : signal;
-      if (imageCount > 0 && connector.rules.images) {
-        if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
-        try {
-          images = await imagesToSend(db, networks.storage, post.id, connector.rules.images, imageCount, uploadSignal);
-        } catch (error) {
-          if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
-          throw new SendError('not_sent', `an image could not be read: ${text(error)}`);
-        }
-      }
+      if (imageCount > 0 && connector.rules.images) images = await readImages(post.id, connector.rules.images, imageCount, uploadSignal);
       const extras = AbortSignal.timeout(networks.prepareMs ?? PREPARE_MS);
       // The extras get 30 seconds; an upload of an image runs on the job's own clock, never on theirs.
       const content = images.length > 0 ? { text: post.text, media: images } : { text: post.text };
