@@ -1041,6 +1041,8 @@ export interface ApprovalDraft {
   revision: number;
   /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
   socialAccountIds: string[];
+  /** The draft's images, in the order they post, each with its description: Approve all posts them too, so the row shows them. Missing from an API older than the web app: read as none. */
+  images?: Array<{ id: string; url: string; description: string }>;
   /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
   proposedPublishAt: string | null;
   /** The name of the assistant that wrote it, as the person saw it when allowing it. */
@@ -1066,6 +1068,7 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     typeof value.revision === 'number' &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
+    (value.images === undefined || (Array.isArray(value.images) && value.images.every((one) => isRecord(one) && isText(one.id) && isText(one.url) && typeof one.description === 'string'))) &&
     (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
     isText(value.writtenBy) &&
     isText(value.createdAt)

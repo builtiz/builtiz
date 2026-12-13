@@ -163,8 +163,12 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
       .returning({ id: media.id });
     // Deleted or checked by another run meanwhile: this run's file stays "to delete".
     if (stored.length === 0) return false;
-    const taken = await tx.delete(storageDeletions).where(eq(storageDeletions.storageKey, storageKey)).returning({ id: storageDeletions.id });
+    const taken = await tx
+      .delete(storageDeletions)
+      .where(and(eq(storageDeletions.storageKey, storageKey), isNull(storageDeletions.removedAt)))
+      .returning({ id: storageDeletions.id });
     // The sweep already acted on it (this run took far too long): the file may be gone, so nothing points at it.
+    // With a backup bucket the sweep leaves the row, marked removed: that is the same, and never taken back.
     if (taken.length === 0) throw new Error('the stored file was swept while it was being checked');
     return true;
   });
@@ -264,24 +268,26 @@ export async function sweepMedia({ db }: MediaDeps): Promise<{ unfinished: numbe
 /**
  * Removes from storage the files written down as "to delete" at least `waitMinutes` ago, and forgets each once it
  * is gone. A file storage could not remove stays written down for the next sweep. Answers how many were removed.
+ * With a backup bucket the row is not forgotten but marked removed (`removed_at`, by the database's clock): the
+ * file's copy stays 7 days more, and `removeOldBackups` (backup.ts) removes it and the row then.
  */
 export async function removeDeletedFiles({ db, storage }: MediaDeps, waitMinutes = DELETION_WAIT_MINUTES): Promise<number> {
   const due = await db
     .select()
     .from(storageDeletions)
-    .where(sql`${storageDeletions.createdAt} <= now() - make_interval(mins => ${waitMinutes})`)
+    .where(and(isNull(storageDeletions.removedAt), sql`${storageDeletions.createdAt} <= now() - make_interval(mins => ${waitMinutes})`))
     .orderBy(asc(storageDeletions.createdAt))
     .limit(SWEEP_BATCH);
   let removed = 0;
   for (const row of due) {
     try {
       await storage.remove(row.storageKey);
-      if (storage.config.backupBucket) await storage.remove(row.storageKey, storage.config.backupBucket);
     } catch (error) {
       console.error(`[media] a stored file could not be removed and stays for the next sweep: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
       continue;
     }
-    await db.delete(storageDeletions).where(eq(storageDeletions.id, row.id));
+    if (storage.config.backupBucket) await db.update(storageDeletions).set({ removedAt: sql`now()` }).where(eq(storageDeletions.id, row.id));
+    else await db.delete(storageDeletions).where(eq(storageDeletions.id, row.id));
     removed += 1;
   }
   return removed;

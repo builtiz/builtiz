@@ -65,6 +65,29 @@ describe('storage', () => {
     expect(stand.bucket('files-backup').get('a/kept.jpg')?.body.toString()).toBe('keep me');
   });
 
+  it('says a file is missing when the main bucket no longer has it, and copies nothing', async () => {
+    expect(await storage.copyToBackup('a/kept.jpg')).toBe('missing');
+    expect(await storage.copyToBackup('a/never.jpg')).toBe('missing');
+    expect(stand.bucket('files-backup').has('a/never.jpg')).toBe(false);
+  });
+
+  it('fails, never "missing", when the backup bucket itself does not exist', async () => {
+    const wrong = createStorage({ ...storage.config, backupBucket: 'no-such-bucket' });
+    await storage.put('a/here.jpg', Buffer.from('here'), 'image/jpeg');
+    await expect(wrong.copyToBackup('a/here.jpg')).rejects.toBeInstanceOf(StorageFailure);
+    await storage.remove('a/here.jpg');
+  });
+
+  it('removes a copy from the backup bucket and leaves the main bucket alone, twice without harm', async () => {
+    await storage.put('a/both.jpg', Buffer.from('both'), 'image/jpeg');
+    expect(await storage.copyToBackup('a/both.jpg')).toBe('copied');
+    await storage.remove('a/both.jpg', 'files-backup');
+    await storage.remove('a/both.jpg', 'files-backup');
+    expect(stand.bucket('files-backup').has('a/both.jpg')).toBe(false);
+    expect(await storage.head('a/both.jpg')).not.toBeNull();
+    await storage.remove('a/both.jpg');
+  });
+
   it('takes only keys Builtiz makes itself', async () => {
     for (const key of ['../other', 'a//b', '/a', 'a b', 'a?x=1', 'a/%2e%2e/b', '']) await expect(storage.head(key)).rejects.toThrow('not a storage key');
   });

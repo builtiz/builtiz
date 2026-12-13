@@ -358,8 +358,8 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
 
   if (accountId) {
     // The account's stored files (images) are written down as "to delete" before the cascade removes the rows that
-    // name them: the sweep then removes each from storage and from the backup copy (media/media.ts,
-    // `removeDeletedFiles`). In this transaction, so a deletion that is undone leaves no file marked.
+    // name them: the sweep then removes each from storage (media/media.ts, `removeDeletedFiles`), and its copy in
+    // the backup bucket 7 days later (media/backup.ts, `removeOldBackups`). In this transaction, so a deletion that is undone leaves no file marked.
     await tx.execute(sql`
       insert into storage_deletions (storage_key)
       select 'uploads/' || id::text from media where account_id = ${accountId}

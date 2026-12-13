@@ -323,6 +323,27 @@ describe('drafts from an assistant', () => {
     expect(plainRead.data.draft.images).toEqual([]);
   });
 
+  it("shows an assistant's draft in Approvals with the images the person put on it, in order: what is approved is what is seen", async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Shipped dark mode.', socialAccountIds: [bluesky] });
+    const ids: string[] = [];
+    for (const name of ['a', 'b']) {
+      const [row] = await handle.db
+        .insert(media)
+        .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/${name}-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+        .returning();
+      ids.push(row!.id);
+    }
+    expect((await ada.agent.get('/api/approvals').expect(200)).body.drafts[0].images).toEqual([]);
+    // Second file first: the order on the draft, not the order of upload.
+    await ada.agent.patch(`/api/drafts/${made.data.draft.id}`).send({ revision: made.data.draft.revision, media: [{ id: ids[1], description: 'After' }, { id: ids[0], description: '' }] }).expect(200);
+    const waiting = (await ada.agent.get('/api/approvals').expect(200)).body;
+    expect(waiting.drafts).toHaveLength(1);
+    expect(waiting.drafts[0].images).toEqual([{ id: ids[1], url: `/api/media/${ids[1]}/file`, description: 'After' }, { id: ids[0], url: `/api/media/${ids[0]}/file`, description: '' }]);
+  });
+
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {
     const ada = await api.person();
     const token = await connect(ada);

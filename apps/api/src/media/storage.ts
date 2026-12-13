@@ -149,11 +149,20 @@ export function createStorage(config: StorageConfig) {
       if (!answer.ok && answer.status !== 404) throw new StorageFailure(answer.status, 'delete');
     },
 
-    /** Copies a file into the backup bucket under the same key, inside storage: the bytes never pass through Builtiz. */
-    async copyToBackup(key: string): Promise<void> {
+    /**
+     * Copies a file into the backup bucket under the same key, inside storage: the bytes never pass through Builtiz.
+     * `missing`: the main bucket no longer has the file, so nothing was copied. Only storage's own "no such key"
+     * means that; a backup bucket that does not exist answers 404 too and is a failure, so a mistyped
+     * STORAGE_BACKUP_BUCKET never reads as every file being gone. A copy is removed with `remove(key, backupBucket)`.
+     */
+    async copyToBackup(key: string): Promise<'copied' | 'missing'> {
       if (!config.backupBucket) throw new Error('no backup bucket is set');
       const answer = await call(address(key, config.backupBucket), { method: 'PUT', headers: { 'x-amz-copy-source': `/${config.bucket}/${checkedKey(key)}` } });
-      if (!answer.ok) throw new StorageFailure(answer.status, 'copy');
+      const said = await answer.text().catch(() => '');
+      if (answer.status === 404 && /<Code>NoSuchKey<\/Code>/.test(said)) return 'missing';
+      // A copy can answer 200 and still carry an error in its body.
+      if (!answer.ok || /<Error>/.test(said)) throw new StorageFailure(answer.status, 'copy');
+      return 'copied';
     },
   };
 }

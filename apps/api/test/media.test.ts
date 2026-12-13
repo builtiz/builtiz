@@ -265,7 +265,7 @@ describe('DELETE /api/media/:id', () => {
     expect(files().has(row!.storageKey!)).toBe(true);
     expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBeGreaterThan(0);
     expect(files().size).toBe(0);
-    expect(await handle.db.select().from(storageDeletions)).toHaveLength(0);
+    expect((await handle.db.select().from(storageDeletions)).filter((row) => row.removedAt === null)).toHaveLength(0);
   });
 
   it('refuses while a draft carries the file, and says where to remove it', async () => {
@@ -340,7 +340,8 @@ describe('the sweep of files', () => {
     expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBe(0);
     expect(await handle.db.select().from(storageDeletions)).toHaveLength(2);
     await removeDeletedFiles({ db: handle.db, storage }, 0);
-    expect(await handle.db.select().from(storageDeletions)).toHaveLength(0);
+    // With a backup bucket the rows stay, marked removed, until the copies' 7 days end (media-backup.test.ts).
+    expect((await handle.db.select().from(storageDeletions)).filter((row) => row.removedAt === null)).toHaveLength(0);
     expect(files().size).toBe(0);
   });
 });

@@ -1,0 +1,4 @@
+ALTER TABLE "storage_deletions" ADD COLUMN "removed_at" timestamp (3) with time zone;--> statement-breakpoint
+CREATE INDEX "media_not_backed_up_idx" ON "media" USING btree ("uploaded_at","id") WHERE "media"."uploaded_at" is not null and "media"."deleted_at" is null and "media"."backed_up_at" is null;--> statement-breakpoint
+CREATE INDEX "storage_deletions_to_remove_idx" ON "storage_deletions" USING btree ("created_at") WHERE "storage_deletions"."removed_at" is null;--> statement-breakpoint
+CREATE INDEX "storage_deletions_removed_idx" ON "storage_deletions" USING btree ("removed_at") WHERE "storage_deletions"."removed_at" is not null;

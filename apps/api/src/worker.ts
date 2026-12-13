@@ -24,6 +24,7 @@ import { reconcilePlans, reportBillingAlarm, settlePlanPosts, sweepBillingEvents
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
+import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
 import { storageFromEnv } from './media/storage.js';
 
@@ -188,6 +189,14 @@ async function main(): Promise<void> {
         const files = await sweepMedia({ db, storage });
         const removed = await removeDeletedFiles({ db, storage });
         if (files.unfinished > 0 || files.unused > 0 || removed > 0) console.log(`[worker] unfinished uploads removed: ${files.unfinished}, unused images deleted: ${files.unused}, stored files removed: ${removed}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'media' });
+      }
+      // The second copy (STORAGE_BACKUP_BUCKET set): once a night, files not yet copied; and copies whose 7 days ended.
+      try {
+        const copy = await backUpFiles({ db, storage });
+        const ended = await removeOldBackups({ db, storage });
+        if (copy.copied > 0 || copy.missing > 0 || ended > 0) console.log(`[worker] files copied to the backup bucket: ${copy.copied}, not in the main bucket: ${copy.missing}, still to copy: ${copy.finished ? 'none' : 'some'}, old copies removed: ${ended}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'media' });
       }

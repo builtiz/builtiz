@@ -9,7 +9,7 @@ As of 13 Dec 2026. What protects the data, how a restore runs without posting an
 | Supabase daily backups | Physical backups, kept 7 days on the Pro plan. They cannot be downloaded, and they live inside Supabase | From the day the project exists |
 | Our own nightly dump | A logical dump (`pg_dump`), encrypted, in storage outside Supabase, so the data survives losing the project | Launch gate. Not needed while only the founder's own data exists; the job that runs it needs approval first |
 | Point-in-time recovery | Restore to any second | After launch (decided 19 Nov) |
-| Media files | Database backups hold no files, and Cloudflare R2 keeps no versions (versioning is not supported, read 13 Dec 2026: `docs/research/2026-12-14-media-and-networks/1-media-base.md`) | Decided in the image base slice |
+| Media files | Database backups hold no files, and Cloudflare R2 keeps no versions (versioning is not supported, read 13 Dec 2026: `docs/research/2026-12-14-media-and-networks/1-media-base.md`). With `STORAGE_BACKUP_BUCKET` set, the worker copies every stored image to a second bucket once a night and keeps a deleted image's copy 7 days (`docs/architecture.md`, "Images") | Built 13 Dec; not turned on for the hosted copy yet (the bucket is the founder's to make). A restore of files must write each as one piece, or its posts read the file as changed |
 
 Target: back up and running within an hour, losing at most a day of data.
 

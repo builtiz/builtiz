@@ -671,6 +671,10 @@ export const media = pgTable(
     // The sweep: uploads never finished, and files not deleted yet, oldest first.
     index('media_open_idx').on(t.createdAt).where(sql`${t.uploadedAt} is null and ${t.deletedAt} is null`),
     index('media_kept_idx').on(t.uploadedAt).where(sql`${t.uploadedAt} is not null and ${t.deletedAt} is null`),
+    // The nightly copy: kept files not yet in the backup bucket, oldest first.
+    index('media_not_backed_up_idx')
+      .on(t.uploadedAt, t.id)
+      .where(sql`${t.uploadedAt} is not null and ${t.deletedAt} is null and ${t.backedUpAt} is null`),
   ],
 ).enableRLS();
 
@@ -779,13 +783,24 @@ export const postMedia = pgTable(
 /**
  * Stored files that must be removed from storage: written in the same transaction that stopped pointing at them (a
  * deleted file, a deleted account), and removed by the sweep once that has committed. Holds a key and nothing of
- * a person. A row goes when its object is gone.
+ * a person. A row goes when its object is gone. With a backup bucket set, the row stays after the file is removed
+ * (`removed_at`) until its copy in the backup bucket is removed too, 7 days later.
  */
-export const storageDeletions = pgTable('storage_deletions', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  storageKey: text('storage_key').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
-}).enableRLS();
+export const storageDeletions = pgTable(
+  'storage_deletions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    storageKey: text('storage_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /** When the file was removed from the main bucket. Empty: it is still to remove. */
+    removedAt: timestamp('removed_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    // The sweep: files still to remove, oldest first; and backup copies whose 7 days may have ended, oldest first.
+    index('storage_deletions_to_remove_idx').on(t.createdAt).where(sql`${t.removedAt} is null`),
+    index('storage_deletions_removed_idx').on(t.removedAt).where(sql`${t.removedAt} is not null`),
+  ],
+).enableRLS();
 
 export type MediaRow = typeof media.$inferSelect;
 export type PostMediaRow = typeof postMedia.$inferSelect;
