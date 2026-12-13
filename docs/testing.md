@@ -32,13 +32,13 @@ Pull requests merge one at a time, on the founder's yes; the coordinator brings 
 - Render reported a successful deploy of that commit for the API and for the worker (GitHub's deployments).
 - The API answers that commit at `/api/healthz`, directly and through app.builtiz.com.
 - The web app answers that commit (`x-builtiz-web-commit`), and builtiz.com is served by the same Vercel deployment (the page's deployment id matches app.builtiz.com's).
-- The API's `/api/status` says posting works, read at least 3 minutes after the new worker went live. `/api/status` calls posting stopped only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's.
+- The API's `/api/status` says posting works, read at least 4 minutes after Render reported the new worker live. `/api/status` calls posting stopped only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's; that Render stops the old worker by then is not verified, hence the extra 2 minutes.
 
 Anything it cannot see is a failure, never a pass: a missing commit, header, deployment id or deploy record keeps it red. A deploy Render reports as failed ends it at once. The API's own address comes from Render's deploy record, so no file names it. A newer push cancels an older run; the newer one covers both.
 
 The coordinator can run the same check from a Mac: `GITHUB_TOKEN=$(gh auth token) node scripts/check-deploy.mjs <commit>`.
 
-Two limits. builtiz.com is tied to the commit through the deployment id it shares with app.builtiz.com, read in the same round as the web app's commit, not by a commit of its own. And if Render's "deploy after CI checks pass" is ever turned on, this workflow must not be one of the checks it waits for. At launch, when Render and Vercel move to `main`, the workflow's branch moves with them.
+Its limits. A new worker that crashes and restarts in a loop writes a heartbeat at each start, so `/api/status` can stay ok; Sentry's error reports are what show it. builtiz.com is tied to the commit through the deployment id it shares with app.builtiz.com, read in the same round as the web app's commit, not by a commit of its own. And if Render's "deploy after CI checks pass" is ever turned on, this workflow must not be one of the checks it waits for. At launch, when Render and Vercel move to `main`, the workflow's branch moves with them.
 
 ## Rule 3: each slice adds browser tests for its main paths
 

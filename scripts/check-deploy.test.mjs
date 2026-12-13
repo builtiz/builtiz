@@ -65,7 +65,7 @@ test('a deploy not yet reported or still running keeps it waiting', () => {
   assert.equal(verdict.problems.length, 2);
 });
 
-test('a worker live for under 3 minutes keeps it waiting: /api/status may still show the old one', () => {
+test('a worker live for under 4 minutes keeps it waiting: /api/status may still show the old one', () => {
   const seen = healthy();
   seen.workerDeploy.at = seen.now - WORKER_SETTLE_MS + 1;
   const verdict = judge(SHA, seen);

@@ -8,8 +8,8 @@
 // - the API answers this commit at /api/healthz, directly and through app.builtiz.com;
 // - the web app on Vercel answers this commit (its header x-builtiz-web-commit);
 // - builtiz.com is served by that same Vercel deployment (the page's deployment id matches app.builtiz.com's);
-// - the API's /api/status says posting works, read at least 3 minutes after the new worker went live: /api/status
-//   fails only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's.
+// - the API's /api/status says posting works, read at least 4 minutes after Render reported the new worker live:
+//   /api/status fails only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's.
 // The API's own address comes from Render's deploy record, so no file here names it. Nothing seen is a failure,
 // never a pass: a missing commit, header, deployment id or record keeps the check red.
 import { execFileSync } from 'node:child_process';
@@ -19,8 +19,11 @@ export const APP = 'https://app.builtiz.com';
 export const SITE = 'https://builtiz.com';
 const API_ENV = 'dev - builtiz-api';
 const WORKER_ENV = 'dev - builtiz-worker';
-/** /api/status calls posting stopped after 120 s without a heartbeat (apps/api/src/status.ts); a minute more to be sure. */
-export const WORKER_SETTLE_MS = 180_000;
+/**
+ * /api/status calls posting stopped after 120 s without a heartbeat (apps/api/src/status.ts), and the worker beats every
+ * 30 s. That Render stops the old worker by the time it reports the new one live is not verified, so two minutes more.
+ */
+export const WORKER_SETTLE_MS = 240_000;
 
 /**
  * Judges one look at production. Pure, so its tests need no network and no clock.
@@ -161,7 +164,7 @@ async function main() {
     process.exit(2);
   }
   const repo = repoOf();
-  const minutes = Number(process.env.DEADLINE_MINUTES ?? 20);
+  const minutes = Number(process.env.DEADLINE_MINUTES || 20);
   if (!Number.isFinite(minutes) || minutes < 0) {
     console.error('error    DEADLINE_MINUTES must be a number of minutes, 0 or more.');
     process.exit(2);
