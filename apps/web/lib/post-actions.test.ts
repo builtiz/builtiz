@@ -34,6 +34,7 @@ const loadDrafts = vi.fn();
 const setOpenDraftPost = vi.fn();
 const setOpenDraftPosts = vi.fn();
 const removeOpenDraftPosts = vi.fn();
+const openDraftId = vi.fn<() => string | null>(() => null);
 const flushOpenDraft = vi.fn();
 const say = vi.fn();
 const failureToast = vi.fn();
@@ -71,6 +72,7 @@ vi.mock('./use-draft-saver', () => ({
   setOpenDraftPosts: (...args: unknown[]) => setOpenDraftPosts(...args),
   removeOpenDraftPosts: (...args: unknown[]) => removeOpenDraftPosts(...args),
   openDraftPosts: () => m.openPosts,
+  openDraftId: () => openDraftId(),
   flushOpenDraft: (...args: unknown[]) => flushOpenDraft(...args),
 }));
 vi.mock('./toasts', () => ({ say: (...args: unknown[]) => say(...args), failureToast: (...args: unknown[]) => failureToast(...args) }));
@@ -200,6 +202,25 @@ describe('Undo of Schedule', () => {
     await answered();
     expect(failureToast).toHaveBeenCalledWith('Builtiz is posting this now. Nothing was changed.');
     expect(postRemoved).not.toHaveBeenCalled();
+    // No draft is open: nothing is read again for one.
+    expect(readDraft).not.toHaveBeenCalled();
+  });
+
+  it('a refused press reads the open draft again: the refusal may have changed its post (a Mastodon post handed to the person)', async () => {
+    const { scheduled } = await import('./post-actions');
+    const post = postOf();
+    const asked = { ...post, state: 'checking', problem: 'unclear' };
+    openDraftId.mockReturnValue('open-draft');
+    readDraft.mockResolvedValue({ posts: [asked] });
+    cancelPost.mockRejectedValue(new ApiRefusal(409, "Builtiz couldn't check Mastodon for the post that failed. Nothing was moved to drafts."));
+    scheduled(post, ZONE, 'owner');
+    lastSaid()[1].undo!();
+    await answered();
+    openDraftId.mockReturnValue(null);
+    // The sentence is the API's, unchanged, and the open draft now shows what the API holds.
+    expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't check Mastodon for the post that failed. Nothing was moved to drafts.");
+    expect(readDraft).toHaveBeenCalledWith('open-draft', 'owner');
+    expect(setOpenDraftPosts).toHaveBeenCalledWith('open-draft', [asked]);
   });
 });
 

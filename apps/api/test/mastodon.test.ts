@@ -316,7 +316,7 @@ describe('posting to Mastodon once', () => {
     stand.posts.push(...slow.late);
     const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, slow.postId));
     // The server takes longer than the read is given.
-    stand.readDelayMs = 600;
+    stand.readDelayMs = 2_500;
     try {
       const answer = await readBeforeNewPost(networks, 50)(handle.db, mine!.accountId, { postId: slow.postId });
       expect(answer).toMatchObject({ refusal: { reason: "Builtiz couldn't check Mastodon for the post that failed." } });

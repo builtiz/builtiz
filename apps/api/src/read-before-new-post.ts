@@ -9,7 +9,7 @@ import type { Networks } from './networks/social-accounts.js';
 import { checkPost } from './publisher.js';
 
 /**
- * How long the read may take before the person is asked instead: they are waiting on a button, and the web app stops
+ * How long the reads of one press may take, all together, before the person is asked instead: they are waiting on a button, and the web app stops
  * waiting for the API after 15 seconds (`TIMEOUT_MS` in its proxy route, `CALL_WAIT_MS` for an assistant's call).
  */
 export const READ_FIRST_MS = 10_000;
@@ -35,6 +35,8 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS)
       .from(posts)
       .where(and(eq(posts.accountId, accountId), 'postId' in which ? eq(posts.id, which.postId) : eq(posts.draftId, which.draftId), eq(posts.status, 'failed'), eq(posts.problem, 'not_found_after_check'), isNotNull(posts.socialAccountId)));
     const absent: string[] = [];
+    // One limit for the whole press: several failed posts are read one after another, and the waits add up.
+    const until = Date.now() + timeoutMs;
     for (const post of failed) {
       const rules = post.network ? RULES[post.network as PostNetwork] : undefined;
       if (!rules?.readAgainBeforeNewPost) continue;
@@ -47,7 +49,7 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS)
         const read = checkPost({ db, network, queue: NO_QUEUE }, post.id, { includeFailed: true });
         // A read still running after the limit is left to finish: found, it marks the post Posted all the same.
         read.catch(() => undefined);
-        result = await Promise.race([read, new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), timeoutMs)))]);
+        result = await Promise.race([read, new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), Math.max(0, until - Date.now()))))]);
       } catch (error) {
         console.error(`[schedule] the read before a new post failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
         result = 'threw';

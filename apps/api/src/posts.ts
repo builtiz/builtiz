@@ -581,7 +581,7 @@ export type CancelResult =
 const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost);
 const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
   if (READ_AGAIN_NETWORKS.length === 0) return sql`true`;
-  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} = 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
   return readAbsent.length > 0 ? sql`(not ${unread} or ${inArray(posts.id, [...readAbsent])})` : sql`not ${unread}`;
 };
 
