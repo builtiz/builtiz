@@ -3,7 +3,7 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { watchDeletionReady } from './analytics-ready.js';
 import { requireEnv } from './config.js';
-import { closeErrorReports, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
@@ -110,8 +110,10 @@ async function main(): Promise<void> {
       if (outcome.startsWith('retry:')) throw new Error(outcome);
     });
   }
+  // Billing's alarms reach a person only through Sentry: without it they are lines in this log.
+  if (billingDeps && !errorReportsOn()) console.error('[worker] BILLING is on and SENTRY_DSN is not set or not readable: billing alarms are only written to this log');
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
-  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set() };
+  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
   const sweepOnce = async () => {
     const result = await sweep(deps);
@@ -157,7 +159,7 @@ async function main(): Promise<void> {
       // Stored plans read from the provider again, so a webhook that never arrived cannot leave a plan wrong for good.
       try {
         const plans = await reconcilePlans(billingDeps, plansSeen);
-        if (plans.applied > 0 || plans.failed > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}`);
+        if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'billing' });
       }

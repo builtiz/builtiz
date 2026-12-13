@@ -1283,7 +1283,7 @@ describe('the webhook and its job', () => {
 
   // ---- The sweep reads Paddle again (exactly-once audit 13 Dec, finding 2) ------------------------------------------
 
-  const fresh = (): PlanCheckMemory => ({ checked: new Map(), unread: new Set(), unsettled: new Set() });
+  const fresh = (): PlanCheckMemory => ({ checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false });
   /** A stored subscription, written as the job would have, for `sub` as Paddle held it then. */
   async function stored(person: TestPerson, sub: ReturnType<typeof standInSubscription>, over: { [K in keyof typeof subscriptions.$inferInsert]?: (typeof subscriptions.$inferInsert)[K] | SQL } = {}) {
     const [row] = await handle.db
@@ -1321,7 +1321,7 @@ describe('the webhook and its job', () => {
     await stored(maya, sub);
     const post = await xPostAhead(maya);
     expect(await planOf(maya)).toMatchObject({ name: 'builder' });
-    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0 });
+    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await planOf(maya)).toMatchObject({ name: 'free', limits: PLANS.free });
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
     // A state hours old that no event brought: a webhook was lost, and a person should know.
@@ -1334,11 +1334,16 @@ describe('the webhook and its job', () => {
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
     stand.subscriptions.set(sub.id, sub);
     const seen = fresh();
-    const row = await stored(maya, sub, { currentPeriodEndsAt: sql`now() - interval '2 hours'`, endsAt: sql`now() - interval '2 hours'` });
-    // Read within the day already: only what is overdue is read again within it.
+    const row = await stored(maya, sub, { currentPeriodEndsAt: sql`now() - interval '59 minutes'`, endsAt: sql`now() - interval '59 minutes'` });
+    // Read within the day already: only what is overdue is read again within it. Under an hour past its date the
+    // cancel's own event still has its time to come.
     seen.checked.set(row.id, Date.now() - 2 * 3_600_000);
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0, unsettled: 0 });
+    await handle.db.update(subscriptions).set({ endsAt: sql`now() - interval '61 minutes'` }).where(eq(subscriptions.id, row.id));
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await planOf(maya)).toMatchObject({ name: 'free' });
+    // The commonest end of a plan: an event that never came for it is reported too.
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
   });
 
   it("a paused plan Paddle resumed, whose event never arrived, runs again: a payer is not left on Free, and held posts go back to waiting", async () => {
@@ -1350,7 +1355,7 @@ describe('the webhook and its job', () => {
     const post = await xPostAhead(maya);
     await settlePlanPosts(deps, maya.accountId);
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
-    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0 });
+    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await planOf(maya)).toMatchObject({ name: 'builder' });
     expect(await post()).toMatchObject({ status: 'scheduled', problem: null });
   });
@@ -1373,29 +1378,129 @@ describe('the webhook and its job', () => {
     const reads = () => stand.calls.filter((call) => call.startsWith('GET /subscriptions/')).map((call) => call.slice('GET /subscriptions/'.length));
     const seen = fresh();
     // One a sweep: the overdue one first.
-    expect(await reconcilePlans(deps, seen, { limit: 1 })).toEqual({ read: 1, applied: 0, failed: 0 });
+    expect(await reconcilePlans(deps, seen, { limit: 1 })).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
     expect(reads()).toEqual([overdue.id]);
-    expect(await reconcilePlans(deps, seen, { limit: 1 })).toEqual({ read: 1, applied: 0, failed: 0 });
+    expect(await reconcilePlans(deps, seen, { limit: 1 })).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
     expect(reads()).toEqual([overdue.id, current.id]);
     // Both read: nothing more this hour, and Paddle said the same as stored, so nobody is called.
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0, unsettled: 0 });
     expect(alarms).toEqual([]);
     // 61 minutes on: only the overdue one. 25 hours on: both.
     for (const id of [rows.current.id, rows.overdue.id]) seen.checked.set(id, Date.now() - 61 * 60_000);
     stand.calls.length = 0;
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
     expect(reads()).toEqual([overdue.id]);
     for (const id of [rows.current.id, rows.overdue.id]) seen.checked.set(id, Date.now() - 25 * 3_600_000);
     stand.calls.length = 0;
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 0, failed: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 0, failed: 0, unsettled: 0 });
     expect(reads().sort()).toEqual([overdue.id, current.id].sort());
     // A row that ended is forgotten, so the memory does not grow for good.
     await handle.db.update(subscriptions).set({ status: 'canceled' }).where(eq(subscriptions.id, rows.current.id));
     seen.checked.set(rows.overdue.id, Date.now());
     await reconcilePlans(deps, seen);
     expect([...seen.checked.keys()]).toEqual([rows.overdue.id]);
-    expect(rows.ended.status).toBe('canceled');
-    expect(rows.live.providerEnv).toBe('live');
+    // The canceled row and the other world's were never asked for.
+    expect(stand.calls.some((call) => call.includes(ended.id) || call.includes(live.id))).toBe(false);
+  });
+
+  it('the edges: a period 23 hours past is not overdue and 25 hours is; read 59 minutes ago is not due and 61 is; a state 59 minutes old is quiet and 61 reported', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    const row = await stored(maya, sub, { currentPeriodEndsAt: sql`now() - interval '23 hours'`, providerUpdatedAt: new Date(sub.updated_at) });
+    const seen = fresh();
+    const readAfter = async (minutes: number) => {
+      seen.checked.set(row.id, Date.now() - minutes * 60_000);
+      return (await reconcilePlans(deps, seen)).read;
+    };
+    // Not overdue: once a day.
+    expect(await readAfter(61)).toBe(0);
+    expect(await readAfter(23 * 60 + 59)).toBe(0);
+    expect(await readAfter(24 * 60 + 1)).toBe(1);
+    // Overdue: once an hour.
+    await handle.db.update(subscriptions).set({ currentPeriodEndsAt: sql`now() - interval '25 hours'` }).where(eq(subscriptions.id, row.id));
+    expect(await readAfter(59)).toBe(0);
+    expect(await readAfter(61)).toBe(1);
+    expect(alarms).toEqual([]);
+    // A newer state 59 minutes old: written, quiet. One 61 minutes old: reported.
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    await handle.db.update(subscriptions).set({ providerUpdatedAt: at(3 * 60) }).where(eq(subscriptions.id, row.id));
+    stand.subscriptions.set(sub.id, { ...sub, updated_at: at(59).toISOString() });
+    expect(await readAfter(61)).toBe(1);
+    expect(alarms).toEqual([]);
+    await handle.db.update(subscriptions).set({ providerUpdatedAt: at(3 * 60) }).where(eq(subscriptions.id, row.id));
+    stand.subscriptions.set(sub.id, { ...sub, updated_at: at(61).toISOString() });
+    // (The state just written has a period ahead, so the row is read once a day again.)
+    expect(await readAfter(25 * 60)).toBe(1);
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+  });
+
+  it("a failed payment the sweep finds starts its 7 days when Paddle's state says, not when the sweep read it", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const failed = new Date(Math.floor(Date.now() / 1000) * 1000 - 3 * 86_400_000);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'past_due', updated_at: failed.toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    const row = await stored(maya, sub);
+    await reconcilePlans(deps, fresh());
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'past_due', pastDueSince: failed });
+  });
+
+  it('a plan Paddle keeps failing to show is reported after 6 hours of tries; one row failing does not stop the others, but Paddle unreachable or limiting ends the sweep\'s reads', async () => {
+    const [maya, noor] = [await api.person(), await api.person()];
+    listed(maya, noor);
+    const first = standInSubscription(PRICES.builderMonth, maya.accountId);
+    const second = standInSubscription(PRICES.builderMonth, noor.accountId);
+    stand.subscriptions.set(first.id, first);
+    stand.subscriptions.set(second.id, second);
+    const rows = [await stored(maya, first, { providerUpdatedAt: new Date(first.updated_at) }), await stored(noor, second, { providerUpdatedAt: new Date(Date.parse(second.updated_at) + 1) })];
+    const seen = fresh();
+    // A 500 for the first: the second is still read.
+    stand.next.push(500);
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 0, failed: 1, unsettled: 0 });
+    expect(alarms).toEqual([]);
+    expect(seen.failing.has(rows[0]!.id)).toBe(true);
+    // Still failing 6 hours on: reported, once.
+    seen.failing.set(rows[0]!.id, Date.now() - 6 * 3_600_000 - 60_000);
+    stand.next.push(500);
+    await reconcilePlans(deps, seen);
+    stand.next.push(500);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual(['BILLING_PLAN_NOT_READ']);
+    // Read at last: forgotten.
+    await reconcilePlans(deps, seen);
+    expect(seen.failing.size).toBe(0);
+    expect(seen.unread.size).toBe(0);
+    // Limited (429), or not reachable at all: the other rows are not asked for in this sweep.
+    for (const id of seen.checked.keys()) seen.checked.delete(id);
+    stand.calls.length = 0;
+    stand.next.push(429);
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    expect(stand.calls).toHaveLength(1);
+    let asked = 0;
+    const unreachable: BillingDeps = { ...deps, provider: { ...provider, subscription: async () => { asked += 1; throw new ProviderError('retry', 'paddle GET unreachable: TimeoutError'); } } };
+    expect(await reconcilePlans(unreachable, fresh())).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    expect(asked).toBe(1);
+  });
+
+  it('a refused key is reported once by the sweep, not every 5 minutes, and again after it worked in between', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await stored(maya, sub, { providerUpdatedAt: new Date(sub.updated_at) });
+    const seen = fresh();
+    for (const status of [401, 403]) {
+      stand.next.push(status);
+      await reconcilePlans(deps, seen);
+    }
+    expect(alarms).toEqual(['BILLING_KEY_REFUSED']);
+    await reconcilePlans(deps, seen);
+    seen.checked.clear();
+    stand.next.push(401);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual(['BILLING_KEY_REFUSED', 'BILLING_KEY_REFUSED']);
   });
 
   it('a newer state only minutes old is written without calling anyone: its own event is still on its way', async () => {
@@ -1404,7 +1509,7 @@ describe('the webhook and its job', () => {
     const sub = standInSubscription(PRICES.proMonth, maya.accountId, { updated_at: new Date(Date.now() - 5 * 60_000).toISOString() });
     stand.subscriptions.set(sub.id, sub);
     await stored(maya, sub, { currentPeriodStartsAt: sql`now() - interval '2 days'`, currentPeriodEndsAt: sql`now() + interval '28 days'`, providerUpdatedAt: new Date(Date.now() - 2 * 86_400_000) });
-    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0 });
+    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await planOf(maya)).toMatchObject({ name: 'pro' });
     expect(alarms).toEqual([]);
   });
@@ -1415,18 +1520,18 @@ describe('the webhook and its job', () => {
     const gone = standInSubscription(PRICES.builderMonth, maya.accountId);
     const row = await stored(maya, gone);
     const seen = fresh();
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     expect(alarms).toEqual(['BILLING_PLAN_NOT_READ']);
     expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'active' });
     // An hour on it is asked again, and reported once per worker process.
     seen.checked.set(row.id, Date.now() - 61 * 60_000);
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     expect(alarms).toEqual(['BILLING_PLAN_NOT_READ']);
     // Paddle has it again, and down: not counted as read, so the next sweep asks again.
     stand.subscriptions.set(gone.id, { ...gone, status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
     seen.checked.clear();
     stand.next.push(500);
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     expect(seen.checked.size).toBe(0);
     alarms.length = 0;
     // A refused key: reported, and the second plan is not asked for with it.
@@ -1435,11 +1540,11 @@ describe('the webhook and its job', () => {
     await stored(noor, other, { providerUpdatedAt: new Date(other.updated_at) });
     stand.next.push(401);
     stand.calls.length = 0;
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     expect(alarms).toEqual(['BILLING_KEY_REFUSED']);
     expect(stand.calls).toHaveLength(1);
     // The key works again: both are read, the canceled one applied, and what was unread is forgotten.
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 1, failed: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 1, failed: 0, unsettled: 0 });
     expect(seen.unread.size).toBe(0);
     expect(await planOf(maya)).toMatchObject({ name: 'free' });
   });
@@ -1463,11 +1568,15 @@ describe('the webhook and its job', () => {
     let done: Promise<unknown> | undefined;
     await inTransaction(handle.db, async ({ db: tx }) => {
       await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
-      done = reconcilePlans(deps, fresh());
+      const started = Date.now();
+      done = reconcilePlans(deps, fresh()).then((tally) => ({ tally, ms: Date.now() - started }));
       // Long enough for the first settle to meet the held row; the change then commits.
       await new Promise((resolve) => setTimeout(resolve, 150));
     });
-    expect(await done).toEqual({ read: 1, applied: 1, failed: 0 });
+    const { tally, ms } = (await done) as { tally: unknown; ms: number };
+    expect(tally).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
+    // It did yield once: the second try comes a pause later (250 ms).
+    expect(ms).toBeGreaterThanOrEqual(240);
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
   });
 
@@ -1476,13 +1585,16 @@ describe('the webhook and its job', () => {
     const seen = fresh();
     await inTransaction(handle.db, async ({ db: tx }) => {
       await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
-      expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1 });
+      // Read and written, so not counted as unread; its settle is owed.
+      expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 1 });
     });
+    // The lost webhook is reported though the settle did not finish.
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
     // The cancel is written, so the sweep no longer lists the row, and its post was not held ahead yet.
     expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'canceled' });
     expect(await post()).toMatchObject({ status: 'scheduled' });
     expect([...seen.unsettled]).toEqual([maya.accountId]);
-    expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0, unsettled: 0 });
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
     expect(seen.unsettled.size).toBe(0);
   });
@@ -1498,13 +1610,16 @@ describe('the webhook and its job', () => {
     await stored(maya, sub, { status: 'canceled', currentPeriodStartsAt: null, currentPeriodEndsAt: null, stoppedAt: at, providerUpdatedAt: at });
     const post = await xPostAhead(maya);
     const postId = (await post()).id;
-    let done: ReturnType<typeof fillPlanMonths> | undefined;
+    let done: Promise<unknown> | undefined;
     await inTransaction(handle.db, async ({ db: tx }) => {
       await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
-      done = fillPlanMonths(deps, { confirm: true });
+      const started = Date.now();
+      done = fillPlanMonths(deps, { confirm: true }).then((tally) => ({ ...tally, ms: Date.now() - started }));
       await new Promise((resolve) => setTimeout(resolve, 150));
     });
-    expect(await done).toMatchObject({ filled: 1, settled: 1 });
+    const filled = (await done) as { ms: number };
+    expect(filled).toMatchObject({ filled: 1, settled: 1 });
+    expect(filled.ms).toBeGreaterThanOrEqual(240);
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
   });
 

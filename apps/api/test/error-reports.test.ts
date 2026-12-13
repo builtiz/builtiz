@@ -118,6 +118,15 @@ describe('error reports', () => {
     for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
   });
 
+  it('sends the same billing alarm twice in a row twice: the second may be another person, and Sentry would drop it as a repeat', async () => {
+    sentry.envelopes.length = 0;
+    for (let i = 0; i < 2; i += 1) reportBillingAlarm('BILLING_SET_ASIDE');
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => event.exception!.values!.at(-1)!.value)).toEqual(['code BILLING_SET_ASIDE', 'code BILLING_SET_ASIDE']);
+    // What told Sentry's SDK the two apart is not sent: they still group as one issue there.
+    for (const event of events) expect(event).not.toHaveProperty('fingerprint');
+  });
+
   it('does not report a refusal', async () => {
     sentry.envelopes.length = 0;
     const person = await reporting.person();

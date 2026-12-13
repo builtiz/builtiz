@@ -15,7 +15,7 @@ As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the c
 
 ## Check 1: a retried delivery's signing time (audit item 9)
 
-**Why:** Builtiz refuses a signature whose `ts` is more than 300 seconds from now (`SIGNATURE_TOLERANCE_SECONDS`, `apps/api/src/billing/paddle-signature.ts`). If a retry keeps its first `ts`, every live retry after 5 minutes is refused, and an event that failed once is lost (the sweep's read of Paddle then repairs the plan within a day, and reports `BILLING_EVENT_MISSED`).
+**Why:** Builtiz refuses a signature whose `ts` is more than 300 seconds from now (`SIGNATURE_TOLERANCE_SECONDS`, `apps/api/src/billing/paddle-signature.ts`). If a retry keeps its first `ts`, every live retry after 5 minutes is refused, and an event that failed once is lost. The sweep's read of Paddle then repairs a stored plan within a day and reports `BILLING_EVENT_MISSED`, but not everything: a first event (no row yet to read) and a refund or chargeback event are not repaired by it.
 
 **How:** a refused delivery's log line says how long before it came it was signed: `[billing] webhook refused: signature mismatch (signed 45 s before it came)`.
 

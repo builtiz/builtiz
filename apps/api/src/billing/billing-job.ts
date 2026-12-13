@@ -45,7 +45,7 @@ export const BILLING_ALARMS = {
   BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, or Paddle refused or does not have what it names): someone may be paying without a plan',
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
   BILLING_EVENT_MISSED: 'a stored plan was behind Paddle by over an hour and the sweep brought it up to date: a webhook was lost or is late',
-  BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, or refused): the plan is kept as stored; check the key is of the right Paddle account',
+  BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
 } as const;
 export type BillingAlarmCode = keyof typeof BILLING_ALARMS;
 export type Alarm = (code: BillingAlarmCode) => void;
@@ -70,10 +70,13 @@ export class BillingAlarm extends Error {
   }
 }
 
-/** Logs the alarm and reports it to Sentry (with `SENTRY_DSN`). */
+/**
+ * Logs the alarm and reports it to Sentry (with `SENTRY_DSN`). Each one is sent (`each`): the same alarm twice in a
+ * row may be two people, and Sentry's SDK would drop the second as a repeat, however much later it came.
+ */
 export const reportBillingAlarm: Alarm = (code) => {
   console.error(`[billing] ${BILLING_ALARMS[code]} (${code})`);
-  reportError(new BillingAlarm(code), { where: 'worker', route: ALARM_ROUTE[code] });
+  reportError(new BillingAlarm(code), { where: 'worker', route: ALARM_ROUTE[code], each: true });
 };
 
 type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
@@ -278,7 +281,8 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
     // that was not past due, so an event queued again days later cannot shorten the 7 days; a later sighting never
     // moves it on.
     const at = (value: Date) => sql`${value.toISOString()}::timestamptz`;
-    const failedAt = from?.eventType === 'subscription.past_due' ? sql`least(${at(from.occurredAt)}, now())` : sql`now()`;
+    // Read with no event (the sweep, the one-off fill): the state's own time, which is when it failed or later.
+    const failedAt = from?.eventType === 'subscription.past_due' ? sql`least(${at(from.occurredAt)}, now())` : from ? sql`now()` : sql`least(${at(state.updatedAt)}, now())`;
     const seen = existing && existing.status !== 'past_due' ? sql`greatest(${failedAt}, ${at(existing.providerUpdatedAt)})` : failedAt;
     const earliest = existing?.status === 'past_due' && existing.pastDueSince ? sql`least(${at(existing.pastDueSince)}, ${seen})` : seen;
     const pastDueSince = state.status === 'past_due' ? sql`date_trunc('milliseconds', ${earliest})` : null;
@@ -369,6 +373,10 @@ export interface PlanCheckMemory {
    * first by the next sweep, since a row written as canceled is no longer among those the sweep reads.
    */
   unsettled: Set<string>;
+  /** Rows the provider could not be asked for (busy, down), and since when: reported once it lasts `FAILING_ALARM_MS`. */
+  failing: Map<string, number>;
+  /** The key was refused at the last read: reported once, and again only after a read worked in between. */
+  keyRefused: boolean;
 }
 
 /**
@@ -391,6 +399,8 @@ const RECHECK_MS = 24 * 3_600_000;
 const RECHECK_OVERDUE_MS = 3_600_000;
 /** A newer state at the provider this much older than now was not brought by its own event: reported. */
 const MISSED_AFTER_MS = 3_600_000;
+/** A plan the provider could not be asked for, sweep after sweep, for this long is reported. */
+const FAILING_ALARM_MS = 6 * 3_600_000;
 
 /**
  * The worker's sweep reads stored plans from the provider again, so a webhook that never arrived (the provider gave
@@ -399,20 +409,23 @@ const MISSED_AFTER_MS = 3_600_000;
  *
  * Every row of this world that is not canceled (a canceled one never runs again at the provider) is read once a day.
  * An overdue one is read once an hour, and first: `active` or `past_due` with its period over a day past (a renewal
- * or an end that never came), or with its scheduled cancel's date passed. At most `limit` reads a sweep, so a restart
- * (the memory is this process's) or many plans never flood the provider. The state read goes through the job's own
- * write (`applyState`): only a newer one is written, and the account's posts are settled.
+ * or an end that never came), or with its scheduled cancel's date an hour past (its own event has had its time). At
+ * most `limit` reads a sweep, so a restart (the memory is this process's) or many plans never flood the provider, and
+ * the reads end at the first one the provider does not answer or limits, so a provider that hangs cannot hold the
+ * sweep past its time. The state read goes through the job's own write (`applyState`): only a newer one is written,
+ * and the account's posts are settled.
  *
- * It does not find a subscription that has no row here (a lost first event): on live only a recorded checkout can
- * name its account (pull request 4, whose read after checkout covers it).
+ * Not found by it: a subscription that has no row here (a lost first event; on live only a recorded checkout can
+ * name its account, pull request 4, whose read after checkout covers it), and a refund or chargeback whose event was
+ * lost (only that event's job ends the plan at the provider, which still shows it running).
  */
-export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, { limit = 20 }: { limit?: number } = {}): Promise<{ read: number; applied: number; failed: number }> {
+export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, { limit = 20 }: { limit?: number } = {}): Promise<{ read: number; applied: number; failed: number; unsettled: number }> {
   const { db, provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
   // Never null (an empty date compares to null, and nulls would sort first).
-  const overdue = sql<boolean>`(${subscriptions.status} in ('active', 'past_due') and (coalesce(${subscriptions.currentPeriodEndsAt} < now() - interval '1 day', false) or coalesce(${subscriptions.endsAt} < now(), false)))`;
+  const overdue = sql<boolean>`(${subscriptions.status} in ('active', 'past_due') and (coalesce(${subscriptions.currentPeriodEndsAt} < now() - interval '1 day', false) or coalesce(${subscriptions.endsAt} < now() - interval '1 hour', false)))`;
   const rows = await db
-    .select({ id: subscriptions.id, accountId: subscriptions.accountId, providerSubscriptionId: subscriptions.providerSubscriptionId, providerUpdatedAt: subscriptions.providerUpdatedAt, overdue, now: sql<Date>`now()` })
+    .select({ id: subscriptions.id, accountId: subscriptions.accountId, providerSubscriptionId: subscriptions.providerSubscriptionId, overdue })
     .from(subscriptions)
     .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env), ne(subscriptions.status, 'canceled')))
     .orderBy(sql`${overdue} desc`, asc(subscriptions.providerUpdatedAt), asc(subscriptions.id));
@@ -420,6 +433,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   const running = new Set(rows.map((row) => row.id));
   for (const id of seen.checked.keys()) if (!running.has(id)) seen.checked.delete(id);
   for (const id of seen.unread) if (!running.has(id)) seen.unread.delete(id);
+  for (const id of seen.failing.keys()) if (!running.has(id)) seen.failing.delete(id);
   // Accounts an earlier sweep wrote but could not settle: first, whatever their row says now.
   for (const accountId of [...seen.unsettled]) {
     await settlePlanPosts(deps, accountId).then(
@@ -431,24 +445,38 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   }
   const at = Date.now();
   const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
-  const tally = { read: 0, applied: 0, failed: 0 };
+  const tally = { read: 0, applied: 0, failed: 0, unsettled: 0 };
   for (const row of due) {
     tally.read += 1;
     let asked = false;
     try {
       const state = await provider.subscription(row.providerSubscriptionId);
       asked = true;
-      const newer = state.updatedAt.getTime() > row.providerUpdatedAt.getTime();
+      seen.keyRefused = false;
+      seen.failing.delete(row.id);
+      seen.unread.delete(row.id);
+      // Against the row as it is now, not as the sweep listed it: an event's job may have written it meanwhile.
+      const [stored] = await db.select({ providerUpdatedAt: subscriptions.providerUpdatedAt, now: sql<Date>`now()` }).from(subscriptions).where(eq(subscriptions.id, row.id));
+      if (stored && state.updatedAt.getTime() > stored.providerUpdatedAt.getTime()) {
+        tally.applied += 1;
+        console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
+        // Said before the write and its settle, so a settle that fails does not lose it. A state minutes old may
+        // have its own event still on its way: only an old one says a webhook was lost.
+        if (new Date(stored.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
+      }
       // Written if newer; the same state settles the account's posts again, which changes nothing once settled.
       await overAMoment(() => applyState(deps, state, null));
       seen.checked.set(row.id, at);
-      seen.unread.delete(row.id);
-      if (!newer) continue;
-      tally.applied += 1;
-      console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
-      // A state minutes old may have its own event still on its way: only an old one says a webhook was lost.
-      if (new Date(row.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
     } catch (error) {
+      if (asked) {
+        // Past the read, the state may be written and its settle not done (a post being changed each time, or a
+        // failure of the settle's own): the row is read again the next sweep, and the account is settled then even
+        // if its row reads canceled by then and is no longer listed.
+        tally.unsettled += 1;
+        seen.unsettled.add(row.accountId);
+        if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
+        continue;
+      }
       tally.failed += 1;
       if (!(error instanceof ProviderError)) {
         // One plan's failure never stops the others: reported, and read again the next sweep.
@@ -456,18 +484,26 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
         continue;
       }
       if (error.status === 401 || error.status === 403) {
-        // The key refused: every other read would be refused too. Reported, and the next sweep asks again.
-        alarm('BILLING_KEY_REFUSED');
+        // The key refused: every other read would be refused too. Reported once, until a read works again; the
+        // next sweep asks again.
+        if (!seen.keyRefused) alarm('BILLING_KEY_REFUSED');
+        seen.keyRefused = true;
         break;
       }
-      // Busy or down: read again the next sweep. Past the read, the state may be written and its settle not done (a
-      // post being changed each time): the account is settled by the next sweep, even if its row then reads canceled.
       if (error.kind === 'retry') {
-        if (asked) seen.unsettled.add(row.accountId);
+        // Busy or down: read again the next sweep, and reported once it has lasted hours for this plan.
+        const since = seen.failing.get(row.id) ?? at;
+        seen.failing.set(row.id, since);
+        if (at - since >= FAILING_ALARM_MS && !seen.unread.has(row.id)) {
+          seen.unread.add(row.id);
+          alarm('BILLING_PLAN_NOT_READ');
+        }
+        // Not reachable at all (each such read waits 15 seconds), or limiting: no more reads in this sweep.
+        if (error.status === undefined || error.status === 429) break;
         continue;
       }
       // The provider does not have it, or refused: the plan is kept as stored, asked again in an hour or a day, and
-      // reported once (a key of another Paddle account answers this for every plan).
+      // reported once per plan (a key of another Paddle account answers this for every plan).
       console.error(`[billing] subscription ${row.providerSubscriptionId} could not be read from Paddle: ${error.message}`);
       seen.checked.set(row.id, at);
       if (!seen.unread.has(row.id)) alarm('BILLING_PLAN_NOT_READ');

@@ -20,11 +20,18 @@ export interface ErrorPlace {
   route?: string;
   /** The network a publish was for (`bluesky`), never an account. */
   network?: string;
+  /**
+   * Every one of these is sent, even the same error twice in a row, which Sentry's SDK otherwise drops as a repeat
+   * with no limit of time: for an alarm where each one may be another person. The per-minute limit still holds.
+   */
+  each?: true;
 }
 
 type Sentry = typeof import('@sentry/nestjs');
 
 let sentry: Sentry | undefined;
+/** Counts the reports sent with `each`, so no two of them look alike to the SDK's check for repeats. */
+let eachCount = 0;
 const PER_MINUTE = 10;
 const recent = new Map<string, { since: number; count: number; dropped: number }>();
 
@@ -122,7 +129,9 @@ export function reportError(error: unknown, place: ErrorPlace): void {
     const tags: Record<string, string> = { where: place.where };
     if (place.route) tags.route = place.route;
     if (place.network) tags.network = place.network;
-    const id = sentry.captureException(error, { tags });
+    // A fingerprint of its own tells the SDK's check for repeats the two apart; `scrubEvent` then leaves it out, so
+    // Sentry groups them as before.
+    const id = sentry.captureException(error, place.each ? { tags, fingerprint: [`each-${(eachCount += 1)}`] } : { tags });
     console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} sent to Sentry as ${id}`);
   } catch {
     // Reporting is never a reason for anything else to fail.
