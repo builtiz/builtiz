@@ -46,11 +46,13 @@ export interface PublisherDeps {
   tellLate?: (late: LateTold) => Promise<unknown>;
 }
 
-/** What one sweep stopped for one account: posts put on hold as too late, and posts failed after a day of "not sent". */
+/** What one sweep stopped for one account: posts put on hold as too late, posts failed after a day of "not sent", and posts it could not read for a day. */
 export interface LateTold {
   accountId: string;
   tooLate: number;
   unreachable: number;
+  /** Posts still being checked 24 hours after their last try, handed to the person to settle. */
+  unclear: number;
 }
 
 export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';

@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { emailLatePosts, latePostsEmail } from '../src/late-posts-email.js';
-import { claimPost, publishPost, type LateTold, type PublisherDeps } from '../src/publisher.js';
+import { checkPost, claimPost, publishPost, type LateTold, type PublisherDeps } from '../src/publisher.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { sweep } from '../src/sweeper.js';
 import { forgetEveryone, freshDb, queuedJobs, seedPost, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
@@ -179,7 +179,7 @@ describe('24 hours late', () => {
     const limited = await latePost(place, 24 * 60 + 5, { notBeforeMinutesAgo: -30 });
     await handle.db.insert(publishAttempts).values({ postId: limited, phase: 'done', outcome: 'limited' });
     const result = await sweep(deps());
-    expect(result).toMatchObject({ tooLate: 1, unreachable: 1 });
+    expect(result).toMatchObject({ tooLate: 1, unreachable: 1, unclear: 0 });
     expect(await read(unreachable)).toMatchObject({ status: 'failed', problem: 'network_unreachable' });
     expect(await read(limited)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
   });
@@ -193,8 +193,8 @@ describe('24 hours late', () => {
     await handle.db.insert(publishAttempts).values({ postId: failed, phase: 'done', outcome: 'not_sent' });
     await sweep(deps());
     expect(told.sort((a, b) => b.tooLate - a.tooLate)).toEqual([
-      { accountId: one.accountId, tooLate: 2, unreachable: 0 },
-      { accountId: two.accountId, tooLate: 0, unreachable: 1 },
+      { accountId: one.accountId, tooLate: 2, unreachable: 0, unclear: 0 },
+      { accountId: two.accountId, tooLate: 0, unreachable: 1, unclear: 0 },
     ]);
     told.length = 0;
     await sweep(deps());
@@ -208,7 +208,7 @@ describe('24 hours late', () => {
     const moved = await latePost(place, 24 * 60 + 5);
     await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at, finished_at) values ($1, 'done', 'not_sent', now() - interval '30 hours', now() - interval '30 hours')`, [moved]);
     const result = await sweep(deps());
-    expect(result).toMatchObject({ tooLate: 2, unreachable: 0 });
+    expect(result).toMatchObject({ tooLate: 2, unreachable: 0, unclear: 0 });
     expect(await read(old)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
     expect(await read(moved)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
   });
@@ -217,7 +217,7 @@ describe('24 hours late', () => {
     const place = await socialAccount();
     const id = await latePost(place, 25 * 60);
     const result = await sweep(deps({ paused: () => true }));
-    expect(result).toMatchObject({ tooLate: 0, unreachable: 0 });
+    expect(result).toMatchObject({ tooLate: 0, unreachable: 0, unclear: 0 });
     expect(await read(id)).toMatchObject({ status: 'scheduled', problem: null });
     expect(told).toEqual([]);
     expect((await sweep(deps())).tooLate).toBe(1);
@@ -310,9 +310,72 @@ describe('24 hours late', () => {
   it('emails every owner of the account and nobody else, and a mail service that refuses is logged, not thrown', async () => {
     const person = await api.person();
     const mailer = memoryMailer();
-    expect(await emailLatePosts(handle.db, mailer, 'https://app.example', { accountId: person.accountId, tooLate: 1, unreachable: 0 })).toBe(1);
+    expect(await emailLatePosts(handle.db, mailer, 'https://app.example', { accountId: person.accountId, tooLate: 1, unreachable: 0, unclear: 0 })).toBe(1);
     expect(mailer.sent.map((mail) => mail.to)).toEqual([person.email]);
     expect(mailer.sent[0]!.text).toContain('https://app.example/?view=scheduled');
-    expect(await emailLatePosts(handle.db, { send: async () => Promise.reject(new Error('refused')) }, 'https://app.example', { accountId: person.accountId, tooLate: 1, unreachable: 0 })).toBe(0);
+    expect(await emailLatePosts(handle.db, { send: async () => Promise.reject(new Error('refused')) }, 'https://app.example', { accountId: person.accountId, tooLate: 1, unreachable: 0, unclear: 0 })).toBe(0);
+  });
+});
+
+/**
+ * A post Builtiz keeps failing to read on its network (Register 13 Dec 2026, 28): after 24 hours of reads it stops
+ * reading, the screen asks the person whether it is there, and the owner gets one email.
+ */
+describe('a post still being checked after 24 hours', () => {
+  beforeEach(() => {
+    told.length = 0;
+  });
+
+  /** A post left Checking by a try armed `minutesAgo` minutes before the database's now. */
+  async function checking(place: { id: string; accountId: string }, minutesAgo: number): Promise<string> {
+    const id = await latePost(place, minutesAgo + 1);
+    await handle.pool.query(`update posts set status = 'unconfirmed', requeued_at = now() where id = $1`, [id]);
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at, armed_at, finished_at) values ($1, 'done', 'unknown', now() - make_interval(mins => $2), now() - make_interval(mins => $2), now() - make_interval(mins => $2))`, [id, minutesAgo]);
+    return id;
+  }
+
+  it('is handed to the person, read no more, and its account told once; one just under 24 hours is still read', async () => {
+    const place = await socialAccount();
+    const over = await checking(place, 24 * 60 + 1);
+    const under = await checking(place, 24 * 60 - 2);
+    const result = await sweep(deps());
+    expect(result.unclear).toBe(1);
+    expect(await read(over)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(await read(under)).toMatchObject({ status: 'unconfirmed', problem: null });
+    expect(told).toEqual([{ accountId: place.accountId, tooLate: 0, unreachable: 0, unclear: 1 }]);
+    // Theirs to settle now: a check that was already queued reads nothing and fails nothing.
+    expect(await checkPost(deps(), over)).toBe('skipped');
+    expect(await read(over)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    told.length = 0;
+    expect((await sweep(deps())).unclear).toBe(0);
+    expect(told).toEqual([]);
+  });
+
+  it('counts from the last try, not the first, and from a restore when that came later', async () => {
+    const place = await socialAccount();
+    const triedAgain = await checking(place, 30 * 60);
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at, armed_at, finished_at) values ($1, 'done', 'unknown', now() - interval '2 hours', now() - interval '2 hours', now() - interval '2 hours')`, [triedAgain]);
+    const restored = await checking(place, 30 * 60);
+    await handle.pool.query(`update posts set restored_at = now() - interval '3 hours' where id = $1`, [restored]);
+    expect((await sweep(deps())).unclear).toBe(0);
+    expect(await read(triedAgain)).toMatchObject({ problem: null });
+    expect(await read(restored)).toMatchObject({ problem: null });
+  });
+
+  it('is left as it is while Builtiz paused posting, and nobody is told', async () => {
+    const place = await socialAccount();
+    const over = await checking(place, 25 * 60);
+    expect((await sweep(deps({ paused: () => true }))).unclear).toBe(0);
+    expect(await read(over)).toMatchObject({ status: 'unconfirmed', problem: null });
+    expect(told).toEqual([]);
+  });
+
+  it('the email asks the person to look and never says nothing was posted', () => {
+    const one = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, unclear: 1, appUrl: 'https://app.example' });
+    expect(one.subject).toBe('1 post needs you to check');
+    expect(one.text).toBe("Builtiz could not find out for 24 hours whether 1 post was posted. We don't know if it was posted.\n\nOpen Scheduled, look at your social account, then say whether the post is there:\n\nhttps://app.example/?view=scheduled");
+    const mixed = latePostsEmail({ to: 'maya@example.com', tooLate: 1, unreachable: 0, unclear: 2, appUrl: 'https://app.example' });
+    expect(mixed.subject).toBe('3 posts need you');
+    expect(mixed.text).toBe("Builtiz was more than 24 hours late with 1 post, so it did not post it. Builtiz could not find out for 24 hours whether 2 posts were posted. We don't know if they were posted.\n\nOpen Scheduled to give it a new time, or move it to drafts:\n\nhttps://app.example/?view=scheduled\n\nFor the posts Builtiz could not check, look at your social account, then say under Scheduled whether they are there.");
   });
 });
