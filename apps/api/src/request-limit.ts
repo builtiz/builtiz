@@ -19,8 +19,8 @@ export type RequestLimits = { account: number; address: number };
 /** Set by the API itself on a call that came through the proxy with no caller's address named (app.module.ts). */
 export const ADDRESS_UNNAMED_HEADER = 'x-builtiz-address-unnamed';
 
-export const TOO_MANY_REQUESTS = 'Builtiz is getting too many requests from you right now, so nothing was changed. Try again in 1 minute.';
-const NOT_COUNTED = 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.';
+export const TOO_MANY_REQUESTS = 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.';
+const NOT_COUNTED = "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.";
 
 interface Answer {
   setHeader(name: string, value: string): unknown;

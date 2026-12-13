@@ -22,7 +22,7 @@ export const LOOKUPS_PER_MINUTE = 20;
 const NOT_AN_ADDRESS =
   "Builtiz couldn't read that Mastodon address. Nothing was saved. Type an address like @name@mastodon.social, or only its end, like mastodon.social.";
 const TOO_MANY = 'Builtiz got many lookups from here in the last minute. Nothing was saved. Try again in 1 minute.';
-const NOT_COUNTED = 'Builtiz could not answer right now. Nothing was saved. Try again in 1 minute.';
+const NOT_COUNTED = "Builtiz couldn't answer this right now. Nothing was saved. Try again in 1 minute.";
 const BUSY = 'Builtiz has many lookups to do right now. Nothing was saved. Try again in 1 minute.';
 
 /**

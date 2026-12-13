@@ -178,10 +178,18 @@ describe('24 hours late', () => {
     await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'not_sent', now() + interval '1 second')`, [unreachable]);
     const limited = await latePost(place, 24 * 60 + 5, { notBeforeMinutesAgo: -30 });
     await handle.db.insert(publishAttempts).values({ postId: limited, phase: 'done', outcome: 'limited' });
+    // A wait the network asked for long ago, or before the post's time, is not why it is late: Builtiz was.
+    const longAgo = await latePost(place, 24 * 60 + 5);
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'limited', now() - interval '3 hours 1 minute')`, [longAgo]);
     const result = await sweep(deps());
-    expect(result).toMatchObject({ tooLate: 1, unreachable: 1 });
+    expect(result).toMatchObject({ tooLate: 1, limited: 1, unreachable: 1 });
     expect(await read(unreachable)).toMatchObject({ status: 'failed', problem: 'network_unreachable' });
-    expect(await read(limited)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
+    // On hold either way (Register 13 Dec, 18), but for its own reason, so the person is told what happened.
+    expect(await read(limited)).toMatchObject({ status: 'on_hold', problem: 'limited_too_late', notBefore: null });
+    expect(await read(longAgo)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
+    expect(told).toEqual([{ accountId: place.accountId, tooLate: 1, unreachable: 1, limitedOn: { mastodon: 1 } }]);
+    // Nothing sends it later: the claim refuses it like any post that late.
+    expect(await publishPost(deps(), limited)).toBe('skipped');
   });
 
   it('tells each account once for the sweep, with its counts, and says nothing at the next sweep', async () => {
@@ -305,6 +313,19 @@ describe('24 hours late', () => {
     const failed = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 2, appUrl: 'https://app.example' });
     expect(failed.subject).toBe('2 posts were not posted');
     expect(failed.text).toBe('2 posts failed, because Builtiz could not post them for 24 hours. Nothing was posted.\n\nOpen Failed to schedule them again, or move them to drafts:\n\nhttps://app.example/?view=failed');
+  });
+
+  it('the email names the network that was still asking Builtiz to wait, and never says Builtiz was late for those posts', () => {
+    const one = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { bluesky: 1 }, appUrl: 'https://app.example' });
+    expect(one.subject).toBe('1 post was not posted');
+    expect(one.text).toBe('Builtiz could not post 1 post for 24 hours, because Bluesky was still asking it to wait. Nothing was posted.\n\nOpen Scheduled to give it a new time, or move it to drafts:\n\nhttps://app.example/?view=scheduled');
+    const mixed = latePostsEmail({ to: 'maya@example.com', tooLate: 1, unreachable: 1, limitedOn: { x: 2, mastodon: 1 }, appUrl: 'https://app.example' });
+    expect(mixed.subject).toBe('5 posts were not posted');
+    expect(mixed.text).toBe(
+      'Builtiz could not post 3 posts for 24 hours, because Mastodon and X were still asking it to wait. Builtiz was more than 24 hours late with 1 post, so it did not post it. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts. The failed ones are under Failed:\n\nhttps://app.example/?view=scheduled',
+    );
+    const three = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { x: 1, mastodon: 1, bluesky: 1 }, appUrl: 'https://app.example' });
+    expect(three.text.startsWith('Builtiz could not post 3 posts for 24 hours, because Bluesky, Mastodon and X were still asking it to wait. Nothing was posted.')).toBe(true);
   });
 
   it('emails every owner of the account and nobody else, and a mail service that refuses is logged, not thrown', async () => {

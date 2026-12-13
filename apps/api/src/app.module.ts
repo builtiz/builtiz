@@ -160,7 +160,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
       .then(() => signInRoutes(request, response))
       .catch((error: unknown) => {
         reportError(error, { where: 'api', route: `${request.method} /api/auth` });
-        refuse(response, 503, 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+        refuse(response, 503, "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
       });
   });
   app.use(readBody());

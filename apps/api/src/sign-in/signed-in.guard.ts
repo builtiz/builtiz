@@ -88,7 +88,7 @@ export class SignedInGuard implements CanActivate {
     const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true }).catch((error: unknown) => {
       const path = (request as { route?: { path?: unknown } }).route?.path;
       reportOutage('sign-in-check', error, { where: 'api', ...(typeof path === 'string' ? { route: `${request.method} ${path}` } : {}) });
-      throw new ServiceUnavailableException('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+      throw new ServiceUnavailableException("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
     });
     outageOver('sign-in-check');
     const session = found.response;

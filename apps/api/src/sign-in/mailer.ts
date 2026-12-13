@@ -8,11 +8,12 @@ export interface Email {
   subject: string;
   text: string;
   /**
-   * An email anyone can make Builtiz send to any address, with no sign-in: confirm, reset, "you already have an
-   * account". Nobody can sign in without them, so they pass a reached cap; a stranger can aim them, so one address
-   * gets only a few an hour (`cappedMailer`).
+   * An email anyone can make Builtiz send to any address, with no sign-in. Nobody can sign in without them, so they
+   * pass a reached cap; a stranger can aim them, so one address gets only a few an hour (`cappedMailer`). `link`:
+   * it carries the link the person needs (confirm, reset). `notice`: it only tells them ("you already have an
+   * account"). The two are counted apart, so a stranger who sends notices cannot use up a person's links.
    */
-  anyoneCanAsk?: true;
+  anyoneCanAsk?: 'link' | 'notice';
 }
 
 export interface Mailer {
@@ -48,8 +49,8 @@ const HOUR_SECONDS = 3600;
  * (`email-to:` in call-limit.ts). `Ada@x.com ` and `ada@x.com` are one address; `ada+1@x.com` is another, as the mail
  * service sees it.
  */
-export function recipientKey(to: string, secret: string): string {
-  return `email-to:${createHmac('sha256', secret).update(to.trim().toLowerCase()).digest('hex')}`;
+export function recipientKey(to: string, secret: string, kind: 'link' | 'notice' = 'link'): string {
+  return `email-to:${createHmac('sha256', secret).update(`${kind}\n${to.trim().toLowerCase()}`).digest('hex')}`;
 }
 
 /** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
@@ -96,7 +97,7 @@ export class EmailRecipientCapReached extends Error {
  * An email anyone can ask for (`Email.anyoneCanAsk`) is held to two other rules (Register, 13 Dec). It passes a
  * reached cap: sent, counted for the day, logged and reported like the rest, because a stranger who fills the cap
  * must not be able to stop everyone signing in. And one address gets `EMAILS_TO_ONE_ADDRESS_PER_HOUR` of them an
- * hour, counted first under `recipientKey`: the ones over it are logged, count nowhere else and are not reported.
+ * hour of each kind (links, notices), counted first under `recipientKey`: the ones over it are logged, count nowhere else and are not reported.
  * Without `recipientKey` (the worker, which sends none of these) that count is not made.
  */
 export function cappedMailer(
@@ -105,7 +106,7 @@ export function cappedMailer(
   caps: EmailCaps,
   alarm: (reached: EmailCapReached) => void,
   log: (line: string) => void = console.error,
-  recipientKey?: (to: string) => string,
+  recipientKey?: (to: string, kind: 'link' | 'notice') => string,
 ): Mailer {
   const windows = [
     { window: 'hour', key: 'email-hour', cap: caps.perHour, seconds: HOUR_SECONDS },
@@ -117,7 +118,7 @@ export function cappedMailer(
       if (email.anyoneCanAsk && recipientKey) {
         let allowed = true;
         try {
-          allowed = (await limits.take(recipientKey(email.to), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)).allowed;
+          allowed = (await limits.take(recipientKey(email.to, email.anyoneCanAsk), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)).allowed;
         } catch (error) {
           uncounted(error);
         }
@@ -174,13 +175,13 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
 export const emails = {
   confirm: (to: string, link: string): Email => ({
     to,
-    anyoneCanAsk: true,
+    anyoneCanAsk: 'link',
     subject: 'Confirm your email for Builtiz',
     text: `Open this link to confirm your email and finish creating your Builtiz account:\n\n${link}\n\nThe link works for 24 hours. If you did not create a Builtiz account, you can ignore this email.`,
   }),
   resetPassword: (to: string, link: string): Email => ({
     to,
-    anyoneCanAsk: true,
+    anyoneCanAsk: 'link',
     subject: 'Reset your Builtiz password',
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
@@ -215,7 +216,7 @@ export const emails = {
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,
-    anyoneCanAsk: true,
+    anyoneCanAsk: 'notice',
     subject: 'You already have a Builtiz account',
     text: `Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.\n\nSign in here:\n\n${signInLink}\n\nIf you forgot your password, choose "Forgot password?" on that screen.`,
   }),

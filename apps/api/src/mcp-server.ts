@@ -41,7 +41,7 @@ export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI
 export const TOO_MANY_FREE_CALLS = 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.';
 /** A key whose assistant Builtiz could not mark as connected: refused until it can, so its row shows in Settings. */
 /** The count of calls could not be made (the database did not answer): the call is refused, since nothing limits it. */
-export const NOT_COUNTED = 'Builtiz could not answer right now. Nothing was changed. Try again in 1 minute.';
+export const NOT_COUNTED = "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.";
 export const NOT_MARKED = "Builtiz couldn't finish connecting this AI assistant. Nothing was changed. Try again in 1 minute.";
 
 /** The scopes a challenge to sign in asks for: what an assistant can be allowed on the MCP server. */
@@ -178,7 +178,7 @@ export function createMcpRoutes(deps: {
           .then(() => handler(request, response))
           .catch((error: unknown) => {
             reportError(error, { where: 'api', route: `${request.method} ${path}` });
-            if (!response.headersSent) response.status(503).json({ message: 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.' });
+            if (!response.headersSent) response.status(503).json({ message: "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute." });
           });
       };
       if (paths.resourceMetadata.includes(path)) return read ? answer(signInRoutes) : refuseMethod(response, 'GET');

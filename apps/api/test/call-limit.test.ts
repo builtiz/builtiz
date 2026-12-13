@@ -220,11 +220,11 @@ describe('Calls a minute to the API', () => {
     await handle.db.execute(sql`alter table call_limits rename to call_limits_away`);
     try {
       const refused = await ada.agent.get('/api/drafts').expect(503);
-      expect(refused.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+      expect(refused.body.message).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
       const connect = await bea.agent.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: 'abcd-abcd-abcd-abcd' }).expect(503);
-      expect(connect.body.message).toBe('Builtiz could not answer right now. Nothing was connected. Try again in 1 minute.');
+      expect(connect.body.message).toBe("Builtiz couldn't answer this right now. Nothing was connected. Try again in 1 minute.");
       const lookup = await plain.browser().post('/api/tools/mastodon-limit').send({ server: 'mastodon.social' }).expect(503);
-      expect(lookup.body.message).toBe('Builtiz could not answer right now. Nothing was saved. Try again in 1 minute.');
+      expect(lookup.body.message).toBe("Builtiz couldn't answer this right now. Nothing was saved. Try again in 1 minute.");
     } finally {
       await handle.db.execute(sql`alter table call_limits_away rename to call_limits`);
     }

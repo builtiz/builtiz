@@ -247,7 +247,7 @@ describe('error reports', () => {
         for (const path of [`/api/drafts?note=${CANARY}`, '/api/drafts', '/api/posts']) {
           const answer = await person.agent.get(path);
           expect(answer.status).toBe(503);
-          expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+          expect(answer.body.message).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
         }
       } finally {
         await handle.db.execute(sql`alter table auth_sessions_away rename to auth_sessions`);

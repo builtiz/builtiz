@@ -103,7 +103,7 @@ export class SocialAccountsController {
       .take(`connect:${accountId}`, TRIES, WINDOW_SECONDS)
       .catch((error: unknown) => {
         reportOutage('connect-count', error, { where: 'api' });
-        throw new ServiceUnavailableException(`Builtiz could not answer right now. ${NOTHING} Try again in 1 minute.`);
+        throw new ServiceUnavailableException(`Builtiz couldn't answer this right now. ${NOTHING} Try again in 1 minute.`);
       });
     outageOver('connect-count');
     if (!counted.allowed) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
