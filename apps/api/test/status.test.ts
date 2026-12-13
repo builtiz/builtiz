@@ -67,6 +67,16 @@ describe('GET /api/status', () => {
     expect(response.body.posts.oldestWaitingSecondsLate).toBeGreaterThanOrEqual(20);
   });
 
+  it('counts the posts past their time that wait for a later try, which the oldest-waiting number leaves out', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await post(3_600, 'scheduled', 900);
+    await post(7_200, 'scheduled', 2_700);
+    await post(60, 'scheduled', 900);
+    const response = await status().expect(200);
+    expect(response.body).toMatchObject({ status: 'ok', posts: { waitingForALaterTry: 2, oldestWaitingSecondsLate: 0 } });
+  });
+
   it('fails when the posting service has never reported', async () => {
     const response = await status().expect(503);
     expect(response.body.status).toBe('failing');

@@ -971,6 +971,8 @@ describe('the engine, for what the three networks need', () => {
     const row = await connected(new FakeConnector('exact', { networkKey: true }));
     fake.next('lost_reply');
     const id = await newPost(row, 'the new words', new Date(Date.now() - 3_600_000));
+    // An hour late: it goes at the moment the sweeper gave it (late-posts.test.ts), not at its job's old time.
+    await handle.db.update(posts).set({ notBefore: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     fake.foundAs = 'the earlier words';
     expect(await checkPost(deps, id)).toBe('posted');
