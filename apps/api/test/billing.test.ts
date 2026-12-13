@@ -1366,7 +1366,8 @@ describe('plans through the API and the worker', () => {
   /** Waits until a backend of this database waits on a row another transaction holds. */
   async function waitingOnARow() {
     for (let tries = 0; tries < 200; tries += 1) {
-      const result = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_locks where locktype in ('transactionid', 'tuple') and not granted and pid in (select pid from pg_stat_activity where datname = current_database())");
+      // A wait for a row of `social_accounts` shows as a tuple lock on it, or as a wait for the transaction that holds the row.
+      const result = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_locks where not granted and pid in (select pid from pg_stat_activity where datname = current_database()) and (locktype = 'transactionid' or (locktype = 'tuple' and relation = 'social_accounts'::regclass))");
       if (result.rows[0]!.waiting > 0) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -1411,7 +1412,8 @@ describe('plans through the API and the worker', () => {
       await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
       settling = settle();
       await waitingOnPlanLock();
-      // The reconnect takes no plan lock: it lands and schedules the post while the settle waits.
+      // The reconnect takes no plan lock: it lands and schedules the post while the settle waits. The settle's wait
+      // must end within the database's 5-second lock timeout, so nothing slow goes between here and the commit.
       expectStatus(await land(), 303);
       expect(await read()).toBe('scheduled:null');
       await client.query('commit');
@@ -1421,6 +1423,44 @@ describe('plans through the API and the worker', () => {
       client.release();
       await settling?.catch(() => undefined);
     }
+    expect(await read()).toBe('on_hold:needs_plan');
+    expect(await claimNow()).toBe('skipped');
+    expect(sent()).toBe(0);
+  });
+
+  it("the ended plan's settle arriving while the reconnect holds the post's row yields at once and is tried again: the post is then held, never left scheduled past the plan", async () => {
+    const { read, land, end, claimNow, settle, sent } = await heldThenPlanBack('settle meets the reconnect');
+    await end(handle.pool);
+    // The reconnect is stopped inside its transaction, after it wrote the post's row (scheduled) and before it commits:
+    // at the job it queues for the post.
+    let reached!: () => void;
+    const atTheJob = new Promise<void>((resolve) => (reached = resolve));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const real = queue.schedulePublish.bind(queue);
+    const spy = vi.spyOn(queue, 'schedulePublish').mockImplementation(async (...args: Parameters<typeof real>) => {
+      reached();
+      await gate;
+      return real(...args);
+    });
+    let landing: ReturnType<typeof land> | undefined;
+    try {
+      landing = land();
+      await atTheJob;
+      // The settle never waits for a post's row: it ends this try at once, as a retry for its caller.
+      await expect(settle()).rejects.toMatchObject({ kind: 'retry', message: "an account's post was being changed while its plan was settled" });
+      await expect(settle()).rejects.toBeInstanceOf(ProviderError);
+      // Not committed yet: nobody else sees the reconnect's write.
+      expect(await read()).toBe('on_hold:needs_reconnecting');
+    } finally {
+      open();
+      spy.mockRestore();
+      await landing?.catch(() => undefined);
+    }
+    expectStatus(await landing!, 303);
+    expect(await read()).toBe('scheduled:null');
+    // The caller's next try (the event's job, the sweep) holds it ahead of its time.
+    expect(await settle()).toEqual({ released: 0, held: 1 });
     expect(await read()).toBe('on_hold:needs_plan');
     expect(await claimNow()).toBe('skipped');
     expect(sent()).toBe(0);
