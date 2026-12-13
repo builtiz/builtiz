@@ -1,0 +1,35 @@
+name: After deploy
+
+# After each merge into dev: production runs the merged commit and is healthy (docs/testing.md, rule 2).
+# scripts/check-deploy.mjs waits for Render's and Vercel's deploys, up to 20 minutes, and fails if it never sees them.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: read
+
+# Its own group, so CI's runs are never cancelled by this one; a newer merge supersedes an older check.
+# The group names the branch, so a run started by hand elsewhere never cancels the check of dev.
+concurrency:
+  group: after-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  production:
+    # Only the hosted copy's own repository and branch: a fork or another branch has no deploy to check.
+    if: github.repository == 'builtiz/builtiz' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/check-deploy.mjs "$GITHUB_SHA"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
