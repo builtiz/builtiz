@@ -51,6 +51,8 @@ export interface Networks {
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
   prepareMs?: number;
+  /** Tests only: how long a post's images may take in all, in place of 150 seconds. */
+  imagesMs?: number;
   /** Plans and their limits (BILLING, `billing/plans.ts`). Undefined: billing is off, and nothing counts a plan. */
   billing?: Billing | undefined;
   /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */

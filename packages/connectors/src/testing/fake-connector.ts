@@ -2,6 +2,7 @@ import { SignInEnded, type Connector, type Content, type Found, type Outcome, ty
 import type { ImageRules, NetworkRules } from '../rules-shape.js';
 
 /** What the next create call on the fake network does. `held`: Builtiz's own account there cannot post (X out of credit). */
+export type FakePrepare = 'held' | 'takedown';
 export type FakeCreate = 'ok' | 'stale_media' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
 
 export interface FakeOptions {
@@ -23,6 +24,8 @@ export interface FakeOptions {
   perDay?: number;
   /** The network takes images, uploaded apart from the create. With `keptSeconds` it keeps an upload for a retry. */
   images?: ImageRules;
+  /** How long one upload takes. */
+  uploadMs?: number;
 }
 
 /**
@@ -59,7 +62,7 @@ export class FakeConnector implements Connector {
   connects = 0;
   private readonly script: FakeCreate[] = [];
   /** What the next `prepare` answers instead of a prepared post: `held`, Builtiz's own account cannot post. */
-  private readonly prepareScript: Array<'held'> = [];
+  private readonly prepareScript: FakePrepare[] = [];
   private keys = 0;
   private readonly options: FakeOptions;
 
@@ -97,7 +100,7 @@ export class FakeConnector implements Connector {
   }
 
   /** The next `prepare` calls answer these instead of a prepared post. */
-  nextPrepare(...steps: Array<'held'>): this {
+  nextPrepare(...steps: FakePrepare[]): this {
     this.prepareScript.push(...steps);
     return this;
   }
@@ -152,7 +155,10 @@ export class FakeConnector implements Connector {
   ): Promise<{ prepared: Record<string, unknown>; postKey?: string; uploads?: SavedUpload[] } | Exclude<Outcome, { kind: 'posted' }>> {
     this.prepares += 1;
     this.lastSignals = { extras: signal, uploads: uploadSignal };
-    if (this.prepareScript.shift() === 'held') return { kind: 'held_by_builtiz', retryAt: new Date(Date.now() + 3_600_000), detail: 'answered 402 CreditsDepleted' };
+    const scripted = this.prepareScript.shift();
+    if (scripted === 'held') return { kind: 'held_by_builtiz', retryAt: new Date(Date.now() + 3_600_000), detail: 'answered 402 CreditsDepleted' };
+    // The network refuses the sign-in at an upload, before any post is made.
+    if (scripted === 'takedown') return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: 'upload answered 401 AccountTakedown' };
     await sleep(this.options.extrasMs ?? 0, signal);
     const images: string[] = [];
     const uploads: SavedUpload[] = [];
@@ -160,6 +166,11 @@ export class FakeConnector implements Connector {
       if (image.networkMediaId) {
         images.push(image.networkMediaId);
         continue;
+      }
+      try {
+        await sleep(this.options.uploadMs ?? 0, uploadSignal);
+      } catch {
+        return { kind: 'not_sent', detail: 'the upload was stopped' };
       }
       if (uploadSignal?.aborted) return { kind: 'not_sent', detail: 'the upload was stopped' };
       if (this.uploadFailsOnce) {

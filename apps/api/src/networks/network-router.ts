@@ -32,6 +32,12 @@ export const PREPARE_MS = 30_000;
  * in all, and the sweeper takes back a try still preparing after its own time, so the wait stays well inside both.
  */
 export const PUBLISH_WAIT_MAX_SECONDS = 120;
+/**
+ * How long a post's images may take in all: read from storage, made to fit, and uploaded, with the extras between.
+ * With the longest wait after it (120 seconds) a try still ends inside the job's 5 minutes, and long before the
+ * sweeper takes back a try still preparing (10 minutes). Past it nothing was sent, and the post is tried again.
+ */
+export const IMAGES_MS = 150_000;
 /** The longest a post waits for the owner's email about a hold to go out. */
 const OWNER_EMAIL_WAIT_MS = 10_000;
 
@@ -153,9 +159,18 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     }
   };
 
-  /** A post the network refused before anything was sent: a hold answered this early holds the network too. */
-  async function refusedEarly(account: SocialAccountRow, outcome: Exclude<Outcome, { kind: 'posted' }>): Promise<SendError> {
+  /**
+   * A post the network refused before anything was sent: a hold answered this early holds the network too, and a
+   * sign-in refused this early (at an upload, the first signed-in call of a post with images) marks the account as
+   * one refused at the create does, so the person is told to reconnect and is not left with a post on hold on an
+   * account that looks connected. `used`: the sign-in the network refused; marked only while it is still the stored one.
+   */
+  async function refusedEarly(account: SocialAccountRow, outcome: Exclude<Outcome, { kind: 'posted' }>, used?: Secrets): Promise<SendError> {
     if (outcome.kind === 'held_by_builtiz') await holdQuietly(db, networks, account.network, outcome.retryAt, outcome.detail);
+    if (outcome.kind === 'auth' && used && networks.keys) {
+      const marked = await markNeedsReconnecting(db, account.id, outcome.problem, { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting);
+      if (!marked) return new SendError('not_sent', 'the sign-in was replaced while this post was being prepared');
+    }
     return fail(outcome);
   }
 
@@ -300,10 +315,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // nothing. Each file is read from storage and compared with what was checked at its upload; one that changed
       // or is gone fails the post here, before any call to the network.
       let images: Awaited<ReturnType<typeof imagesToSend>> = [];
+      // One clock over everything the images need, the job's own beside it: the uploads stop on either.
+      const imagesClock = imageCount > 0 ? AbortSignal.timeout(networks.imagesMs ?? IMAGES_MS) : undefined;
+      const uploadSignal = imagesClock ? (signal ? AbortSignal.any([signal, imagesClock]) : imagesClock) : signal;
       if (imageCount > 0 && connector.rules.images) {
         if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
         try {
-          images = await imagesToSend(db, networks.storage, post.id, connector.rules.images);
+          images = await imagesToSend(db, networks.storage, post.id, connector.rules.images, uploadSignal);
         } catch (error) {
           if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
           throw new SendError('not_sent', `an image could not be read: ${text(error)}`);
@@ -312,16 +330,18 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       const extras = AbortSignal.timeout(networks.prepareMs ?? PREPARE_MS);
       // The extras get 30 seconds; an upload of an image runs on the job's own clock, never on theirs.
       const content = images.length > 0 ? { text: post.text, media: images } : { text: post.text };
-      let result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, signal);
+      let result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, uploadSignal);
       // The pass ended between the renewal check and an upload. Nothing was posted (preparing never posts), so it is
       // renewed once, under the row lock, and the post prepared again with it; a second refusal is the account's.
       if ('kind' in result && result.kind === 'auth' && result.expired) {
         const renewed = await signIn(account, secrets);
         unprepared.secrets = renewed;
         ctx.secrets = renewed;
-        result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, signal);
+        result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, uploadSignal);
       }
-      if ('kind' in result) throw await refusedEarly(account, result);
+      if ('kind' in result) throw await refusedEarly(account, result, ctx.secrets);
+      // The images took longer than they may: nothing was sent, and nothing is armed this late.
+      if (imagesClock?.aborted) throw new SendError('not_sent', 'the images took too long to send');
       const prepared = result;
       // What the network called each new upload is saved before the create, as the post's key is: a retry within
       // the time the network keeps an upload uses it again and uploads nothing twice.

@@ -55,10 +55,28 @@ export interface FittedImage {
 export async function fitImage(image: FittedImage, maxBytes: number): Promise<FittedImage | null> {
   if (image.bytes.length <= maxBytes) return image;
   if (image.contentType === 'image/gif') return null;
-  for (const step of FIT_STEPS) {
+  return oneAtATime(() => shrink(image, maxBytes));
+}
+
+// One picture is opened at a time in a worker, however many posts it sends at once: an opened 4,096 px picture takes
+// tens of megabytes, and the worker has 512 MB for everything.
+let line: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const turn = line.then(work, work);
+  line = turn.catch(() => undefined);
+  return turn;
+}
+
+async function shrink(image: FittedImage, maxBytes: number): Promise<FittedImage | null> {
+  // A picture more than twice the size cannot fit by a lower quality alone: those steps are not tried.
+  const steps = image.bytes.length > maxBytes * 2 ? FIT_STEPS.filter((step) => step.side !== null) : FIT_STEPS;
+  for (const step of steps) {
     let pipeline = sharp(image.bytes, { limitInputPixels: IMAGE_MAX_PIXELS, failOn: 'error' });
     if (step.side !== null) pipeline = pipeline.resize({ width: step.side, height: step.side, fit: 'inside', withoutEnlargement: true });
-    const out = await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: step.quality, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+    // The plain encoder, not the slower one the stored file was made with: this runs while a post waits to go out
+    // (measured 13 Dec 2026 on a laptop: four 12-megapixel pictures full of detail took 66 seconds with it, and 4
+    // seconds without).
+    const out = await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: step.quality }).toBuffer({ resolveWithObject: true });
     if (out.data.length <= maxBytes) return { bytes: out.data, contentType: 'image/jpeg', width: out.info.width, height: out.info.height };
   }
   return null;
@@ -71,7 +89,7 @@ export async function fitImage(image: FittedImage, maxBytes: number): Promise<Fi
  * Throws `ImagesRefused` when a file changed, is gone or cannot fit; any other error is a read that failed, and
  * the post is tried again.
  */
-export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules): Promise<ContentMedia[]> {
+export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules, signal?: AbortSignal): Promise<ContentMedia[]> {
   const kept = rules.keptSeconds ?? 0;
   const rows = await db
     .select({
@@ -100,6 +118,8 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
       images.push({ ...about, networkMediaId: row.networkMediaId });
       continue;
     }
+    // Out of time (the job's, or the images' own): a read that did not finish, so the post is tried again.
+    if (signal?.aborted) throw new Error('out of time before every image was read');
     const stored = await storage.get(row.storageKey, IMAGE_MAX_BYTES);
     if (!stored) throw new ImagesRefused('image_changed', `image ${row.id} is gone from storage`);
     if (stored.object.etag !== row.etag || stored.body.length !== Number(row.bytes)) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);

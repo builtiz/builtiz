@@ -229,6 +229,30 @@ describe('a post with images', () => {
   });
 });
 
+describe('the clocks and the sign-in', () => {
+  it('images that take longer than they may send nothing: the try is never armed, and the next one posts once', async () => {
+    const row = await connected('exact', { images: TAKES, uploadMs: 150 }, { imagesMs: 60 });
+    const post = await postWith(row, 2);
+    expect(await publishPost(deps, post.id)).toBe('not_sent');
+    expect(fake.creates).toBe(0);
+    expect((await tries(post.id)).map((one) => one.armedAt)).toEqual([null]);
+    const quick = await connected('exact', { images: TAKES });
+    const next = await postWith(quick, 2);
+    expect(await publishPost(deps, next.id)).toBe('posted');
+  });
+
+  it('a sign-in the network refuses at an upload marks the account, so the person is told to reconnect', async () => {
+    const row = await connected('exact', { images: TAKES });
+    const post = await postWith(row, 1);
+    fake.nextPrepare('takedown');
+    expect(await publishPost(deps, post.id)).toBe('on_hold');
+    expect(await read(post.id)).toMatchObject({ status: 'on_hold', problem: 'account_cannot_post' });
+    const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, row.id));
+    expect(account).toMatchObject({ status: 'needs_reconnecting', problem: 'account_cannot_post' });
+    expect(fake.creates).toBe(0);
+  });
+});
+
 describe('an upload the network keeps', () => {
   it('is saved before the create and used again by the next try: no image is uploaded twice', async () => {
     const row = await connected('exact', { images: KEEPS });
