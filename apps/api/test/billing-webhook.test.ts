@@ -1813,8 +1813,11 @@ describe('the webhook and its job', () => {
       const [tally, outcome] = await Promise.all([reconcilePlans(raced, fresh()), workBillingEvent(raced, event.id)]);
       expect(reads).toBe(2);
       expect(tally).toMatchObject({ read: 1, failed: 0, unsettled: 0 });
-      // Exactly one of the two wrote it.
-      expect([tally.applied, outcome]).toSatisfy(([applied, how]: [number, string]) => (applied === 1 && how === 'older') || (applied === 0 && how === 'applied'));
+      // One of the two wrote it. The sweep's count says whether it was the sweep; the job's answer does not say: a
+      // job that reads the row after the sweep's write committed finds the same state stored and answers `applied`
+      // too (an equal state writes nothing), and one that lost the write itself answers `older`.
+      expect([0, 1]).toContain(tally.applied);
+      expect(tally.applied === 1 ? ['applied', 'older'] : ['applied']).toContain(outcome);
       expect(alarms).toEqual(tally.applied === 1 ? ['BILLING_EVENT_MISSED'] : []);
       expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'canceled' });
     }
