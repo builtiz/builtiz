@@ -190,6 +190,12 @@ describe('the webhook and its job', () => {
       const old = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: now - 3600 });
       expect((await deliver(old.body, old.signature)).status).toBe(400);
       expect(lines.at(-1)).toMatch(/^\[billing\] webhook refused: signature old \(signed 360\d s before it came\)$/);
+      // Rightly signed, 90 seconds before it came: past the 60-second window, refused and nothing recorded. Paddle
+      // sends a refused delivery again, signed anew, so a clock that differs costs a retry, never the event.
+      const late = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: now - 90 });
+      expect((await deliver(late.body, late.signature)).status).toBe(400);
+      expect(lines.at(-1)).toMatch(/^\[billing\] webhook refused: signature old \(signed 9\d s before it came\)$/);
+      expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
       expect((await deliver(old.body, undefined)).status).toBe(400);
       expect(lines.at(-1)).toBe('[billing] webhook refused: signature missing');
     } finally {

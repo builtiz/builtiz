@@ -7,15 +7,17 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * JSON parsed and written again.
  *
  * No SDK: the check is these lines with `node:crypto`. Paddle's SDK allows 5 seconds between `ts` and now; Builtiz
- * allows `SIGNATURE_TOLERANCE_SECONDS` either way, since a retry may carry its first signing time (live retries span
- * two days: checked on the sandbox, and the window narrowed then if Paddle signs each retry anew). A replay inside
- * the window changes nothing: each event is recorded once by its id.
+ * allows `SIGNATURE_TOLERANCE_SECONDS` either way: room for this clock and Paddle's to differ, and for the delivery's
+ * own time on the way. Paddle signs each retry anew (seen on the sandbox, 13 Dec 2026:
+ * `docs/research/2026-12-08-billing/sandbox-checks.md`), so the window needs no room for a retry, and a delivery
+ * refused for its age is sent again with a new signing time: a clock that differs costs a retry, never the event.
+ * A replay inside the window changes nothing: each event is recorded once by its id.
  */
-export const SIGNATURE_TOLERANCE_SECONDS = 300;
+export const SIGNATURE_TOLERANCE_SECONDS = 60;
 
 /**
  * `signedSecondsAgo`: how long before it came a refused delivery was signed (negative: signed ahead of this clock).
- * Only a time, so the log may say it: on the sandbox it shows whether a retry keeps its first signing time.
+ * Only a time, so the log may say it: it showed on the sandbox that a retry is signed anew, and shows a clock that differs.
  */
 export type SignatureCheck = { ok: true } | { ok: false; why: 'missing' | 'shape' } | { ok: false; why: 'old' | 'mismatch'; signedSecondsAgo: number };
 

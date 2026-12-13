@@ -33,6 +33,16 @@ describe("Paddle's webhook signature", () => {
     expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - SIGNATURE_TOLERANCE_SECONDS), [secret], now)).toEqual({ ok: true });
   });
 
+  it('the window is 60 seconds: signed 61 seconds before it came is refused, 59 and 60 are taken; the same for a clock running ahead', () => {
+    // The numbers themselves, not the constant: Paddle signs each retry anew (the sandbox check of 13 Dec 2026), so
+    // the window only has room for two clocks to differ, and a delivery refused for it is sent again, signed anew.
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 61), [secret], now)).toEqual({ ok: false, why: 'old', signedSecondsAgo: 61 });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 60), [secret], now)).toEqual({ ok: true });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 59), [secret], now)).toEqual({ ok: true });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts + 59), [secret], now)).toEqual({ ok: true });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts + 61), [secret], now)).toEqual({ ok: false, why: 'old', signedSecondsAgo: -61 });
+  });
+
   it('refuses a missing header, a header sent twice, and every shape that is not ts and h1', () => {
     const good = signPaddle(body, secret, ts);
     expect(verifyPaddleSignature(body, undefined, [secret], now)).toEqual({ ok: false, why: 'missing' });
