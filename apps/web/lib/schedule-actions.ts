@@ -178,7 +178,7 @@ export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): 
   if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing will be posted. Move it to drafts.`;
   // Where the caller has no time zone to say a day in (the Undo of Move to drafts), the month is not named by its end.
   const end = zone ? planEnd(post, { zone, now }) : null;
-  return `Your plan has no room for this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. It ${ROOM_BY_THEN}`;
+  return `Your plan has no room for this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. It ${ROOM_BY_THEN} You can change its time, or move it to drafts.`;
 }
 
 /**
@@ -212,11 +212,11 @@ export function alsoHeldSentence(posts: readonly (Pick<Post, 'publishAt'> & Part
   const mayPost = held.every((post) => post.planUntil);
   // A post on several accounts is one post.
   const several = new Set(held.map((post) => post.draftId ?? post)).size;
-  if (several > 1) return `${several} other posts are now on hold. ${mayPost ? `Your plan has no room for them in their month. Each ${ROOM_BY_THEN}` : 'Your plan does not cover them. Move them to drafts.'}`;
+  if (several > 1) return `${several} other posts are now on hold. ${mayPost ? `Your plan has no room for them in their month. Each ${ROOM_BY_THEN} You can change their times, or move them to drafts.` : 'Your plan does not cover them. Move them to drafts.'}`;
   // One post on several accounts is named without a network.
   const name = held.length > 1 ? '' : `${RULES[one.network ?? 'test'].name} `;
   const end = one.planUntil ? planEnd(one, { zone, now }) : null;
-  return `${name ? `Your ${name}post` : 'Another post'} for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. ${mayPost ? `Your plan has no room for it in ${end ? `the month ending ${end}` : 'its month'}. It ${ROOM_BY_THEN}` : 'Your plan does not cover it. Nothing will be posted. Move it to drafts.'}`;
+  return `${name ? `Your ${name}post` : 'Another post'} for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. ${mayPost ? `Your plan has no room for it in ${end ? `the month ending ${end}` : 'its month'}. It ${ROOM_BY_THEN} You can change its time, or move it to drafts.` : 'Your plan does not cover it. Nothing will be posted. Move it to drafts.'}`;
 }
 
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */

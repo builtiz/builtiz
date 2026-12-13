@@ -391,8 +391,7 @@ export class PostsController {
       // A post that took the new words and that the settle then held or released is answered as it stands now, in
       // `updated`; the rest of what the settle changed is `alsoChanged`.
       const now = new Map((also.alsoChanged ?? []).map((post) => [post.id, post]));
-      // One that was waiting for the plan before and still is keeps the day its plan month ends.
-      const updated = await withPlanUntil(this.db, this.networks.billing, currentAccount(request), result.updated.map((post) => now.get(post.id) ?? post));
+      const updated = result.updated.map((post) => now.get(post.id) ?? post);
       const mine = new Set(result.updated.map((post) => post.id));
       const others = [...now.values()].filter((post) => !mine.has(post.id));
       return { updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };

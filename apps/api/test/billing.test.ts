@@ -1402,6 +1402,8 @@ describe('plans through the API and the worker', () => {
     const read = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { revision: number };
     const saved = expectStatus(await maya.agent.patch(`/api/drafts/${post.draftId}`).set('x-builtiz-client', 'web').send({ revision: read.revision, title: 'A new title' }), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
     expect(saved.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    const chosen = expectStatus(await maya.agent.put(`/api/drafts/${post.draftId}/social-accounts`).set('x-builtiz-client', 'web').send({ socialAccountIds: [x.id] }), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(chosen.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
     const range = expectStatus(await maya.agent.get(`/api/posts?from=${encodeURIComponent(new Date(Date.now() - DAY).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 40 * DAY).toISOString())}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
     expect(range.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
     // On a plan with no X, no day: no X posts come back when that month ends.

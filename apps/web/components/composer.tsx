@@ -1705,6 +1705,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           placeWords={placeWords}
           full={full}
           checkedAt={checksAt}
+          chosenAccounts={targets.chosen}
           zone={zone.shown}
           askedAt={askedAt}
           post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}

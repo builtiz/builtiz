@@ -11,6 +11,7 @@ import {
   dayLine,
   fullMonth,
   fullMonths,
+  learnFullMonths,
   openTimeWithRoom,
   roomFromWords,
   goesToWords,
@@ -343,6 +344,18 @@ describe('the open time and a full plan month', () => {
     expect(fullMonths(one, at('2026-12-01T17:00:00Z'), dec)).toBe(one);
     // Room again (a post was moved to drafts): the month is offered again.
     expect(fullMonths(one, at('2026-12-02T17:00:00Z'), null)).toEqual([]);
+  });
+
+  it('forgets every full month when the chosen accounts change: what was full for X says nothing about LinkedIn', () => {
+    const start = { accounts: '', months: [] };
+    const learned = learnFullMonths(start, ['x'], at('2026-12-01T17:00:00Z'), dec);
+    expect(learned).toEqual({ accounts: 'x', months: [dec] });
+    // The same accounts, in any order, keep what is known; an answer about another time (null: not about this screen) changes nothing.
+    expect(learnFullMonths(learned, ['x'], null, null)).toBe(learned);
+    expect(learnFullMonths({ accounts: 'a b', months: [dec] }, ['b', 'a'], null, null).months).toEqual([dec]);
+    // Other accounts: nothing is known until their own check answers.
+    expect(learnFullMonths(learned, ['linkedin'], null, null)).toEqual({ accounts: 'linkedin', months: [] });
+    expect(learnFullMonths(learned, ['x', 'linkedin'], at('2026-12-20T17:00:00Z'), jan)).toEqual({ accounts: 'linkedin x', months: [jan] });
   });
 
   it('never offers a time inside a full month: the first open time from the day the month starts again', () => {

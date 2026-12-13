@@ -13,7 +13,7 @@ import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { nextFreeTime } from '../lib/next-free-time';
 import { addDays, toLocal, whenWords, type LocalTime } from '../lib/schedule-times';
-import { checkKeys, checkWords, dayLine, fullMonths, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, openTimeWithRoom, roomFromWords, secondsLeft, settledWords, type CheckPlan, type FullMonth, type Settled } from '../lib/schedule-bar';
+import { checkKeys, checkWords, dayLine, goesToWords, learnFullMonths, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, openTimeWithRoom, roomFromWords, secondsLeft, settledWords, type CheckPlan, type FullMonth, type KnownFull, type Settled } from '../lib/schedule-bar';
 import { leftOutHeading } from '../lib/network-rail';
 import { pressesMainButton } from '../lib/schedule-actions';
 import { shownName } from '../lib/shown-name';
@@ -102,6 +102,8 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
  * one button, "Update post", puts whatever changed into every waiting post. What the fields show and refuse is
  * plain code (lib/composer-time.ts); the lines are lib/schedule-bar.ts.
  */
+const NO_ACCOUNTS: readonly string[] = [];
+
 export function ScheduleBar({
   zone,
   askedAt,
@@ -128,7 +130,10 @@ export function ScheduleBar({
   onTimeShown,
   full = null,
   checkedAt = null,
+  chosenAccounts = NO_ACCOUNTS,
 }: {
+  /** The chosen accounts' ids: a month full for them says nothing once they change. */
+  chosenAccounts?: readonly string[];
   /** The plan month the check before Schedule found full for every chosen account; null when a time there posts something. */
   full?: FullMonth | null;
   /** The time that answer is about; null while the answers on hand are about another time or other words. */
@@ -189,12 +194,13 @@ export function ScheduleBar({
   if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
   // The one way it does move: into a plan month the check found full, nothing would post, so the open time is the
   // first one from the day that month's count starts again (lib/schedule-bar.ts `openTimeWithRoom`).
-  const known = useRef<readonly FullMonth[]>([]);
-  if (checkedAt !== null) known.current = fullMonths(known.current, checkedAt, full);
+  const knownFull = useRef<KnownFull>({ accounts: '', months: [] });
+  knownFull.current = learnFullMonths(knownFull.current, chosenAccounts, checkedAt, full);
+  const known = knownFull.current.months;
   const base = offered.current;
-  const open = base === null || post ? base : openTimeWithRoom(base, known.current, zone, upcoming.status === 'loading' ? [] : takenTimes(upcoming.posts));
+  const open = base === null || post ? base : openTimeWithRoom(base, known, zone, upcoming.status === 'loading' ? [] : takenTimes(upcoming.posts));
   /** The day the count starts again, when the open time was moved past a full month. */
-  const roomFrom = base !== null && open !== null && open !== base ? Math.max(...known.current.filter((month) => month.until <= open).map((month) => month.until)) : null;
+  const roomFrom = base !== null && open !== null && open !== base ? Math.max(...known.filter((month) => month.until <= open).map((month) => month.until)) : null;
 
   const fields = timeFields({ post, askedAt, offeredAt: open, typed, pressed, problem, zone, now });
   chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;

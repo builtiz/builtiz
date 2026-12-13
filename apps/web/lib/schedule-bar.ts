@@ -116,6 +116,24 @@ export function fullMonths(known: readonly FullMonth[], at: number, full: FullMo
   return full ? [...kept, full] : kept;
 }
 
+/** The full months known for one set of chosen accounts. */
+export interface KnownFull {
+  accounts: string;
+  months: readonly FullMonth[];
+}
+
+/**
+ * `fullMonths`, for the accounts chosen now: other accounts than before start with nothing known, since a month full
+ * for one account says nothing about another. `at` is null while the answers on hand are not about this screen.
+ * The same object when nothing changed.
+ */
+export function learnFullMonths(known: KnownFull, chosen: readonly string[], at: number | null, full: FullMonth | null): KnownFull {
+  const accounts = [...chosen].sort().join(' ');
+  const before = accounts === known.accounts ? known.months : [];
+  const months = at === null ? before : fullMonths(before, at, full);
+  return accounts === known.accounts && months === known.months ? known : { accounts, months };
+}
+
 /**
  * The open time to offer: `offered`, unless it falls in a month known to be full, where nothing would post. Then the
  * first open time from the moment that month's count starts again (and on, while that lands in a full month too).
