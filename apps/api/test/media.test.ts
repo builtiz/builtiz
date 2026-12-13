@@ -137,6 +137,15 @@ describe('POST /api/media: starting an upload', () => {
     const withImage = await person.agent.patch(`/api/drafts/${draft.body.id}`).send({ revision: draft.body.revision, media: [{ id: randomUUID(), description: '' }] }).expect(400);
     expect(withImage.body.message).toMatch(/Nothing was saved\.$/);
   });
+
+  it('tells the composer whether this copy keeps images, with the list of social accounts', async () => {
+    const withStorage = (await http().get('/api/social-accounts').expect(200)).body;
+    expect(contracts.isSocialAccounts(withStorage)).toBe(true);
+    expect(withStorage.images).toBe(true);
+    const without = (await (await bare.person()).agent.get('/api/social-accounts').expect(200)).body;
+    expect(contracts.isSocialAccounts(without)).toBe(true);
+    expect(without.images).toBeUndefined();
+  });
 });
 
 describe('POST /api/media/:id/done: the upload is in storage', () => {

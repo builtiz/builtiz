@@ -1,6 +1,6 @@
 import { commitOf } from '@builtiz/contracts';
 import type { NextRequest } from 'next/server';
-import { authorizeFallback, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { authorizeFallback, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
 import { isPageLoad } from '../../../lib/signed-out';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
@@ -154,6 +154,13 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     if (webCommit) passed.set('x-builtiz-web-commit', webCommit);
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
+    // A stored image, for its owner's screen: passed back as that image and nothing else, kept by this browser only.
+    if (plan.answers === 'image' && upstream.status === 200 && isStoredImage(upstream.headers.get('content-type'))) {
+      passed.set('content-type', upstream.headers.get('content-type')!.trim().toLowerCase());
+      passed.set('cache-control', 'private, max-age=3600');
+      passed.set('content-disposition', 'inline');
+      return new Response(upstream.body, { status: 200, headers: passed });
+    }
     if (!isJson(upstream.headers.get('content-type'))) return toPage(null) ?? stamped(answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.'));
     const page = toPage(upstream.status);
     if (page) return page;

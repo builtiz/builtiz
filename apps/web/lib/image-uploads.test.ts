@@ -1,0 +1,249 @@
+import { describe, expect, it } from 'vitest';
+import type { AttachedMedia, Media, MediaProblem } from '@builtiz/contracts';
+import { capWords, createImageUploads, isImageFile, refusedWords, uploadTypeOf, type PickedFile, type Upload, type UploadDeps } from './image-uploads';
+
+class Problem extends Error {
+  constructor(readonly status: number) {
+    super(`status ${status}`);
+  }
+}
+
+const file = (name: string, type = 'image/jpeg', size = 1000): PickedFile => ({ name, type, size });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = async () => {
+  for (let i = 0; i < 20; i += 1) await tick();
+};
+
+/** A stand-in for the images API and storage. Each file can be held at its PUT, refused by the check, or failed. */
+function setup(overrides: Partial<UploadDeps> = {}) {
+  const calls: string[] = [];
+  const held = new Map<string, () => void>();
+  const checks = new Map<string, Array<Media['state']>>();
+  const problems = new Map<string, MediaProblem>();
+  const fail = new Map<string, number | null>();
+  const names = new Map<string, string>();
+  let online = true;
+  let nextId = 1;
+  let nextKey = 1;
+  const media = (id: string, state: Media['state']): Media => ({ id, kind: 'image', state, problem: state === 'refused' ? problems.get(names.get(id)!) ?? 'not_an_image' : null, url: state === 'ready' ? `/api/media/${id}/file` : null, contentType: state === 'ready' ? 'image/jpeg' : null, width: state === 'ready' ? 40 : null, height: state === 'ready' ? 30 : null, bytes: state === 'ready' ? 900 : null });
+  const stateOf = (id: string) => checks.get(names.get(id)!)?.shift() ?? 'ready';
+  const ready: AttachedMedia[] = [];
+  const released: string[] = [];
+  const deps: UploadDeps = {
+    api: {
+      async start(contentType, bytes) {
+        calls.push(`start ${contentType} ${bytes}`);
+        const id = `m${nextId++}`;
+        return { media: media(id, 'uploading'), uploadUrl: `https://storage.test/${id}`, contentType: contentType as never, expiresAt: '2026-12-13T00:00:00.000Z' };
+      },
+      async put(uploadUrl, picked, _contentType, onProgress) {
+        const id = uploadUrl.split('/').pop()!;
+        names.set(id, picked.name);
+        calls.push(`put ${picked.name}`);
+        onProgress(0.5);
+        if (fail.has(picked.name)) {
+          const status = fail.get(picked.name)!;
+          fail.delete(picked.name);
+          throw status === null ? new Error('no answer') : new Problem(status);
+        }
+        if (held.has(picked.name)) await new Promise<void>((resolve) => held.set(picked.name, resolve));
+        onProgress(1);
+      },
+      async done(id) {
+        calls.push(`done ${names.get(id)}`);
+        return media(id, stateOf(id));
+      },
+      async read(id) {
+        calls.push(`read ${names.get(id)}`);
+        return media(id, stateOf(id));
+      },
+    },
+    statusOf: (problem) => (problem instanceof Problem ? problem.status : null),
+    wait: () => tick().then(() => undefined),
+    online: () => online,
+    newKey: () => `k${nextKey++}`,
+    preview: (picked) => `blob:${picked.name}`,
+    release: (preview) => void released.push(preview),
+    ...overrides,
+  };
+  const handed: Upload[] = [];
+  const uploads = createImageUploads(deps, (image, upload) => {
+    ready.push(image);
+    handed.push(upload);
+  });
+  return {
+    uploads,
+    calls,
+    ready,
+    released,
+    names,
+    hold: (name: string) => void held.set(name, () => undefined),
+    release: (name: string) => held.get(name)?.(),
+    check: (name: string, states: Array<Media['state']>, problem?: MediaProblem) => {
+      checks.set(name, states);
+      if (problem) problems.set(name, problem);
+    },
+    failPut: (name: string, status: number | null) => void fail.set(name, status),
+    setOnline: (value: boolean) => void (online = value),
+    tiles: () => uploads.snapshot().map((one) => [one.name, one.state] as const),
+  };
+}
+
+describe('an image on its way to a draft', () => {
+  it('is sent to storage, checked, and handed to the draft only once Builtiz says it is ready', async () => {
+    const t = setup();
+    t.check('a.jpg', ['checking', 'checking', 'ready']);
+    expect(t.uploads.add([file('a.jpg')], 10)).toBeNull();
+    expect(t.tiles()).toEqual([['a.jpg', 'uploading']]);
+    expect(t.uploads.snapshot()[0]!.preview).toBe('blob:a.jpg');
+    await settle();
+    expect(t.calls).toEqual(['start image/jpeg 1000', 'put a.jpg', 'done a.jpg', 'read a.jpg', 'read a.jpg']);
+    expect(t.ready).toEqual([{ id: 'm1', kind: 'image', url: '/api/media/m1/file', description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 900 }]);
+    expect(t.tiles()).toEqual([]);
+    expect(t.released).toEqual(['blob:a.jpg']);
+  });
+
+  it('joins the draft in the order picked, whichever finishes first', async () => {
+    const t = setup();
+    t.hold('a.jpg');
+    t.uploads.add([file('a.jpg'), file('b.jpg'), file('c.jpg')], 10);
+    await settle();
+    // b and c are checked, and wait for a: nothing is handed over yet, and only a still shows as a tile.
+    expect(t.ready).toEqual([]);
+    expect(t.tiles()).toEqual([['a.jpg', 'uploading']]);
+    t.release('a.jpg');
+    await settle();
+    expect(t.ready.map((one) => t.names.get(one.id))).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
+  });
+
+  it('a refused file keeps its tile with a sentence, and never holds the others back', async () => {
+    const t = setup();
+    t.check('a.heic', ['checking', 'refused'], 'heic_too_many_pixels');
+    t.uploads.add([file('a.heic', ''), file('b.jpg')], 10);
+    await settle();
+    expect(t.ready.map((one) => t.names.get(one.id))).toEqual(['b.jpg']);
+    expect(t.uploads.snapshot()).toMatchObject([{ name: 'a.heic', state: 'refused', problem: 'a.heic is too large to convert. Export it as a JPEG and add it again.', canRetry: false }]);
+    t.uploads.remove('k1');
+    expect(t.tiles()).toEqual([]);
+  });
+
+  it('refuses a file that is not an image Builtiz takes, or over 25 MB, before anything is sent', async () => {
+    const t = setup();
+    t.uploads.add([file('notes.pdf', 'application/pdf'), file('huge.png', 'image/png', 25_000_001), file('drawing.svg', 'image/svg+xml')], 10);
+    await settle();
+    expect(t.calls).toEqual([]);
+    expect(t.uploads.snapshot().map((one) => one.problem)).toEqual([
+      "notes.pdf isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC.",
+      'huge.png is over 25 MB. Make it smaller and add it again.',
+      "drawing.svg isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC.",
+    ]);
+  });
+
+  it('adds only as many as the post has room for, and says so in one sentence', () => {
+    const t = setup();
+    expect(t.uploads.add([file('a.jpg'), file('b.jpg'), file('c.jpg')], 2)).toBe('Added 2. A post holds 10 images.');
+    expect(t.tiles().map(([name]) => name)).toEqual(['a.jpg', 'b.jpg']);
+    expect(t.uploads.add([file('d.jpg')], 0)).toBe('A post holds 10 images. Remove one to add another.');
+    expect(capWords(4)).toBe('Added 4. A post holds 10 images.');
+  });
+
+  it('an upload that fails says so and is sent again from the start by "Try again"', async () => {
+    const t = setup();
+    t.failPut('a.jpg', null);
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(t.uploads.snapshot()).toMatchObject([{ state: 'refused', problem: "a.jpg wasn't uploaded. Check your connection, then try again.", canRetry: true }]);
+    expect(t.ready).toEqual([]);
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls.filter((call) => call.startsWith('start'))).toHaveLength(2);
+    expect(t.ready).toHaveLength(1);
+  });
+
+  it('offline, picked files wait and start by themselves when the connection is back', async () => {
+    const t = setup();
+    t.setOnline(false);
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(t.tiles()).toEqual([['a.jpg', 'waiting']]);
+    expect(t.calls).toEqual([]);
+    t.setOnline(true);
+    t.uploads.resume();
+    await settle();
+    expect(t.ready).toHaveLength(1);
+  });
+
+  it('a connection lost mid-upload leaves the file waiting, not refused', async () => {
+    const t = setup();
+    t.uploads.add([file('a.jpg')], 10);
+    t.failPut('a.jpg', null);
+    t.setOnline(false);
+    await settle();
+    expect(t.tiles()).toEqual([['a.jpg', 'waiting']]);
+  });
+
+  it('a file removed while it uploads never reaches the draft', async () => {
+    const t = setup();
+    t.hold('a.jpg');
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.uploads.remove('k1');
+    t.release('a.jpg');
+    await settle();
+    expect(t.ready).toEqual([]);
+    expect(t.tiles()).toEqual([]);
+  });
+
+  it('sends a few files at once, and the next as each finishes', async () => {
+    const t = setup({ atOnce: 2 });
+    for (const name of ['a.jpg', 'b.jpg']) t.hold(name);
+    t.uploads.add([file('a.jpg'), file('b.jpg'), file('c.jpg')], 10);
+    await settle();
+    expect(t.tiles()).toEqual([['a.jpg', 'uploading'], ['b.jpg', 'uploading'], ['c.jpg', 'waiting']]);
+    t.release('a.jpg');
+    await settle();
+    expect(t.calls).toContain('put c.jpg');
+  });
+
+  it('a check that never ends says so, and "Try again" asks about the same file without sending it again', async () => {
+    const t = setup({ checkTries: 2 });
+    t.check('a.jpg', ['checking', 'checking', 'checking', 'checking', 'ready']);
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(t.uploads.snapshot()).toMatchObject([{ state: 'refused', problem: 'Builtiz is still checking a.jpg. Try again in 1 minute.', canRetry: true }]);
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls.filter((call) => call.startsWith('put'))).toHaveLength(1);
+    expect(t.ready).toHaveLength(1);
+  });
+
+  it('once the composer closed, nothing more is handed to the draft', async () => {
+    const t = setup();
+    t.hold('a.jpg');
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.uploads.stop();
+    t.release('a.jpg');
+    await settle();
+    expect(t.ready).toEqual([]);
+    expect(t.released).toEqual(['blob:a.jpg']);
+  });
+});
+
+describe('what counts as an image', () => {
+  it('reads the browser\'s type, and the name\'s ending when the browser says none', () => {
+    expect(uploadTypeOf(file('a.JPG', ''))).toBe('image/jpeg');
+    expect(uploadTypeOf(file('a.heic', ''))).toBe('image/heic');
+    expect(uploadTypeOf(file('a.heic', 'image/heic'))).toBe('image/heic');
+    expect(uploadTypeOf(file('a.png', 'text/plain'))).toBeNull();
+    expect(uploadTypeOf(file('a.bmp', 'image/bmp'))).toBeNull();
+    expect(isImageFile(file('a.bmp', 'image/bmp'))).toBe(true);
+    expect(isImageFile(file('notes.txt', 'text/plain'))).toBe(false);
+  });
+
+  it('has a sentence for every reason Builtiz refuses a file', () => {
+    for (const problem of ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing'] as const) {
+      expect(refusedWords('a.jpg', problem)).toMatch(/^.*a\.jpg.*\.$/);
+    }
+  });
+});

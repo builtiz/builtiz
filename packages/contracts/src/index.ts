@@ -308,6 +308,8 @@ export interface SocialAccounts {
   onTestNetwork: number;
   /** The networks that count an account's posts before Schedule (X's allowance and daily cap): the rail asks first. */
   counted: SocialNetwork[];
+  /** True on a copy of Builtiz set up to keep images (its storage values). Missing: it runs text only, and the composer offers no images. */
+  images?: boolean;
 }
 
 /** The answer to Connect and Reconnect. */
@@ -556,7 +558,7 @@ export function isSocialAccounts(value: unknown): value is SocialAccounts {
   if (!isRecord(value)) return false;
   // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
   if (value.counted === undefined) value.counted = [];
-  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean');
 }
 
 export function isConnected(value: unknown): value is Connected {

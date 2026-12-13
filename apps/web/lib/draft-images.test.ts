@@ -8,7 +8,7 @@ import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
 
 const image = (id: string, over: Partial<AttachedMedia> = {}): AttachedMedia => ({ id, kind: 'image', url: `/api/media/${id}/file`, description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000, ...over });
 const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
-const account = (network: TargetAccount['network'], id = network): TargetAccount => ({ id, network, handle: `me-on-${network}`, name: null, state: 'connected' });
+const account = (network: TargetAccount['network'], id = network): TargetAccount => ({ id, network, handle: `me-on-${network}`, name: `Me on ${network}`, state: 'connected' });
 const ids = (images: readonly AttachedMedia[]) => images.map((one) => one.id);
 const draft = (media: AttachedMedia[], mediaChoices: MediaChoices = {}, text = 'Shipped today.') => ({ text, versions: {}, media, mediaChoices });
 
@@ -120,7 +120,7 @@ describe('Schedule leaves out a network whose images cannot go, and posts the ot
 describe('the rail: a network left out for its images, and its fix', () => {
   const rail = (media: AttachedMedia[], mediaChoices: MediaChoices = {}) => {
     const accounts = [account('bluesky'), account('x')].map((one) => ({ ...one, avatarUrl: null, status: 'connected' as const }));
-    return railNetworks(chipStates(accounts as never, ['bluesky', 'x'], []), draft(media, mediaChoices), []);
+    return railNetworks(chipStates(accounts as never, ['bluesky', 'x'], []) as never, draft(media, mediaChoices), []);
   };
 
   it('says why under the mark and offers "Post on X without images"', () => {

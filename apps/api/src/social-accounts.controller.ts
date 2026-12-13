@@ -13,7 +13,8 @@ import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect
 import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
-import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG } from './tokens.js';
+import type { Storage } from './media/storage.js';
+import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG, STORAGE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTHING = 'Nothing was connected.';
@@ -91,6 +92,7 @@ export class SocialAccountsController {
     @Inject(QUEUE) private readonly queue: Queue,
     @Inject(NETWORKS) private readonly networks: Networks,
     @Inject(SIGN_IN_CONFIG) private readonly signInConfig: SignInConfig,
+    @Inject(STORAGE) private readonly storage: Storage | null,
   ) {}
 
   /**
@@ -125,6 +127,8 @@ export class SocialAccountsController {
       offered: this.networks.offered,
       onTestNetwork,
       counted: this.networks.offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      // Said only where images can be kept: a copy without the storage values runs text only.
+      ...(this.storage ? { images: true } : {}),
     };
   }
 
