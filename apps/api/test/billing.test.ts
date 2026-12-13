@@ -1395,6 +1395,15 @@ describe('plans through the API and the worker', () => {
     expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', planUntil: endsAt.toISOString() });
     const shown = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
     expect(shown.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    // Its row in the Scheduled list and in the Calendar's read says it too, so Change time can name the day from a row.
+    const listed = expectStatus(await maya.agent.get('/api/posts?view=scheduled'), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(listed.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    // And the draft as a save answers it, which the open post's pane then shows.
+    const read = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { revision: number };
+    const saved = expectStatus(await maya.agent.patch(`/api/drafts/${post.draftId}`).set('x-builtiz-client', 'web').send({ revision: read.revision, title: 'A new title' }), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(saved.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    const range = expectStatus(await maya.agent.get(`/api/posts?from=${encodeURIComponent(new Date(Date.now() - DAY).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 40 * DAY).toISOString())}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(range.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
     // On a plan with no X, no day: no X posts come back when that month ends.
     await onPlans([[maya, 'free']]);
     await handle.db.update(subscriptions).set({ status: 'canceled', stoppedAt: new Date(Date.now() - DAY) }).where(eq(subscriptions.accountId, maya.accountId));

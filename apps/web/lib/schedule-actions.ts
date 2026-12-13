@@ -150,7 +150,7 @@ export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promis
 export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
 
 /** What a row of the Scheduled list offers in its "…" menu. */
-export function rowActions(post: Pick<Post, 'state'> & Partial<Pick<Post, 'problem' | 'publishAt'>>, now = Date.now()): MenuAction[] {
+export function rowActions(post: Pick<Post, 'state'> & Partial<Pick<Post, 'problem' | 'publishAt' | 'planUntil'>>, now = Date.now()): MenuAction[] {
   if (post.state === 'scheduled') return ['change_time', 'move_to_drafts'];
   if (post.state === 'failed') return ['schedule_again', 'move_to_drafts'];
   // Waiting for the plan ahead of its time: a time with room posts it, so its time can change.
@@ -162,20 +162,35 @@ export function rowActions(post: Pick<Post, 'state'> & Partial<Pick<Post, 'probl
 
 type MaybeHeld = Partial<Pick<Post, 'state' | 'network' | 'problem' | 'planUntil'>>;
 
+/** What every sentence about a post waiting for the plan promises, and no more: it goes at its time if the month has room then. */
+const ROOM_BY_THEN = 'is posted at its time only if your plan has room by then.';
+
 /**
  * Why a post a change left waiting for the plan waits (the plan covers a month's earliest posts, and after a new
  * time or an Undo this one comes after them), without "On hold" before it. Null for any other post. A reconnect never
  * sends it, so none is named. It promises only what is always true: which count held it (posts, or X posts with
  * links) and whether an earlier post still waits are not known here, so no count is named and no post is said to
- * free it. With no month from the API (a plan with no X) nothing would free it, and nothing is promised.
+ * free it (so "no room for this post", never "no X posts left": plain X posts may remain when the links' count held it). With no month from the API (a plan with no X) nothing would free it, and nothing is promised.
  */
 export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): string | null {
   if (post.state !== 'on_hold' || post.problem !== 'needs_plan') return null;
   const name = RULES[post.network ?? 'test'].name;
-  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing will be posted.`;
+  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing will be posted. Move it to drafts.`;
   // Where the caller has no time zone to say a day in (the Undo of Move to drafts), the month is not named by its end.
   const end = zone ? planEnd(post, { zone, now }) : null;
-  return `This post comes after the ones your plan covers for ${end ? `the month ending ${end}` : 'its month'}. It posts if a place opens before its time.`;
+  return `Your plan has no room for this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. It ${ROOM_BY_THEN}`;
+}
+
+/**
+ * The line Change time shows for a post waiting for the plan: the day from which a time has room, so the person
+ * does not pick another time in the full month. Null for any other post.
+ */
+export function planRoomNote(posts: readonly MaybeHeld[], zone: string, now: number): string | null {
+  const held = posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan' && post.planUntil);
+  const last = held.reduce<MaybeHeld | null>((latest, post) => (!latest || Date.parse(post.planUntil!) > Date.parse(latest.planUntil!) ? post : latest), null);
+  const end = last ? planEnd(last, { zone, now }) : null;
+  if (!last || !end) return null;
+  return `Your plan has no room for this post until ${end}. Choose a time after that.`;
 }
 
 /** The toast after an Undo that left the post waiting for the plan; null for any other post, which needs no words. */
@@ -197,10 +212,11 @@ export function alsoHeldSentence(posts: readonly (Pick<Post, 'publishAt'> & Part
   const mayPost = held.every((post) => post.planUntil);
   // A post on several accounts is one post.
   const several = new Set(held.map((post) => post.draftId ?? post)).size;
-  if (several > 1) return `${several} other posts are now on hold. ${mayPost ? 'They come after the ones your plan covers for their month. Each posts if a place opens before its time.' : 'Your plan does not cover them.'}`;
-  const which = held.length > 1 ? 'Another post' : `Your ${RULES[one.network ?? 'test'].name} post`;
+  if (several > 1) return `${several} other posts are now on hold. ${mayPost ? `Your plan has no room for them in their month. Each ${ROOM_BY_THEN}` : 'Your plan does not cover them. Move them to drafts.'}`;
+  // One post on several accounts is named without a network.
+  const name = held.length > 1 ? '' : `${RULES[one.network ?? 'test'].name} `;
   const end = one.planUntil ? planEnd(one, { zone, now }) : null;
-  return `${which} for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. ${mayPost ? `It comes after the ones your plan covers for ${end ? `the month ending ${end}` : 'its month'}. It posts if a place opens before its time.` : 'Your plan does not cover it. Nothing will be posted.'}`;
+  return `${name ? `Your ${name}post` : 'Another post'} for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. ${mayPost ? `Your plan has no room for it in ${end ? `the month ending ${end}` : 'its month'}. It ${ROOM_BY_THEN}` : 'Your plan does not cover it. Nothing will be posted. Move it to drafts.'}`;
 }
 
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */

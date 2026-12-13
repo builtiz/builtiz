@@ -92,7 +92,7 @@ describe('dragging a Calendar block', () => {
     expect(groupMove(posting)).toEqual({ move: [], stay: posting.rows });
     // Waiting for the plan ahead of its time moves too; any other hold stays.
     const ahead = new Date(Date.now() + 3_600_000).toISOString();
-    const held = groupRows([row('h1', 'H', { state: 'on_hold', problem: 'needs_plan', publishAt: ahead }), row('h2', 'H', { network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt: ahead })])[0]!;
+    const held = groupRows([row('h1', 'H', { state: 'on_hold', problem: 'needs_plan', publishAt: ahead, planUntil: '2027-01-14T17:30:00.000Z' }), row('h2', 'H', { network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt: ahead, planUntil: '2027-01-14T17:30:00.000Z' })])[0]!;
     expect(groupMove(held)).toEqual({ move: held.rows, stay: [] });
     const paused = groupRows([row('q1', 'Q', { state: 'on_hold', problem: 'posting_paused', publishAt: ahead })])[0]!;
     expect(groupMove(paused)).toEqual({ move: [], stay: paused.rows });

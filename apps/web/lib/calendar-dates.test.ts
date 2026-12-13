@@ -182,7 +182,7 @@ describe('dropping a post', () => {
     expect(planMove(post('c', at('2026-11-24', '09:00'), 'posting'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
     expect(planMove(post('d', at('2026-11-24', '09:00'), 'failed'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
     // On hold: only a post waiting for the plan ahead of its time moves (a time with room posts it).
-    const held = { ...post('e', at('2026-11-24', '09:00')), state: 'on_hold' as const, problem: 'needs_plan' as const };
+    const held = { ...post('e', at('2026-11-24', '09:00')), state: 'on_hold' as const, problem: 'needs_plan' as const, planUntil: '2027-01-14T17:30:00.000Z' };
     expect(planMove(held, { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'move', at: at('2026-11-25', '09:00') });
     expect(planMove({ ...held, problem: 'needs_reconnecting' as const }, { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
     expect(planMove({ ...held, problem: 'posting_paused' as const }, { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
@@ -259,7 +259,9 @@ describe('a drag always answers', () => {
     // Held for the plan ahead of its time can move (a time with room posts it), as its menu offers; with a block of
     // several accounts, one that can move is enough. Its time passed, or any other hold: it stays.
     const ahead = new Date(Date.now() + 3_600_000).toISOString();
-    const heldAhead = { state: 'on_hold' as const, problem: 'needs_plan' as const, publishAt: ahead };
+    const heldAhead = { state: 'on_hold' as const, problem: 'needs_plan' as const, publishAt: ahead, planUntil: '2027-01-14T17:30:00.000Z' };
+    // With no month's end from the API (an X post on a plan with no X), no new time would post it.
+    expect(cannotMove({ ...heldAhead, planUntil: undefined })).toBe('This post is on hold. Nothing was posted. Open it to see why.');
     expect(cannotMove(heldAhead)).toBeNull();
     expect(cannotMove({ state: 'on_hold', problem: 'posting_paused', publishAt: ahead }, [heldAhead])).toBeNull();
     expect(cannotMove({ ...heldAhead, publishAt: new Date(Date.now() - 60_000).toISOString() })).toBe('This post is on hold. Nothing was posted. Open it to see why.');

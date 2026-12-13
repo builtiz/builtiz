@@ -13,7 +13,7 @@ import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { nextFreeTime } from '../lib/next-free-time';
 import { addDays, toLocal, whenWords, type LocalTime } from '../lib/schedule-times';
-import { checkKeys, checkWords, dayLine, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, secondsLeft, settledWords, type CheckPlan, type Settled } from '../lib/schedule-bar';
+import { checkKeys, checkWords, dayLine, fullMonths, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, openTimeWithRoom, roomFromWords, secondsLeft, settledWords, type CheckPlan, type FullMonth, type Settled } from '../lib/schedule-bar';
 import { leftOutHeading } from '../lib/network-rail';
 import { pressesMainButton } from '../lib/schedule-actions';
 import { shownName } from '../lib/shown-name';
@@ -126,7 +126,13 @@ export function ScheduleBar({
   onUnschedule,
   chosen,
   onTimeShown,
+  full = null,
+  checkedAt = null,
 }: {
+  /** The plan month the check before Schedule found full for every chosen account; null when a time there posts something. */
+  full?: FullMonth | null;
+  /** The time that answer is about; null while the answers on hand are about another time or other words. */
+  checkedAt?: number | null;
   zone: string;
   askedAt: number | null;
   /** The first waiting post, or null for a draft not scheduled yet. */
@@ -181,8 +187,16 @@ export function ScheduleBar({
   // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
   const offered = useRef<number | null>(null);
   if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
+  // The one way it does move: into a plan month the check found full, nothing would post, so the open time is the
+  // first one from the day that month's count starts again (lib/schedule-bar.ts `openTimeWithRoom`).
+  const known = useRef<readonly FullMonth[]>([]);
+  if (checkedAt !== null) known.current = fullMonths(known.current, checkedAt, full);
+  const base = offered.current;
+  const open = base === null || post ? base : openTimeWithRoom(base, known.current, zone, upcoming.status === 'loading' ? [] : takenTimes(upcoming.posts));
+  /** The day the count starts again, when the open time was moved past a full month. */
+  const roomFrom = base !== null && open !== null && open !== base ? Math.max(...known.current.filter((month) => month.until <= open).map((month) => month.until)) : null;
 
-  const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
+  const fields = timeFields({ post, askedAt, offeredAt: open, typed, pressed, problem, zone, now });
   chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
   const shownAt = fields.refusal ? null : fields.at;
   useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
@@ -204,7 +218,7 @@ export function ScheduleBar({
     if (!post && unusable) return onBlocked();
     if (now_) return onCheck('now');
     if (waiting) return;
-    const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
+    const asked = timeFields({ post, askedAt, offeredAt: open, typed, pressed: true, problem: null, zone, now: Date.now() });
     if (asked.refusal || asked.at === null) {
       setPressed(true);
       // The keyboard goes to the field to change.
@@ -222,8 +236,8 @@ export function ScheduleBar({
   // to screen readers). Only a reason a person must act on (nothing fits, nothing chosen) turns them quiet.
   const quietBlock = blocked && quietWhy;
   const looksBlocked = blocked && !quietWhy;
-  const isNext = !post && offered.current !== null && fields.at === offered.current;
-  const nextOpen = !post && offered.current !== null && !isNext && offered.current > Date.now() ? offered.current : null;
+  const isNext = !post && open !== null && fields.at === open;
+  const nextOpen = !post && open !== null && !isNext && open > Date.now() ? open : null;
   // A waiting post whose time and words are as they were: nothing to update yet ("Keep this time" goes back).
   // Judged on the time as typed, refused or not: a refused time can still be pressed again ("Try again in a moment").
   const updateIdle = !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
@@ -243,7 +257,7 @@ export function ScheduleBar({
   ) : fields.askedPassed && typed === null ? (
     'That time has passed. This is the next open time.'
   ) : isNext ? (
-    NEXT_IS_OPEN
+    roomFrom !== null ? roomFromWords(roomFrom, zone, now) : NEXT_IS_OPEN
   ) : nextOpen !== null ? (
     <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone)}</QuietLink>
   ) : null;

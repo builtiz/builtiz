@@ -226,7 +226,7 @@ export const isPastDay = (date: string, today: string) => date < today;
  * Only a post that is waiting for its time can be moved, and one waiting for the plan ahead of its time (a time with
  * room posts it). One that is posting, posted, checking, failed or on hold for anything else cannot.
  */
-export const canMove = (post: Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt'>>, now = Date.now()) => canChangeTime(post, now);
+export const canMove = (post: Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt' | 'planUntil'>>, now = Date.now()) => canChangeTime(post, now);
 
 export type Drop = { kind: 'day'; date: string } | { kind: 'time'; at: number };
 
@@ -243,7 +243,7 @@ export function dropTime(publishAt: number, drop: Drop, zone: string): number | 
  * What a drop of a post does: nothing (same moment, or a post that cannot move), a refusal sentence (a time that
  * has passed), or the new moment to send.
  */
-export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'> & Partial<Pick<PostSummary, 'problem'>>, drop: Drop, zone: string, now: number): { kind: 'none' } | { kind: 'refuse'; message: string } | { kind: 'move'; at: number } {
+export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'> & Partial<Pick<PostSummary, 'problem' | 'planUntil'>>, drop: Drop, zone: string, now: number): { kind: 'none' } | { kind: 'refuse'; message: string } | { kind: 'move'; at: number } {
   if (!canMove(post, now)) return { kind: 'none' };
   const at = dropTime(Date.parse(post.publishAt), drop, zone);
   // Dropped on its own day it keeps its time: said, so the drag does not end in silence.
@@ -331,7 +331,7 @@ export function emptyWords(view: CalendarView, days: readonly string[], today: s
  * ahead of its time can move, as its menu offers (`canChangeTime`); in a block of several accounts (`group`), one
  * account that can move is enough, and the move names the ones that stayed.
  */
-type Movable = Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt'>>;
+type Movable = Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt' | 'planUntil'>>;
 export function cannotMove(post: Movable, group: readonly Movable[] = [], now = Date.now()): string | null {
   if (post.state === 'scheduled' || [post, ...group].some((row) => canChangeTime(row, now))) return null;
   return CANNOT_MOVE[post.state];

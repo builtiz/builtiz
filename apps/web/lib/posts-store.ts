@@ -106,9 +106,9 @@ export function mergeFirstPage(list: PostList, view: PostView, page: { posts: Po
 
 /** A post as a row of a list. */
 export function rowOf(post: Post | PostSummary): PostSummary {
-  const { id, draftId, title, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy } = post;
+  const { id, draftId, title, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy, planUntil } = post;
   const excerpt = 'excerpt' in post ? post.excerpt : excerptOf(post.text);
-  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy };
+  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy, ...(planUntil ? { planUntil } : {}) };
 }
 
 /** Whether a post in this state is in a list: Scheduled holds every post still to post (not posted, not failed), Posted the posted, Failed the failed. */

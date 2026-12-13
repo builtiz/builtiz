@@ -93,7 +93,7 @@ import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
 import { scheduledByLine } from '../lib/assistants';
-import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey } from '../lib/schedule-bar';
+import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
@@ -199,6 +199,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check, when) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
+  // The plan month the check found full for every chosen account at the time shown: the bar never offers a time in it.
+  const full = useMemo(() => fullMonth(targets.chosen, checks), [checks, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
@@ -1701,6 +1703,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         <ScheduleBar
           key={firstWaiting ? `${firstWaiting.id} ${firstWaiting.publishAt}` : 'new'}
           placeWords={placeWords}
+          full={full}
+          checkedAt={checksAt}
           zone={zone.shown}
           askedAt={askedAt}
           post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}

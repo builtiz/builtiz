@@ -373,6 +373,8 @@ export interface PostSummary {
   changed: boolean;
   /** The name of the AI assistant that scheduled it, or null when the person did. */
   scheduledBy: string | null;
+  /** As `Post.planUntil`: on a row held for a plan, the day its plan month ends. */
+  planUntil?: string;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -538,7 +540,8 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil))
   );
 }
 

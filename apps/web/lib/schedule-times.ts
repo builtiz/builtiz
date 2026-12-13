@@ -363,14 +363,14 @@ export function browserZone(): string {
 /**
  * A post on any network waiting for the plan ahead of its time (the plan covers a month's earliest posts, 13 Dec
  * 2026): the one hold a new time may end, so it is the one held post that offers Change time and can be dragged.
- * (A list row does not know the plan: an X post on a plan with no X is offered it too, and its move says the plan
- * does not cover it.)
+ * Only with the end of its plan month from the API (`planUntil`), which says the plan counts that network by the
+ * month: an X post on a plan with no X has none, and no new time would post it.
  */
-export function waitsForPlanAhead(post: Partial<Pick<PostSummary, 'state' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
-  return post.state === 'on_hold' && post.problem === 'needs_plan' && post.publishAt !== undefined && Date.parse(post.publishAt) > now;
+export function waitsForPlanAhead(post: Partial<Pick<PostSummary, 'state' | 'problem' | 'publishAt' | 'planUntil'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem === 'needs_plan' && !!post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > now;
 }
 
 /** Whether a post's time can change: it waits for its time, or for the plan ahead of its time. One rule for the menu, a drag and the whole post. */
-export function canChangeTime(post: Partial<Pick<PostSummary, 'state' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
+export function canChangeTime(post: Partial<Pick<PostSummary, 'state' | 'problem' | 'publishAt' | 'planUntil'>>, now = Date.now()): boolean {
   return post.state === 'scheduled' || waitsForPlanAhead(post, now);
 }

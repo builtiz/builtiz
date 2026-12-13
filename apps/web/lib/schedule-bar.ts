@@ -22,6 +22,7 @@ import { problemTag, withoutLeftOut, type LastOn, type RailNetwork } from './net
 import { shownName } from './shown-name';
 import { msUntilSoon, nextTimerWait, type TargetAccount } from './schedule-actions';
 import { targetsChanged } from './calendar-moves';
+import { nextFreeTime } from './next-free-time';
 import { waitsForNetwork } from './social-accounts';
 import { saysOnlyItsState, type AccountRow } from './post-rows';
 
@@ -73,6 +74,61 @@ export const NEXT_IS_OPEN = 'Your next posting time with no post';
 export function nextOpenWords(at: number, zone: string): string {
   const day = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short' }).format(at);
   return `Next open time: ${day}, ${timeWords(at, zone)}`;
+}
+
+/** A plan month with no posts left, from the check before Schedule: its start, and the moment the count starts again. */
+export interface FullMonth {
+  from: number;
+  until: number;
+}
+
+interface Checked {
+  leftOut: { problem: string; until: string | null; from?: string } | null;
+}
+
+/**
+ * The month the check found full for every chosen account, so a time in it would post nothing. Null when any account
+ * has room, is left out for another reason, or has no answer yet. Months that differ end with the one that ends last.
+ */
+export function fullMonth(chosen: readonly string[], checks: ReadonlyMap<string, Checked>): FullMonth | null {
+  let full: FullMonth | null = null;
+  for (const id of chosen) {
+    const leftOut = checks.get(id)?.leftOut;
+    if (leftOut?.problem !== 'plan_used' || !leftOut.until || !leftOut.from) return null;
+    const month = { from: Date.parse(leftOut.from), until: Date.parse(leftOut.until) };
+    full = full ? { from: Math.min(full.from, month.from), until: Math.max(full.until, month.until) } : month;
+  }
+  return full;
+}
+
+/**
+ * The full months known so far, after an answer about the time `at`: a month the check now finds room in is
+ * forgotten, a full one is added. An answer says nothing about any other month. The same list when nothing changed.
+ */
+export function fullMonths(known: readonly FullMonth[], at: number, full: FullMonth | null): readonly FullMonth[] {
+  if (full && known.some((month) => month.from === full.from && month.until === full.until)) return known;
+  const kept = known.filter((month) => !(month.from <= at && at < month.until) && !(full && month.from < full.until && full.from < month.until));
+  if (!full && kept.length === known.length) return known;
+  return full ? [...kept, full] : kept;
+}
+
+/**
+ * The open time to offer: `offered`, unless it falls in a month known to be full, where nothing would post. Then the
+ * first open time from the moment that month's count starts again (and on, while that lands in a full month too).
+ */
+export function openTimeWithRoom(offered: number, known: readonly FullMonth[], zone: string, taken: readonly number[]): number {
+  let open = offered;
+  for (let tries = 0; tries <= known.length; tries += 1) {
+    const month = known.find((one) => one.from <= open && open < one.until);
+    if (!month) break;
+    open = nextFreeTime(month.until, zone, taken);
+  }
+  return open;
+}
+
+/** The second line when the open time was moved past a full month: why it is so far away. */
+export function roomFromWords(until: number, zone: string, now: number): string {
+  return `Your plan has no posts left until ${whenWords(until, zone, now)}. This is the first open time after that.`;
 }
 
 // ---------------------------------------------------------------------------------------------------------

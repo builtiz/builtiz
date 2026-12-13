@@ -13,7 +13,7 @@ import { changeTimeWithUndo, changeWholeTimeWithUndo, moveWholeToDraftsWithUndo 
 import { groupRows } from '../lib/post-groups';
 import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../lib/posts-store';
 import { missedNotice, SCHEDULING } from '../lib/missed-posts';
-import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
+import { NO_SOCIAL_ACCOUNT, rowActions, planRoomNote } from '../lib/schedule-actions';
 import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
 import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
@@ -296,7 +296,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={zone.shown}
-          note={moving[0] ? testNetworkNote(moving[0].network, connectedCount, social.accounts.length) : null}
+          note={planRoomNote(moving, zone.shown, Date.now()) ?? (moving[0] ? testNetworkNote(moving[0].network, connectedCount, social.accounts.length) : null)}
           current={Date.parse(moving[0]?.publishAt ?? new Date().toISOString())}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {

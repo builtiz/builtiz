@@ -27,7 +27,7 @@ import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost,
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const ALSO_HELD = 'also-held';
-const NONE_CAN_MOVE = 'This post can no longer change its time. Nothing was changed.';
+const NONE_CAN_MOVE = 'This post is posting, posted or on hold, so its time can no longer change. Nothing was changed.';
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
 
 /**

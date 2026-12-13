@@ -238,7 +238,7 @@ export interface RefusedPost<T> {
  * stay, and are named by why (`keptWords`); accounts the API refused are kept apart, with its sentence
  * (`refusedWords`). `problem`: the first refusal's sentence, for when nothing moved. Undo is per post (`undoWholeTime`).
  */
-export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'> & Partial<Pick<Post, 'problem'>>>(
+export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'> & Partial<Pick<Post, 'problem' | 'planUntil'>>>(
   deps: WholePostDeps,
   posts: readonly T[],
   at: number,

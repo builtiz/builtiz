@@ -277,7 +277,9 @@ export class PostsController {
     if (after !== undefined && after !== '' && !cursor) {
       throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
     }
-    return listPosts(this.db, currentAccount(request), view as PostView, cursor, typeof q === 'string' ? q : '');
+    const page = await listPosts(this.db, currentAccount(request), view as PostView, cursor, typeof q === 'string' ? q : '');
+    // A row held for a plan says the day its plan month ends, as the post's own read does (one plan read a page).
+    return { ...page, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), page.posts) };
   }
 
   /** How many posts each of Write's lists holds. Declared before `posts/:id`, so "counts" is never read as an id. */
@@ -298,7 +300,8 @@ export class PostsController {
     if (end.getTime() - start.getTime() > RANGE_LATEST_DAYS * 86_400_000) {
       throw new BadRequestException(`Builtiz shows at most ${RANGE_LATEST_DAYS} days at once. Send a shorter range.`);
     }
-    return listPostsBetween(this.db, currentAccount(request), start, end);
+    const range = await listPostsBetween(this.db, currentAccount(request), start, end);
+    return { ...range, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), range.posts) };
   }
 
   @Get('posts/:id')
@@ -388,7 +391,8 @@ export class PostsController {
       // A post that took the new words and that the settle then held or released is answered as it stands now, in
       // `updated`; the rest of what the settle changed is `alsoChanged`.
       const now = new Map((also.alsoChanged ?? []).map((post) => [post.id, post]));
-      const updated = result.updated.map((post) => now.get(post.id) ?? post);
+      // One that was waiting for the plan before and still is keeps the day its plan month ends.
+      const updated = await withPlanUntil(this.db, this.networks.billing, currentAccount(request), result.updated.map((post) => now.get(post.id) ?? post));
       const mine = new Set(result.updated.map((post) => post.id));
       const others = [...now.values()].filter((post) => !mine.has(post.id));
       return { updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };

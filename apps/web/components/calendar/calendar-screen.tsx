@@ -39,6 +39,7 @@ import { actionsFor, alreadyScheduledAll, changeWholeTimeWithUndo, moveOnCalenda
 import { groupMove } from '../../lib/post-groups';
 import { dropChoice } from '../../lib/post-targets';
 import { failedToRead, loadPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
+import { planRoomNote } from '../../lib/schedule-actions';
 import { canChangeTime, timesInWords } from '../../lib/schedule-times';
 import { browserStorage } from '../../lib/kept-text';
 import { readLastSet } from '../../lib/social-account-choice';
@@ -444,7 +445,7 @@ export function CalendarScreen() {
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={tz}
-          note={moving[0] ? testNetworkNote(moving[0].network, connectedCount, socialAccounts.length) : null}
+          note={planRoomNote(moving, tz, Date.now()) ?? (moving[0] ? testNetworkNote(moving[0].network, connectedCount, socialAccounts.length) : null)}
           current={Date.parse(moving[0]?.publishAt ?? new Date().toISOString())}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {
