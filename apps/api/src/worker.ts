@@ -19,7 +19,7 @@ import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { graceEndedWithPostsWaiting, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory } from './billing/billing-job.js';
+import { reconcilePlans, reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
@@ -111,6 +111,7 @@ async function main(): Promise<void> {
     });
   }
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set() };
   let lastPruned = 0;
   const sweepOnce = async () => {
     const result = await sweep(deps);
@@ -150,6 +151,13 @@ async function main(): Promise<void> {
       try {
         const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
         if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'billing' });
+      }
+      // Stored plans read from the provider again, so a webhook that never arrived cannot leave a plan wrong for good.
+      try {
+        const plans = await reconcilePlans(billingDeps, plansSeen);
+        if (plans.applied > 0 || plans.failed > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'billing' });
       }
