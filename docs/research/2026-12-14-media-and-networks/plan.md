@@ -20,9 +20,9 @@ The current order (PROGRESS "Next"; Launch Task Board): checkout, the assistant 
 | # | Slice | When | Days (build + reviews) | Gate |
 |---|---|---|---|---|
 | 0 | Platform paperwork (founder's hands) and two small changes | Now | His time: Google's step and TikTok's sign-up | Question 1 for Meta |
-| 1 | Image base | After Show HN (Launch 12) | 5 to 7 (converting, the public read path and the per-network choice all land here) | Questions 2 and 5; connected pieces approved |
+| 1 | Image base | After Show HN (Launch 12) | 5 to 7 (converting, the public read path and the per-network choice all land here) | Connected pieces approved (questions 2 and 5 answered 13 Dec) |
 | 2 | Images on each live network, 3 sessions in parallel | After slice 1 merges | 5 calendar days (7 network days) | Slice 1 |
-| 3 | Video base | After launch, after Results (13 Dec, 11) | 5 | Question 2 |
+| 3 | Video base | After launch, after Results (13 Dec, 11) | 5 | FFmpeg measured on a real phone clip (13 Dec, 12) |
 | 4 | Video on each live network | After slice 3 | 4 calendar days | Slice 3 |
 | 5 | YouTube | After slice 3 | 4 | Google's sign-in check |
 | 6 | TikTok | After slice 3 | 6 | TikTok app review, then the audit to go public |
@@ -34,7 +34,7 @@ Images (slices 1 and 2, about 10 to 14 days with live checks) fit Launch 12's 11
 
 - **Founder's hands** (steps, smallest first, in the session's notes, since they name accounts): Google brand verification of the sign-in screen (Google's table: 2 to 3 business days) with the YouTube return address already listed, so verification is not forced again later; a TikTok developer account and its app in sandbox. Meta waits on question 1.
 - **`write:media` on Mastodon now,** while only test accounts are connected: one line in `MASTODON_SCOPES` plus the `scopes` column the Mastodon base card (Task Board 44.883) already plans, so servers register again before real people connect. Later it would force every person to reconnect.
-- **X's image price** (question 3), if the founder chooses to learn it now.
+- **X's image price** (Register 13 Dec, 13): one test post, after the founder's yes to it.
 
 ## Slice 1: the image base (one pull request)
 
@@ -52,7 +52,7 @@ What a person can do: add images to a draft, with alt text on each, choose which
 
 API: `POST /api/media` (a presigned PUT valid 15 minutes, for one `content_type`), `POST /api/media/:id/done` (the API reads the object from R2, checks its first bytes, size and shape, stores its `etag`, and deletes it if refused), `DELETE /api/media/:id`; drafts and posts answer `media: [{id, url, altText, width, height}]`. An upload never finished is removed by the sweep after a day.
 
-**Converting** (question 2, recommended A): on the worker at `/done`, an image larger than the largest chosen network takes is resized, HEIC turned into JPEG, and place data removed; the original is not kept. Which library, with its licence and size, is named in the brief under the dependency rule, with an S3 client.
+**Converting** (Register 13 Dec, 12): on the worker at `/done`, an image larger than the largest chosen network takes is resized, HEIC turned into JPEG, and place data removed; the original is not kept. Which library, with its licence and size, is named in the brief under the dependency rule, with an S3 client.
 
 **Rules, each with a test against real Postgres:**
 
@@ -64,7 +64,7 @@ API: `POST /api/media` (a presigned PUT valid 15 minutes, for one `content_type`
 - **The clocks.** Builtiz sets its own caps below the networks' (for example, at most 10 images and 25 MB each in slice 1), streams from R2 instead of reading into memory (the guarded client reads 1 MB by default), and measures the worst case: 10 images of the cap on X, LinkedIn and Discord, and a Threads carousel inside its 120-second wait, against `prepare`'s clocks and the 300-second ceiling.
 - **"Schedule again" with images** (from the 13 Dec exactly-once audit, which found that Schedule again writes a new row with a fresh `post_key` and `attempts` 0, so no read runs before the send): a post failed as not found after a check, or one stored but answered "limited", must be read once before its images go out again, or the new row can post twice. The brief carries the audit's lower item 5 and its Threads finding as tests for image posts.
 - **Alt text** is offered on every image and refused with a count when over the shortest chosen network's limit, never cut; an empty one is allowed where the network allows it.
-- **Files stay only while needed** (question 5): a sweep deletes files no draft or waiting post uses after the chosen time; R2's own lifecycle rules (deletion "typically within 24 hours", by key prefix only) only clean unfinished uploads.
+- **Files stay only while needed** (Register 13 Dec, 14): a sweep deletes files no draft or waiting post uses after the chosen time; R2's own lifecycle rules (deletion "typically within 24 hours", by key prefix only) only clean unfinished uploads.
 - **Where files sit:** a private R2 bucket in the `us` jurisdiction (fixed at creation). The public read path for fetching networks is built here, not in slice 2: a second bucket for files a waiting post sends by address, on a public custom domain, each file under a long random name and deleted after its post goes out. That makes a waiting image reachable by anyone holding its address for that time; the privacy policy says so, and the path is tried with Threads in tester mode first.
 
 **Expected pieces, in this slice:** reorder by dragging and by keyboard, per-network image choice, a link preview dropped when images are attached (networks show one or the other), Telegram's 1,024-character caption limit with images (against 4,096 for text) counted in the composer, X's one GIF that cannot sit with photos. **Later, with reasons:** cropping to a network's shape (Instagram's 4:5 to 1.91:1) waits for Instagram; an assistant attaching files through the MCP tools waits for a file upload tool and its own Register row.
@@ -73,12 +73,12 @@ API: `POST /api/media` (a presigned PUT valid 15 minutes, for one `content_type`
 
 - The privacy policy: "what Builtiz keeps" names images and alt text; a Cloudflare row in the services table with its region; the X block's "uploads none yet" line; the public read path; how long files stay. Today only test and the owner's accounts exist; once real accounts exist (slices 3 to 7), each change that affects data gets its 30-day email.
 - The deletion page: files go within 7 days.
-- `docs/backup-and-restore.md`: what protects files (question 5).
+- `docs/backup-and-restore.md`: what protects files: the nightly copy kept 7 days (13 Dec, 14).
 - The self-host guide (`README.md`, `.env.example`): the storage values (endpoint, two buckets, access key id, secret, the public address), and a copy without them runs text only.
 - `apps/web/lib/site-networks.ts`: "It does not post images or videos." changes per network in its slice-2 pull request.
 - `apps/web/lib/site-claims.ts`, `README.md`, `apps/web/PRODUCT.md`: images listed once live.
 - The MCP tools: unchanged in this slice; an assistant's draft shows the person's images only after the person adds them.
-- Pricing: a line only if question 5 adds a limit.
+- Pricing: no line; 13 Dec, 14 set no storage limit per plan.
 
 ## Slice 2: images on each live network (three sessions in parallel)
 
@@ -87,14 +87,14 @@ Slice 1 lands everything shared: the contract (`Content` gains `media`), the sha
 | Session | Networks | Notes from the facts |
 |---|---|---|
 | A | Bluesky, Mastodon | Bluesky: 4 images, 2,000,000 bytes, a blob dropped if unused within minutes. Mastodon: `write:media` from slice 0; HEIC refused since 5.0.1; processed at once since 4.0 |
-| B | X, LinkedIn | X: 20 photos or 1 GIF, 5 MB, alt text by a separate call at $0.005 (question 3 settles the post price). LinkedIn: `w_member_social` suffices, but it cannot read an image's processing state, so the create waits a fixed, measured time |
+| B | X, LinkedIn | X: 20 photos or 1 GIF, 5 MB, alt text by a separate call at $0.005 (the 13 Dec, 13 test post settles the post price). LinkedIn: `w_member_social` suffices, but it cannot read an image's processing state, so the create waits a fixed, measured time |
 | C | Telegram, Discord, Threads | Telegram: an album comes back as several messages, each with its own id. Discord: 10 files, 20 MiB. Threads fetches from the public read path; its live check stays in tester mode |
 
 Each ends with its live check on the real network, as every network did. Session C's Threads images wait for the audit's Threads fix (re-read the container when Threads answers "limited"), which is gated before Threads opens anyway.
 
 ## Slice 3: the video base
 
-The same tables (`media.kind = 'video'`, with `duration_ms`), multipart upload to R2 from the browser, each chosen network's size and length checked before Schedule (Telegram's 50 MB and Discord's 20 MiB rule out a 60-second phone clip by size), processing states the person sees ("X is processing your video"), and video uploads measured against the 300-second job ceiling: a long upload runs as its own job before the post's claim, with the post's claim waiting for it, if the measurement says so. Converting (question 2): FFmpeg in its own queue, after a real phone clip is measured.
+The same tables (`media.kind = 'video'`, with `duration_ms`), multipart upload to R2 from the browser, each chosen network's size and length checked before Schedule (Telegram's 50 MB and Discord's 20 MiB rule out a 60-second phone clip by size), processing states the person sees ("X is processing your video"), and video uploads measured against the 300-second job ceiling: a long upload runs as its own job before the post's claim, with the post's claim waiting for it, if the measurement says so. Converting (13 Dec, 12): FFmpeg in its own queue, after a real phone clip is measured.
 
 ## Slice 4: video on each live network
 
@@ -110,7 +110,7 @@ Each is a connector on the shared base with its own stand-in, live check, networ
 
 **Connected pieces for slices 3 to 7** (each listed again in its slice's brief and approved before that build):
 
-- **Video (slices 3 and 4):** FFmpeg in the self-host image and the self-host guide, if question 2 is A; the per-file video cap and any storage limit on the pricing page and in `site-claims.ts`; the privacy page's file lines, with the 30-day email once real accounts exist; `site-networks.ts` per network.
+- **Video (slices 3 and 4):** FFmpeg in the self-host image and the self-host guide; the per-file video cap and any storage limit on the pricing page and in `site-claims.ts`; the privacy page's file lines, with the 30-day email once real accounts exist; `site-networks.ts` per network.
 - **YouTube (slice 5):** its network page and `/networks` row; a YouTube section in the privacy page (YouTube's terms, Google's privacy policy, the revoke link at Google's security settings, the 30-day data rule), which Google's check reads; the deletion page; `.env.example` and the self-host guide for the Google keys.
 - **TikTok (slice 6):** its network page and `/networks` row, saying posts stay private until TikTok's audit; the privacy page's TikTok lines and the deletion page; the self-host guide for its keys.
 - **Instagram (slice 7):** its network page and `/networks` row, saying only Business and Creator accounts connect; the privacy page's Meta lines (shared with Threads) and the deletion page; the self-host guide.

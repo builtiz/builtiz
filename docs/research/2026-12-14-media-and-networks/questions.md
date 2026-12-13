@@ -4,6 +4,8 @@ As of 13 Dec 2026. Five questions, asked once. Already decided and not asked aga
 
 ## 1. A verified business for Meta
 
+**Open:** not needed until Instagram and Threads open to others (13 Dec).
+
 **Why it needs you:** only you can decide on a business and verify it with Meta.
 
 **Found:** Meta's Instagram overview (updated 29 Oct 2026, re-read 13 Dec): Advanced Access, needed to serve accounts the app's owner does not manage, "requires App Review and Business Verification"; Meta's general pages say "may" or "might" (`4-instagram.md`, 2). Business Verification asks for a business "registered with local authorities", its legal name, address, phone and an HTTPS website, and can take up to 14 business days; whether a registered sole trader passes is not stated (`4-instagram.md`, 6, Not confirmed 4 and 5). Without it, an app serves up to 50 testers, and a tester must be "your employee" or act on your behalf by agreement. Threads waits on the same step. TikTok and YouTube need no business on the pages read.
@@ -11,6 +13,8 @@ As of 13 Dec 2026. Five questions, asked once. Already decided and not asked aga
 The options, their costs and a recommendation are in the ops records, since they concern the founder's own business choices (`docs/public-repo.md`).
 
 ## 2. Resize and convert images (and later video) on Builtiz's own worker?
+
+**Answered 13 Dec: A** (Register 13 Dec, 12).
 
 **Why it needs you:** it adds an image library, an S3 client and later FFmpeg to the stack, each a dependency the stack rule asks you to approve, and a bigger worker costs money.
 
@@ -26,6 +30,8 @@ The options, their costs and a recommendation are in the ops records, since they
 **Recommendation: A.** What would change it: the image library's licence or size not fitting; then B for images. **Confidence: 65%.**
 
 ## 3. Learn what an X post with images costs, before checkout goes live?
+
+**Answered 13 Dec: A** (Register 13 Dec, 13). The post still waits on the founder's yes when it is published.
 
 **Why it needs you:** it is a public post on X from Builtiz's account, and the answer may change the pricing page.
 
@@ -58,6 +64,8 @@ Order inside the networks: YouTube, then TikTok, then Instagram, by how soon eac
 **Recommendation: D.** It is B with no waiting on reviews for your own use, and only Instagram's 4 days move AI drafting further. What would change it: early users asking for AI drafting first; then A, still with Threads for your own accounts. **Confidence: 60%.**
 
 ## 5. How long Builtiz keeps images and videos, and their backups
+
+**Answered 13 Dec: A** (Register 13 Dec, 14).
 
 **Why it needs you:** it goes on the privacy policy, and a change to data comes with a 30-day email notice (privacy page, "Before a change that affects your data").
 
