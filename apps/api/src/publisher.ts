@@ -398,7 +398,8 @@ export async function checkPost(
   // the copy's words, key and social account, and the person may have changed any of them after the backup, or moved
   // the post to drafts. So it is neither failed nor sent again: it waits on hold, and the person says what happens.
   // Only for the restore's own check: once a try has gone out since, an absent answer means what it always does.
-  if (post.restoredAt) {
+  // Never a post on Builtiz's test network (no social account): it has no line or button for a pause.
+  if (post.restoredAt && post.socialAccountId) {
     const held = await deps.db
       .update(posts)
       .set({ status: 'on_hold', problem: 'posting_paused', notBefore: null, lastError: 'Not found on the network after a restore from a backup.' })

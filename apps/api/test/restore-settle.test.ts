@@ -375,6 +375,23 @@ describe('the command', () => {
     expect(await read(test.id)).toMatchObject({ status: 'scheduled', problem: null });
   });
 
+  it('a due post on the test network is not sent to be checked, and one caught mid-send there is never paused', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const due = await seedPost(handle, { text: 'test network, due', publishAt: new Date(Date.now() - HOUR), accountId: place.accountId });
+    const sending = await seedPost(handle, { text: 'test network, sending', publishAt: new Date(Date.now() - HOUR), accountId: place.accountId });
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, sending.id));
+    const result = await settle();
+    expect(result.checking).toEqual({ fake: 1 });
+    // Due and never tried: it stays scheduled, with no pause and nothing for the restore email to count.
+    expect(await read(due.id)).toMatchObject({ status: 'scheduled', problem: null });
+    expect(await checkPost(deps, due.id)).toBe('skipped');
+    // Mid-send: its outcome is unknown, so it is read. The test network remembers nothing after a restart, and a
+    // post with no social account has no line or button for a pause: absent fails it, as before a restore.
+    expect(await checkPost(deps, sending.id)).toBe('failed');
+    expect(await read(sending.id)).toMatchObject({ status: 'failed' });
+    expect((await read(sending.id)).problem).not.toBe('posting_paused');
+  });
+
   it('a dry run counts and writes nothing', async () => {
     const place = await connected(new FakeConnector('words'));
     const due = await copied(place, -60);

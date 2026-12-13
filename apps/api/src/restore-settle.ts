@@ -101,8 +101,10 @@ export async function settleRestore(deps: { db: Database; queue: Pick<Queue, 'sc
         `update posts set status = 'unconfirmed', restored_at = now(), requeued_at = now(), not_before = null,
            problem = case when status = 'unconfirmed' and problem = 'unclear' then 'unclear' else null end
          where status in ('publishing', 'unconfirmed')
-           or (status = 'scheduled' and publish_at <= now())
-           or (status = 'on_hold' and publish_at > $1 and publish_at <= now())
+           -- A post on Builtiz's test network (no social account) that was never tried stays as it is: it posts
+           -- nowhere, there is nothing to read, and it has no line or button for a pause.
+           or (status = 'scheduled' and publish_at <= now() and social_account_id is not null)
+           or (status = 'on_hold' and publish_at > $1 and publish_at <= now() and social_account_id is not null)
          returning id, account_id, network, problem`,
         [at],
       );

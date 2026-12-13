@@ -348,6 +348,7 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. |
 | Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |
 | A paused post edited or moved by a route | Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again. |
+| An AI assistant schedules or posts a draft whose post is paused | Builtiz paused this post after it went back to a copy of its data. Nothing was scheduled. The person can post it as planned or change it in Builtiz: {link} ("Nothing was posted." for Post now) |
 | Email after a restore | Subject: Builtiz paused {2} of your posts · Builtiz is checking {3} of your posts (none paused) · Builtiz went back to a copy of its data (only later posts). It says "a copy", "due soon" and "whose time has passed", never "backup" or "Nothing is posted twice". The body is in `apps/api/src/restore-settle.ts`. |
 | Email for late posts | Subject: {3} posts were not posted. It names no network and links to Scheduled (Failed when every post failed). The body is in `apps/api/src/late-posts-email.ts`. |
 
