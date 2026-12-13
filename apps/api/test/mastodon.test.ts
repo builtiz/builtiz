@@ -10,7 +10,8 @@ import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { type Networks } from '../src/networks/social-accounts.js';
-import { cancel, cancelDraft } from '../src/posts.js';
+import { cancel, cancelDraft, schedule } from '../src/posts.js';
+import { readBeforeNewPost } from '../src/read-before-new-post.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -275,7 +276,7 @@ describe('posting to Mastodon once', () => {
     try {
       const refused = await again();
       expect(refused.status).toBe(400);
-      expect(refused.body.message).toBe("Builtiz couldn't check Mastodon for the post that failed. Nothing was scheduled. Look at your posts on Mastodon, then say whether it is there.");
+      expect(refused.body.message).toBe("Builtiz couldn't check Mastodon for the post that failed. Nothing was scheduled. Look at your posts on Mastodon, then say under Scheduled whether it is there.");
       // Handed to the person, as any post Builtiz cannot settle; nothing new was written.
       expect((await handle.db.select().from(posts).where(eq(posts.draftId, draftId))).map((row) => [row.status, row.problem])).toEqual([['unconfirmed', 'unclear']]);
       // While it waits for the answer, neither press makes a second post.
@@ -310,6 +311,24 @@ describe('posting to Mastodon once', () => {
     expect((await handle.db.select().from(posts).where(eq(posts.draftId, there.draftId))).map((row) => row.status)).toEqual(['posted']);
   });
 
+  it('a read that takes too long asks the person; when it then finds the post, the post is Posted all the same', async () => {
+    const slow = await failedAsNotFound('Stored late, read slowly');
+    stand.posts.push(...slow.late);
+    const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, slow.postId));
+    // The server takes longer than the read is given.
+    stand.readDelayMs = 600;
+    try {
+      const answer = await readBeforeNewPost(networks, 50)(handle.db, mine!.accountId, { postId: slow.postId });
+      expect(answer).toMatchObject({ refusal: { reason: "Builtiz couldn't check Mastodon for the post that failed." } });
+      expect(await postRow(slow.postId)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+      // The read was left to finish, and it found the post.
+      await expect.poll(async () => (await postRow(slow.postId)).status, { timeout: 10_000 }).toBe('posted');
+    } finally {
+      stand.readDelayMs = 0;
+    }
+    expect(await postRow(slow.postId)).toMatchObject({ problem: null });
+  });
+
   it('Move to drafts reads Mastodon first too, for one post and for the whole draft, so Move to drafts then Schedule cannot post twice (Register 13 Dec, 42)', async () => {
     // Stored late: the post is Posted, and it is too late to move it.
     const late = await failedAsNotFound('Stored late, then Move to drafts');
@@ -328,7 +347,7 @@ describe('posting to Mastodon once', () => {
     try {
       const refused = await unread.person.agent.post(`/api/posts/${unread.postId}/cancel`).send({});
       expect(refused.status).toBe(409);
-      expect(refused.body.message).toBe("Builtiz couldn't check Mastodon for the post that failed. Nothing was changed. Look at your posts on Mastodon, then say whether it is there.");
+      expect(refused.body.message).toBe("Builtiz couldn't check Mastodon for the post that failed. Nothing was moved to drafts. Look at your posts on Mastodon, then say under Scheduled whether it is there.");
       expect(await postRow(unread.postId)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
     } finally {
       stand.readsDown = false;
@@ -338,6 +357,16 @@ describe('posting to Mastodon once', () => {
     const gone = await failedAsNotFound('Not there, then Move to drafts');
     expectStatus(await gone.person.agent.post(`/api/posts/${gone.postId}/cancel`).send({}), 200);
     expect(await postRow(gone.postId)).toMatchObject({ status: 'canceled' });
+
+    // A post that failed as not found only after the press's read began was not read: a read that names no post, or
+    // other posts, sets nothing aside, by Move to drafts or by Schedule again (the race, made to happen).
+    const raced = await failedAsNotFound('Failed after the read began');
+    const [mine] = await handle.db.select({ accountId: posts.accountId, socialAccountId: posts.socialAccountId }).from(posts).where(eq(posts.id, raced.postId));
+    expect(await cancel(handle.db, mine!.accountId, raced.postId, [unread.postId])).toEqual({ kind: 'not_yet' });
+    const draft = (await raced.person.agent.get(`/api/drafts/${raced.draftId}`)).body;
+    const pressed = await schedule(handle.db, queue, mine!.accountId, raced.draftId, { revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000), socialAccountIds: [mine!.socialAccountId!] }, undefined, undefined, async () => ({ absent: [] }));
+    expect(pressed).toEqual({ kind: 'not_yet' });
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, raced.draftId))).map((row) => [row.status, row.problem])).toEqual([['failed', 'not_found_after_check']]);
 
     // A caller that did not read (an assistant's unschedule, any later one) cannot set such a post aside.
     const unasked = await failedAsNotFound('Not read first');

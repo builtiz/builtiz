@@ -275,8 +275,8 @@ export async function schedule(
   /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
   readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
-  const unread = await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
-  if (unread) return { kind: 'refused', ...unread };
+  const read = await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
+  if (read && 'refusal' in read) return { kind: 'refused', ...read.refusal };
   // The posts this press wrote, for the event sent once the press has committed.
   let scheduled: ScheduledPost[] = [];
   const result = await undoneAs(() =>
@@ -397,7 +397,7 @@ export async function schedule(
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readFirst !== undefined)))
+            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
           if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: 'not_yet' });
@@ -573,18 +573,23 @@ export type CancelResult =
 
 /**
  * A post that failed as "not found" on a network that can show a post late (`readAgainBeforeNewPost`, Mastodon) is
- * set aside, by Schedule again or Move to drafts, only for a caller that read the network first
- * (read-before-new-post.ts; Register 13 Dec 2026, 42). Any other caller leaves it: "not yet".
+ * set aside, by Schedule again or Move to drafts, only when the caller just read the network and it clearly did not
+ * have that post (`readAbsent`, the ids read-before-new-post.ts answers; Register 13 Dec 2026, 42). Any other such
+ * post stays: "not yet". By id, never a yes for the whole press: a post that failed as not found after the read
+ * began was not read.
  */
 const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost);
-const readOrNotNeeded = (read: boolean): SQL =>
-  read || READ_AGAIN_NETWORKS.length === 0 ? sql`true` : sql`not (${posts.status} = 'failed' and ${posts.problem} = 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
+  if (READ_AGAIN_NETWORKS.length === 0) return sql`true`;
+  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} = 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+  return readAbsent.length > 0 ? sql`(not ${unread} or ${inArray(posts.id, [...readAbsent])})` : sql`not ${unread}`;
+};
 
-export async function cancel(db: Database, accountId: string, id: string, /** The caller read the network first (read-before-new-post.ts). */ read = false): Promise<CancelResult> {
+export async function cancel(db: Database, accountId: string, id: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read)))))
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
@@ -925,7 +930,7 @@ export type CancelDraftResult =
  * does not come back, so its failed post stays in Failed instead of being lost (Undo cannot bring a failed post
  * back). Posts that stay are answered.
  */
-export async function cancelDraft(db: Database, accountId: string, draftId: string, /** The caller read the network first (read-before-new-post.ts). */ read = false): Promise<CancelDraftResult> {
+export async function cancelDraft(db: Database, accountId: string, draftId: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelDraftResult> {
   return inTransaction(db, async ({ db: tx }) => {
     const [draft] = await tx
       .select({ id: drafts.id })
@@ -949,7 +954,7 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
     const failed = await tx
       .update(posts)
       .set({ status: 'canceled', canceledAt: sql`now()` })
-      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, readOrNotNeeded(read), sql`not ${started}`))
+      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, readOrNotNeeded(readAbsent), sql`not ${started}`))
       .returning({ id: posts.id });
     const canceled = [...moved, ...failed].map((row) => row.id);
     const kept = await readPostsOfDraft(tx, accountId, draftId);
