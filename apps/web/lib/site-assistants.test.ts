@@ -521,9 +521,10 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(fix('has expired').todo).toContain('"Reconnect"');
     // Seen on 9 Dec only, so it says an earlier test.
     expect(fix('"Couldn\'t connect"').todo).toContain('In an earlier test, the second press opened Builtiz.');
-    // Under "No sign-in" the walk saw no "…" in "Other options"; without "Sign in when needed" (9 Dec), no card.
+    // Under "No sign-in" the walk saw no "…" in "Other options". An add without "Sign in when needed" was not walked:
+    // its fix is step 1's add again, and claims no test.
     expect(fix('there is no "…"').todo).toMatch(/^Choose "OAuth" under "Sign-in method" first\./);
-    expect(fix('shows no card').todo).toContain('In an earlier test, Claude offered to sign in only with "Sign in when needed" on.');
+    expect(fix('shows no card').todo).toBe('Remove Builtiz in Plugins, and add it again as step 1 says, with "OAuth" and "Sign in when needed".');
     // "Drafts only" at Allow, then scheduling allowed in Settings: claude.ai's card, and "Reconnect" on it.
     expect(fix('does not schedule').todo).toContain('"Drafts only"');
     expect(fix('does not schedule').todo).toContain('"Allow additional access to continue"');

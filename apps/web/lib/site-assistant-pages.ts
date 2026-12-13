@@ -277,9 +277,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         { happens: 'In "Add custom connector", the button says "Add anyway".', todo: 'Claude shows this while "Sign in when needed" is off, with a warning that Builtiz didn\'t ask for sign-in. Turn on "Sign in when needed" in "Other options". The button then says "Add".' },
         // Under "No sign-in", the form's own choice ("Detected"), "Other options" held only "+ Add extra header".
         { happens: 'In "Other options", there is no "…".', todo: 'Choose "OAuth" under "Sign-in method" first. In our test, "…" showed with "OAuth", not with "No sign-in".' },
-        // 9 Dec 2026 (the comment on Claude in site-assistants.ts then): without "Sign in when needed", Claude never
-        // offered sign-in. Not walked on 12 Dec.
-        { happens: 'Claude can\'t list your social accounts, and shows no card.', todo: 'Remove Builtiz in Plugins, and add it again as step 1 says. In an earlier test, Claude offered to sign in only with "Sign in when needed" on.' },
+        // Not walked: Builtiz added with "No sign-in", the form's own choice. claude.ai's warning says tools that need an
+        // account need "Sign in when needed", so the fix is the add of step 1, and it claims no result.
+        { happens: 'Claude can\'t list your social accounts, and shows no card.', todo: 'Remove Builtiz in Plugins, and add it again as step 1 says, with "OAuth" and "Sign in when needed".' },
         // Claude's own sentence, written by the model, in one run: key the fix on what it says, not its exact words.
         { happens: 'The first time you ask, Claude says its sign-in to Builtiz has expired.', todo: 'In our test, Claude said this before anyone had signed in, so nothing had expired. Press "Reconnect" on the card "Authorization required", press Allow in Builtiz, then ask again.' },
         // 9 Dec 2026: after the first "Reconnect", a page said "Couldn't connect"; the second worked. Not seen since.
