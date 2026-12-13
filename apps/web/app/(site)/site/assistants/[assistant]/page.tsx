@@ -264,9 +264,10 @@ function ApprovalsPicture({ id, wide, alt }: { id: string; wide: StaticImageData
   const half = (image: StaticImageData) => ({ width: Math.round(image.width / 2), height: Math.round(image.height / 2) });
   const { props } = getImageProps({ src: phone ?? wide, alt, ...half(phone ?? wide), unoptimized: true, loading: 'eager', fetchPriority: 'high' });
   return (
+    // Under 640 px the phone capture is drawn no wider than its own size, so a wide phone does not blow it up.
     <picture>
       {phone ? <source media="(min-width: 640px)" srcSet={wide.src} {...half(wide)} /> : null}
-      <img {...props} alt={alt} className="h-auto w-full rounded-panel shadow-lift" />
+      <img {...props} alt={alt} style={{ ...props.style, ...(phone ? ({ '--phone-width': `${half(phone).width}px` } as CSSProperties) : {}) }} className="h-auto w-full max-w-(--phone-width) rounded-panel shadow-lift sm:max-w-none" />
     </picture>
   );
 }
@@ -398,7 +399,9 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          <figure className="m-0 mt-5 w-full max-w-card">
+          {/* Under 640 px it leaves the step's indent (3.5rem, its number's column), as the chat picture does, so the screen
+              is drawn at almost its own size on a phone (84% in the step's column; the 13 Dec site audit asks 85% or more). */}
+          <figure className="m-0 mt-5 -ml-14 w-[calc(100%+3.5rem)] max-w-card sm:ml-0 sm:w-full">
             {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
             <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
             <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
@@ -426,7 +429,8 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   const image = FORM_PICTURES[id];
   if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
   return (
-    <figure className="m-0 mt-5 w-full max-w-[30rem]">
+    // Under 640 px it leaves the step's indent, as the Allow screen does; it is still wide, so a tap opens it full size.
+    <figure className="m-0 mt-5 -ml-14 w-[calc(100%+3.5rem)] max-w-none sm:ml-0 sm:w-full sm:max-w-[30rem]">
       <FullSize image={image}>
         <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
       </FullSize>
