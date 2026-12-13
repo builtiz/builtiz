@@ -6,14 +6,28 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 /**
- * `scripts/check-names.mjs`, run on a small git repo made for each case. The blocked name is built here reversed, so
- * no line of this file holds it (the check reads this file too).
+ * `scripts/check-names.mjs`, run on a small git repo made for each case. The blocked word here is made up: the real
+ * ones are in no file (docs/public-repo.md). Each case sets the environment itself, so a run inside CI, or on a machine
+ * that has the real words set, reads the same.
  */
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const NAME = [...'natnihC'].reverse().join('');
+const NAME = 'Quillfeather';
 let root = '';
 
-function run(files: Record<string, string | Buffer>, options: { commitMessage?: string; prTitle?: string } = {}) {
+type Options = {
+  commitMessage?: string;
+  prTitle?: string;
+  /** BLOCKED_NAMES as the check gets it; null leaves it unset. */
+  names?: string | null;
+  /** The lines of an untracked `.check-names.local` at the repo's root. */
+  localFile?: string;
+  /** Run as GitHub Actions does. */
+  ci?: boolean;
+  /** Run as a pull request from a fork does. */
+  fork?: boolean;
+};
+
+function run(files: Record<string, string | Buffer>, options: Options = {}) {
   root = mkdtempSync(join(tmpdir(), 'check-names-'));
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
@@ -26,8 +40,16 @@ function run(files: Record<string, string | Buffer>, options: { commitMessage?: 
   }
   git('add', '-A');
   git('commit', '-q', '--allow-empty', '-m', options.commitMessage ?? 'change');
+  // Written after the commit, so it is untracked, as the ignored file is in the real repo.
+  if (options.localFile !== undefined) writeFileSync(join(root, '.check-names.local'), options.localFile);
+  const env: NodeJS.ProcessEnv = { ...process.env, PR_TITLE: options.prTitle ?? '' };
+  for (const key of ['BLOCKED_NAMES', 'CI', 'GITHUB_ACTIONS', 'PR_FROM_FORK']) delete env[key];
+  const names = options.names === undefined ? NAME : options.names;
+  if (names !== null) env.BLOCKED_NAMES = names;
+  if (options.ci) env.GITHUB_ACTIONS = 'true';
+  if (options.fork) env.PR_FROM_FORK = 'true';
   const args = [join(repo, 'scripts/check-names.mjs'), ...(options.commitMessage ? ['--commits', 'HEAD~1..HEAD'] : [])];
-  const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', env: { ...process.env, PR_TITLE: options.prTitle ?? '' } });
+  const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', env });
   return { failed: result.status !== 0, out: `${result.stdout}${result.stderr}` };
 }
 
@@ -74,5 +96,47 @@ describe('the name check', () => {
     expect(title.failed).toBe(true);
     expect(title.out).toContain('the pull request title');
     expect(run({}, { commitMessage: 'A clean message', prTitle: 'A clean title' }).failed).toBe(false);
+  });
+
+  it('reads several words, and is not fooled by a stray comma, a space or a dot in the list', () => {
+    const names = ` ${NAME},, Vandersnoot. ,\n`;
+    expect(run({ 'docs/a.md': 'The founder decided. Every line is fine.\n' }, { names }).failed).toBe(false);
+    expect(run({ 'docs/a.md': 'by quillfeather\n' }, { names }).failed).toBe(true);
+    expect(run({ 'docs/a.md': 'by Vandersnoot.\n' }, { names }).failed).toBe(true);
+    // The dot is a dot, not "any letter".
+    expect(run({ 'docs/a.md': 'by Vandersnooty\n' }, { names }).failed).toBe(false);
+  });
+
+  it('reads the words from .check-names.local, one per line, when BLOCKED_NAMES is not set', () => {
+    const localFile = `${NAME}\n\nVandersnoot\n`;
+    const result = run({ 'docs/a.md': 'asked vandersnoot today\n' }, { names: null, localFile });
+    expect(result.failed).toBe(true);
+    expect(result.out).toContain('docs/a.md:1');
+    expect(run({ 'docs/a.md': 'The founder decided.\n' }, { names: null, localFile }).failed).toBe(false);
+  });
+
+  it('with no words on a local run, says it was skipped and passes', () => {
+    for (const names of [null, '', ' , ']) {
+      const result = run({ 'docs/a.md': `asked ${NAME} today\n` }, { names });
+      expect(result.failed).toBe(false);
+      expect(result.out).toContain('check-names: skipped, no blocked names set (BLOCKED_NAMES or .check-names.local).');
+      expect(result.out).not.toContain('none names the founder');
+    }
+  });
+
+  it('with no words in CI, fails: the secret is expected there', () => {
+    const result = run({ 'docs/a.md': 'The founder decided.\n' }, { names: '', ci: true });
+    expect(result.failed).toBe(true);
+    expect(result.out).toContain('check-names: BLOCKED_NAMES is empty in CI; the check cannot run.');
+    // An ignored local file does not stand in for the secret in CI.
+    expect(run({}, { names: null, ci: true, localFile: `${NAME}\n` }).failed).toBe(true);
+  });
+
+  it('with no words in CI on a pull request from a fork, warns and passes', () => {
+    const result = run({ 'docs/a.md': 'The founder decided.\n' }, { names: '', ci: true, fork: true });
+    expect(result.failed).toBe(false);
+    expect(result.out).toContain('::warning::check-names: skipped, no blocked names set');
+    // A fork with the words set is still checked.
+    expect(run({ 'docs/a.md': `by ${NAME}\n` }, { ci: true, fork: true }).failed).toBe(true);
   });
 });

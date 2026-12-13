@@ -4,14 +4,16 @@
 // request's title when PR_TITLE is set. Docs, code and research notes say "the founder" or "Builtiz" instead
 // (docs/public-repo.md). `pnpm check:copy` runs it on the files; CI also runs it on the pull request's commits.
 //
-// The blocked names are kept reversed here, so this file does not match itself. Matching ignores case. Only
-// third-party licence texts are skipped: a file named LICENSE, LICENCE, COPYING or NOTICE, with no extension or
-// .txt or .md, at the root or in a `licenses` or `licences` folder. A file such as notice.tsx is scanned.
+// The blocked words are in no file here. They come from BLOCKED_NAMES (comma-separated; in CI, the Actions secret of
+// that name), or on a local run from the ignored file `.check-names.local` at the repo's root (one word per line).
+// With no words the check cannot look, and says so: "skipped" on a local run, a warning on a pull request from a fork
+// (GitHub passes a fork no secrets), a failure anywhere else in CI. Matching ignores case. Only third-party licence
+// texts are skipped: a file named LICENSE, LICENCE, COPYING or NOTICE, with no extension or .txt or .md, at the root or
+// in a `licenses` or `licences` folder. A file such as notice.tsx is scanned.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const BLOCKED = ['natnihc', 'rakkaht'].map((word) => [...word].reverse().join(''));
-const pattern = new RegExp(BLOCKED.join('|'), 'i');
+const LOCAL_FILE = '.check-names.local';
 const LICENCE_NAME = /^(LICEN[CS]E|COPYING|NOTICE)(\.(txt|md))?$/i;
 
 /** True for a third-party licence text: its name, at the root or inside a licences folder. */
@@ -22,11 +24,36 @@ export function isLicenceText(path) {
   return parts.length === 1 || parts.slice(0, -1).some((folder) => /^licen[cs]es$/i.test(folder));
 }
 
+/** The words in a list: split at commas and line ends, with spaces and empty entries dropped. */
+function wordsIn(text) {
+  return text.split(/[,\r\n]/).map((word) => word.trim()).filter(Boolean);
+}
+
+/**
+ * The blocked words: BLOCKED_NAMES, else the local file. In CI only the secret counts, so a missing secret is never
+ * papered over by a file someone committed.
+ */
+export function blockedNames({ env = process.env, inCi = false } = {}) {
+  const fromEnv = wordsIn(env.BLOCKED_NAMES ?? '');
+  if (fromEnv.length > 0 || inCi) return fromEnv;
+  try {
+    return wordsIn(readFileSync(LOCAL_FILE, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+/** One case-blind pattern for the words, each matched as written (a dot is a dot). */
+export function patternFor(names) {
+  return new RegExp(names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
+}
+
 /**
  * Where a file's bytes name someone: line numbers for text. A binary file (a NUL byte) is read three ways, so the
  * metadata of an image (EXIF and XMP hold an author as plain or UTF-8 text) and UTF-16 text are both found.
  */
-export function namesIn(bytes) {
+export function namesIn(bytes, pattern) {
   if (!bytes.includes(0)) {
     const lines = [];
     bytes.toString('utf8').split('\n').forEach((line, index) => {
@@ -43,8 +70,19 @@ export function namesIn(bytes) {
 
 function main() {
   const args = process.argv.slice(2);
+  const inCi = process.env.GITHUB_ACTIONS === 'true';
+  const names = blockedNames({ inCi });
+  if (names.length === 0) {
+    const skipped = `check-names: skipped, no blocked names set (BLOCKED_NAMES or ${LOCAL_FILE}).`;
+    if (!inCi) return console.log(skipped);
+    // A fork is told apart by what GitHub says of the pull request (ci.yml passes it), never by the secret being empty.
+    if (process.env.PR_FROM_FORK === 'true') return console.log(`::warning::${skipped}`);
+    console.error('check-names: BLOCKED_NAMES is empty in CI; the check cannot run.');
+    process.exit(1);
+  }
+  const pattern = patternFor(names);
   const found = [];
-  const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
+  const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0');
   for (const file of files) {
     // A file's path can name someone too.
     if (pattern.test(file)) found.push(`${file} (its path)`);
@@ -55,7 +93,7 @@ function main() {
     } catch {
       continue; // listed but not on disk (deleted in the working tree)
     }
-    for (const where of namesIn(bytes)) found.push(`${file}:${where}`);
+    for (const where of namesIn(bytes, pattern)) found.push(`${file}:${where}`);
   }
   const range = args[0] === '--commits' ? args[1] : undefined;
   if (range) {
