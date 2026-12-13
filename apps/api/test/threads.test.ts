@@ -253,6 +253,31 @@ describe('posting to Threads', () => {
     expect(stand.containerCreates).toBe(containers + 1);
   });
 
+  it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text: 'stored, then a limit' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }), 201).body;
+    const postId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('stored_limited');
+    // Not back to Scheduled as if unsent: Checking, so nothing a person presses can send it again.
+    expect(await publishPost(deps, postId)).toBe('unconfirmed');
+    // The person chooses the same account again, then moves it to drafts and schedules again.
+    await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: id });
+    await person.agent.post(`/api/posts/${postId}/cancel`).send({});
+    const draft = (await person.agent.get(`/api/drafts/${made.id}`)).body;
+    const again = await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id });
+    for (const post of (again.body.posts ?? []) as Array<{ id: string }>) {
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, post.id));
+      await publishPost(deps, post.id);
+    }
+    // The check finds the one post Threads has.
+    expect(await checkPost(deps, postId)).toBe('posted');
+    expect(stand.postsOf(MAYA, { text: 'stored, then a limit' })).toBe(1);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'posted' });
+  });
+
   it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {
     const person = await api.person();
     const id = await connectThreads(person);

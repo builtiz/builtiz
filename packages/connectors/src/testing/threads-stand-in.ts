@@ -26,6 +26,8 @@ export type ThreadsPublishStep =
   | 'expired'
   /** Code 4: too many calls, or the 250 posts of the last 24 hours. */
   | 'limited'
+  /** Published, and still answered with code 4. Not seen from real Threads; the engine's rules assume it can happen. */
+  | 'stored_limited'
   /** Code 100: refused for a reason Builtiz does not name. */
   | 'refused'
   /** Code 368: the profile is blocked from posting. */
@@ -411,6 +413,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         stand.posts.push(post);
         container.status = 'PUBLISHED';
         if (step === 'lost_reply') return void req.socket.destroy();
+        if (step === 'stored_limited') return graphError(res, 400, 4, 'Application request limit reached');
         return send(res, 200, { id: post.id });
       }
 

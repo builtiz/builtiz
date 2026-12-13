@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 11 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92) and Discord are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 13 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92) and Discord are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
@@ -115,7 +115,7 @@ What each answer means (`classifyThreadsAnswer`; Threads documents almost none o
 | 190 | The sign-in is refused: needs reconnecting. Subcode 463 (ran out): renewed once and sent again |
 | 10, 200–299 | A permission is missing: needs reconnecting |
 | 368 | The profile is blocked from posting: on hold, `account_cannot_post` |
-| 429, 4, 17, 32, 613 | Limited: waits an hour |
+| 429, 4, 17, 32, 613 | Limited: waits an hour. At the publish, the container is read again, as for a refusal: a limit only when it reads as not published; published or unreadable is unclear, so the post goes to Checking and never back to Scheduled as unsent (audit, 13 Dec) |
 | 9007 | The container is not ready: not sent, the next try uses it |
 | 5xx, 1, 2, `is_transient` | At the container: not sent. At the publish: unclear, checked by the container |
 | `THREADS_API__LINK_LIMIT_EXCEEDED`, any other 4xx | Refused. At the publish, the container is read again: refused when it reads clearly as not published, or is gone; published or unreadable is unclear, never failed |
