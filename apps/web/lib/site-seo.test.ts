@@ -67,8 +67,8 @@ describe('search fields', () => {
   });
 
   it('names the plans in the pricing title, from their list, with no number', () => {
-    expect(fullTitle(SITE_SEO['/pricing'])).toBe('Pricing: Free, Builder and Pro plans, Builtiz');
-    expect(SITE_SEO['/pricing'].title).toBe(`Pricing: ${planNames()} plans`);
+    expect(fullTitle(SITE_SEO['/pricing'])).toBe('Builtiz pricing: Free, Builder and Pro plans');
+    expect(SITE_SEO['/pricing'].title).toBe(`Builtiz pricing: ${planNames()} plans`);
     expect(SITE_SEO['/pricing'].title).not.toMatch(/\d/);
   });
 
@@ -76,6 +76,9 @@ describe('search fields', () => {
     const layout = readFileSync(join(__dirname, '..', 'app/(site)/layout.tsx'), 'utf8');
     expect(layout).toContain('title: { default: SITE_NAME, template: TITLE_TEMPLATE }');
     expect(layout).toMatch(/import \{ SITE_NAME, TITLE_TEMPLATE \} from '@\/lib\/site-seo';/);
+    // The app's own screens keep the same template in app/layout.tsx: the two may never differ.
+    const app = readFileSync(join(__dirname, '..', 'app/layout.tsx'), 'utf8');
+    expect(app).toContain(`title: { default: '${SITE_NAME}', template: '${TITLE_TEMPLATE}' }`);
   });
 
   it('says "scheduler" in the home page title and description, set whole', () => {

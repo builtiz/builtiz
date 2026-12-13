@@ -9,6 +9,9 @@ import { SITE_PAGES } from './site-pages';
 const web = join(__dirname, '..');
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
+// Tested on a set day, so a later walk (a new lastTested) leaves these tests as they are.
+const testedOn = (iso: string) => [{ ...claude, lastTested: iso }];
+const shownOn = (on: string, tested = testedOn('2026-12-12')) => ({ assistants: shownAssistants(day(on), tested) });
 
 describe('the one list of pages (the 13 Dec site audit)', () => {
   it('lists home, the network part, the assistant part, then the site\'s own pages, in the sitemap\'s order', () => {
@@ -25,7 +28,8 @@ describe('the one list of pages (the 13 Dec site audit)', () => {
 
   it('draws a list page only while it has a page to list, and hides an assistant 90 days after its test', () => {
     expect(siteMap(day('2026-12-13'), { networks: [], assistants: [] }).map((page) => page.href)).toEqual(['/', ...SITE_PAGES.map((page) => page.href)]);
-    expect(sitemapPaths(day('2027-03-12')).filter((path) => path.startsWith(ASSISTANTS_HREF))).toEqual([]);
+    expect(sitemapPaths(day('2027-03-11'), shownOn('2027-03-11')).filter((path) => path.startsWith(ASSISTANTS_HREF))).toEqual([ASSISTANTS_HREF, '/assistants/claude']);
+    expect(sitemapPaths(day('2027-03-12'), shownOn('2027-03-12')).filter((path) => path.startsWith(ASSISTANTS_HREF))).toEqual([]);
   });
 
   it('refuses two pages at one address, so no link is listed twice', () => {
@@ -38,15 +42,15 @@ describe('the one list of pages (the 13 Dec site audit)', () => {
 
   it('gives a page drawn today its metadata, and a page not drawn none', () => {
     expect(pageMetadata('/pricing', day('2026-12-13')).alternates?.canonical).toBe('/pricing');
-    expect(pageMetadata('/assistants/claude', day('2026-12-13')).title).toEqual({ absolute: 'Builtiz in Claude: draft and schedule posts' });
-    expect(pageMetadata('/assistants/claude', day('2027-03-12'))).toEqual({});
-    expect(pageMetadata('/assistants', day('2027-03-12'))).toEqual({});
-    expect(pageMetadata('/nope', day('2026-12-13'))).toEqual({});
+    expect(pageMetadata('/assistants/claude', day('2026-12-13'), shownOn('2026-12-13')).title).toEqual({ absolute: 'Builtiz in Claude: draft and schedule posts' });
+    expect(pageMetadata('/assistants/claude', day('2027-03-12'), shownOn('2027-03-12'))).toEqual({});
+    expect(pageMetadata('/assistants', day('2027-03-12'), shownOn('2027-03-12'))).toEqual({});
+    expect(pageMetadata('/assistants/nope', day('2026-12-13'))).toEqual({});
   });
 
   it('is read by no browser code: the bar\'s links get their places from the server', () => {
     const browser = ['components/site/bar-link.tsx', 'components/site/launch-button.tsx', 'components/site/early-access-form.tsx', 'lib/site-bar.ts'];
-    for (const file of browser) expect(readFileSync(join(web, file), 'utf8'), file).not.toMatch(/site-map/);
+    for (const file of browser) expect(readFileSync(join(web, file), 'utf8'), file).not.toMatch(/from '[^']*site-map'/);
   });
 });
 
@@ -76,9 +80,10 @@ describe("the site bar's links", () => {
     ]);
   });
 
-  it('shows AI assistants from the assistants tested within 90 days: on 10 Dec 2026, not on 12 Mar 2027', () => {
-    expect(barLinks(siteMap(day('2026-12-10'))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing']);
-    expect(barLinks(siteMap(day('2027-03-12'))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
+  it('shows AI assistants from the assistants tested within 90 days: tested 10 Dec 2026, shown that day, not on 10 Mar 2027', () => {
+    const tested = testedOn('2026-12-10');
+    expect(barLinks(siteMap(day('2026-12-10'), shownOn('2026-12-10', tested))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing']);
+    expect(barLinks(siteMap(day('2027-03-10'), shownOn('2027-03-10', tested))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
   });
 
   it('leaves Networks and AI assistants out when neither has a page, so no link leads to a missing page', () => {
@@ -116,7 +121,7 @@ describe("the footer's groups", () => {
   });
 
   it('leaves out a group with no page, but always draws Builtiz, which holds Sign in', () => {
-    const groups = footerGroups(siteMap(day('2027-03-12'), { networks: [], pages: [] }));
+    const groups = footerGroups(siteMap(day('2027-03-12'), { networks: [], assistants: [], pages: [] }));
     expect(groups).toEqual([{ title: 'Builtiz', links: [] }]);
   });
 });

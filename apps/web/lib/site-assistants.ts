@@ -271,7 +271,7 @@ export function shownAssistants(day: Date = new Date(), all: readonly Assistant[
 }
 
 /** An assistant's own page. */
-export function assistantHref(assistant: Pick<Assistant, 'id'>): string {
+export function assistantHref(assistant: Pick<Assistant, 'id'>): `/assistants/${string}` {
   return `${ASSISTANTS_HREF}/${assistant.id}`;
 }
 

@@ -136,6 +136,17 @@ describe('words written in braces and in a question, in the copy check (13 Dec s
     }
   });
 
+  it("reads a picture's caption and a fieldset's legend, and words behind an `as`", () => {
+    for (const code of [
+      'export const H = () => <Shot caption="Pick a channel to post in." />;\n',
+      'export const H = () => <Choice legend="Which channel is it on?" />;\n',
+      "export const H = () => <p>{'Pick a channel to post in.' as string}</p>;\n",
+    ]) {
+      const result = check({ 'apps/web/components/home-words.tsx': code });
+      expect(result.errors.join('\n'), code).toMatch(/"channel" is not a word users see/);
+    }
+  });
+
   it('leaves a value built only from code, which holds no words of its own', () => {
     const result = check({ 'apps/web/components/home-words.tsx': 'export const H = ({ place }: { place: string }) => <p>{`${place[0].toUpperCase()}${place.slice(1)}`}</p>;\n' });
     expect(result.errors).toEqual([]);
@@ -143,17 +154,37 @@ describe('words written in braces and in a question, in the copy check (13 Dec s
 });
 
 describe("the assistants' test days in the copy check (step 7)", () => {
-  it('warns from day 75 after a test, says when the page goes, and keeps warning once it is hidden; it never fails the check', () => {
-    expect(check({}, '2026-12-13').warnings.filter((line) => line.includes('site-assistants'))).toEqual([]);
-    const due = check({}, '2027-03-01');
+  // Its own file, with set days, so a later walk of a real assistant leaves this test as it is.
+  const assistants = (claude: string, codex = '2026-12-01') =>
+    `export const TEST_GOOD_DAYS = 90;\nexport const TEST_DUE_DAYS = 75;\nexport const ASSISTANTS = [\n  { id: 'claude', name: 'Claude', lastTested: '${claude}' },\n  { id: 'codex', name: 'Codex', lastTested: '${codex}' },\n  { id: 'zed', name: 'Zed', lastTested: null },\n];\n`;
+  const about = (result: { warnings: string[] }, name: string) => result.warnings.filter((line) => line.includes(`${name}'s steps`));
+
+  it('warns from day 75 after a test, naming the assistant and when its page goes, and keeps warning once it is hidden; it never fails the check', () => {
+    // Tested 12 Dec: day 74 is 24 Feb, day 75 is 25 Feb, hidden from 12 Mar.
+    expect(about(check({ 'apps/web/lib/site-assistants.ts': assistants('2026-12-12') }, '2027-02-24'), 'Claude')).toEqual([]);
+    const due = check({ 'apps/web/lib/site-assistants.ts': assistants('2026-12-12') }, '2027-02-25');
     expect(due.failed).toBe(false);
-    expect(due.warnings.join('\n')).toMatch(/site-assistants\.ts:\d+: an assistant's steps were last tested \d+ days ago .* its page is hidden in \d+ days/);
-    expect(check({}, '2027-04-01').warnings.join('\n')).toMatch(/and its page is hidden; test them again/);
+    expect(about(due, 'Claude').join('\n')).toMatch(/site-assistants\.ts:4: Claude's steps were last tested 75 days ago \(2026-12-12\), and its page is hidden in 15 days/);
+    expect(about(check({ 'apps/web/lib/site-assistants.ts': assistants('2026-12-12') }, '2027-03-12'), 'Claude').join('\n')).toMatch(/and its page is hidden; test them again/);
+    // Each assistant on its own line, by name; one never tested is not warned about.
+    expect(about(due, 'Codex')).toHaveLength(1);
+    expect(about(due, 'Zed')).toEqual([]);
+  });
+
+  it('fails on a test day that does not exist, which would hide the page at once without a word', () => {
+    const result = check({ 'apps/web/lib/site-assistants.ts': assistants('2026-02-31') }, '2026-12-13');
+    expect(result.failed).toBe(true);
+    expect(result.errors.join('\n')).toMatch(/Claude's lastTested '2026-02-31' is not a day/);
   });
 
   it('fails when it can read no test day, so its warning never goes quiet by finding nothing', () => {
     const result = check({ 'apps/web/lib/site-assistants.ts': 'export const TEST_GOOD_DAYS = 90;\n' });
     expect(result.failed).toBe(true);
     expect(result.errors.join('\n')).toMatch(/step 7 found no TEST_DUE_DAYS/);
+  });
+
+  it('refuses a CHECK_COPY_TODAY that is not a day, rather than printing "NaN days"', () => {
+    const result = check({}, '2026-13-45');
+    expect(result.failed).toBe(true);
   });
 });

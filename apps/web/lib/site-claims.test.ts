@@ -2,6 +2,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { CLOSED_WORDS, closedLine, emailListOpen, FEATURES, HOME_WORDS, PRIVACY_HREF, PRODUCT_LINES, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
@@ -151,9 +152,21 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
 
   it('are all in lib, where the copy check reads them: the page types no sentence of its own', () => {
     // No question, answer or sentence in quotes in the page; its words come from HOME_WORDS and the lists beside it.
-    expect(home).not.toMatch(/q="/);
-    expect(home).not.toMatch(/\{'[A-Z][^']*\.'\}/);
-    expect(home).not.toMatch(/>\s*[A-Z][a-z]+( [a-z]+)+\.\s*</);
+    // Read as JSX, so code (`=>`) is never taken for text: a sentence is words ending in . ? or !, whatever its case,
+    // typed between tags, as a string in braces, or as a `q`; a heading's few words ("Where Builtiz posts") are not one.
+    const sentence = (text: string) => /\p{L}{2,}/u.test(text) && /[.?!]\s*$/.test(text.trim());
+    const typed: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxText(node) && sentence(node.text)) typed.push(node.text.trim());
+      if (ts.isJsxAttribute(node) && node.name.getText() === 'q' && node.initializer) {
+        const init = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
+        if (init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init))) typed.push(`q=${init.getText()}`);
+      }
+      if (ts.isJsxExpression(node) && node.expression && (ts.isStringLiteral(node.expression) || ts.isNoSubstitutionTemplateLiteral(node.expression)) && sentence(node.expression.text)) typed.push(node.expression.text);
+      ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile('page.tsx', home, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    expect(typed).toEqual([]);
     expect(home).toContain('HOME_WORDS.demo.a');
   });
 
@@ -174,6 +187,8 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   });
 
   it('says "not open yet" in one sentence everywhere: the home and pricing email sections and the line under a page\'s lead', () => {
+    // Its words by value, as the Register (13 Dec, 5) settled them.
+    expect(CLOSED_WORDS).toBe('Builtiz is not open to new accounts yet.');
     expect(HOME_WORDS.launchLine).toBe(CLOSED_WORDS);
     expect(closedLine({ prelaunch: true, emailList: true })).toEqual({ words: CLOSED_WORDS, email: true });
     expect(closedLine({ prelaunch: false, emailList: true })).toBeNull();

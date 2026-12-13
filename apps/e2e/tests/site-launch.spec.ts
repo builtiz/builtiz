@@ -66,10 +66,37 @@ for (const size of sizes) {
       await expect(page).toHaveURL(/\/pricing#early-access$/);
       await typesInField(page);
     });
+
+    test('pricing\'s "Leave your email" pressed when the address already ends in #early-access still puts the cursor in the field', async ({ page }) => {
+      await page.goto(`${E2E.siteUrl}/pricing`);
+      // The bar's button sets the address without a `hashchange`; then the visitor scrolls up and presses the link.
+      await tabTo(page, 'Email me at launch');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#early-access-email')).toBeFocused();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.getByRole('link', { name: 'Leave your email' }).click();
+      await typesInField(page);
+      // And a second press of the link, with the cursor moved away.
+      await page.locator('#early-access-email').fill('');
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.getByRole('link', { name: 'Leave your email' }).click();
+      await typesInField(page);
+    });
+
+    test('a reload at the form\'s address with the page scrolled back to its top leaves the cursor where it was', async ({ page }) => {
+      await page.goto(`${E2E.siteUrl}/#early-access`);
+      await expect(page.locator('#early-access-email')).toBeFocused();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.reload();
+      await expect(page.locator('form button[type=submit]')).toBeEnabled();
+      await expect(page.locator('#early-access-email')).not.toBeFocused();
+    });
   });
 }
 
 test('the home page opened at its top leaves the cursor where it was', async ({ page }) => {
   await page.goto(`${E2E.siteUrl}/`);
+  // Once the form's code has run (its button is pressable from then), so a focus that came late would show.
+  await expect(page.locator('form button[type=submit]')).toBeEnabled();
   await expect(page.locator('#early-access-email')).not.toBeFocused();
 });

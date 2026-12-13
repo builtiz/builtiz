@@ -298,12 +298,14 @@ if (ts) {
   };
 
   // The attributes whose value a person reads or hears; `q` is a question's words (`Question` on the public pages).
-  const TEXT_ATTRIBUTES = /^(aria-label|title|placeholder|alt|label|q)$/;
+  // A prop a component shows as words: the HTML ones, and this repo's own (a question's `q`, a picture's `caption`, a
+  // fieldset's `legend`, a hint, the thing a Copy button names, a waiting line).
+  const TEXT_ATTRIBUTES = /^(aria-label|title|placeholder|alt|label|q|caption|legend|hint|what|waitingWords|showLabel)$/;
   // The strings an expression in braces shows: itself, either side of `? :`, `??` and `||`, the right side of `&&`, and
-  // inside parentheses. Not a string it compares (`id === 'claude'`), looks up or passes to a function.
+  // inside parentheses or an `as`. Not a string it compares (`id === 'claude'`), looks up or passes to a function.
   const shownLiterals = (expression) => {
     if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression) || ts.isTemplateExpression(expression)) return [expression];
-    if (ts.isParenthesizedExpression(expression)) return shownLiterals(expression.expression);
+    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) return shownLiterals(expression.expression);
     if (ts.isConditionalExpression(expression)) return [...shownLiterals(expression.whenTrue), ...shownLiterals(expression.whenFalse)];
     if (ts.isBinaryExpression(expression)) {
       const op = expression.operatorToken.kind;
@@ -424,6 +426,7 @@ const today = (() => {
   const set = process.env.CHECK_COPY_TODAY;
   if (set && !/^\d{4}-\d{2}-\d{2}$/.test(set)) throw new Error(`CHECK_COPY_TODAY must be YYYY-MM-DD, not ${set}`);
   const now = set ? new Date(`${set}T00:00:00Z`) : new Date();
+  if (set && (Number.isNaN(now.getTime()) || now.toISOString().slice(0, 10) !== set)) throw new Error(`CHECK_COPY_TODAY is not a day: ${set}`);
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
 })();
 {
@@ -450,12 +453,20 @@ const today = (() => {
   const tests = [...src.matchAll(/lastTested:\s*'(\d{4}-\d{2}-\d{2})'/g)];
   if (!due || !good || tests.length === 0) errors.push(`${file}: step 7 found no TEST_DUE_DAYS, TEST_GOOD_DAYS or lastTested day to read; fix the step to read the file as it is now`);
   else for (const m of tests) {
-    const age = Math.round((today - Date.parse(`${m[1]}T00:00:00Z`)) / 86_400_000);
-    if (age < due) continue;
     const line = src.slice(0, m.index).split('\n').length;
+    // The assistant is the last name written before its test day (its entry's `name`).
+    const name = [...src.slice(0, m.index).matchAll(/\bname:\s*'([^']+)'/g)].at(-1)?.[1] ?? 'An assistant';
+    const tested = Date.parse(`${m[1]}T00:00:00Z`);
+    // A day that does not exist hides the page at once (`testAge`), so it fails here rather than going quiet.
+    if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== m[1]) {
+      errors.push(`${file}:${line}: ${name}'s lastTested '${m[1]}' is not a day, so its page is hidden; write the day it was tested`);
+      continue;
+    }
+    const age = Math.round((today - tested) / 86_400_000);
+    if (age < due) continue;
     const state = age < good ? `its page is hidden in ${good - age} days` : 'its page is hidden';
-    warnings.push(`${file}:${line}: an assistant's steps were last tested ${age} days ago (${m[1]}), and ${state}; test them again on the real assistant and update lastTested`);
-    if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::Assistant steps last tested ${m[1]}, ${age} days ago; ${state}. Test them again and update lastTested.`);
+    warnings.push(`${file}:${line}: ${name}'s steps were last tested ${age} days ago (${m[1]}), and ${state}; test them again on the real assistant and update lastTested`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::${name}'s steps last tested ${m[1]}, ${age} days ago; ${state}. Test them again and update lastTested.`);
   }
 }
 

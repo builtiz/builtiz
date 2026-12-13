@@ -63,9 +63,10 @@ export const SITE_SEO = {
     description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
   },
   // The plans (lib/site-pricing.ts). The title names the plans, from their list, and neither names a number, so a new
-  // price cannot leave them wrong ("Pricing, Builtiz" alone used 16 of about 60 characters: the 13 Dec site audit).
+  // price cannot leave them wrong ("Pricing, Builtiz" alone used 16 of about 60 characters: the 13 Dec site audit). It
+  // leads with Builtiz, as people search for it, and so is set whole: after the template it read as a list of four.
   '/pricing': {
-    title: `Pricing: ${planNames()} plans`,
+    title: `${SITE_NAME} pricing: ${planNames()} plans`,
     description: 'Builtiz plans and prices: a free plan with no card, and two paid plans that add posting on X. Paid monthly or yearly.',
   },
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.

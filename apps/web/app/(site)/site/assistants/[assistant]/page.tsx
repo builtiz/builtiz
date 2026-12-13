@@ -249,10 +249,11 @@ function ApprovalsPicture({ id, wide, alt, caption }: { id: string; wide: Static
   const { props } = getImageProps({ src: phone ?? wide, alt, ...half(phone ?? wide), unoptimized: true, loading: 'eager', fetchPriority: 'high' });
   return (
     // Under 40rem the figure, caption too, is no wider than the phone capture's own size, so a wide phone does not blow
-    // it up and the caption keeps to the picture's width.
+    // it up and the caption keeps to the picture's width. From 40rem, never past the wide capture's own size either: a
+    // cap in rem alone drew it at 125% at a 20 px browser font (bundle B's review).
     <figure
-      style={phone ? ({ '--phone-width': `${half(phone).width}px` } as CSSProperties) : undefined}
-      className={`m-0 w-full max-w-[42.5rem] lg:w-[45%] lg:shrink-0 xl:w-1/2 ${phone ? 'max-sm:max-w-(--phone-width)' : ''}`}
+      style={{ '--wide-width': `${half(wide).width}px`, ...(phone ? { '--phone-width': `${half(phone).width}px` } : {}) } as CSSProperties}
+      className={`m-0 w-full max-w-[min(42.5rem,var(--wide-width))] lg:w-[45%] lg:shrink-0 xl:w-1/2 ${phone ? 'max-sm:max-w-(--phone-width)' : ''}`}
     >
       <picture>
         {phone ? <source media="(min-width: 40rem)" srcSet={wide.src} {...half(wide)} /> : null}
@@ -304,11 +305,12 @@ function ChatPicture({ id, name, chat }: { id: string; name: string; chat: Assis
   // Under that, 34rem, large enough to read ChatGPT's text at 1280; from 1280 px a wide chat (Claude's) draws at its
   // own half size, so its words are not drawn smaller than ChatGPT's.
   const own = Math.round(image.width / 2);
-  const wide = image.width > image.height ? own : Math.min(544, own);
+  // A tall chat keeps the 34rem cap at xl too, so at a larger browser font it does not shrink there (bundle B's review).
+  const wide = image.width > image.height ? `${own}px` : `min(34rem, ${own}px)`;
   return (
     // It loads as it nears the screen, below the steps. On a phone it leaves "Try it"'s indent (3.5rem, which lines up
     // with step numbers "Try it" has none of), so it is drawn the width of the page's column, as it was in the opening.
-    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[min(34rem,var(--chat-own))] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px`, '--chat-own': `${own}px` } as CSSProperties}>
+    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[min(34rem,var(--chat-own))] xl:max-w-(--chat-width)" style={{ '--chat-width': wide, '--chat-own': `${own}px` } as CSSProperties}>
       <FullSize image={image}>
         <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
       </FullSize>
@@ -403,7 +405,8 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
           {/* Under 448 px, where the step's column is narrower than the screen (360 px), it leaves the step's indent (3.5rem,
               its number's column), as the chat picture does: 99% of its size at 390 px, 84% in the column (the 13 Dec site
               audit asks 85% or more). */}
-          <figure className="m-0 mt-5 w-full max-w-card max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]">
+          {/* Never past its own size: `max-w-card` alone (22.5rem) drew it at 125% at a 20 px browser font. */}
+          <figure className="m-0 mt-5 w-full max-w-[min(var(--container-card),var(--own))] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]" style={{ '--own': `${Math.round(picture.width / 2)}px` } as CSSProperties}>
             {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
             <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
             <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
@@ -432,7 +435,7 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
   return (
     // Under 448 px it leaves the step's indent, as the Allow screen does; it is still wide, so a tap opens it to zoom in.
-    <figure className="m-0 mt-5 w-full max-w-[30rem] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]">
+    <figure className="m-0 mt-5 w-full max-w-[min(30rem,var(--own))] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]" style={{ '--own': `${Math.round(image.width / 2)}px` } as CSSProperties}>
       <FullSize image={image}>
         <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
       </FullSize>

@@ -375,7 +375,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */
 export interface ShownNetworkPage extends NetworkPage {
   name: string;
-  href: string;
+  href: `/networks/${string}`;
   title: string;
   line: string;
   /** The capture's file, from the repository's root as site-captures.json names it, and its words for a screen reader. */

@@ -1,5 +1,5 @@
 /**
- * The rules of the site's top bar (`SiteBar`), apart from which places it holds (`barLinks` in lib/site-networks.ts).
+ * The rules of the site's top bar (`SiteBar`), apart from which places it holds (`barLinks` in lib/site-map.ts).
  * The bar's links read this file in the browser, so it imports only the inner address from lib/site-host.ts, never
  * the lists of networks or assistants (measured 10 Dec: no list of pages or routes reaches the site's browser code).
  */

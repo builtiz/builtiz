@@ -15,7 +15,7 @@ import type { Network } from '@builtiz/connectors/rules';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, type Assistant } from './site-assistants';
 import { NETWORKS_HREF, networkPages, type ShownNetworkPage } from './site-networks';
 import { SITE_PAGES } from './site-pages';
-import { assistantSeo, metadataOf, SITE_SEO, type PageSeo } from './site-seo';
+import { assistantSeo, metadataOf, SITE_SEO, type PageSeo, type SitePath } from './site-seo';
 
 export type SiteGroup = 'home' | 'networks' | 'assistants' | 'builtiz' | 'tools' | 'legal';
 
@@ -78,8 +78,8 @@ export function siteMap(day: Date = new Date(), lists?: Partial<SiteLists>): Sit
 }
 
 /** Every page's address, home first: what the sitemap lists and the only addresses the analytics counts. */
-export function sitemapPaths(day: Date = new Date()): string[] {
-  return siteMap(day).map((page) => page.href);
+export function sitemapPaths(day: Date = new Date(), lists?: Partial<SiteLists>): string[] {
+  return siteMap(day, lists).map((page) => page.href);
 }
 
 /**
@@ -120,7 +120,7 @@ export function footerGroups(map: readonly SitePage[] = siteMap()): { title: str
  * not drawn on `day` (an assistant whose test lapsed, `/assistants` with none shown) has none: it answers the site's
  * not-found, which brings its own.
  */
-export function pageMetadata(href: string, day: Date = new Date()): Metadata {
-  const page = siteMap(day).find((one) => one.href === href);
+export function pageMetadata(href: SitePath | `/networks/${string}` | `/assistants/${string}`, day: Date = new Date(), lists?: Partial<SiteLists>): Metadata {
+  const page = siteMap(day, lists).find((one) => one.href === href);
   return page ? metadataOf(page.href, page.seo) : {};
 }

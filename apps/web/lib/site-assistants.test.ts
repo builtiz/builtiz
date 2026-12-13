@@ -143,21 +143,26 @@ describe('the step in Settings', () => {
 
 describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
   it('lists "All assistants", then each shown assistant by name in the list\'s order, and nothing once every test lapsed', () => {
-    const group = (on: string) => footerGroups(siteMap(new Date(`${on}T12:00:00Z`))).find((one) => one.title === 'AI assistants')?.links;
+    // Tested on set days, so a later walk leaves this test as it is: Claude Code on 10 Dec, Claude on 12 Dec.
+    const tested = ASSISTANTS.filter((one) => one.id === 'claude' || one.id === 'claude-code').map((one) => ({ ...one, lastTested: one.id === 'claude' ? '2026-12-12' : '2026-12-10' }));
+    const group = (on: string) => {
+      const day = new Date(`${on}T12:00:00Z`);
+      return footerGroups(siteMap(day, { assistants: shownAssistants(day, tested) })).find((one) => one.title === 'AI assistants')?.links;
+    };
     expect(group('2026-12-12')).toEqual([
       { href: '/assistants', label: 'All assistants' },
       { href: '/assistants/claude', label: 'Claude', mark: { assistant: 'claude' } },
       { href: '/assistants/claude-code', label: 'Claude Code', mark: { assistant: 'claude-code' } },
-      { href: '/assistants/codex', label: 'Codex', mark: { assistant: 'codex' } },
-      { href: '/assistants/chatgpt', label: 'ChatGPT', mark: { assistant: 'chatgpt' } },
     ]);
+    // Claude Code's 90 days end first.
+    expect(group('2027-03-10')?.map((link) => link.label)).toEqual(['All assistants', 'Claude']);
     expect(group('2027-03-12')).toBeUndefined();
   });
 
   it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
     const day = new Date('2026-12-12T12:00:00Z');
     const map = siteMap(day);
-    expect(footerGroups(map).find((one) => one.title === 'AI assistants')!.links.map((link) => link.href)).toEqual(map.filter((page) => page.group === 'assistants').map((page) => page.href));
+    expect(footerGroups(map).find((one) => one.title === 'AI assistants')?.links.map((link) => link.href) ?? []).toEqual(map.filter((page) => page.group === 'assistants').map((page) => page.href));
   });
 });
 
