@@ -434,6 +434,8 @@ describe('the webhook and its job', () => {
     const [other] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'live', eventId: paddleId('evt'), eventType: 'subscription.created', occurredAt: new Date(), providerSubscriptionId: paddleId('sub'), detail: { kind: 'subscription' } }).returning();
     expect(await workBillingEvent(deps, other!.id)).toBe('refused');
     expect(stand.calls).toHaveLength(0);
+    // Set aside for good, so a person hears of it.
+    expect(alarms).toEqual(['BILLING_SET_ASIDE']);
   });
 
   // ---- The account's X posts follow the plan (question 3) -------------------------------------------------------

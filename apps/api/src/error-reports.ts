@@ -59,7 +59,8 @@ export async function startErrorReports(
     const client = loaded.init({
       dsn,
       // Nothing Sentry would add by itself: no HTTP, fetch or database patches, no console or request capture,
-      // no sessions, no process handlers. Only the error's causes, and the same error sent twice in a row sent once.
+      // no sessions, no process handlers. Only the error's causes, and the same error sent twice in a row sent once
+      // (except a report made with `each`, `reportError`).
       defaultIntegrations: false,
       integrations: [loaded.linkedErrorsIntegration(), loaded.dedupeIntegration()],
       sendClientReports: false,

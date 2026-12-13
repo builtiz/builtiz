@@ -104,7 +104,8 @@ async function main(): Promise<void> {
   if (billingDeps) {
     await queue.startBillingWorker(async ({ billingEventId }) => {
       // A "try again" (Paddle busy, a post being changed) is expected: logged, thrown for the queue's retry, not
-      // reported. What needs a person (a refused key, a second subscription, one with no account) the job reports itself.
+      // reported. What needs a person (a refused key, a second subscription, one with no account, an event set aside
+      // for good, a price Builtiz does not sell) the job reports itself.
       const outcome = await reportedJob('billing', () => workBillingEvent(billingDeps, billingEventId).catch((error: unknown) => (error instanceof ProviderError && error.kind === 'retry' ? (`retry: ${error.message}` as const) : Promise.reject(error))), endedByStop);
       console.log(`[worker] billing event ${billingEventId}: ${outcome}`);
       if (outcome.startsWith('retry:')) throw new Error(outcome);

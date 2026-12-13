@@ -1,6 +1,6 @@
 # Billing: stress cases
 
-As of 8 Dec 2026. Each case says what goes wrong, what the design does about it, and the test or check that guards it. Payment provider facts are in `study.md`; the plan, names and order are in `handover.md`. "The provider" is Paddle Billing on its sandbox, behind one small interface (`handover.md`, section 3), so Dodo Payments can take its place.
+As of 13 Dec 2026 (case 7; the rest as of 8 Dec). Each case says what goes wrong, what the design does about it, and the test or check that guards it. Payment provider facts are in `study.md`; the plan, names and order are in `handover.md`. "The provider" is Paddle Billing on its sandbox, behind one small interface (`handover.md`, section 3), so Dodo Payments can take its place.
 
 ## Money and plan state
 
