@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, proxyHopsWarning, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -350,6 +350,27 @@ describe("the caller's address", () => {
     expect(clientAddress(null, 1)).toBeUndefined();
     expect(clientAddress('not an address; drop table', 1)).toBeUndefined();
     expect(clientAddress('203.0.113.9', Number.NaN)).toBeUndefined();
+  });
+});
+
+describe('the warning at start', () => {
+  it('says so when the API is behind this proxy and no caller address can be passed on (audit, 13 Dec)', () => {
+    // Every sign-in guess would then count as one caller, so a few wrong guesses lock everyone out.
+    expect(proxyHopsWarning({ PROXY_SECRET: 'x'.repeat(40) })).toContain('TRUSTED_PROXY_HOPS');
+    expect(proxyHopsWarning({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '0' })).toContain('TRUSTED_PROXY_HOPS');
+    expect(proxyHopsWarning({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: 'one' })).toContain('TRUSTED_PROXY_HOPS');
+    expect(proxyHopsWarning({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1.5' })).toContain('TRUSTED_PROXY_HOPS');
+  });
+
+  it('says nothing when a proxy in front is counted, or when the API is not behind this proxy (a copy on one machine)', () => {
+    expect(proxyHopsWarning({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1' })).toBeUndefined();
+    expect(proxyHopsWarning({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '2' })).toBeUndefined();
+    expect(proxyHopsWarning({})).toBeUndefined();
+    expect(proxyHopsWarning({ PROXY_SECRET: '', TRUSTED_PROXY_HOPS: '0' })).toBeUndefined();
+  });
+
+  it('never repeats the secret', () => {
+    expect(proxyHopsWarning({ PROXY_SECRET: 'a-secret-value-that-is-long-enough-000000' })).not.toContain('a-secret-value');
   });
 });
 
