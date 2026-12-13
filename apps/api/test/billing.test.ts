@@ -5,6 +5,8 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
+import { settlePlanPosts } from '../src/billing/billing-job.js';
+import { ProviderError } from '../src/billing/provider.js';
 import { leftOutReason, placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
 import { planHoldRefusal } from '../src/posts.controller.js';
@@ -1300,6 +1302,75 @@ describe('plans through the API and the worker', () => {
       client.release();
     }
   });
+
+  it("a claim racing the end of a plan holds the post: the plan is read again under its lock, and nothing is sent past it", async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    await subscribe(maya, { startsAt, endsAt: addMonths(startsAt, 1) });
+    const x = await connectedX(maya);
+    const post = await dueOnX(maya, x.id, 'racing the end of the plan');
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      // The claim reads the plan while it is still Builder, then waits for the plan's lock.
+      const claim = publishPost(deps, post.id);
+      await waitingOnPlanLock();
+      // The end lands meanwhile (a refund, a chargeback, a cancel at once): the account is on Free, which has no X.
+      await client.query("update subscriptions set status = 'canceled', stopped_at = now() where account_id = $1", [maya.accountId]);
+      await client.query('commit');
+      expect(await claim).toBe('on_hold');
+    } finally {
+      // A failed step leaves the transaction open with the plan's lock: end it, so nothing later waits on it.
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+    }
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post.id)))[0]).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect(stand.posts.filter((one) => one.text === 'racing the end of the plan')).toHaveLength(0);
+    // Delivered again: still nothing.
+    expect(await publishPost(deps, post.id)).toBe('skipped');
+    expect(stand.posts.filter((one) => one.text === 'racing the end of the plan')).toHaveLength(0);
+  });
+
+  it('a reconnect racing the end of a plan that had come back: whichever lands first, the post is never sent past the plan', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const maya = await api.person();
+      await onPlans([[maya, 'builder']]);
+      const x = await connectedX(maya);
+      const text = `held, then the plan came back and ended ${round}`;
+      // Held for the plan ahead of its time, on an account that then needs reconnecting.
+      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+      const [post] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text, publishAt: new Date(Date.now() + 2 * 3_600_000), socialAccountId: x.id, network: 'x', status: 'on_hold', problem: 'needs_plan' }).returning();
+      await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, x.id));
+      const read = async () => (await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0]!;
+      // The plan is back: the hold now waits for the reconnect, not for the plan.
+      expect(await releasePlanHolds(handle.db, queue, maya.accountId)).toBe(0);
+      expect(await read()).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+      // The plan ends again (Free: no X) just as the person reconnects X: the end's settle and the reconnect at once.
+      const started = expectStatus(await maya.agent.post('/api/social-accounts/x/start').send({ socialAccountId: x.id }), 200);
+      const page = await fetch(started.body.address, { redirect: 'manual' });
+      const back = new URL(page.headers.get('location')!);
+      await onPlans([[maya, 'free']]);
+      const [landing] = await Promise.all([
+        maya.agent.get(`${back.pathname}${back.search}`),
+        settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, maya.accountId).catch((error: unknown) => {
+          // The settle yields to the reconnect holding the post's row: the claim is then the guard.
+          if (!(error instanceof ProviderError && error.kind === 'retry')) throw error;
+        }),
+      ]);
+      expect(new URL(expectStatus(landing, 303).headers.location!).searchParams.get('connected')).toBe(x.id);
+      // Scheduled by the reconnect (it shows so until its time), or already held again by the settle: never anything else.
+      const after = await read();
+      expect([`${after.status}:${after.problem}`]).toEqual([after.status === 'scheduled' ? 'scheduled:null' : 'on_hold:needs_plan']);
+      // At its time the claim asks the plan: held, and nothing reaches X.
+      await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, post!.id));
+      const claimed = await publishPost(deps, post!.id);
+      expect(['on_hold', 'skipped']).toContain(claimed);
+      expect(await read()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+      expect(stand.posts.filter((one) => one.text === text)).toHaveLength(0);
+    }
+  }, 60_000);
 
   it('a connect racing a smaller plan counts by the new plan: the limits are read again under its lock', async () => {
     const maya = await api.person();
