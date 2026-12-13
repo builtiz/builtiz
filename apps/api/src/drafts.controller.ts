@@ -201,7 +201,7 @@ export class DraftsController {
       ...(mediaChoices !== undefined ? { mediaChoices } : {}),
     });
     if (result.kind === 'not_found') throw notFound();
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.`);
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.${result.more ? ` ${result.more}` : ''}`);
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(
         'This draft was changed somewhere else after you opened it. Your changes were not saved. Read the draft again, then save.',

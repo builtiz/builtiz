@@ -620,6 +620,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     }
     if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'image_changed') return { ...none, words: 'An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.' };
+    if (post.problem === 'image_too_large') return { ...none, words: `Builtiz couldn't make an image small enough for ${name}. Nothing was posted. Use a smaller image, then schedule it again.` };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }

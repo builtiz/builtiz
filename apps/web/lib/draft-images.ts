@@ -37,13 +37,13 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
   const name = RULES[network].name;
   switch (problem.kind) {
     case 'not_taken':
-      return `${name} doesn't post images from Builtiz yet.`;
+      return `Builtiz can't post images on ${name} yet.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
       return `${name} doesn't take GIFs.`;
     case 'gif_not_alone':
-      return `${name} takes 1 GIF on its own.`;
+      return `On ${name}, a GIF must be the only image.`;
     case 'too_many':
       return `${name} takes up to ${number(problem.max)} images in a post.`;
     case 'text_too_long': {

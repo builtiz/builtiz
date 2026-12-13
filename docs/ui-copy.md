@@ -344,7 +344,8 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | In a list or on the Calendar | Builtiz paused posting |
 | More than 24 hours late | Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again. |
 | Not posted after 24 hours of tries | Builtiz could not post this on {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. (No "could not reach": a try fails for more reasons than a network that is down.) |
-| An image changed, is gone or cannot be made small enough | An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again. |
+| An image changed or is gone | An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again. |
+| An image cannot be made small enough for the network | Builtiz couldn't make an image small enough for {Bluesky}. Nothing was posted. Use a smaller image, then schedule it again. |
 | Pressed after its time | This post's time has passed. Nothing was scheduled. Pick a time and schedule it again. |
 | Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. |
 | Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |
@@ -374,7 +375,7 @@ Builtiz says "image", never "media", "attachment" or "photo", and "description" 
 | This copy stores no images | This copy of Builtiz isn't set up to store images. |
 | A network takes fewer images | {Bluesky} posts the first 4 images · Link: Choose |
 | In a network's own tab | Uses the shared words · Write a {Bluesky} version · {Bluesky} takes 4 images. The ticked ones post there. · A tick's name: Image 2, goes to {Bluesky} · On an image left out: Not on {Bluesky} |
-| A network left out for its images | {X} doesn't post images from Builtiz yet. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
+| A network left out for its images | Builtiz can't post images on {X} yet. · On {Bluesky}, a GIF must be the only image. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
 | The check before Schedule | 2 images have no description · Link: Add (it opens the first of them) |
 | An assistant reads a draft with images | Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed. |
 
@@ -504,6 +505,7 @@ publish* | post
 go out | post
 goes out | posts
 went out | was posted
+gone out | posted
 going out | posting
 go live | post
 live | posted, on X

@@ -177,7 +177,7 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
 
 /**
  * Nothing that still needs the file points at it: no draft that is not deleted (or was deleted within a day, so
- * its Undo still brings back a whole draft), and no post that has not gone out. Written with the tables' names by
+ * its Undo still brings back a whole draft), and no post that has not posted yet. Written with the tables' names by
  * hand: inside a change of `media`, Drizzle writes a column without its table (packages/db/CLAUDE.md).
  */
 const notUsed = sql`not exists (
@@ -215,7 +215,7 @@ async function deleteIf(tx: TxDatabase, where: ReturnType<typeof and>, unless: R
   return 'deleted';
 }
 
-/** Delete, by the person: refused while a draft or a post that has not gone out uses the file. */
+/** Delete, by the person: refused while a draft or a post that has not posted yet uses the file. */
 export async function deleteMedia(db: Database, accountId: string, id: string): Promise<'deleted' | 'not_found' | 'in_use'> {
   return inTransaction(db, async ({ db: tx }) => deleteIf(tx, ownMedia(accountId, id), notUsed));
 }

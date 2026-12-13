@@ -70,7 +70,7 @@ describe('Schedule leaves out a network whose images cannot go, and posts the ot
   it('a network that posts no images yet is left out with its reason, and Bluesky still goes', () => {
     const plan = whatFits([account('bluesky'), account('x')], draft([image('a')]));
     expect(plan.targets.map((one) => one.network)).toEqual(['bluesky']);
-    expect(plan.left).toEqual([{ account: account('x'), reason: "X doesn't post images from Builtiz yet.", image: { kind: 'not_taken' } }]);
+    expect(plan.left).toEqual([{ account: account('x'), reason: "Builtiz can't post images on X yet.", image: { kind: 'not_taken' } }]);
     expect(mainButton({ chosen: [account('bluesky'), account('x')], connected: 2, draft: draft([image('a')]), now: false }).label).toBe('Schedule on Bluesky');
   });
 
@@ -102,7 +102,7 @@ describe('Schedule leaves out a network whose images cannot go, and posts the ot
     expect(whatFits([account('bluesky')], wordless).targets).toHaveLength(1);
     expect(mainButton({ chosen: [account('bluesky')], connected: 1, draft: wordless, now: false })).toMatchObject({ label: 'Schedule on Bluesky', disabled: false });
     // On X the images do not go: its reason is the images, and without them there is nothing to post.
-    expect(whatFits([account('x')], wordless).left[0]!.reason).toBe("X doesn't post images from Builtiz yet.");
+    expect(whatFits([account('x')], wordless).left[0]!.reason).toBe("Builtiz can't post images on X yet.");
     expect(whatFits([account('x')], draft([image('a')], withoutImages({}, 'x'), '')).left[0]!.reason).toBe('Write something first.');
   });
 
@@ -113,7 +113,7 @@ describe('Schedule leaves out a network whose images cannot go, and posts the ot
   });
 
   it('the test network says its image rule in words', () => {
-    expect(imageLeftSentence('test', imageProblemOn('test', { media: [image('a'), image('g', { contentType: 'image/gif' })] }, 'Words.')!)).toBe('Test network takes 1 GIF on its own.');
+    expect(imageLeftSentence('test', imageProblemOn('test', { media: [image('a'), image('g', { contentType: 'image/gif' })] }, 'Words.')!)).toBe('On Test network, a GIF must be the only image.');
   });
 });
 
@@ -125,7 +125,7 @@ describe('the rail: a network left out for its images, and its fix', () => {
 
   it('says why under the mark and offers "Post on X without images"', () => {
     const left = leftOutOf(rail([image('a')]));
-    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['x', 'Images', "X doesn't post images from Builtiz yet."]]);
+    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['x', 'Images', "Builtiz can't post images on X yet."]]);
     expect(fixesFor(left[0]!, 2).map((fix) => fixWords(fix, 'x'))).toEqual(['Post on X without images']);
   });
 

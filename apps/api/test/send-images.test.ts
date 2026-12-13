@@ -178,6 +178,17 @@ describe('a post with images', () => {
     expect(fake.prepares).toBe(0);
   });
 
+  it('an image that cannot be made small enough for the network fails the post with its own problem, so the person is told to use a smaller one', async () => {
+    // No picture fits in 50 bytes, however small it is made.
+    const row = await connected('exact', { images: { ...TAKES, maxBytes: 50 } });
+    const post = await seedPost(handle, { text: 'too large', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'bluesky' });
+    const file = await stored(row.accountId, await picture(64, true), 'image/jpeg', 64);
+    await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file.id, position: 0, description: '' });
+    expect(await publishPost(deps, post.id)).toBe('failed');
+    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'image_too_large' });
+    expect(fake.prepares).toBe(0);
+  });
+
   it('a checked file that cannot be opened fails the post, since trying again would not help', async () => {
     const row = await connected('exact', { images: { ...TAKES, maxBytes: 500 } });
     const post = await seedPost(handle, { text: 'broken', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'bluesky' });

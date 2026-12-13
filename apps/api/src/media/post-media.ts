@@ -20,7 +20,7 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
   const name = RULES[network].name;
   switch (problem.kind) {
     case 'not_taken':
-      return { reason: `${name} doesn't post images from Builtiz yet.`, more: `Post the words alone on ${name}, or leave it out.` };
+      return { reason: `Builtiz can't post images on ${name} yet.`, more: `Post the words alone on ${name}, or leave it out.` };
     case 'too_many':
       return { reason: `${name} takes up to ${problem.max} images in a post. This one has ${problem.count}.`, more: `Choose the images for ${name}.` };
     case 'description_too_long': {
@@ -30,7 +30,7 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
     case 'gif_not_taken':
       return { reason: `${name} doesn't take GIFs.`, more: `Choose other images for ${name}.` };
     case 'gif_not_alone':
-      return { reason: `${name} takes 1 GIF on its own.`, more: `Choose the images for ${name}.` };
+      return { reason: `On ${name}, a GIF must be the only image.`, more: `Choose the images for ${name}.` };
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return { reason: over === 1 ? `Cut 1 character to post this with images on ${name}.` : `Cut ${over.toLocaleString('en-US')} characters to post this with images on ${name}.`, more: `${name} takes ${problem.max.toLocaleString('en-US')} characters with images.` };

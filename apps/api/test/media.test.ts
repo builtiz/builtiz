@@ -135,7 +135,7 @@ describe('POST /api/media: starting an upload', () => {
     const draft = await person.agent.post('/api/drafts').send({ text: 'Text only' }).expect(201);
     expect(draft.body.media).toEqual([]);
     const withImage = await person.agent.patch(`/api/drafts/${draft.body.id}`).send({ revision: draft.body.revision, media: [{ id: randomUUID(), description: '' }] }).expect(400);
-    expect(withImage.body.message).toMatch(/Nothing was saved\.$/);
+    expect(withImage.body.message).toBe("One of these images isn't ready or was deleted. Nothing was saved. Wait a few seconds, or add it again.");
   });
 
   it('tells the composer whether this copy keeps images, with the list of social accounts', async () => {
@@ -273,7 +273,7 @@ describe('DELETE /api/media/:id', () => {
     const draft = await newDraft();
     await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: image.id, description: '' }] }).expect(200);
     const refused = await http().delete(`/api/media/${image.id}`).expect(409);
-    expect(refused.body.message).toBe('This image is on a draft or a post that has not gone out. Remove it there first. Nothing was deleted.');
+    expect(refused.body.message).toBe('This image is on a draft or a post that has not posted yet. Nothing was deleted. Remove it there first.');
     await http().get(`/api/media/${image.id}/file`).expect(200);
   });
 
@@ -396,10 +396,10 @@ describe('images on a draft', () => {
     const gone = await ready();
     await http().delete(`/api/media/${gone.id}`).expect(204);
     const cases: Array<[unknown, string]> = [
-      [[{ id: theirs.id, description: '' }], "One of these images isn't ready or was deleted. Nothing was saved."],
-      [[{ id: checking.id, description: '' }], "One of these images isn't ready or was deleted. Nothing was saved."],
-      [[{ id: gone.id, description: '' }], "One of these images isn't ready or was deleted. Nothing was saved."],
-      [[{ id: randomUUID(), description: '' }], "One of these images isn't ready or was deleted. Nothing was saved."],
+      [[{ id: theirs.id, description: '' }], "One of these images isn't ready or was deleted. Nothing was saved. Wait a few seconds, or add it again."],
+      [[{ id: checking.id, description: '' }], "One of these images isn't ready or was deleted. Nothing was saved. Wait a few seconds, or add it again."],
+      [[{ id: gone.id, description: '' }], "One of these images isn't ready or was deleted. Nothing was saved. Wait a few seconds, or add it again."],
+      [[{ id: randomUUID(), description: '' }], "One of these images isn't ready or was deleted. Nothing was saved. Wait a few seconds, or add it again."],
       [[{ id: mine.id, description: '' }, { id: mine.id, description: '' }], 'An image can be on a draft once. Nothing was saved.'],
       [Array.from({ length: 11 }, () => ({ id: randomUUID(), description: '' })), 'A draft can have at most 10 images. Nothing was saved.'],
       [[{ id: mine.id, description: 'x'.repeat(4001) }], 'An image description can have at most 4,000 characters. Nothing was saved.'],

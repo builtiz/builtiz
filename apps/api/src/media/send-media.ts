@@ -13,7 +13,7 @@ import { ObjectTooLarge, type Storage } from './storage.js';
 /** Why a post's images cannot go: each fails the post in words before any call to the network. */
 export class ImagesRefused extends Error {
   constructor(
-    readonly problem: 'image_changed' | 'refused',
+    readonly problem: 'image_changed' | 'image_too_large' | 'refused',
     detail: string,
   ) {
     super(detail);
@@ -134,7 +134,7 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
         throw new ImagesRefused('image_changed', `image ${row.id} cannot be opened: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
       }
     });
-    if (!fitted) throw new ImagesRefused('image_changed', `image ${row.id} cannot be made to fit ${rules.maxBytes} bytes`);
+    if (!fitted) throw new ImagesRefused('image_too_large', `image ${row.id} cannot be made to fit ${rules.maxBytes} bytes`);
     images.push({ ...about, ...fitted });
   }
   return images;

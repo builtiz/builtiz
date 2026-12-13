@@ -608,4 +608,9 @@ describe('a post Builtiz was more than 24 hours late with', () => {
     const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_changed', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
     expect(postLine(failed).words).toBe('An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.');
   });
+
+  it('failed for an image that cannot be made small enough, it names the network and asks for a smaller one', () => {
+    const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_too_large', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe("Builtiz couldn't make an image small enough for Bluesky. Nothing was posted. Use a smaller image, then schedule it again.");
+  });
 });

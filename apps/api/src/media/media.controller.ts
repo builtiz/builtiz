@@ -93,6 +93,6 @@ export class MediaController {
   async remove(@Req() request: object, @Param('id') id: string): Promise<void> {
     const result = UUID.test(id) ? await deleteMedia(this.db, currentAccount(request), id) : 'not_found';
     if (result === 'not_found') throw notFound();
-    if (result === 'in_use') throw new ConflictException('This image is on a draft or a post that has not gone out. Remove it there first. Nothing was deleted.');
+    if (result === 'in_use') throw new ConflictException('This image is on a draft or a post that has not posted yet. Nothing was deleted. Remove it there first.');
   }
 }

@@ -97,7 +97,7 @@ describe('Schedule copies the images onto the post', () => {
     // X posts the words alone; Mastodon's images are not built, and it has no choice: the press is refused whole.
     const draft = await draftWith(all, { mediaChoices: { x: { mode: 'none' } } });
     const refused = await scheduleOn(draft, [x, mastodon]).expect(400);
-    expect(refused.body.message).toBe("Mastodon doesn't post images from Builtiz yet. Nothing was scheduled. Post the words alone on Mastodon, or leave it out.");
+    expect(refused.body.message).toBe("Builtiz can't post images on Mastodon yet. Nothing was scheduled. Post the words alone on Mastodon, or leave it out.");
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
     const [post] = (await scheduleOn(draft, [x]).expect(201)).body.posts as contracts.Post[];
     expect(post!.network).toBe('x');
@@ -117,7 +117,7 @@ describe('Schedule copies the images onto the post', () => {
     expect((await scheduleOn(pictured, null).expect(400)).body.message).toBe('Cut 5 characters to post this with images on Test network. Nothing was scheduled. Test network takes 200 characters with images.');
 
     const mixed = await draftWith([a, gif]);
-    expect((await scheduleOn(mixed, null).expect(400)).body.message).toBe('Test network takes 1 GIF on its own. Nothing was scheduled. Choose the images for Test network.');
+    expect((await scheduleOn(mixed, null).expect(400)).body.message).toBe('On Test network, a GIF must be the only image. Nothing was scheduled. Choose the images for Test network.');
     expect(await handle.db.select().from(posts)).toHaveLength(0);
   });
 });
@@ -159,7 +159,7 @@ describe('a change to the draft\'s images after Schedule', () => {
     const pictured = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: a, description: '' }, { id: b, description: '' }] }).expect(200)).body as contracts.Draft;
     expect(pictured.posts.map((post) => post.changed)).toEqual([true, true]);
     const refused = await http().post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision }).expect(400);
-    expect(refused.body.message).toBe("X doesn't post images from Builtiz yet. The post was not changed. Post the words alone on X, or leave it out.");
+    expect(refused.body.message).toBe("Builtiz can't post images on X yet. The post was not changed. Post the words alone on X, or leave it out.");
     expect(await handle.db.select().from(postMedia)).toHaveLength(0);
     const alone = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: pictured.revision, mediaChoices: { x: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
     expect(alone.posts.map((post) => [post.network, post.changed])).toEqual([['test', true], ['x', false]]);
@@ -179,13 +179,13 @@ describe('a change to the draft\'s images after Schedule', () => {
     // A post with an image cannot move to a network that takes none.
     await handle.db.update(postMedia).set({ networkMediaId: 'kept-by-the-network', networkMediaSavedAt: sql`now()` }).where(eq(postMedia.postId, pictured!.id));
     const refused = await http().patch(`/api/posts/${pictured!.id}`).send({ socialAccountId: x }).expect(400);
-    expect(refused.body.message).toBe("X doesn't post images from Builtiz yet. Nothing was changed. Post the words alone on X, or leave it out.");
+    expect(refused.body.message).toBe("Builtiz can't post images on X yet. Nothing was changed. Post the words alone on X, or leave it out.");
     expect((await handle.db.select().from(postMedia).where(eq(postMedia.postId, pictured!.id)))[0]!.networkMediaId).toBe('kept-by-the-network');
   });
 });
 
 describe('a file a post still needs', () => {
-  it('cannot be deleted while its post has not gone out, and can once it has', async () => {
+  it('cannot be deleted while its post has not posted yet, and can once it has', async () => {
     const a = await image();
     const draft = await draftWith([a]);
     const [post] = (await scheduleOn(draft, null).expect(201)).body.posts as contracts.Post[];

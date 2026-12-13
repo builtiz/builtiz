@@ -192,7 +192,7 @@ export type SaveResult =
   /** The draft was saved by someone else after the caller read it. Nothing was changed. */
   | { kind: 'changed_elsewhere' }
   /** An image or a choice the save named cannot be used (not ready, deleted, not on the draft). Nothing was changed. */
-  | { kind: 'refused'; reason: string };
+  | { kind: 'refused'; reason: string; more?: string };
 
 /**
  * Saves a change only if the draft is still at the revision the caller read.
@@ -211,7 +211,7 @@ export async function saveDraft(
     return await inTransaction(db, async ({ db: tx }) => saveDraftIn(tx, accountId, id, change));
   } catch (error) {
     // Everything the save wrote is undone with its transaction.
-    if (error instanceof DraftRefused) return { kind: 'refused', reason: error.reason };
+    if (error instanceof DraftRefused) return { kind: 'refused', reason: error.reason, ...(error.more ? { more: error.more } : {}) };
     throw error;
   }
 }

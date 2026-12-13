@@ -16,7 +16,11 @@ export type MediaChoiceChange = Partial<Record<SocialNetwork, MediaChoice | null
 
 /** Thrown inside a save to undo everything it wrote; the save answers it as a refusal in words. */
 export class DraftRefused extends Error {
-  constructor(readonly reason: string) {
+  /** `more` is what to do next: it goes after the caller's "Nothing was saved." */
+  constructor(
+    readonly reason: string,
+    readonly more?: string,
+  ) {
     super(reason);
   }
 }
@@ -57,7 +61,7 @@ export async function saveDraftMedia(tx: TxDatabase, accountId: string, draftId:
   if (images !== undefined) {
     const ids = images.map((image) => image.id);
     const found = await lockReadyMedia(tx, accountId, ids);
-    if (found.length !== ids.length) throw new DraftRefused("One of these images isn't ready or was deleted.");
+    if (found.length !== ids.length) throw new DraftRefused("One of these images isn't ready or was deleted.", 'Wait a few seconds, or add it again.');
     await tx.delete(draftMedia).where(and(eq(draftMedia.draftId, draftId), ids.length > 0 ? notInArray(draftMedia.mediaId, ids) : undefined));
     for (const [position, image] of images.entries()) {
       await tx

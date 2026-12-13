@@ -53,10 +53,12 @@ export const PROBLEMS = [
   /** Builtiz could not reach the network for 24 hours of tries, each of which sent nothing. The engine's: the post is failed. */
   'network_unreachable',
   /**
-   * An image of the post is not the file that was checked, or is gone from storage, or cannot be made small enough
-   * for the network. The engine's, found before any call to the network: the post is failed.
+   * An image of the post is not the file that was checked, or is gone from storage, or cannot be opened. The
+   * engine's, found before any call to the network: the post is failed.
    */
   'image_changed',
+  /** An image of the post cannot be made small enough for the network. The engine's, found before any call to the network: the post is failed. */
+  'image_too_large',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
