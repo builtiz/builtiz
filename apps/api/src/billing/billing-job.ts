@@ -49,12 +49,9 @@ export const BILLING_ALARMS = {
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
   BILLING_EVENT_MISSED: 'a stored plan was behind Paddle by over an hour and the sweep brought it up to date: a webhook was lost or is late',
   BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
-<<<<<<< HEAD
   BILLING_WEBHOOK_CLOCK: "two webhooks Paddle signed were refused for their age within an hour: the API's clock and Paddle's differ by more than the signature window, and every webhook is refused until the clock is set right; the log has the seconds",
-=======
   BILLING_REFUND_MISSED: 'the sweep found an approved refund or chargeback Builtiz had not applied, and ended the subscription at Paddle: its webhook was lost or is over an hour late',
   BILLING_REFUNDS_NOT_READ: "a running plan's refunds and chargebacks could not be read from Paddle (refused: the key needs the permission to read adjustments; or a payment it does not have; or failing for 6 hours), or its cancel after one was refused: a refunded plan may still be paid",
->>>>>>> origin/dev
 } as const;
 export type BillingAlarmCode = keyof typeof BILLING_ALARMS;
 /** Answers `dropped` when the alarm was not sent (the reports' per-minute limit): what is said once is then said again. */
@@ -72,12 +69,9 @@ const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
   BILLING_UNSOLD_PRICE: 'billing-unsold-price',
   BILLING_EVENT_MISSED: 'billing-missed',
   BILLING_PLAN_NOT_READ: 'billing-not-read',
-<<<<<<< HEAD
   BILLING_WEBHOOK_CLOCK: 'billing-clock',
-=======
   BILLING_REFUND_MISSED: 'billing-refund-missed',
   BILLING_REFUNDS_NOT_READ: 'billing-refunds-not-read',
->>>>>>> origin/dev
 };
 
 export class BillingAlarm extends Error {

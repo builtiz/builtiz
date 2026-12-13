@@ -140,7 +140,7 @@ Step 9. Sentry's alert on billing's alarms. Before BILLING=live, and worth havin
   Each billing alarm reaches Sentry as an error of type BillingAlarm with a tag "route" that starts with
   "billing-": billing-key, billing-second, billing-unmatched, billing-stuck, billing-abandoned,
   billing-unreadable, billing-set-aside, billing-unsold-price, billing-missed, billing-not-read,
-  billing-clock. Most come from the worker, billing-unreadable and billing-clock from the API, so filter on the route tag, never on where.
+  billing-refund-missed, billing-refunds-not-read, billing-clock. Most come from the worker, billing-unreadable and billing-clock from the API, so filter on the route tag, never on where.
   a. In Sentry, open the server project, Alerts > Create Alert > Issues.
   b. Condition: every event, not only a new issue. An alarm's second event may be another person, so
      "a new issue is created" alone is wrong; use "the issue is seen more than 0 times in one minute", or
