@@ -317,7 +317,9 @@ export class PostsController {
   @HttpCode(200)
   async cancelDraft(@Req() request: object, @Param('id') id: string): Promise<MovedToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase());
+    const unread = await this.readFirst(this.db, currentAccount(request), { draftId: id.toLowerCase() });
+    if (unread) throw new ConflictException(refusalSentence(unread, 'Nothing was changed.'));
+    const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase(), true);
     if (result.kind === 'done') return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept };
     if (result.kind === 'not_found') throw postNotFound();
     if (result.notYet) {
@@ -349,7 +351,9 @@ export class PostsController {
   @HttpCode(200)
   async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string }> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await cancel(this.db, currentAccount(request), id);
+    const unread = await this.readFirst(this.db, currentAccount(request), { postId: id.toLowerCase() });
+    if (unread) throw new ConflictException(refusalSentence(unread, 'Nothing was changed.'));
+    const result = await cancel(this.db, currentAccount(request), id, true);
     if (result.kind === 'done') return { draftId: result.draftId };
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'not_yet') {
