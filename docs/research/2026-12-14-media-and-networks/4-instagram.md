@@ -211,7 +211,7 @@ From the repo (`docs/connectors.md` "Threads", `docs/connectors-research.md`, `d
 2. Whether the Threads use case and the Instagram use case can live in one Meta app. The dashboard shows only compatible use cases, and a use case cannot be removed once added, so adding one to the existing app cannot be undone.
 3. The permission's exact name: `instagram_business_content_publish` or `…_publishing` (Meta's pages use both).
 4. Whether Business Verification is strictly required or only "might" be for these Instagram permissions. The Instagram Overview says "requires"; the general pages say "may" or "might".
-5. Whether a sole trader can pass Business Verification. Meta says the business "needs to be registered with local authorities"; whether a registered sole trader counts is not stated.
+5. What Business Verification accepts beyond Meta's words: the business "needs to be registered with local authorities"; nothing more was read.
 6. Whether a container id can be traced to its media id other than through the `media_publish` answer; what a second `media_publish` of one container answers.
 7. Whether signed addresses with query strings (for example from object storage) work as `image_url` or `video_url`.
 8. Whether Instagram Login has any way to send image or video bytes without a public address (the "Upload media" page did not load).

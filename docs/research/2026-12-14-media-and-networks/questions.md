@@ -1,6 +1,6 @@
 # Images, video and the new networks: questions for the founder (one batch)
 
-As of 13 Dec 2026. Five questions, asked once. Already decided and not asked again: images, then video, then Instagram, TikTok and YouTube, each where its platform allows it, with the launch first (Register 13 Dec, 9). Table and column names are Claude's (`plan.md`). The account steps that need the founder's hands are part of the plan (slice 0), not a question. Facts and sources are in the six facts sheets beside this file; a Fable review of the plan and these questions ran on 13 Dec and its findings are applied.
+As of 13 Dec 2026. Five questions, asked once. Already decided and not asked again: images, then video, then Instagram, TikTok and YouTube, each where its platform allows it, with the launch first (Register 13 Dec, 9; amended by 13 Dec, 44: all of it before launch, images starting now). Table and column names are Claude's (`plan.md`). The account steps that need the founder's hands are part of the plan (slice 0), not a question. Facts and sources are in the six facts sheets beside this file; a Fable review of the plan and these questions ran on 13 Dec and its findings are applied.
 
 ## 1. A verified business for Meta
 
@@ -8,7 +8,7 @@ As of 13 Dec 2026. Five questions, asked once. Already decided and not asked aga
 
 **Why it needs you:** only you can decide on a business and verify it with Meta.
 
-**Found:** Meta's Instagram overview (updated 29 Oct 2026, re-read 13 Dec): Advanced Access, needed to serve accounts the app's owner does not manage, "requires App Review and Business Verification"; Meta's general pages say "may" or "might" (`4-instagram.md`, 2). Business Verification asks for a business "registered with local authorities", its legal name, address, phone and an HTTPS website, and can take up to 14 business days; whether a registered sole trader passes is not stated (`4-instagram.md`, 6, Not confirmed 4 and 5). Without it, an app serves up to 50 testers, and a tester must be "your employee" or act on your behalf by agreement. Threads waits on the same step. TikTok and YouTube need no business on the pages read.
+**Found:** Meta's Instagram overview (updated 29 Oct 2026, re-read 13 Dec): Advanced Access, needed to serve accounts the app's owner does not manage, "requires App Review and Business Verification"; Meta's general pages say "may" or "might" (`4-instagram.md`, 2). Business Verification asks for a business "registered with local authorities", its legal name, address, phone and an HTTPS website, and can take up to 14 business days (`4-instagram.md`, 6, Not confirmed 4 and 5). Without it, an app serves up to 50 testers, and a tester must be "your employee" or act on your behalf by agreement. Threads waits on the same step. TikTok and YouTube need no business on the pages read.
 
 The options, their costs and a recommendation are in the ops records, since they concern the founder's own business choices (`docs/public-repo.md`).
 
@@ -48,6 +48,8 @@ The options, their costs and a recommendation are in the ops records, since they
 
 **Answered 13 Dec: D** (Register 13 Dec, 11).
 
+**Amended 13 Dec by the founder** (Register 13 Dec, 44): video, YouTube, TikTok and Instagram are built before launch too, not after, each for his own accounts first; Results comes after video, then AI drafting. The launch dates stay; a slice not solid by launch ships right after it behind its switch (Claude's reading: solid by 29 Jan, to confirm). The options below are kept as they were asked; the new order, days and risks are in `plan.md`.
+
 **Why it needs you:** it moves Results and AI drafting, which you placed right after launch (Register 2 Dec).
 
 **Found:** images fit Launch 12 as planned. Own accounts need no review: Meta's overview says "If your app only serves your Instagram professional account or an account you manage, Standard Access is all your app needs" (no App Review, no Business Verification; the account must be Business or Creator); YouTube uploads from an unverified project can be public since 2 Nov 2026; TikTok allows 5 posters a day, private accounts and private posts until its audit (whether its inbox "Upload" mode is also kept private is not confirmed). Video and the three networks add about 23 days of building (`plan.md`). The gates differ: YouTube needs Google's sign-in check for the upload permission (uploads are no longer kept private, since 2 Nov 2026; Google gives "up to 10 days" to "several months"); TikTok needs its app review ("a few days to two weeks") and then its audit (no time stated; posts private until then); Instagram needs a verified business, then App Review. The waits can run while other work is built. Video before launch is not offered: you kept the launch first, and video's 9 days would push it past the window images already fill (Register 10 Dec, 14).
@@ -69,7 +71,7 @@ Order inside the networks: YouTube, then TikTok, then Instagram, by how soon eac
 
 **Why it needs you:** it goes on the privacy policy, and a change to data comes with a 30-day email notice (privacy page, "Before a change that affects your data").
 
-**Found (`1-media-base.md`):** R2 costs $0.0185 per GB a month from 1 Jan 2027, with no cost to read files out; it keeps no versions, so a deleted or overwritten file is gone. The privacy policy promises the rest of an account is deleted within 7 days of a request. No plan has a storage limit today. A network keeps its own copy once posted, but a draft's or a waiting post's files exist only in R2.
+**Found (`1-media-base.md`):** R2 costs $0.0185 per GB a month from 1 Jan 2027 (a subscription started before then keeps $0.015 until 15 Mar 2027), with no cost to read files out; it keeps no versions, so a deleted or overwritten file is gone. The privacy policy promises the rest of an account is deleted within 7 days of a request. No plan has a storage limit today. A network keeps its own copy once posted, but a draft's or a waiting post's files exist only in R2.
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
