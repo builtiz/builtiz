@@ -6,6 +6,7 @@ import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
+import { EmailCapReached } from '../src/sign-in/mailer.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -119,6 +120,17 @@ describe('error reports', () => {
       ['BillingAlarm', 'code BILLING_EVENT_UNREADABLE', { where: 'api', route: 'billing-unreadable' }],
     ]);
     for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
+  });
+
+  it('reports a reached email cap by its code and its own route', async () => {
+    sentry.envelopes.length = 0;
+    reportError(new EmailCapReached('hour', 200), { where: 'api', route: 'email-cap', each: true });
+    reportError(new EmailCapReached('day', 1000), { where: 'worker', route: 'email-cap', each: true });
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
+      ['EmailCapReached', 'code EMAIL_CAP_HOUR', { where: 'api', route: 'email-cap' }],
+      ['EmailCapReached', 'code EMAIL_CAP_DAY', { where: 'worker', route: 'email-cap' }],
+    ]);
   });
 
   it('sends the same billing alarm twice in a row twice: the second may be another person, and Sentry would drop it as a repeat', async () => {

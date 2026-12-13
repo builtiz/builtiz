@@ -136,11 +136,21 @@ describe('Calls a minute to the API', () => {
     await bea.agent.get('/api/drafts').expect(200);
     // The sign-in is not read again either: with its row gone from the database, the refused sign-in is still answered
     // 429 from memory (a read would find nobody and answer 401). Another cookie on the call changes nothing.
+    const token = (await handle.db.execute<{ token: string }>(sql`select token from auth_sessions where user_id = ${ada.userId}`)).rows[0]!.token;
     await handle.db.execute(sql`delete from auth_sessions where user_id = ${ada.userId}`);
     await ada.agent.get('/api/drafts').expect(429);
-    await ada.agent.get('/api/drafts').set('cookie', 'other=1').expect(429);
+    // A made-up cookie beside the real one does not get the flood past the memory: one whose name only ends like the
+    // sign-in cookie's, and a second cookie of the very same name, before or after the real one.
+    const real = `builtiz.session_token=${encodeURIComponent(`${token}.signature`)}`;
+    const raw = (cookie: string) => request(api!.app.getHttpServer()).get('/api/drafts').set('cookie', cookie);
+    await raw(`x_session_token=${Date.now()}; ${real}`).expect(429);
+    await raw(`builtiz.session_token=made-up.sig; ${real}`).expect(429);
+    await raw(`${real}; builtiz.session_token=made-up.sig`).expect(429);
+    // A made-up sign-in alone is nobody: told to sign in, and nothing is remembered for it.
+    await raw('builtiz.session_token=made-up.sig').expect(401);
     // Nothing is stored about the sign-in: the table holds the two accounts' counts only.
-    expect((await rows()).map((row) => row.key).sort()).toEqual([`account:${ada.accountId}`, `account:${bea.accountId}`].sort());
+    expect((await rows()).map((row) => row.key).filter((key) => key.startsWith('account:')).sort()).toEqual([`account:${ada.accountId}`, `account:${bea.accountId}`].sort());
+    expect((await rows()).some((row) => row.key.startsWith('sign-in:'))).toBe(false);
     await api.close();
     api = undefined;
   });
@@ -169,6 +179,23 @@ describe('Calls a minute to the API', () => {
     const keys = (await rows()).map((row) => row.key).filter((key) => !key.startsWith('account:'));
     expect(keys).toHaveLength(1);
     expect(keys[0]).toMatch(/^api:address:[0-9a-f]{64}$/);
+    await api.close();
+    api = undefined;
+  });
+
+  it('behind the proxy, a call with no caller named is not counted by address: the proxy\'s own address is everyone\'s', async () => {
+    const secret = 'a-proxy-secret-for-tests-only-0123456789';
+    api = await testApp(handle, queue, { proxySecrets: [secret], requestLimits: { account: 100, address: 2 } });
+    const through = () => request(api!.app.getHttpServer()).get('/api/sign-in-options').set('x-builtiz-proxy-secret', secret);
+    // No address named (the web app's host does not say who called): never refused, and nothing is counted.
+    for (let call = 0; call < 6; call += 1) await through().expect(200);
+    // A caller cannot switch the count off for itself by sending the mark: the API sets and removes it.
+    expect(await rows()).toEqual([]);
+    for (let call = 0; call < 2; call += 1) await through().set('x-builtiz-client-ip', '203.0.113.7').set('x-builtiz-address-unnamed', '1').expect(200);
+    await through().set('x-builtiz-client-ip', '203.0.113.7').set('x-builtiz-address-unnamed', '1').expect(429);
+    // Another caller's address is another count, and the unnamed calls still pass.
+    await through().set('x-builtiz-client-ip', '203.0.113.8').expect(200);
+    await through().expect(200);
     await api.close();
     api = undefined;
   });

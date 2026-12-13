@@ -14,7 +14,7 @@ import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
 import { callLimitsOf } from './call-limit.js';
-import { CALLS_PER_MINUTE, RequestLimit, type RequestLimits } from './request-limit.js';
+import { ADDRESS_UNNAMED_HEADER, CALLS_PER_MINUTE, RequestLimit, type RequestLimits } from './request-limit.js';
 import { PADDLE_WEBHOOK_PATH, paddleWebhook, type WebhookDeps } from './billing/webhook.js';
 import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
@@ -106,6 +106,11 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
     // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
     // Behind the proxy, a call with no address named is counted by the connection's address as well.
+    // Behind the proxy with no address named, the connection's address is the proxy's own, the same for every caller:
+    // marked, so the count of calls by address (request-limit.ts) leaves such a call out and one caller cannot use up
+    // everyone's allowance. The mark is the API's own: one a caller sent is removed.
+    if (secrets.length > 0 && !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[ADDRESS_UNNAMED_HEADER] = '1';
+    else delete request.headers[ADDRESS_UNNAMED_HEADER];
     if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     // The payment provider calls the API's own address with no proxy secret and no person: its signature, over the
     // raw body, is checked by the route itself (billing/webhook.ts). Before the body reader, which would rewrite it.
