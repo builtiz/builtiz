@@ -39,7 +39,7 @@ Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. E
 
 ### Images
 
-Images are built for the API and for Bluesky; the composer has no image control yet. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker. Without them a copy runs as before, with images turned off.
+A post can carry images on Bluesky (up to 4, each with a description); the other networks follow. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker, and a CORS rule on the bucket that lets the web app's address `PUT` a file. Without them a copy runs as before, and the composer shows no image control. Set `STORAGE_BACKUP_BUCKET` as well to keep a second copy of every file, made each night and kept 7 days after its image is deleted. The emoji list the composer shows is served by the web app itself; nothing is fetched from another site.
 
 ### Social accounts
 

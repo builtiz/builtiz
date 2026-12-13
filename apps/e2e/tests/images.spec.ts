@@ -118,6 +118,21 @@ test.describe('images on a post', () => {
     expect(loaded).toBe(true);
   });
 
+  test('a post of one image and no words: the draft is made by the image, kept after a reload, and Schedule is offered', async ({ page }) => {
+    await page.goto('/drafts/new');
+    await addImages(page, [BLUE]);
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+    // The image made the draft: it has its own address now, and a reload shows it.
+    await expect(page).toHaveURL(/\/drafts\/[0-9a-f-]{36}/);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(page.getByRole('textbox', { name: 'Text' })).toHaveText('');
+    // No words is no reason to refuse: the check before Schedule opens.
+    await page.getByRole('button', { name: /Schedule on Bluesky/ }).click();
+    await expect(page.getByRole('dialog', { name: /Schedule on Bluesky\?/ })).toBeVisible();
+  });
+
   test('a file that is not an image is said in a sentence and never put on the post', async ({ page }) => {
     await page.goto('/drafts/new');
     const chooser = page.waitForEvent('filechooser');

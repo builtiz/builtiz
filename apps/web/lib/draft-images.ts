@@ -57,13 +57,13 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
 export function imageTag(problem: ImageProblem): string {
   switch (problem.kind) {
     case 'not_taken':
-      return 'No images yet';
+      return 'Images';
     case 'description_too_long':
-      return 'Description too long';
+      return 'Too long';
     case 'text_too_long':
       return `${number(problem.length - problem.max)} over`;
     default:
-      return 'Choose images';
+      return 'Choose';
   }
 }
 

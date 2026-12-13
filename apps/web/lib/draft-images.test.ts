@@ -125,7 +125,7 @@ describe('the rail: a network left out for its images, and its fix', () => {
 
   it('says why under the mark and offers "Post on X without images"', () => {
     const left = leftOutOf(rail([image('a')]));
-    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['x', 'No images yet', "X doesn't post images from Builtiz yet."]]);
+    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['x', 'Images', "X doesn't post images from Builtiz yet."]]);
     expect(fixesFor(left[0]!, 2).map((fix) => fixWords(fix, 'x'))).toEqual(['Post on X without images']);
   });
 
