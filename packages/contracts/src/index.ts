@@ -53,6 +53,13 @@ export interface Scheduled {
   leftOut?: ScheduleLeftOut[];
 }
 
+/** The answer to Move to drafts for one post: the draft it came from. */
+export interface MovedPostToDrafts {
+  draftId: string;
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
+}
+
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
 export interface MovedToDrafts {
   draftId: string;
@@ -152,7 +159,9 @@ export interface Post {
   /**
    * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
    * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
-   * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app.
+   * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app. Only
+   * these answers carry it: a new time, Undo, Post as planned, new words, and Move to drafts for a post or a whole
+   * post. After any other change (Schedule, Approve all's Undo, an assistant's change) the lists say it when next read.
    */
   alsoChanged?: Post[];
 }
@@ -413,6 +422,10 @@ export function isScheduled(value: unknown): value is Scheduled {
     value.posts.every(isPost) &&
     (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
   );
+}
+
+export function isMovedPostToDrafts(value: unknown): value is MovedPostToDrafts {
+  return isRecord(value) && isText(value.draftId) && hasAlsoChanged(value);
 }
 
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {

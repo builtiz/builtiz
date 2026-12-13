@@ -1,6 +1,7 @@
 /** Calls to the posts API (Schedule, the Scheduled and Posted lists, Change time, Update post, Move to drafts) and the account's time zone. */
 
 import {
+  isMovedPostToDrafts,
   isMovedToDrafts,
   isPost,
   isPostCounts,
@@ -131,14 +132,8 @@ export const readPost = async (id: string, account?: string | null) => readAs(aw
 export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
   noted(await readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost), account);
 
-const isMoved = (value: unknown): value is { draftId: string; alsoChanged?: Post[] } =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof (value as { draftId?: unknown }).draftId === 'string' &&
-  ((value as { alsoChanged?: unknown }).alsoChanged === undefined || (Array.isArray((value as { alsoChanged?: unknown }).alsoChanged) && (value as { alsoChanged: unknown[] }).alsoChanged.every(isPost)));
-
 /** Move to drafts. Answers the draft the post came from. */
-export const cancelPost = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMoved), account);
+export const cancelPost = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMovedPostToDrafts), account);
 
 /** The person's answer when Builtiz could not tell whether a post reached its network: it is there, or it is not. */
 /** "Post as planned": the person's yes for a post Builtiz paused; it goes at its own time. */

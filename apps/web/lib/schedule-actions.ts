@@ -189,13 +189,18 @@ export function planHoldSentence(post: MaybeHeld, zone: string | null, now: numb
  * their place among the month's earliest). Names the one post by its network and time; counts several. Null when
  * none of them waits for the plan (a post the change sent back to waiting needs no words: its row says it).
  */
-export function alsoHeldSentence(posts: readonly (Pick<Post, 'publishAt'> & MaybeHeld)[], zone: string, now: number): string | null {
+export function alsoHeldSentence(posts: readonly (Pick<Post, 'publishAt'> & Partial<Pick<Post, 'draftId'>> & MaybeHeld)[], zone: string, now: number): string | null {
   const held = posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
   const [one] = held;
   if (!one) return null;
-  if (held.length > 1) return `${held.length} other posts are now on hold. They come after the ones your plan covers for their month. Each posts if a place opens before its time.`;
+  // With no month from the API (a plan with no X) nothing would free it, and nothing is promised (as `planHoldWhy`).
+  const mayPost = held.every((post) => post.planUntil);
+  // A post on several accounts is one post.
+  const several = new Set(held.map((post) => post.draftId ?? post)).size;
+  if (several > 1) return `${several} other posts are now on hold. ${mayPost ? 'They come after the ones your plan covers for their month. Each posts if a place opens before its time.' : 'Your plan does not cover them.'}`;
+  const which = held.length > 1 ? 'Another post' : `Your ${RULES[one.network ?? 'test'].name} post`;
   const end = one.planUntil ? planEnd(one, { zone, now }) : null;
-  return `Your ${RULES[one.network ?? 'test'].name} post for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. It comes after the ones your plan covers for ${end ? `the month ending ${end}` : 'its month'}. It posts if a place opens before its time.`;
+  return `${which} for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. ${mayPost ? `It comes after the ones your plan covers for ${end ? `the month ending ${end}` : 'its month'}. It posts if a place opens before its time.` : 'Your plan does not cover it. Nothing will be posted.'}`;
 }
 
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */

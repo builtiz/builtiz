@@ -39,7 +39,7 @@ import { actionsFor, alreadyScheduledAll, changeWholeTimeWithUndo, moveOnCalenda
 import { groupMove } from '../../lib/post-groups';
 import { dropChoice } from '../../lib/post-targets';
 import { failedToRead, loadPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
-import { timesInWords } from '../../lib/schedule-times';
+import { canChangeTime, timesInWords } from '../../lib/schedule-times';
 import { browserStorage } from '../../lib/kept-text';
 import { readLastSet } from '../../lib/social-account-choice';
 import { ACCOUNTS_NOT_READ, connectedOf, PLACE_CHANGED, testNetworkNote } from '../../lib/social-accounts';
@@ -158,7 +158,8 @@ export function CalendarScreen() {
     (item: Dragged, target: Drop) => {
       const pressNow = Date.now();
       if (item.kind === 'post') {
-        const plan = planMove(item.post, target, tz, pressNow);
+        // Decided by a row that can still change its time, when the block has one.
+        const plan = planMove((item.group ?? [item.post]).find((row) => canChangeTime(row, pressNow)) ?? item.post, target, tz, pressNow);
         // A drop on its own day is not a failure: one plain sentence says what to do instead.
         if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message, { tone: 'first' }) : failureToast(plan.message);
         if (plan.kind !== 'move') return;

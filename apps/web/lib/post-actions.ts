@@ -20,12 +20,14 @@ import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
 import { ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
-import { browserZone, refuseTime } from './schedule-times';
+import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
 import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
 
 const UNDO_MS = UNDO_SECONDS * 1000;
+const ALSO_HELD = 'also-held';
+const NONE_CAN_MOVE = 'This post can no longer change its time. Nothing was changed.';
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
 
 /**
@@ -83,9 +85,14 @@ onAlsoChanged((posts, owner) => {
     postChanged(post, false, owner);
     setOpenDraftPost(post.draftId, post);
   }
+  // A social account's count of posts on hold changed with them.
+  loadSocialAccounts(true);
   const zone = accountZone(owner, theSession().state().me?.timeZone ?? null) ?? browserZone();
   const words = alsoHeldSentence(posts, zone, Date.now());
-  if (words) say(words, { tone: 'done' });
+  // One message, whichever of a whole post's requests answers: the next takes its place. Taken away when a later
+  // change (its Undo) sends the posts back to waiting.
+  if (words) say(words, { tone: 'done', id: ALSO_HELD });
+  else if (posts.some((post) => post.state === 'scheduled')) toast.dismiss(ALSO_HELD);
 });
 
 /** A post is scheduled (again): it is in Scheduled, its draft leaves Drafts, and the open draft knows. */
@@ -590,7 +597,9 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
   const refusedTime = refuseTime(at, deps.now());
   if (refusedTime) return refusedTime;
   const rows = posts.map((post) => rowOf(post));
-  const waiting = rows.filter((row) => row.state === 'scheduled');
+  const waiting = rows.filter((row) => canChangeTime(row, deps.now()));
+  // None can move (each started, posted, or waits for something a new time does not end): said, never silence.
+  if (waiting.length === 0) return NONE_CAN_MOVE;
   const taken = waiting.filter((row) => moves.begin(row.id));
   if (taken.length < waiting.length) {
     for (const row of taken) moves.end(row.id);

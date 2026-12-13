@@ -207,6 +207,15 @@ describe('Update post, for the whole post', () => {
 });
 
 describe('Change time, for the whole post', () => {
+  it('moves every account waiting for the plan ahead of its time too (a time with room posts it); no other hold moves', async () => {
+    const api = deps();
+    const held = { state: 'on_hold' as const, problem: 'needs_plan' as const };
+    const result = await changeWholeTime(api, [post(SKY, held), post(LINKED, held), post(SKY, { id: 'p-paused', state: 'on_hold', problem: 'posting_paused' })], OTHER);
+    expect(api.api.changeTime).toHaveBeenCalledTimes(2);
+    expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky', 'p-linked']);
+    expect(result.stayed.map((stayed) => stayed.id)).toEqual(['p-paused']);
+  });
+
   it('moves every account still waiting, each only from the time the person saw, and names any that stayed', async () => {
     const api = deps();
     const result = await changeWholeTime(api, [post(SKY), post(LINKED, { state: 'posting' })], OTHER);

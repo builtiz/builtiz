@@ -10,7 +10,7 @@
 
 import type { PostSummary } from '@builtiz/contracts';
 import { AHEAD_MS, DEFAULT_TIMES, LOOK_DAYS, nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
-import { addDays, fromLocal, refuseTime, toLocal, waitsForPlanAhead } from './schedule-times';
+import { addDays, canChangeTime, fromLocal, refuseTime, toLocal } from './schedule-times';
 
 export const CALENDAR_VIEWS = ['day', 'week', 'month'] as const;
 export type CalendarView = (typeof CALENDAR_VIEWS)[number];
@@ -226,7 +226,7 @@ export const isPastDay = (date: string, today: string) => date < today;
  * Only a post that is waiting for its time can be moved, and one waiting for the plan ahead of its time (a time with
  * room posts it). One that is posting, posted, checking, failed or on hold for anything else cannot.
  */
-export const canMove = (post: Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt'>>, now = Date.now()) => post.state === 'scheduled' || waitsForPlanAhead(post, now);
+export const canMove = (post: Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt'>>, now = Date.now()) => canChangeTime(post, now);
 
 export type Drop = { kind: 'day'; date: string } | { kind: 'time'; at: number };
 

@@ -14,7 +14,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, type AccountSettings, type ScheduleCheckAnswer, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -146,7 +146,8 @@ export class PostsController {
     if (ids.length === 0 || !this.networks.billing) return {};
     const account = currentAccount(request);
     try {
-      const read = (await Promise.all(ids.map((id) => readPost(this.db, account, id)))).filter((post): post is ApiPost => post !== null);
+      // One moved to drafts or deleted since the settle is left out.
+      const read = (await Promise.all(ids.map((id) => readPost(this.db, account, id)))).filter((post): post is ApiPost => post !== undefined && post !== null);
       const alsoChanged = await withPlanUntil(this.db, this.networks.billing, account, read);
       return alsoChanged.length > 0 ? { alsoChanged } : {};
     } catch (error) {
@@ -171,7 +172,7 @@ export class PostsController {
     } catch (error) {
       // The change is saved: a read that failed after it never turns the answer into a failure.
       reportError(error, { where: 'api', route: 'posts' });
-      return post;
+      return { ...post, ...also };
     }
   }
 
@@ -384,9 +385,13 @@ export class PostsController {
     const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
     if (result.kind === 'done') {
       const also = await this.also(request);
-      const changed = new Set(result.updated.map((post) => post.id));
-      const others = also.alsoChanged?.filter((post) => !changed.has(post.id)) ?? [];
-      return { updated: result.updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };
+      // A post that took the new words and that the settle then held or released is answered as it stands now, in
+      // `updated`; the rest of what the settle changed is `alsoChanged`.
+      const now = new Map((also.alsoChanged ?? []).map((post) => [post.id, post]));
+      const updated = result.updated.map((post) => now.get(post.id) ?? post);
+      const mine = new Set(result.updated.map((post) => post.id));
+      const others = [...now.values()].filter((post) => !mine.has(post.id));
+      return { updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };
     }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
@@ -399,7 +404,7 @@ export class PostsController {
   /** Move to drafts: the post will never post, and its draft is back in Drafts. */
   @Post('posts/:id/cancel')
   @HttpCode(200)
-  async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string; alsoChanged?: ApiPost[] }> {
+  async cancel(@Req() request: object, @Param('id') id: string): Promise<MovedPostToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancel(this.db, currentAccount(request), id);
     if (result.kind === 'done') {

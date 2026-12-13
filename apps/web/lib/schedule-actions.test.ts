@@ -210,8 +210,12 @@ describe('a post on hold', () => {
   it('a change that left other posts waiting for the plan says which: one by its network and time, several by their count; none for posts sent back to waiting', () => {
     const held = { state: 'on_hold' as const, problem: 'needs_plan' as const, network: 'x' as const, publishAt: '2026-11-22T17:00:00.000Z', planUntil: '2026-12-14T17:30:00.000Z' };
     expect(alsoHeldSentence([held], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. It comes after the ones your plan covers for the month ending Mon, Dec 14, 9:30 AM. It posts if a place opens before its time.');
-    expect(alsoHeldSentence([{ ...held, planUntil: undefined }], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. It comes after the ones your plan covers for its month. It posts if a place opens before its time.');
-    expect(alsoHeldSentence([held, { ...held, network: 'bluesky' as const }], LA, NOW)).toBe('2 other posts are now on hold. They come after the ones your plan covers for their month. Each posts if a place opens before its time.');
+    // With no month from the API (a plan with no X), nothing is promised.
+    expect(alsoHeldSentence([{ ...held, planUntil: undefined }], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it. Nothing will be posted.');
+    // Two posts; one post on two accounts is one post.
+    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd2', network: 'bluesky' as const }], LA, NOW)).toBe('2 other posts are now on hold. They come after the ones your plan covers for their month. Each posts if a place opens before its time.');
+    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd2', planUntil: undefined }], LA, NOW)).toBe('2 other posts are now on hold. Your plan does not cover them.');
+    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd1', network: 'bluesky' as const }], LA, NOW)).toBe('Another post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. It comes after the ones your plan covers for the month ending Mon, Dec 14, 9:30 AM. It posts if a place opens before its time.');
     expect(alsoHeldSentence([{ ...held, state: 'scheduled' as const, problem: null }], LA, NOW)).toBeNull();
     expect(alsoHeldSentence([{ ...held, problem: 'needs_reconnecting' as const }], LA, NOW)).toBeNull();
     expect(alsoHeldSentence([], LA, NOW)).toBeNull();

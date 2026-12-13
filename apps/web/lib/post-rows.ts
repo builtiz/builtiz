@@ -8,7 +8,7 @@ import type { DraftVersions, MovedToDrafts, Post, UpdatedPosts } from '@builtiz/
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
-import { refuseTime } from './schedule-times';
+import { canChangeTime, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { wordsFor } from './network-words';
 import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
@@ -238,15 +238,16 @@ export interface RefusedPost<T> {
  * stay, and are named by why (`keptWords`); accounts the API refused are kept apart, with its sentence
  * (`refusedWords`). `problem`: the first refusal's sentence, for when nothing moved. Undo is per post (`undoWholeTime`).
  */
-export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'>>(
+export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'> & Partial<Pick<Post, 'problem'>>>(
   deps: WholePostDeps,
   posts: readonly T[],
   at: number,
 ): Promise<{ moved: MovedPost[]; stayed: T[]; refused: RefusedPost<T>[]; problem: string | null }> {
   const time = refuseTime(at, deps.now());
   if (time) return { moved: [], stayed: [], refused: [], problem: time };
-  const waiting = posts.filter((post) => post.state === 'scheduled');
-  const stayed = posts.filter((post) => post.state !== 'scheduled');
+  // Waiting for its time, or for the plan ahead of its time (`canChangeTime`).
+  const waiting = posts.filter((post) => canChangeTime(post, deps.now()));
+  const stayed = posts.filter((post) => !waiting.includes(post));
   const publishAt = new Date(at).toISOString();
   const answers = await Promise.allSettled(waiting.map((post) => deps.api.changeTime(post.id, publishAt, post.publishAt)));
   const moved: MovedPost[] = [];
