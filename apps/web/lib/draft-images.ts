@@ -165,3 +165,58 @@ export function undescribedLine(networks: readonly PostNetwork[], draft: Picture
 
 /** With images, networks show no link preview: said once under the strip when the words hold a link. */
 export const NO_LINK_PREVIEW = 'With images, networks show no link preview.';
+
+/**
+ * The tabs over the words once images count: the tabs the words give, plus one for each chosen network that needs
+ * something about its images, in the networks' order.
+ */
+export function tabsWithImages<T extends string>(tabs: readonly T[], networks: readonly SocialNetwork[], draft: Pictured): Array<T | SocialNetwork> {
+  const [first, ...own] = tabs;
+  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft));
+  return first === undefined ? named : [first, ...named];
+}
+
+/** True when a post's images are not the ones its network takes from the draft now (the images, their order or a description). */
+export function imagesDiffer(post: { network: PostNetwork; media?: readonly Pick<AttachedMedia, 'id' | 'description'>[] }, draft: Pictured): boolean {
+  // A post read from a list carries no images: nothing to compare.
+  if (post.media === undefined) return false;
+  const now = imagesOn(post.network, draft);
+  return now.length !== post.media.length || now.some((image, index) => image.id !== post.media![index]!.id || image.description !== post.media![index]!.description);
+}
+
+/** The images with one moved to another place (0 is first). The same list when it cannot move there. */
+export function movedImage<T extends { id: string }>(media: readonly T[], id: string, to: number): T[] {
+  const from = media.findIndex((image) => image.id === id);
+  if (from < 0 || to < 0 || to >= media.length || to === from) return [...media];
+  const next = media.filter((image) => image.id !== id);
+  next.splice(to, 0, media[from]!);
+  return next;
+}
+
+/** The images with one put back where it was (Undo of a remove). */
+export function withImageAt<T extends { id: string }>(media: readonly T[], image: T, at: number): T[] {
+  if (media.some((one) => one.id === image.id)) return [...media];
+  const next = [...media];
+  next.splice(Math.min(at, next.length), 0, image);
+  return next;
+}
+
+/** A tile's name for screen readers: "Image 2 of 4, no description". */
+export function tileName(place: number, total: number, description: string): string {
+  return `Image ${number(place)} of ${number(total)}, ${description.trim() === '' ? 'no description' : `described: ${description.trim()}`}`;
+}
+
+/** A tick's name in a network's tab: "Image 2, goes to Bluesky". */
+export const tickName = (place: number, network: SocialNetwork) => `Image ${number(place)}, goes to ${RULES[network].name}`;
+export const notOn = (network: SocialNetwork) => `Not on ${RULES[network].name}`;
+
+/** For screen readers, one line per change of the strip. */
+export const addedSaid = (name: string, place: number, total: number) => `${name} added, image ${number(place)} of ${number(total)}`;
+export const movedSaid = (from: number, to: number, total: number) => `Image ${number(from)} moved to place ${number(to)} of ${number(total)}`;
+export const pickedUpSaid = (place: number) => `Image ${number(place)} picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back.`;
+export const putBackSaid = (place: number) => `Image ${number(place)} is back in place ${number(place)}.`;
+export const removedWords = (place: number) => `Image ${number(place)} removed.`;
+export const sheetTitle = (place: number, total: number) => `Image ${number(place)} of ${number(total)}`;
+export const dropWords = (count: number) => (count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images');
+/** The count of the strip once it is full: "10 of 10 images". */
+export const fullWords = (total: number, max: number) => (total >= max ? `${number(total)} of ${number(max)} images` : null);

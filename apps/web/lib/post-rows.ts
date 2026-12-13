@@ -10,6 +10,7 @@ import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
+import { imagesDiffer, type Pictured } from './draft-images';
 import { wordsFor } from './network-words';
 import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
@@ -288,7 +289,7 @@ export async function undoWholeTime(deps: WholePostDeps, moved: readonly MovedPo
 // ---------------------------------------------------------------------------------------------------------
 
 /** The open draft's words and posts, as the pane reads them. */
-export interface PaneDraft {
+export interface PaneDraft extends Pictured {
   text: string;
   versions: DraftVersions;
   posts: readonly Post[];
@@ -326,14 +327,14 @@ const canAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem'>) => po
 export function wholePane(draft: PaneDraft): WholePane {
   const { posts } = draft;
   const waiting = posts.filter((post) => post.state === 'scheduled');
-  const changed = waiting.some((post) => post.text !== wordsFor(post.network, draft));
+  const changed = waiting.some((post) => post.text !== wordsFor(post.network, draft) || imagesDiffer(post, draft));
   const publishAt = waiting[0]?.publishAt ?? null;
   const live = posts.some((post) => post.state !== 'failed' && post.state !== 'on_hold');
   const mode = waiting.length > 0 ? 'update' : live ? 'none' : 'schedule';
   const editable = posts.length === 0 || waiting.length > 0 || posts.some(canAgain);
   if (editable) return { mode, editable, text: draft.text, unposted: null, copy: false, waiting, changed, publishAt };
   const first = posts[0]!;
-  const differs = posts.some((post) => post.text !== wordsFor(post.network, draft));
+  const differs = posts.some((post) => post.text !== wordsFor(post.network, draft) || imagesDiffer(post, draft));
   const unposted = !differs
     ? null
     : posts.some((post) => post.state === 'on_hold')

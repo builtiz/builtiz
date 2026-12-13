@@ -266,6 +266,11 @@ describe('the pane of the whole post', () => {
     expect(pane).toMatchObject({ mode: 'update', editable: true, changed: true, publishAt: new Date(LATER).toISOString() });
     expect(pane.waiting.map((one) => one.id)).toEqual(['p-sky', 'p-linked']);
     expect(wholePane(draft([post(SKY), post(LINKED)])).changed).toBe(false);
+    // Images count as the words do: a waiting post without the draft's image is changed; one read from a list (no images named) is not.
+    const picture = { id: 'm1', kind: 'image' as const, url: '/api/media/m1/file', description: '', contentType: 'image/jpeg', width: 4, height: 3, bytes: 10 };
+    expect(wholePane({ ...draft([{ ...post(SKY), media: [] }]), media: [picture] }).changed).toBe(true);
+    expect(wholePane({ ...draft([{ ...post(SKY), media: [picture] }]), media: [picture] }).changed).toBe(false);
+    expect(wholePane({ ...draft([post(SKY)]), media: [picture] }).changed).toBe(false);
   });
   it('keeps the words editable when one posted and one failed: the failed one is tried again with them', () => {
     expect(wholePane(draft([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })], 'New'))).toMatchObject({ mode: 'none', editable: true });

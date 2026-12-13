@@ -133,3 +133,52 @@ describe('the rail: a network left out for its images, and its fix', () => {
     expect(leftOutOf(rail([image('a')], { x: { mode: 'none' } }))).toEqual([]);
   });
 });
+
+describe('the strip as plain rules', () => {
+  it('a network that needs something about its images gets a tab, in the networks\' order', async () => {
+    const { tabsWithImages } = await import('./draft-images');
+    expect(tabsWithImages(['shared'], ['x', 'bluesky'], { media: six })).toEqual(['shared', 'bluesky']);
+    expect(tabsWithImages(['shared', 'x'], ['bluesky', 'x'], { media: six })).toEqual(['shared', 'bluesky', 'x']);
+    expect(tabsWithImages(['shared'], ['bluesky'], { media: six.slice(0, 4) })).toEqual(['shared']);
+    expect(tabsWithImages(['shared'], ['x'], { media: six, mediaChoices: { x: { mode: 'none' } } })).toEqual(['shared', 'x']);
+  });
+
+  it('a post differs once its images, their order or a description are not what its network takes now', async () => {
+    const { imagesDiffer } = await import('./draft-images');
+    const post = { network: 'bluesky' as const, media: six.slice(0, 4) };
+    expect(imagesDiffer(post, { media: six })).toBe(false);
+    expect(imagesDiffer(post, { media: [six[1]!, six[0]!, ...six.slice(2)] })).toBe(true);
+    expect(imagesDiffer(post, { media: [image('a', { description: 'A cat' }), ...six.slice(1)] })).toBe(true);
+    expect(imagesDiffer(post, { media: six, mediaChoices: { bluesky: { mode: 'none' } } })).toBe(true);
+    expect(imagesDiffer({ network: 'bluesky', media: [] }, { media: [] })).toBe(false);
+    // A post read from a list carries no images: never called changed for that alone.
+    expect(imagesDiffer({ network: 'bluesky' }, { media: six })).toBe(false);
+  });
+
+  it('an image moves to a place, and one removed goes back where it was', async () => {
+    const { movedImage, withImageAt } = await import('./draft-images');
+    expect(ids(movedImage(six, 'c', 0))).toEqual(['c', 'a', 'b', 'd', 'e', 'f']);
+    expect(ids(movedImage(six, 'a', 5))).toEqual(['b', 'c', 'd', 'e', 'f', 'a']);
+    expect(ids(movedImage(six, 'a', 6))).toEqual(ids(six));
+    expect(ids(movedImage(six, 'a', -1))).toEqual(ids(six));
+    expect(ids(movedImage(six, 'zz', 2))).toEqual(ids(six));
+    const five = six.filter((one) => one.id !== 'c');
+    expect(ids(withImageAt(five, six[2]!, 2))).toEqual(ids(six));
+    expect(ids(withImageAt(six, six[2]!, 0))).toEqual(ids(six));
+    expect(ids(withImageAt([], six[2]!, 4))).toEqual(['c']);
+  });
+
+  it('says each change in words', async () => {
+    const m = await import('./draft-images');
+    expect(m.tileName(2, 4, '')).toBe('Image 2 of 4, no description');
+    expect(m.tileName(2, 4, ' A cat ')).toBe('Image 2 of 4, described: A cat');
+    expect(m.tickName(2, 'bluesky')).toBe('Image 2, goes to Bluesky');
+    expect(m.notOn('bluesky')).toBe('Not on Bluesky');
+    expect(m.addedSaid('photo.png', 3, 6)).toBe('photo.png added, image 3 of 6');
+    expect(m.movedSaid(3, 2, 6)).toBe('Image 3 moved to place 2 of 6');
+    expect(m.removedWords(3)).toBe('Image 3 removed.');
+    expect(m.sheetTitle(2, 4)).toBe('Image 2 of 4');
+    expect([m.dropWords(1), m.dropWords(3), m.dropWords(0)]).toEqual(['Drop to add 1 image', 'Drop to add 3 images', 'Drop to add images']);
+    expect([m.fullWords(10, 10), m.fullWords(9, 10)]).toEqual(['10 of 10 images', null]);
+  });
+});

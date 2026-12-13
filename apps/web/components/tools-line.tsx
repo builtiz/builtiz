@@ -1,0 +1,99 @@
+'use client';
+
+import { ImagePlus, Smile } from 'lucide-react';
+import { lazy, Suspense, useCallback, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { keptSkinTone, skinToneKey, type SkinTone } from '../lib/emoji';
+
+const EmojiPanel = lazy(() => import('./emoji-picker'));
+
+/**
+ * The one quiet line of tools under the words and their images (docs/design-system.md, "Tools line"): "Add image"
+ * and "Emoji". Later tools add a button here, never a layout. "Emoji" is not shown where the pointer is a finger: a
+ * phone's keyboard has its own. The picker's code loads on the first press.
+ */
+export function ToolsLine({
+  phone,
+  owner,
+  canAdd,
+  full,
+  onAdd,
+  onEmoji,
+  onEmojiClosed,
+}: {
+  phone: boolean;
+  /** The account the skin tone is remembered for. */
+  owner: string | null;
+  /** False where this copy of Builtiz stores no images: the button is not shown. */
+  canAdd: boolean;
+  /** Said in place of nothing when the post holds no more: "10 of 10 images". */
+  full: string | null;
+  onAdd: () => void;
+  onEmoji: (emoji: string) => void;
+  /** The picker closed: the keyboard goes back to the words. */
+  onEmojiClosed: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [tone, setTone] = useState<SkinTone>('none');
+  const remember = useCallback(
+    (next: SkinTone) => {
+      setTone(next);
+      try {
+        if (owner) window.localStorage.setItem(skinToneKey(owner), next);
+      } catch {
+        // A browser that keeps nothing: the tone lasts while the page is open.
+      }
+    },
+    [owner],
+  );
+  return (
+    <div role="toolbar" aria-label="Add to the words" className="mt-3 -ml-2 flex items-center gap-1 text-ink-secondary">
+      {canAdd ? (
+        <Button variant="ghost" size="sm" aria-disabled={full !== null} title={full ?? undefined} className="text-body text-ink-secondary pointer-coarse:h-11 aria-disabled:opacity-50" onClick={() => (full === null ? onAdd() : undefined)}>
+          <ImagePlus aria-hidden="true" />
+          <span className={phone ? 'sr-only' : ''}>Add image</span>
+        </Button>
+      ) : null}
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) {
+            try {
+              if (owner) setTone(keptSkinTone(window.localStorage.getItem(skinToneKey(owner))));
+            } catch {
+              // Nothing kept: the default tone.
+            }
+          }
+          setOpen(next);
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="sm" className="text-body text-ink-secondary pointer-coarse:hidden" aria-label="Emoji" title="Emoji">
+            <Smile aria-hidden="true" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-[304px] p-0"
+          onCloseAutoFocus={(event) => {
+            // The cursor stays in the words, where the emoji went.
+            event.preventDefault();
+            onEmojiClosed();
+          }}
+        >
+          <Suspense fallback={<p className="flex h-80 items-center justify-center text-xs text-muted-foreground">Loading emoji…</p>}>
+            <EmojiPanel
+              skinTone={tone}
+              onSkinTone={remember}
+              onChoose={(emoji) => {
+                onEmoji(emoji);
+                setOpen(false);
+              }}
+            />
+          </Suspense>
+        </PopoverContent>
+      </Popover>
+      {full ? <span className="ml-1 text-xs text-muted-foreground">{full}</span> : null}
+    </div>
+  );
+}
