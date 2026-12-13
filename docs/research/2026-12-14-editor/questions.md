@@ -1,6 +1,6 @@
 # The editor: questions for the founder
 
-As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A** (Register 13 Dec, 45 to 49); each answer is marked under its question. One batch, asked once. The design is `design.md`; facts and sources are `facts.md`. Names of tables and fields are decided in the design, not asked here.
+As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A** (Register 13 Dec, 45 to 49); each answer is marked under its question. The six connected pieces listed in `design.md` were approved by the founder on 13 Dec (Register 13 Dec, 52). One batch, asked once. The design is `design.md`; facts and sources are `facts.md`. Names of tables and fields are decided in the design, not asked here.
 
 ## 1. Where does a network's own setup go (YouTube's video title, who can see a TikTok)?
 
@@ -38,7 +38,7 @@ As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A*
 
 **Why you:** accessibility against speed; it is a product stance.
 
-**Found:** Bluesky, Mastodon, X, LinkedIn, Threads, Discord and Instagram images all take a description; TikTok, YouTube and Telegram have none. On X each description is a separate call priced at $0.005, so 4 described images add $0.02 to a post. Typefully, Later, Publer and Postiz offer it; none of the tools read requires it.
+**Found:** Bluesky, Mastodon, X, LinkedIn, Threads, Discord and Instagram images all take a description; TikTok, YouTube and Telegram have none. On X each description is a separate call. X's price list has a "Media Metadata" row at $0.005 a request and does not say which calls it covers; if it covers this one, 4 described images add $0.02 to a post. Typefully, Later, Publer and Postiz offer it; none of the tools read requires it.
 
 | Option | Pros | Cons |
 |---|---|---|
