@@ -202,7 +202,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     // A draft split into several rows: each is highlighted, and the first is the one marked as open.
                     const current = open && groups.find((other) => other.draftId === post.draftId) === item;
                     const inTabOrder = item.key === tabRow ? 0 : -1;
-                    const actions = rowActions(post.state);
+                    const actions = rowActions(post);
                     const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
                     const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
                     return (

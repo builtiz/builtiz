@@ -1,3 +1,4 @@
+import type { PostSummary } from '@builtiz/contracts';
 /**
  * Every rule about the time of a post, as plain code with tests (schedule-times.test.ts): the presets, the
  * 5-minute marks, the earliest and latest time, the words for a time in the account's zone, turning a date and
@@ -357,4 +358,12 @@ export function browserZone(): string {
   } catch {
     return 'UTC';
   }
+}
+
+/**
+ * A post on any network waiting for the plan ahead of its time (the plan covers a month's earliest posts, 13 Dec
+ * 2026): the one hold a new time can end, so it is the one held post that offers Change time and can be dragged.
+ */
+export function waitsForPlanAhead(post: Partial<Pick<PostSummary, 'state' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem === 'needs_plan' && post.publishAt !== undefined && Date.parse(post.publishAt) > now;
 }

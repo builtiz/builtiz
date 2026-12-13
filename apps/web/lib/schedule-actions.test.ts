@@ -1,6 +1,6 @@
 import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, moveToDrafts, refuseText, scheduledSentence, scheduledAllSentence, movedSentence, planHoldSentence, rowActions, heldInsteadOfPosting, undoMoveToDrafts, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
+import { LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, moveToDrafts, refuseText, scheduledSentence, scheduledAllSentence, alsoHeldSentence, movedSentence, planHoldSentence, rowActions, heldInsteadOfPosting, undoMoveToDrafts, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -74,9 +74,9 @@ describe('Change time, Move to drafts and Undo', () => {
 describe('what a row offers', () => {
 
   it('is Change time while scheduled, Schedule again for a failed post, and nothing once posting started', () => {
-    expect(rowActions('scheduled')).toEqual(['change_time', 'move_to_drafts']);
-    expect(rowActions('failed')).toEqual(['schedule_again', 'move_to_drafts']);
-    expect(rowActions('posting')).toEqual([]);
+    expect(rowActions({ state: 'scheduled' })).toEqual(['change_time', 'move_to_drafts']);
+    expect(rowActions({ state: 'failed' })).toEqual(['schedule_again', 'move_to_drafts']);
+    expect(rowActions({ state: 'posting' })).toEqual([]);
   });
 
   it('counts the limit by whole characters, as the API does', () => {
@@ -194,8 +194,27 @@ describe('where a post goes', () => {
 });
 
 describe('a post on hold', () => {
+  const LA = 'America/Los_Angeles';
   it('offers Move to drafts in a row, never Change time: it has no time to change until it is scheduled again', () => {
-    expect(rowActions('on_hold')).toEqual(['move_to_drafts']);
+    expect(rowActions({ state: 'on_hold', problem: 'needs_reconnecting', publishAt: new Date(NOW + 3_600_000).toISOString() }, NOW)).toEqual(['move_to_drafts']);
+    expect(rowActions({ state: 'on_hold', problem: 'posting_paused', publishAt: new Date(NOW + 3_600_000).toISOString() }, NOW)).toEqual(['move_to_drafts']);
+    expect(rowActions({ state: 'on_hold', problem: 'account_cannot_post', publishAt: new Date(NOW + 3_600_000).toISOString() }, NOW)).toEqual(['move_to_drafts']);
+  });
+
+  it('waiting for the plan ahead of its time also offers Change time (a time with room posts it); past its time, Move to drafts only', () => {
+    expect(rowActions({ state: 'on_hold', problem: 'needs_plan', publishAt: new Date(NOW + 1_000).toISOString() }, NOW)).toEqual(['change_time', 'move_to_drafts']);
+    expect(rowActions({ state: 'on_hold', problem: 'needs_plan', publishAt: new Date(NOW).toISOString() }, NOW)).toEqual(['move_to_drafts']);
+    expect(rowActions({ state: 'on_hold', problem: 'needs_plan', publishAt: new Date(NOW - 1_000).toISOString() }, NOW)).toEqual(['move_to_drafts']);
+  });
+
+  it('a change that left other posts waiting for the plan says which: one by its network and time, several by their count; none for posts sent back to waiting', () => {
+    const held = { state: 'on_hold' as const, problem: 'needs_plan' as const, network: 'x' as const, publishAt: '2026-11-22T17:00:00.000Z', planUntil: '2026-12-14T17:30:00.000Z' };
+    expect(alsoHeldSentence([held], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. It comes after the ones your plan covers for the month ending Mon, Dec 14, 9:30 AM. It posts if a place opens before its time.');
+    expect(alsoHeldSentence([{ ...held, planUntil: undefined }], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. It comes after the ones your plan covers for its month. It posts if a place opens before its time.');
+    expect(alsoHeldSentence([held, { ...held, network: 'bluesky' as const }], LA, NOW)).toBe('2 other posts are now on hold. They come after the ones your plan covers for their month. Each posts if a place opens before its time.');
+    expect(alsoHeldSentence([{ ...held, state: 'scheduled' as const, problem: null }], LA, NOW)).toBeNull();
+    expect(alsoHeldSentence([{ ...held, problem: 'needs_reconnecting' as const }], LA, NOW)).toBeNull();
+    expect(alsoHeldSentence([], LA, NOW)).toBeNull();
   });
 });
 

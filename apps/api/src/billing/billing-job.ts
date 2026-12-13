@@ -828,6 +828,12 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
  * for a post's row (see below), so it cannot be one of two changes that wait on each other.
  */
 export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number }> {
+  const { released, held } = await settleChanges(deps, accountId);
+  return { released, held };
+}
+
+/** `settlePlanPosts`, also answering the ids of the posts it changed: put on hold for the plan, or no longer held for it. */
+async function settleChanges(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number; changed: string[] }> {
   return settleIn(deps, accountId).catch((error: unknown) => {
     // A row or the plan's lock held past the lock's timeout: tried again, as when a row is held.
     if (codeOf(error) === '55P03') throw new ProviderError('retry', "an account's post was being changed while its plan was settled");
@@ -835,7 +841,7 @@ export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | '
   });
 }
 
-function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number }> {
+function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number; changed: string[] }> {
   return inTransaction(deps.db, async ({ db: tx, executor }) => {
     await lockPlan(tx, accountId);
     // The plan's lock first, then the posts' rows without waiting: a claim or an edit holds a post's row and then asks
@@ -848,14 +854,15 @@ function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId
       .orderBy(asc(posts.id))
       .for('update', { noWait: true });
     const plan = await deps.billing.planOf(tx, accountId);
-    if (!plan) return { released: 0, held: 0 };
+    if (!plan) return { released: 0, held: 0, changed: [] };
     const onX = await planOfPosts(tx, plan, accountId);
     const offX = await planOfOtherPosts(tx, plan, accountId);
     const release = [...onX.release, ...offX.release];
     const hold = [...onX.hold, ...offX.hold];
-    const released = await releasePlanHoldsIn(tx, executor as SqlExecutor, deps.queue, accountId, { only: release, noWait: true });
+    const changed: string[] = [];
+    const released = await releasePlanHoldsIn(tx, executor as SqlExecutor, deps.queue, accountId, { only: release, noWait: true, changed });
     const held = await holdAhead(tx, hold);
-    return { released, held: held.length };
+    return { released, held: held.length, changed: [...changed, ...held] };
   });
 }
 
@@ -878,23 +885,32 @@ const settlingLater = new Map<string, { again: boolean }>();
  * waits) leaves the settle to a few later tries in this process (a line in the log says when they ran out); past those, or if the process stops first, a post
  * left waiting past the plan is held by its claim (`planHold`), and a hold with a place free is released by the
  * worker's sweep (`accountsWithPlanHoldAhead`). An account billing does not count costs nothing.
+ *
+ * Answers the ids of the posts this settle changed, for the change's own answer (`alsoChanged`); none when it
+ * yielded to a later try, whose changes show when the lists are next read.
  */
 export async function settleAfterChange(
   deps: { db: Database; queue: Pick<Queue, 'schedulePublish'>; billing: Billing | undefined },
   accountId: string,
   later: { tries: number; everyMs: number } = { tries: 5, everyMs: 2_000 },
-): Promise<void> {
+): Promise<string[]> {
   const { billing } = deps;
-  if (!billing || (billing.accounts && !billing.accounts.includes(accountId))) return;
-  const settle = () => settlePlanPosts({ db: deps.db, queue: deps.queue, billing }, accountId);
+  if (!billing || (billing.accounts && !billing.accounts.includes(accountId))) return [];
+  const settle = () => settleChanges({ db: deps.db, queue: deps.queue, billing }, accountId);
   const yielded = (error: unknown) => error instanceof ProviderError && error.kind === 'retry';
   try {
-    await overAMoment({}, settle);
+    return (await overAMoment({}, settle)).changed;
   } catch (error) {
-    if (!yielded(error)) return void reportError(error, { where: 'api', route: 'billing' });
+    if (!yielded(error)) {
+      reportError(error, { where: 'api', route: 'billing' });
+      return [];
+    }
     const waiting = settlingLater.get(accountId);
     // A later try is on its way: it must run after this change too.
-    if (waiting) return void (waiting.again = true);
+    if (waiting) {
+      waiting.again = true;
+      return [];
+    }
     const mine = { again: false };
     settlingLater.set(accountId, mine);
     let left = later.tries;
@@ -919,6 +935,7 @@ export async function settleAfterChange(
       timer.unref();
     };
     again();
+    return [];
   }
 }
 

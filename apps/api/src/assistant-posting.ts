@@ -51,7 +51,7 @@ export interface PostingDeps {
   /** Where a mail failure is written. It never stops the post's wait. */
   log?: (message: string) => void;
   /** After a change to the account's waiting posts has committed: the plan's settle (`settleAfterChange`). Never throws. */
-  changed?: (accountId: string) => Promise<void>;
+  changed?: (accountId: string) => Promise<unknown>;
 }
 
 export interface ToolAnswer {
@@ -500,7 +500,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * by a conditional update (so two presses at once make one Undo), then each of its posts is moved back to drafts by
  * the same conditional update as Move to drafts, so the claim and the Undo never both win.
  */
-export async function undoByLink(db: Database, id: string, token: string, changed?: (accountId: string) => Promise<void>): Promise<UndoLinkAnswer> {
+export async function undoByLink(db: Database, id: string, token: string, changed?: (accountId: string) => Promise<unknown>): Promise<UndoLinkAnswer> {
   let account: string | undefined;
   const answer = await undoInOne(db, id, token, (accountId) => void (account = accountId));
   // Places it freed in a plan month: the next posts held for the plan go back to waiting.

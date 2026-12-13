@@ -64,6 +64,8 @@ export interface MovedToDrafts {
    * lost could still turn out posted; on hold, only in that same case.
    */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
@@ -71,6 +73,8 @@ export interface UpdatedPosts {
   updated: Post[];
   /** Posts that had started or posted, so kept their words. */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** A draft as a row in a list. */
@@ -145,6 +149,12 @@ export interface Post {
    * 2026). Absent otherwise, and from an API older than the web app.
    */
   planUntil?: string;
+  /**
+   * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
+   * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
+   * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app.
+   */
+  alsoChanged?: Post[];
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
@@ -406,11 +416,11 @@ export function isScheduled(value: unknown): value is Scheduled {
 }
 
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {
-  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 export function isUpdatedPosts(value: unknown): value is UpdatedPosts {
-  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
@@ -481,6 +491,10 @@ export function isConnected(value: unknown): value is Connected {
 const isState = (value: unknown): value is PostState => typeof value === 'string' && (POST_STATES as readonly string[]).includes(value);
 const isTimeOrNull = (value: unknown) => value === null || typeof value === 'string';
 
+/** `alsoChanged`, when there: posts, none of which carries one of its own. */
+const hasAlsoChanged = (value: Record<string, unknown>): boolean =>
+  value.alsoChanged === undefined || (Array.isArray(value.alsoChanged) && value.alsoChanged.every((one) => isPost(one) && one.alsoChanged === undefined));
+
 export function isPost(value: unknown): value is Post {
   return (
     isRecord(value) &&
@@ -494,7 +508,8 @@ export function isPost(value: unknown): value is Post {
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
     (value.scheduledBy === null || isText(value.scheduledBy)) &&
-    (value.planUntil === undefined || isText(value.planUntil))
+    (value.planUntil === undefined || isText(value.planUntil)) &&
+    hasAlsoChanged(value)
   );
 }
 

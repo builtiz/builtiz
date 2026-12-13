@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelDraft, updateDraftPosts } from './posts-api';
+import { cancelDraft, onAlsoChanged, updateDraftPosts } from './posts-api';
 import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver } from './draft-saver';
 import { cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
@@ -19,8 +19,9 @@ import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { ALREADY_ON_EVERY_ACCOUNT, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
-import { refuseTime } from './schedule-times';
+import { ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { browserZone, refuseTime } from './schedule-times';
+import { accountZone } from './time-zone';
 import { theSession } from './session-store';
 import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
 
@@ -73,6 +74,19 @@ async function backInDrafts(draftId: string, owner: string | null, postIds: read
 
 /** True while the account an action started for is still the one signed in here: only then is anything put on screen. */
 const stillTheirs = (owner: string | null) => theSession().stillSignedInAs(owner);
+
+// The account's other posts a change put on hold for the plan, or took off that hold: their rows change in every list,
+// the Calendar and the open draft, and a post newly on hold is said, since nothing else on screen would.
+onAlsoChanged((posts, owner) => {
+  if (!stillTheirs(owner)) return;
+  for (const post of posts) {
+    postChanged(post, false, owner);
+    setOpenDraftPost(post.draftId, post);
+  }
+  const zone = accountZone(owner, theSession().state().me?.timeZone ?? null) ?? browserZone();
+  const words = alsoHeldSentence(posts, zone, Date.now());
+  if (words) say(words, { tone: 'done' });
+});
 
 /** A post is scheduled (again): it is in Scheduled, its draft leaves Drafts, and the open draft knows. */
 function nowScheduled(post: Post, owner: string | null): void {

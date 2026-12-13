@@ -181,6 +181,12 @@ describe('dropping a post', () => {
     expect(planMove(scheduled, { kind: 'day', date: '2026-11-24' }, LA, now)).toEqual({ kind: 'refuse', message: "This post is already on that day. To change its time, open it." });
     expect(planMove(post('c', at('2026-11-24', '09:00'), 'posting'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
     expect(planMove(post('d', at('2026-11-24', '09:00'), 'failed'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
+    // On hold: only a post waiting for the plan ahead of its time moves (a time with room posts it).
+    const held = { ...post('e', at('2026-11-24', '09:00')), state: 'on_hold' as const, problem: 'needs_plan' as const };
+    expect(planMove(held, { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'move', at: at('2026-11-25', '09:00') });
+    expect(planMove({ ...held, problem: 'needs_reconnecting' as const }, { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
+    expect(planMove({ ...held, problem: 'posting_paused' as const }, { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
+    expect(planMove(held, { kind: 'day', date: '2026-11-25' }, LA, at('2026-11-24', '09:00'))).toEqual({ kind: 'none' });
   });
 
   it('refuses a time that has passed, in the plain sentence', () => {

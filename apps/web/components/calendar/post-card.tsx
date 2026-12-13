@@ -51,7 +51,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
   const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
   const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
   const words = post.excerpt || post.title || 'No text yet';
-  const menu = rowActions(post.state);
+  const menu = rowActions(post);
   const name = post.title || post.excerpt || 'Untitled post';
   const undo = useUndoFor(post.id);
   const card = useRef<HTMLAnchorElement>(null);

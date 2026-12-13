@@ -555,6 +555,31 @@ describe('the webhook and its job', () => {
     expect(await noor.states()).toEqual(['scheduled', 'scheduled', HELD]);
   });
 
+  it("a change's answer names the account's other posts the plan's settle changed (alsoChanged), as they stand now; none when nothing else changed", async () => {
+    const { maya, waiting } = await oneHeld();
+    // Move to drafts: the held post goes back to waiting, and the answer carries it.
+    const moved = await maya.agent.post(`/api/posts/${waiting[0]!.id}/cancel`).expect(200);
+    expect(moved.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[2]!.id, state: 'scheduled', problem: null })]);
+    // Its Undo: the third post waits for the plan again, said with the day its plan month ends; the post itself is not repeated.
+    const back = await maya.agent.post(`/api/posts/${waiting[0]!.id}/restore`).expect(200);
+    expect(back.body).toMatchObject({ id: waiting[0]!.id, state: 'scheduled' });
+    expect(back.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[2]!.id, state: 'on_hold', problem: 'needs_plan', planUntil: expect.any(String) })]);
+    // A change the settle answers with nothing: no field at all.
+    const same = await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(waiting[0]!.publishAt.getTime() + 10_000).toISOString() }).expect(200);
+    expect(same.body).not.toHaveProperty('alsoChanged');
+    // The post moved behind the others is the one that waits: it is the answer itself, and the one released is named.
+    const behind = await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(waiting[2]!.publishAt.getTime() + 60_000).toISOString() }).expect(200);
+    expect(behind.body).toMatchObject({ id: waiting[0]!.id, state: 'on_hold', problem: 'needs_plan' });
+    expect(behind.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[2]!.id, state: 'scheduled' })]);
+    // The whole post moved to drafts.
+    const whole = await maya.agent.post(`/api/drafts/${waiting[1]!.draftId}/cancel`).expect(200);
+    expect(whole.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[0]!.id, state: 'scheduled' })]);
+    // Billing off: never there.
+    networks.billing = undefined;
+    const off = await maya.agent.post(`/api/posts/${waiting[1]!.id}/restore`).expect(200);
+    expect(off.body).not.toHaveProperty('alsoChanged');
+  });
+
   it('Undo of Move to drafts never refuses for a full month: the post is back, and the plan covers the earliest posts again', async () => {
     const { maya, waiting, states } = await oneHeld();
     await maya.agent.post(`/api/posts/${waiting[0]!.id}/cancel`).expect(200);

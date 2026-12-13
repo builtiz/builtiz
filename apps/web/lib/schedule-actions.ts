@@ -13,7 +13,7 @@
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
-import { refuseTime, whenWithCity } from './schedule-times';
+import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, wordsFor } from './network-words';
 import { leftOutSentence } from './schedule-checks';
@@ -150,11 +150,13 @@ export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promis
 export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
 
 /** What a row of the Scheduled list offers in its "…" menu. */
-export function rowActions(postState: Post['state']): MenuAction[] {
-  if (postState === 'scheduled') return ['change_time', 'move_to_drafts'];
-  if (postState === 'failed') return ['schedule_again', 'move_to_drafts'];
-  // A post on hold is opened to see what it waits for; it has no time to change until then.
-  if (postState === 'on_hold') return ['move_to_drafts'];
+export function rowActions(post: Pick<Post, 'state'> & Partial<Pick<Post, 'problem' | 'publishAt'>>, now = Date.now()): MenuAction[] {
+  if (post.state === 'scheduled') return ['change_time', 'move_to_drafts'];
+  if (post.state === 'failed') return ['schedule_again', 'move_to_drafts'];
+  // Waiting for the plan ahead of its time: a time with room posts it, so its time can change.
+  if (waitsForPlanAhead(post, now)) return ['change_time', 'move_to_drafts'];
+  // Any other post on hold is opened to see what it waits for; it has no time to change until then.
+  if (post.state === 'on_hold') return ['move_to_drafts'];
   return [];
 }
 
@@ -180,6 +182,20 @@ export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): 
 export function planHoldSentence(post: MaybeHeld, zone: string | null, now: number): string | null {
   const why = planHoldWhy(post, zone, now);
   return why ? `On hold. ${why}` : null;
+}
+
+/**
+ * The toast when a change left other posts waiting for the plan (`Post.alsoChanged`: an Undo or a new time took
+ * their place among the month's earliest). Names the one post by its network and time; counts several. Null when
+ * none of them waits for the plan (a post the change sent back to waiting needs no words: its row says it).
+ */
+export function alsoHeldSentence(posts: readonly (Pick<Post, 'publishAt'> & MaybeHeld)[], zone: string, now: number): string | null {
+  const held = posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
+  const [one] = held;
+  if (!one) return null;
+  if (held.length > 1) return `${held.length} other posts are now on hold. They come after the ones your plan covers for their month. Each posts if a place opens before its time.`;
+  const end = one.planUntil ? planEnd(one, { zone, now }) : null;
+  return `Your ${RULES[one.network ?? 'test'].name} post for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. It comes after the ones your plan covers for ${end ? `the month ending ${end}` : 'its month'}. It posts if a place opens before its time.`;
 }
 
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */

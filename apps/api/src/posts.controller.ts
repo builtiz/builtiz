@@ -133,8 +133,27 @@ export class PostsController {
   }
 
   /** The change is saved: the plan covers the month's earliest posts again (`settleAfterChange`). Never fails the request. */
-  private freed(request: object): Promise<void> {
+  private freed(request: object): Promise<string[]> {
     return settleAfterChange({ db: this.db, queue: this.queue, billing: this.networks.billing }, currentAccount(request));
+  }
+
+  /**
+   * After `freed`: the account's other posts its settle changed (put on hold for the plan, or sent back to waiting),
+   * as they stand now, for the answer's `alsoChanged`. Nothing when there are none, so the field is left out.
+   */
+  private async also(request: object, but?: string): Promise<{ alsoChanged?: ApiPost[] }> {
+    const ids = (await this.freed(request)).filter((id) => id !== but);
+    if (ids.length === 0 || !this.networks.billing) return {};
+    const account = currentAccount(request);
+    try {
+      const read = (await Promise.all(ids.map((id) => readPost(this.db, account, id)))).filter((post): post is ApiPost => post !== null);
+      const alsoChanged = await withPlanUntil(this.db, this.networks.billing, account, read);
+      return alsoChanged.length > 0 ? { alsoChanged } : {};
+    } catch (error) {
+      // The change is saved: a read that failed after it never turns the answer into a failure.
+      reportError(error, { where: 'api', route: 'posts' });
+      return {};
+    }
   }
 
   /**
@@ -142,13 +161,13 @@ export class PostsController {
    * sent it back to waiting, and the answer says which, with the day its plan month ends.
    */
   private async settled(request: object, post: ApiPost): Promise<ApiPost> {
-    await this.freed(request);
+    const also = await this.also(request, post.id);
     if (!this.networks.billing) return post;
     const account = currentAccount(request);
     try {
       const now = (await readPost(this.db, account, post.id)) ?? post;
       const [shown] = await withPlanUntil(this.db, this.networks.billing, account, [now]);
-      return shown ?? now;
+      return { ...(shown ?? now), ...also };
     } catch (error) {
       // The change is saved: a read that failed after it never turns the answer into a failure.
       reportError(error, { where: 'api', route: 'posts' });
@@ -345,8 +364,7 @@ export class PostsController {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase());
     if (result.kind === 'done') {
-      await this.freed(request);
-      return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept };
+      return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept, ...(await this.also(request)) };
     }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.notYet) {
@@ -365,8 +383,10 @@ export class PostsController {
     if (!UUID.test(id)) throw postNotFound();
     const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
     if (result.kind === 'done') {
-      await this.freed(request);
-      return { updated: result.updated, kept: result.kept };
+      const also = await this.also(request);
+      const changed = new Set(result.updated.map((post) => post.id));
+      const others = also.alsoChanged?.filter((post) => !changed.has(post.id)) ?? [];
+      return { updated: result.updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };
     }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
@@ -379,12 +399,11 @@ export class PostsController {
   /** Move to drafts: the post will never post, and its draft is back in Drafts. */
   @Post('posts/:id/cancel')
   @HttpCode(200)
-  async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string }> {
+  async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string; alsoChanged?: ApiPost[] }> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancel(this.db, currentAccount(request), id);
     if (result.kind === 'done') {
-      await this.freed(request);
-      return { draftId: result.draftId };
+      return { draftId: result.draftId, ...(await this.also(request)) };
     }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'not_yet') {

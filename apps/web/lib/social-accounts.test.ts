@@ -394,7 +394,7 @@ describe('what a post says about itself', () => {
       // With it: the person's own month, by its end in their zone.
       expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan had no X posts left for the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
       // Still ahead of its time, in a month the plan has posts in: present tense, and what may still send it.
-      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('This X post comes after the ones your plan covers for the month ending Sun, Feb 14, 9:30 AM. It posts if a place opens before its time. You can also move it to drafts.');
+      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('This X post comes after the ones your plan covers for the month ending Sun, Feb 14, 9:30 AM. It posts if a place opens before its time. You can also change its time, or move it to drafts.');
       expect(rowNote(x(state))).toBe('Not covered by your plan');
       expect(needsYou(x(state))).toBe(true);
       // No Try again and no "Give them new times": a new time does not help it.
@@ -410,7 +410,7 @@ describe('what a post says about itself', () => {
     const held = { ...ahead('2026-12-31T23:30:00Z'), planUntil: '2027-01-14T17:30:00.000Z' };
     expect(heldAheadForPlan(held, now)).toBe(true);
     expect(postLine(held, { zone: 'America/Los_Angeles', now })).toEqual({
-      words: 'Free covers 15 posts a month on networks other than X. This LinkedIn post is past them for the month ending Thu, Jan 14, 2027, 9:30 AM, and it posts if a place opens before its time. You can also move it to drafts, or choose a plan.',
+      words: 'Free covers 15 posts a month on networks other than X. This LinkedIn post is past them for the month ending Thu, Jan 14, 2027, 9:30 AM, and it posts if a place opens before its time. You can also change its time, move it to drafts, or choose a plan.',
       action: null,
       link: null,
     });
