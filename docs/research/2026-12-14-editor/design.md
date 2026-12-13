@@ -40,7 +40,7 @@ Clicks in this design for the most common jobs:
 
 ### The tools line
 
-One quiet line under the strip, on the words' left edge, at most three buttons: "Add image or video" (an icon and its words; the icon alone on a phone), "Emoji" (an icon, named for screen readers), and, reserved for after launch, "Write with AI". The line exists from slice 1 with two buttons, so AI later adds a button, not a layout.
+One quiet line under the strip, on the words' left edge, at most three buttons in the shared words (a Telegram or Discord tab adds "Bold" and "Italic", below): "Add image or video" (an icon and its words; the icon alone on a phone), "Emoji" (an icon, named for screen readers), and, reserved for after launch, "Write with AI". The line exists from slice 1 with two buttons, so AI later adds a button, not a layout.
 
 "Emoji" opens a small picker by the button (Register 13 Dec, 48): search by name, the skin tone remembered, arrow keys to move, Enter to choose, Escape to close. The emoji goes in at the cursor of the words on screen, and the cursor stays in the words. An emoji counts toward each network's limit as that network counts it, so the count line moves at once. The picker is built with `frimousse` (MIT, no styles of its own, so it takes Builtiz's tokens), and its code loads on the first press, not with the composer. On a phone the button is not shown: the keyboard has emoji.
 
@@ -141,9 +141,36 @@ Two places are kept and drawn now, used later:
 
 AI writes only plain text into the shared words or a network's version, the same `draft_texts` and `draft_versions` rows a person writes. AI-suggested image descriptions later fill the description field and are marked "Written by AI · check it". Nothing in this design needs to move for it. Where it goes is question 5.
 
-### The words stay plain text
+### The words stay plain text, with names, tags, links and marks shown
 
-No network in scope needs formatting in the words: X, Bluesky, LinkedIn and Threads take none; Mastodon, Telegram and Discord render their own marks from plain text; YouTube and TikTok descriptions are plain. Mentions already travel as plain text where a network supports them (Bluesky's connector looks them up; `facts.md`, section 5). So Lexical stays in plain-text mode and no new editor library is needed. A name picker for mentions later uses Lexical's own typeahead plugin, already installed.
+Decided by the founder on 13 Dec (Register 13 Dec, 51): Lexical stays in plain-text mode and no library is added; the editor gains the rich parts that work on every network it serves. What is saved is still plain text in `draft_texts` and `draft_versions`, so an assistant, the preview and every connector read the same words. The editor adds marking and suggesting, never hidden formatting.
+
+**Marked as the network will show it.** Links and hashtags are marked today. An @name is marked the same way, but only where it will be a real mention, because the editor's rule is that a mark shows what the network shows:
+
+| Network | An @name in the words | Suggests names as you type |
+|---|---|---|
+| Bluesky | A mention (the connector looks the handle up when it posts) | Yes: Bluesky's public people search, no sign-in needed |
+| Mastodon | A mention (`@name` or `@name@server`) | Yes: the server's account search, with the person's own sign-in (`read:accounts`, which Builtiz already asks for) |
+| X | Marked once the live check has shown X accepts a mention in a new post (still to confirm, `docs/connectors.md`) | Not at first: X's people search exists, its price on pay-per-use is not confirmed |
+| Threads | Marked when Threads opens, after its rules are read | No search is offered to apps |
+| LinkedIn | Not marked: the connector posts `@` as a plain character, and LinkedIn offers a normal app no people search | No |
+| Telegram, Discord | Not marked: a post from Builtiz pings no one there | No |
+
+In the shared words an @name is marked when at least one chosen network makes it a mention; the count line under the words does not change. The list of names opens after `@` and one letter, waits 200 ms after the last key, shows up to 5 people (picture, name, handle), and is used with the arrow keys, Enter or a press; Escape closes it and leaves the typed text. In a network's tab it searches that network. In the shared words it searches each chosen network that has a search and groups people under the network's name; a handle differs from network to network, so choosing a person there offers "Write a Bluesky version" beside the insert, and the handle goes in as plain text either way. A search that fails or is slow shows nothing: typing is never held up.
+
+**Tags.** Typing `#` and one letter suggests tags from the person's own earlier drafts and posts, most used first. No network is asked, so it works for every network and costs nothing.
+
+**Each network's count** stays as it is today: under the words, counted by that network's own rule.
+
+**Bold and italic, on the Telegram and Discord tabs only.** These two networks show them; the others would show stray characters. So:
+
+- The tools line gains "Bold" and "Italic" (Ctrl or Command with B and I) only on the tab of a network that takes them, and only once that network has its own words ("Write a Telegram version"). The shared words never have the buttons.
+- A button wraps the selection in marks, `**bold**` and `*italic*`, which is how Discord itself writes them. The marks are plain characters in the saved words. The editor shows them grey and the words between them bold or italic; the Preview shows the post without the marks. Pressing the button again inside marked words takes the marks away.
+- Discord gets the words as saved; it reads the marks itself, as it does today for anyone who types them. The marks count toward Discord's 2,000.
+- Telegram gets the words without the marks, and the places of bold and italic as Telegram's `entities` (no `parse_mode`), so nothing in a person's words needs escaping. Telegram's 4,096 is counted without the marks. A star with no partner stays a star.
+- Lexical's plain-text mode has no formatting command of its own (checked in `node_modules`: the command is handled only by its rich-text package), so the buttons and shortcuts are a small handler of ours that edits the characters, and the styling is a text marker like the hashtag one.
+
+This is a new path to a network for Telegram (the connector sends plain text with no entities today), so it is built test first: marks to entities with UTF-16 offsets, emoji before a mark, a lone star, nested marks, and the read-back after a lost reply comparing the words without marks. Not confirmed from Telegram's or Discord's pages, to prove in the live checks: that text sent with `entities` needs no escaping (it follows from no parsing; no sentence says so), that an image caption takes `caption_entities` the same way, and Discord's exact marks (its help page could not be read).
 
 ## Phone (under 832 px of pane)
 
@@ -195,6 +222,7 @@ Slice 1 (images, with Bluesky) builds the parts every later network sits on, and
 
 - The media strip, Add tile, drop and paste, upload states, reorder by pointer and keyboard, remove with Undo.
 - The tools line with two buttons: "Add image or video" and "Emoji", with the emoji picker.
+- Names, tags and marks in the words: @names marked and suggested on Bluesky and Mastodon, tag suggestions, and "Bold" and "Italic" on the Telegram and Discord tabs, with Telegram's entities built test first.
 - The image sheet with description, ‹ ›, Enter to the next, "Move earlier" and "Move later".
 - Network tabs that appear when a network needs something, with the shared words shown and not editable there; the ticks for a network that takes fewer; `draft_media_networks` and `draft_media_choices` (`chosen`, `none`).
 - The count line with media (Telegram's 1,024, "posts the first 4").
@@ -218,13 +246,15 @@ From this design, listed for the founder's approval before the build (`CLAUDE.md
 4. **`docs/ui-copy.md`:** new glossary rows ("Video title", "Who can see it", "Image" and "Video" as the words for media, never "media" or "file" on screen; "Image description" stays), Instagram, TikTok and YouTube added to the "Network" row in their slices, and the new left-out sentences.
 5. **`docs/design-system.md`:** the media strip, tools line and image sheet as rows; the tab rule widened (a tab for a network that needs something).
 6. **Approvals:** an assistant's draft shows its images once the person adds them, and, from TikTok's slice, "Choose who can see it on TikTok" before Approve.
+7. **A name search route in the API** (added with Register 13 Dec, 51): the editor asks Builtiz, and Builtiz asks Bluesky or the person's Mastodon server, so no token reaches the browser. It reads only; it is limited per person, and the letters typed are not kept. The privacy page says that a name typed after `@` is sent to that network to find people. Free on both networks; X's search would cost per read and is not built until its price is known and the founder has said yes.
 
 ## Later, with reasons
 
 - Different images uploaded for one network only: the tick per network covers it (add it to the post, untick it elsewhere). A separate upload per network would double the rules for little gain.
 - Image editing beyond crop (filters, text): no network rule needs it; people edit in their own tools.
 - A media library across drafts: files are kept only while a post needs them (Register 13 Dec, 14).
-- A mention picker per network, threads (several posts in a row), a first comment: each its own slice; each fits the network's tab or the tools line.
+- Name suggestions on X, Threads and LinkedIn: each waits for that network's own answer (the table under "The words stay plain text").
+- Threads (several posts in a row), a first comment: each its own slice; each fits the network's tab or the tools line.
 
 ## Not checked
 
