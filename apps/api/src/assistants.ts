@@ -99,8 +99,10 @@ export interface LiveAssistant {
  *
  * No row answers a key made before the app was last disconnected on this account (Disconnect, or a password change):
  * such a key cannot be taken back and lives 15 minutes, so without this it would speak for the next Allow of the same
- * app, with what that Allow permits (audit, 13 Dec). Compared in whole seconds, as a key's time is: a key made in the
- * very second of the Disconnect is the one case let through, so that a new key is never refused.
+ * app, with what that Allow permits (audit, 13 Dec). A key's time is in whole seconds from the API's clock, which may
+ * run a little ahead of the database's, so a key made in the Disconnect's own second or the few after it
+ * (`TOKEN_CLOCK_SLACK`) is refused too: an app renewing its key every second would otherwise hold one that passes
+ * (review, 13 Dec). The cost: an app allowed again and connected within those seconds waits for its next renewal.
  */
 export async function liveAssistant(db: Database, userId: string, clientId: string, issuedAt: unknown): Promise<LiveAssistant | undefined> {
   const [row] = await db
@@ -120,7 +122,7 @@ export async function liveAssistant(db: Database, userId: string, clientId: stri
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
   if (!row) return undefined;
-  if (row.disconnectedSecond !== null && (typeof issuedAt !== 'number' || issuedAt < Number(row.disconnectedSecond))) return undefined;
+  if (row.disconnectedSecond !== null && (typeof issuedAt !== 'number' || issuedAt <= Number(row.disconnectedSecond) + TOKEN_CLOCK_SLACK_SECONDS)) return undefined;
   if (row.connectedAt === null && madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
   await db
     .update(assistants)
@@ -519,7 +521,8 @@ export async function disconnectEveryAssistant(db: Database, userId: string): Pr
       .where(and(eq(assistants.accountId, membership.accountId), isNull(assistants.disconnectedAt)))
       .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt, connected: sql<boolean>`${assistants.connectedAt} is not null` });
     for (const { clientId } of gone) await forgetSignIn(tx as unknown as Database, membership.accountId, clientId);
-    // An app the person allowed whose row was already gone still holds the library's tokens: those end too.
+    // An app the person allowed whose row was already gone still holds the library's tokens and codes: those end too.
+    await forgetPendingCodes(tx as unknown as Database, [userId]);
     await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
     await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
     return { accountId: membership.accountId, gone: gone.filter((one) => one.connected) };
@@ -541,23 +544,41 @@ export async function forgetYes(db: Database, userId: string, clientId: string, 
   await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), eq(authOauthConsents.userId, userId)));
 }
 
-/**
- * Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten, and any
- * sign-in code the app has not collected yet deleted (it lives 10 minutes, and would otherwise be a key for the next
- * Allow of the same app; audit, 13 Dec).
- */
+/** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten, pending sign-in codes deleted. */
 async function forgetSignIn(db: Database, accountId: string, clientId: string): Promise<void> {
   const people = db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
-  // The library keeps a code as JSON beside its other one-time codes: only rows that start as a sign-in code are read as JSON.
-  await db.execute(sql`delete from ${authOneTimeCodes} c
-    where c.value like '{"type":"authorization_code",%'
-      and (case when c.value like '{"type":"authorization_code",%' then c.value::jsonb -> 'query' ->> 'client_id' end) = ${clientId}
-      and (case when c.value like '{"type":"authorization_code",%' then c.value::jsonb ->> 'userId' end) in (select m.user_id::text from ${memberships} m where m.account_id = ${accountId})`);
+  const members = await db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
+  await forgetPendingCodes(db, members.map((member) => member.userId), clientId);
   await db
     .update(authOauthRefreshTokens)
     .set({ revoked: sql`now()` })
     .where(and(eq(authOauthRefreshTokens.clientId, clientId), inArray(authOauthRefreshTokens.userId, people), isNull(authOauthRefreshTokens.revoked)));
   await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), inArray(authOauthConsents.userId, people)));
+}
+
+/**
+ * Deletes the sign-in codes these people's apps have not collected yet: of one app, or of every app. A code lives 10
+ * minutes and would otherwise become a key for the next Allow of the same app (audit, 13 Dec). The library keeps a
+ * code as JSON text beside its other one-time codes, with whatever the app sent in it. It is read here and never by
+ * the database, which refuses some JSON (a NUL) and would fail everyone's Disconnect on one such row (review, 13
+ * Dec); a row that does not read is not a code Builtiz can name, and is left to end by itself.
+ */
+const CODE_START = '{"type":"authorization_code",';
+async function forgetPendingCodes(db: Database, userIds: string[], clientId?: string): Promise<void> {
+  if (userIds.length === 0) return;
+  const pending = await db
+    .select({ id: authOneTimeCodes.id, value: authOneTimeCodes.value })
+    .from(authOneTimeCodes)
+    .where(sql`left(${authOneTimeCodes.value}, ${CODE_START.length}) = ${CODE_START}`);
+  const theirs = pending.filter(({ value }) => {
+    try {
+      const code = JSON.parse(value) as { userId?: unknown; query?: { client_id?: unknown } };
+      return typeof code.userId === 'string' && userIds.includes(code.userId) && (clientId === undefined || code.query?.client_id === clientId);
+    } catch {
+      return false;
+    }
+  });
+  if (theirs.length > 0) await db.delete(authOneTimeCodes).where(inArray(authOneTimeCodes.id, theirs.map((code) => code.id)));
 }
 
 /**
