@@ -7,7 +7,7 @@ import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
 import { releasePlanHoldsIn } from '../networks/social-accounts.js';
 import { lockPlan, planMonth, type Billing, type PlanInForce } from './plans.js';
-import { ProviderError, type BillingProvider, type ProviderSubscription } from './provider.js';
+import { ProviderError, type BillingProvider, type ProviderSubscription, type ProviderTransaction } from './provider.js';
 import { reportRevenue, type RevenueChange } from './revenue-events.js';
 
 /**
@@ -49,7 +49,12 @@ export const BILLING_ALARMS = {
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
   BILLING_EVENT_MISSED: 'a stored plan was behind Paddle by over an hour and the sweep brought it up to date: a webhook was lost or is late',
   BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
+<<<<<<< HEAD
   BILLING_WEBHOOK_CLOCK: "two webhooks Paddle signed were refused for their age within an hour: the API's clock and Paddle's differ by more than the signature window, and every webhook is refused until the clock is set right; the log has the seconds",
+=======
+  BILLING_REFUND_MISSED: 'the sweep found an approved refund or chargeback Builtiz had not applied, and ended the subscription at Paddle: its webhook was lost or is over an hour late',
+  BILLING_REFUNDS_NOT_READ: "a running plan's refunds and chargebacks could not be read from Paddle (refused: the key needs the permission to read adjustments; or a payment it does not have; or failing for 6 hours), or its cancel after one was refused: a refunded plan may still be paid",
+>>>>>>> origin/dev
 } as const;
 export type BillingAlarmCode = keyof typeof BILLING_ALARMS;
 /** Answers `dropped` when the alarm was not sent (the reports' per-minute limit): what is said once is then said again. */
@@ -67,7 +72,12 @@ const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
   BILLING_UNSOLD_PRICE: 'billing-unsold-price',
   BILLING_EVENT_MISSED: 'billing-missed',
   BILLING_PLAN_NOT_READ: 'billing-not-read',
+<<<<<<< HEAD
   BILLING_WEBHOOK_CLOCK: 'billing-clock',
+=======
+  BILLING_REFUND_MISSED: 'billing-refund-missed',
+  BILLING_REFUNDS_NOT_READ: 'billing-refunds-not-read',
+>>>>>>> origin/dev
 };
 
 export class BillingAlarm extends Error {
@@ -144,19 +154,13 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       const done = await applyState(deps, state, from);
       return finish(done.outcome, done.accountId);
     }
-    if (detail.kind === 'adjustment' && subscriptionId && (await endsThePlan(deps, detail, subscriptionId))) {
+    if (detail.kind === 'adjustment' && subscriptionId) {
       // The current period's payment refunded in full, or a chargeback, approved: the plan ends at once (stress cases 9 and 10).
-      let state = await deps.provider.subscription(subscriptionId);
-      if (state.status !== 'canceled') state = await canceled(deps.provider, subscriptionId);
-      const done = await applyState(deps, state, from);
-      // Sent whatever the write found (the cancel's own event may have written it first): once per event, on live.
-      const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
-      if (deps.billing.mode === 'live' && done.accountId && price) {
-        const accountId = done.accountId;
-        // Seeded by the subscription: a refund's two approved events (created, then updated) send it once.
-        afterCommit(() => reportRevenue(deps.db, { accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${subscriptionId}` }));
+      const state = await endedBy(deps, detail, subscriptionId);
+      if (state) {
+        const done = await writeEnded(deps, state, from);
+        return finish(done.outcome === 'older' ? 'applied' : done.outcome, done.accountId);
       }
-      return finish(done.outcome === 'older' ? 'applied' : done.outcome, done.accountId);
     }
     return finish('ignored');
   } catch (error) {
@@ -174,10 +178,34 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
   }
 }
 
+/**
+ * The provider's half of a refund or chargeback that ends a plan (`endsThePlan`): the subscription ended there, as it
+ * stands after. Null when the adjustment does not end the plan. Shared by the event's job and the sweep's read of
+ * lost ones (`reconcilePlans`), so the two cannot differ. `known`: the subscription as just read, to save a read.
+ */
+async function endedBy(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string, known?: ProviderSubscription): Promise<ProviderSubscription | null> {
+  if (!(await endsThePlan(deps, detail, subscriptionId))) return null;
+  const state = known ?? (await deps.provider.subscription(subscriptionId));
+  return state.status === 'canceled' ? state : canceled(deps.provider, subscriptionId);
+}
+
+/** Builtiz's half: the ended state written, the posts settled, and on live the refund counted once per subscription. */
+async function writeEnded(deps: BillingDeps, state: ProviderSubscription, from: EventSource | null): Promise<Written> {
+  const done = await applyState(deps, state, from);
+  // Sent whatever the write found (the cancel's own event may have written it first): once per event, on live.
+  const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
+  if (deps.billing.mode === 'live' && done.accountId && price) {
+    const accountId = done.accountId;
+    // Seeded by the subscription: a refund's two approved events (created, then updated), and the sweep, send it once.
+    afterCommit(() => reportRevenue(deps.db, { accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${state.id}` }));
+  }
+  return done;
+}
+
 /** Ends a subscription now at the provider; anything but a canceled state back is tried again. */
 async function canceled(provider: BillingProvider, subscriptionId: string): Promise<ProviderSubscription> {
   const state = await provider.cancelNow(subscriptionId);
-  if (state.status !== 'canceled') throw new ProviderError('retry', 'the provider answered the cancel with a state that is not canceled');
+  if (state.status !== 'canceled') throw new ProviderError('retry', 'the provider answered the cancel with a state that is not canceled', 200);
   return state;
 }
 
@@ -397,6 +425,13 @@ export interface PlanCheckMemory {
   failing: Map<string, number>;
   /** The key was refused at the last read: reported once, and again only after a read worked in between. */
   keyRefused: boolean;
+  /** Rows to read again in an hour though not overdue: their refunds were not read, or one is under an hour old. */
+  soon?: Set<string>;
+  /**
+   * The same three for the read of a plan's refunds and chargebacks (`lostRefund`); made on first use. `ending`: plans
+   * whose cancel for a refund was sent and not answered, so it may have landed (`saidIfEnded`).
+   */
+  refunds?: { failing: Map<string, number>; said: Set<string>; keyRefused: boolean; ending?: Set<string> };
 }
 
 /**
@@ -439,8 +474,8 @@ const READS_BUDGET_MS = 150_000;
  * and the account's posts are settled.
  *
  * Not found by it: a subscription that has no row here (a lost first event; on live only a recorded checkout can
- * name its account, pull request 4, whose read after checkout covers it), and a refund or chargeback whose event was
- * lost (only that event's job ends the plan at the provider, which still shows it running).
+ * name its account, pull request 4, whose read after checkout covers it). A refund or chargeback whose event
+ * was lost is found by the step after each read (`lostRefund`).
  */
 export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, { limit = 20, budgetMs = READS_BUDGET_MS }: { limit?: number; budgetMs?: number } = {}): Promise<{ read: number; applied: number; failed: number; unsettled: number }> {
   const { db, provider } = deps;
@@ -464,6 +499,23 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   for (const id of seen.checked.keys()) if (!running.has(id)) seen.checked.delete(id);
   for (const id of seen.unread) if (!running.has(id)) seen.unread.delete(id);
   for (const id of seen.failing.keys()) if (!running.has(id)) seen.failing.delete(id);
+  for (const id of seen.refunds?.failing.keys() ?? []) if (!running.has(id)) seen.refunds!.failing.delete(id);
+  for (const id of seen.refunds?.said ?? []) if (!running.has(id)) seen.refunds!.said.delete(id);
+  for (const id of seen.soon ?? []) if (!running.has(id)) seen.soon!.delete(id);
+  // A cancel for a lost refund that an earlier sweep sent and never heard back from, whose plan is stored as ended
+  // by now (the provider's own cancel event wrote it, so the sweep no longer reads it): the refund is said here.
+  const ending = [...(seen.refunds?.ending ?? [])].filter((id) => !running.has(id));
+  if (ending.length > 0) {
+    const ended = await db
+      .select({ id: subscriptions.id, accountId: subscriptions.accountId, providerSubscriptionId: subscriptions.providerSubscriptionId, plan: subscriptions.plan, billingInterval: subscriptions.billingInterval, status: subscriptions.status })
+      .from(subscriptions)
+      .where(inArray(subscriptions.id, ending));
+    for (const id of ending) {
+      const row = ended.find((one) => one.id === id);
+      seen.refunds!.ending!.delete(id);
+      if (row?.status === 'canceled') saidRefund(deps, row);
+    }
+  }
   const tally = { read: 0, applied: 0, failed: 0, unsettled: 0 };
   // Accounts an earlier sweep wrote but could not settle: first, whatever their row says now.
   for (const accountId of [...seen.unsettled]) {
@@ -476,11 +528,13 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
     );
   }
   const at = Date.now();
-  const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
+  const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue || seen.soon?.has(row.id) ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
+  let refundsOff = false;
   for (const row of due) {
     // Always one read a sweep, so the first plan in line is never starved.
     if (tally.read > 0 && Date.now() - at > budgetMs) break;
     tally.read += 1;
+    // `asked`: past the read, into Builtiz's own write and settle (a failure there is not Paddle's).
     let asked = false;
     try {
       const state = await provider.subscription(row.providerSubscriptionId);
@@ -489,10 +543,13 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       seen.failing.delete(row.id);
       seen.unread.delete(row.id);
       const [clock] = await db.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
+      const now = new Date(clock!.now).getTime();
       // Written if newer; the same state settles the account's posts again, which changes nothing once settled.
       // The count and the alarm come from the write itself (a conditional one), never from a read before it: a
       // state an event's job wrote meanwhile is neither. Said once the write commits and before its settle, so a
       // settle that fails does not lose it; a second try finds the state stored and says nothing again.
+      // Before the write, as `lostRefund` says its own: once written as canceled the row is not read again.
+      if (state.status === 'canceled') saidIfEnded(deps, seen, row, state);
       await overAMoment(deps, () =>
         applyState(deps, state, null, 0, () => {
           tally.applied += 1;
@@ -500,10 +557,20 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
           // A state minutes old may have its own event still on its way: only an old one says a webhook was lost.
           // A scheduled cancel is read an hour after its date, when the provider's state is about an hour old
           // too: the date is what says it.
-          if (row.endDue || new Date(clock!.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
+          if (row.endDue || now - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
         }),
       );
+      // Then the plan's refunds and chargebacks, a step of its own: its failure never undoes or holds back the
+      // repair above, of this plan or of the plans behind it. `stop` (the provider unreachable or limiting): no more
+      // refunds are asked for in this sweep, and the plans' own states still are. `soon`, and a plan whose refunds
+      // were not asked for: read again in an hour, overdue or not (`seen.soon`). `unwritten`: ended at the provider
+      // and not yet here, so read again the next sweep.
+      const refunds = state.status === 'canceled' ? 'done' : refundsOff ? 'soon' : await lostRefund(deps, seen, row, state, now, at + budgetMs, tally);
+      if (refunds === 'stop') refundsOff = true;
+      if (refunds === 'unwritten') continue;
       seen.checked.set(row.id, at);
+      if (refunds === 'done') seen.soon?.delete(row.id);
+      else (seen.soon ??= new Set()).add(row.id);
     } catch (error) {
       if (asked) {
         // Past the read, the state may be written and its settle not done (a post being changed each time, or a
@@ -545,6 +612,129 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
     }
   }
   return tally;
+}
+
+/**
+ * A plan read as ended whose cancel for a lost refund was sent by an earlier sweep and never answered: that cancel
+ * landed (or another did meanwhile; the refund was still not applied here), so the refund is said now, and counted
+ * on live, whether this sweep reads the ended state itself or finds the row already written as ended by the
+ * provider's own cancel event. Kept in the worker's memory: a restart in between leaves it an ordinary cancel, with
+ * nothing said.
+ */
+function saidIfEnded(deps: BillingDeps, seen: PlanCheckMemory, row: { id: string; accountId: string }, state: ProviderSubscription): void {
+  if (!seen.refunds?.ending?.delete(row.id)) return;
+  const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
+  saidRefund(deps, { accountId: row.accountId, providerSubscriptionId: state.id, plan: price?.plan ?? null, billingInterval: price?.billingInterval ?? null });
+}
+
+function saidRefund(deps: BillingDeps, row: { accountId: string; providerSubscriptionId: string; plan: 'builder' | 'pro' | null; billingInterval: 'month' | 'year' | null }): void {
+  console.error(`[billing] subscription ${row.providerSubscriptionId} had a refund or chargeback Builtiz had not applied: ended at Paddle by an earlier sweep`);
+  (deps.alarm ?? reportBillingAlarm)('BILLING_REFUND_MISSED');
+  const { plan, billingInterval } = row;
+  // The same id as the event's job gives it, so a late event counts nothing twice.
+  if (deps.billing.mode === 'live' && plan && billingInterval) afterCommit(() => reportRevenue(deps.db, { accountId: row.accountId, before: null, after: { plan, status: 'canceled', billingInterval }, refunded: true, eventId: `refund:${row.providerSubscriptionId}` }));
+}
+
+/**
+ * A refund or a chargeback whose event never arrived (`reconcilePlans`): after either, the provider still shows the
+ * plan running, since only Builtiz's own cancel ends it, so the subscription's state cannot say it. The plan's
+ * approved refunds and chargebacks are read and judged by the event job's own rule (`endedBy`); the first that ends
+ * the plan ends it at the provider, and is said then (`BILLING_REFUND_MISSED`, and on live the refund counted), before
+ * Builtiz's own write: the provider's cancel event may write it first, and a write that fails is repaired by the
+ * next sweep as an ordinary cancel, which would say nothing of a refund.
+ *
+ * Left alone: one approved under an hour ago (its own event has its time; `soon` has the plan read again in an
+ * hour), and a refund whose payment is not named readably (the period it paid for cannot be checked; the event's job
+ * ends a plan on such a full refund only for rows recorded before payments were kept).
+ *
+ * Its failures are its own and are said as `BILLING_REFUNDS_NOT_READ`: a refused key (the key needs the permission
+ * to read adjustments) once until a read works; a payment or a cancel the provider refuses for good, once a plan;
+ * busy or down, after 6 hours. `soon`: read again in an hour. `stop`: the same, and no more refunds are asked for
+ * in this sweep. `unwritten`: ended at the provider, the write or its settle still owed; read again the next sweep.
+ */
+async function lostRefund(
+  deps: BillingDeps,
+  seen: PlanCheckMemory,
+  row: { id: string; accountId: string; providerSubscriptionId: string },
+  state: ProviderSubscription,
+  now: number,
+  until: number,
+  tally: { applied: number; failed: number; unsettled: number },
+): Promise<'done' | 'soon' | 'stop' | 'unwritten'> {
+  const { provider } = deps;
+  const alarm = deps.alarm ?? reportBillingAlarm;
+  const memory: NonNullable<PlanCheckMemory['refunds']> = (seen.refunds ??= { failing: new Map(), said: new Set(), keyRefused: false });
+  let ended: ProviderSubscription | null = null;
+  let young = false;
+  try {
+    // Each payment is read once, however many of its refunds are listed.
+    const payments = new Map<string, Promise<ProviderTransaction>>();
+    const once: BillingDeps = { ...deps, provider: {
+      ...provider,
+      transaction: (id) => payments.get(id) ?? payments.set(id, provider.transaction(id)).get(id)!,
+      // Remembered before it is sent: a cancel whose answer is lost may have landed, and the next read would then
+      // show an ended plan with nothing to say a refund ended it (`saidIfEnded`).
+      cancelNow: (id) => {
+        (memory.ending ??= new Set()).add(row.id);
+        return provider.cancelNow(id);
+      },
+    } };
+    for (const one of await provider.adjustments(row.providerSubscriptionId)) {
+      if (now - one.at.getTime() <= MISSED_AFTER_MS) {
+        young = true;
+        continue;
+      }
+      if (one.action === 'refund' && !one.transactionId) continue;
+      // The sweep's time for reads is spent (a plan with many refunded payments, each answered slowly): next sweep.
+      if (Date.now() > until) return 'soon';
+      ended = await endedBy(once, { kind: 'adjustment', action: one.action, status: one.status, type: one.type, transactionId: one.transactionId }, row.providerSubscriptionId, state);
+      if (ended) break;
+    }
+    memory.keyRefused = false;
+    memory.failing.delete(row.id);
+    memory.said.delete(row.id);
+  } catch (error) {
+    tally.failed += 1;
+    if (!(error instanceof ProviderError)) {
+      reportError(error, { where: 'worker', route: 'billing' });
+      return 'soon';
+    }
+    if (error.status === 401 || error.status === 403) {
+      if (!memory.keyRefused) memory.keyRefused = !dropped(alarm('BILLING_REFUNDS_NOT_READ'));
+      return 'done';
+    }
+    if (error.kind === 'retry') {
+      const since = memory.failing.get(row.id) ?? Date.now();
+      memory.failing.set(row.id, since);
+      if (Date.now() - since >= FAILING_ALARM_MS && !memory.said.has(row.id) && !dropped(alarm('BILLING_REFUNDS_NOT_READ'))) memory.said.add(row.id);
+      return error.status === undefined || error.status === 429 ? 'stop' : 'soon';
+    }
+    console.error(`[billing] subscription ${row.providerSubscriptionId}: its refunds could not be read from Paddle, or its cancel was refused: ${error.message}`);
+    if (!memory.said.has(row.id) && dropped(alarm('BILLING_REFUNDS_NOT_READ'))) return 'soon';
+    memory.said.add(row.id);
+    return 'done';
+  }
+  if (!ended) {
+    memory.ending?.delete(row.id);
+    return young ? 'soon' : 'done';
+  }
+  memory.ending?.delete(row.id);
+  const last = ended;
+  console.error(`[billing] subscription ${last.id} had a refund or chargeback Builtiz had not applied: ended at Paddle by the sweep`);
+  alarm('BILLING_REFUND_MISSED');
+  const price = last.priceId ? provider.priceOf(last.priceId) : null;
+  // The same id as the event's job gives it, so a late event counts nothing twice.
+  if (deps.billing.mode === 'live' && price) afterCommit(() => reportRevenue(deps.db, { accountId: row.accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${last.id}` }));
+  try {
+    await overAMoment(deps, () => applyState(deps, last, null, 0, () => void (tally.applied += 1)));
+  } catch (error) {
+    // Ended at the provider and said; the write or its settle is finished by the next sweep's read of the canceled state.
+    tally.unsettled += 1;
+    seen.unsettled.add(row.accountId);
+    if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
+    return 'unwritten';
+  }
+  return 'done';
 }
 
 /** What `fillPlanMonths` found and did, in counts. */
