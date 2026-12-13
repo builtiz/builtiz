@@ -81,8 +81,10 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           Every page opens the same way (Register 13 Dec, 2): the logo, the title, the lead and one Copy, with Approvals,
           where a draft waits, beside them from 1024 px, so the steps start in the first screen. The words first, then
           the picture: a screen reader and the keyboard meet the lead before it. A phone has the same order, stacked.
+          32 px between them below 1280 px, so "Builtiz in Claude Code" stays on one line at 1024 and its step 1 in the
+          first screen.
         */}
-        <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start' : undefined}>
+        <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-8 xl:gap-10' : undefined}>
           <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
             <p className="text-body font-semibold text-ink-secondary">
               <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
