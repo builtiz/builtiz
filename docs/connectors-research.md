@@ -1,6 +1,6 @@
 # Connectors: the research
 
-As of 27 Nov 2026. What each network's own documentation says, read on the dates below, and the sources. "Not documented" means the official pages do not say; nothing in the design may rest on it until a live test proves it. How to add a network, the contract and the shared suite are in `docs/connectors.md`; what is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 27 Nov 2026; the Bluesky sign-in decision ("Changed 13 Dec" below) was added 13 Dec. What each network's own documentation says, read on the dates below, and the sources. "Not documented" means the official pages do not say; nothing in the design may rest on it until a live test proves it. How to add a network, the contract and the shared suite are in `docs/connectors.md`; what is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What the three networks do
 
@@ -49,7 +49,7 @@ Read on 23 Nov 2026 from learn.microsoft.com/linkedin and LinkedIn's API terms; 
 
 Bluesky's documentation and published server code were read again on 22 Nov 2026 (the 20 Nov pass is the table above).
 
-1. **App passwords have no end date,** and Bluesky still allows them for tools. Its own sign-in page is its stated path for apps with many users. Decided 22 Nov: an app password now, on the hosted copy too; Bluesky's sign-in page before sign-ups open to others.
+1. **App passwords have no end date,** and Bluesky still allows them for tools. Its own sign-in page is its stated path for apps with many users. Decided 22 Nov: an app password now, on the hosted copy too; Bluesky's sign-in page before sign-ups open to others. Changed 13 Dec: app passwords at launch, the sign-in page after launch (`docs/research/2026-12-13-bluesky-sign-in/`).
 2. **The app password is never stored.** Bluesky gives a pass that renews (2 hours, renewed with a second pass that lasts 90 days and is replaced at each renewal). Builtiz keeps only those, encrypted, and renews any pass not renewed for 30 days, so an account never needs reconnecting only because time passed.
 3. **A used key answers a plain server error** (read from the published server code; the hosted servers are not open). So every server error goes to the check, and the check by key is the proof. No automatic second send is switched on.
 4. **A link preview's image may be 1,000,000 bytes;** a post's own images 2,000,000 (was 1,000,000).

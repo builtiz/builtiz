@@ -2,7 +2,7 @@
 
 As of 13 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry reports errors from the API and the worker; the web app's reports (`NEXT_PUBLIC_SENTRY_DSN`, step 3) wait 30 days after the notice email. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
 
-1. One prompt for Claude in Chrome, which drives the browser through the eight steps. Each step can also be followed by hand.
+1. One prompt for Claude in Chrome, which drives the browser through the nine steps. Each step can also be followed by hand.
 2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
 3. What to run after each account deletion.
 4. Why Builtiz's own visits to the site are counted.
@@ -135,6 +135,23 @@ Step 8. PostHog's backup copies.
   The question to PostHog about how long deleted data stays in its backups is drafted in the body of
   pull request #72 in the Builtiz repository. Open privacy@builtiz.com's mail and start a new email to
   PostHog's privacy contact with that text. Do not send it: I read it and press Send myself.
+
+Step 9. Sentry's alert on billing's alarms. Before BILLING=live, and worth having on the sandbox.
+  Each billing alarm reaches Sentry as an error of type BillingAlarm with a tag "route" that starts with
+  "billing-": billing-key, billing-second, billing-unmatched, billing-stuck, billing-abandoned,
+  billing-unreadable, billing-set-aside, billing-unsold-price, billing-missed, billing-not-read. Most come
+  from the worker, billing-unreadable from the API, so filter on the route tag, never on where.
+  a. In Sentry, open the server project, Alerts > Create Alert > Issues.
+  b. Condition: every event, not only a new issue. An alarm's second event may be another person, so
+     "a new issue is created" alone is wrong; use "the issue is seen more than 0 times in one minute", or
+     the closest your plan offers. Filter: the event's tag route starts with billing-.
+  c. Action: email me. Set how often it may act to the shortest allowed.
+  d. Ask for my "yes" before saving. Report the rule's name and its exact condition, filter and interval.
+  e. Open Issues, search BillingAlarm, and report whether each alarm code (the error's value, such as
+     "code BILLING_KEY_REFUSED") is an issue of its own or several codes share one. This was not checked
+     when the alarms were built; if they share one, tell me, since one muted issue would then hide them all.
+  Note: the menu names above were not checked against Sentry on 13 Dec 2026. If they differ, do what the
+  step means and report what you clicked.
 ```
 
 ## 2. The notice email (draft)

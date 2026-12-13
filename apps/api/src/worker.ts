@@ -3,7 +3,7 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { watchDeletionReady } from './analytics-ready.js';
 import { requireEnv } from './config.js';
-import { closeErrorReports, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
@@ -19,7 +19,7 @@ import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { graceEndedWithPostsWaiting, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory } from './billing/billing-job.js';
+import { reconcilePlans, reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
@@ -104,13 +104,17 @@ async function main(): Promise<void> {
   if (billingDeps) {
     await queue.startBillingWorker(async ({ billingEventId }) => {
       // A "try again" (Paddle busy, a post being changed) is expected: logged, thrown for the queue's retry, not
-      // reported. What needs a person (a refused key, a second subscription, one with no account) the job reports itself.
+      // reported. What needs a person (a refused key, a second subscription, one with no account, an event set aside
+      // for good, a price Builtiz does not sell) the job reports itself.
       const outcome = await reportedJob('billing', () => workBillingEvent(billingDeps, billingEventId).catch((error: unknown) => (error instanceof ProviderError && error.kind === 'retry' ? (`retry: ${error.message}` as const) : Promise.reject(error))), endedByStop);
       console.log(`[worker] billing event ${billingEventId}: ${outcome}`);
       if (outcome.startsWith('retry:')) throw new Error(outcome);
     });
   }
+  // Billing's alarms reach a person only through Sentry: without it they are lines in this log.
+  if (billingDeps && !errorReportsOn()) console.error('[worker] BILLING is on and SENTRY_DSN is not set or not readable: billing alarms are only written to this log');
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
   const sweepOnce = async () => {
     const result = await sweep(deps);
@@ -150,6 +154,13 @@ async function main(): Promise<void> {
       try {
         const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
         if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'billing' });
+      }
+      // Stored plans read from the provider again, so a webhook that never arrived cannot leave a plan wrong for good.
+      try {
+        const plans = await reconcilePlans(billingDeps, plansSeen);
+        if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'billing' });
       }

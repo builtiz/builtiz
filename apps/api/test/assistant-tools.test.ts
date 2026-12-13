@@ -211,7 +211,7 @@ describe('without sign-in', () => {
     expect([a, b, c].map((one) => (typeof one === 'object' ? one.maxCharacters : one)).sort()).toEqual([600, 600, 'busy'].sort());
     const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
     expect(nonsense.isError).toBe(true);
-    expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');
+    expect(mastodonHost('https://social.example/@ada')).toBe('social.example');
     expect(mastodonHost('127.0.0.1')).toBeUndefined();
   });
 
