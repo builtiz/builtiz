@@ -75,6 +75,9 @@ export class SignedInGuard implements CanActivate {
     // that cannot be a signed-in person's: an open route, or one with no cookie. A call with a cookie has its sign-in
     // read first, so a flood from an address never locks out the people signed in behind it (an office, a phone network).
     if (limit && address && (open || request.headers.cookie === undefined)) limit.refuseKnown(address, response);
+    // A sign-in whose account is over its limit: refused the same way, before the sign-in is read again.
+    const signInKey = open ? undefined : limit?.signInKey(request.headers);
+    limit?.refuseKnownSignIn(signInKey, response);
     if (open) {
       if (limit && address) await limit.countAddress(address, response);
       return true;
@@ -98,7 +101,7 @@ export class SignedInGuard implements CanActivate {
     // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
     for (const cookie of found.headers.getSetCookie()) response.append('set-cookie', cookie);
     const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id));
-    await limit?.countAccount(accountId, response);
+    await limit?.countAccount(accountId, signInKey, response);
     // A browser tab can outlive the person who opened it: its sign-in ends, and someone else signs in on the same
     // browser. A call the tab then sends would carry the new person's cookie with the first person's draft. So the
     // web app names the account each call is meant for, and a call meant for another account is refused here,

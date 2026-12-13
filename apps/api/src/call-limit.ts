@@ -24,6 +24,12 @@ export interface CallLimits {
   take(key: string, limit: number, windowSeconds: number, calls?: number): Promise<Counted>;
   /** What this process remembers of `key` without asking the database: refused until its window ends, or nothing. */
   refused(key: string): Extract<Counted, { allowed: false }> | undefined;
+  /**
+   * Remembers `key` as refused for `seconds`, in this process only and with no row: a second name for a caller the
+   * count just refused (the sign-in a refused account came with), so its next calls are turned away before anything
+   * is read.
+   */
+  remember(key: string, seconds: number): void;
 }
 
 /** Keys remembered as refused, at most: past it, the spent ones are forgotten, then all (each is asked again). */
@@ -68,6 +74,7 @@ export function callLimits(db: Database): CallLimits {
 
   return {
     refused,
+    remember,
     async take(key, limit, windowSeconds, calls = 1) {
       const known = refused(key);
       if (known) return known;

@@ -123,7 +123,7 @@ describe('Calls a minute to the API', () => {
     api = undefined;
   });
 
-  it('a flood from one account does not spend the database: every refused call is answered from memory', async () => {
+  it('a flood from one account: every refused call is answered from memory, with no count and no read of the sign-in', async () => {
     api = await testApp(handle, queue, { requestLimits: { account: 5, address: 100 } });
     const ada = await api.person();
     const bea = await api.person();
@@ -134,6 +134,13 @@ describe('Calls a minute to the API', () => {
     await Promise.all(Array.from({ length: 200 }, () => ada.agent.get('/api/drafts').expect(429)));
     expect((await rows()).find((row) => row.key === `account:${ada.accountId}`)!.calls).toBe(counted);
     await bea.agent.get('/api/drafts').expect(200);
+    // The sign-in is not read again either: with its row gone from the database, the refused sign-in is still answered
+    // 429 from memory (a read would find nobody and answer 401). Another cookie on the call changes nothing.
+    await handle.db.execute(sql`delete from auth_sessions where user_id = ${ada.userId}`);
+    await ada.agent.get('/api/drafts').expect(429);
+    await ada.agent.get('/api/drafts').set('cookie', 'other=1').expect(429);
+    // Nothing is stored about the sign-in: the table holds the two accounts' counts only.
+    expect((await rows()).map((row) => row.key).sort()).toEqual([`account:${ada.accountId}`, `account:${bea.accountId}`].sort());
     await api.close();
     api = undefined;
   });

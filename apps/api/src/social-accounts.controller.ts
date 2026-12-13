@@ -4,9 +4,10 @@ import { SOCIAL_NETWORKS, waitWords, type AccountName, type ConnectProblem, type
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Put, Query, Redirect, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, ServiceUnavailableException, Post, Put, Query, Redirect, Req } from '@nestjs/common';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
+import { outageOver, reportOutage } from './error-reports.js';
 import { callLimitsOf } from './call-limit.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
@@ -98,7 +99,13 @@ export class SocialAccountsController {
    * Counted in Postgres (call-limit.ts): a restart, or a second copy of the API, does not start the count again.
    */
   private async countTry(accountId: string): Promise<void> {
-    const counted = await callLimitsOf(this.db).take(`connect:${accountId}`, TRIES, WINDOW_SECONDS);
+    const counted = await callLimitsOf(this.db)
+      .take(`connect:${accountId}`, TRIES, WINDOW_SECONDS)
+      .catch((error: unknown) => {
+        reportOutage('connect-count', error, { where: 'api' });
+        throw new ServiceUnavailableException(`Builtiz could not answer right now. ${NOTHING} Try again in 1 minute.`);
+      });
+    outageOver('connect-count');
     if (!counted.allowed) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
   }
 

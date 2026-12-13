@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { MASTODON_LOOKUP_MAX, type ListedMastodonServers, type MastodonLimit } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { addressKey, callLimitsOf } from './call-limit.js';
-import { reportError } from './error-reports.js';
+import { outageOver, reportError, reportOutage } from './error-reports.js';
 import { listedServerLimits, mastodonHost, readMastodonLimit, refreshListedServers } from './mastodon-limits.js';
 import type { Networks } from './networks/social-accounts.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
@@ -22,6 +22,7 @@ export const LOOKUPS_PER_MINUTE = 20;
 const NOT_AN_ADDRESS =
   "Builtiz couldn't read that Mastodon address. Nothing was saved. Type an address like @name@mastodon.social, or only its end, like mastodon.social.";
 const TOO_MANY = 'Builtiz got many lookups from here in the last minute. Nothing was saved. Try again in 1 minute.';
+const NOT_COUNTED = 'Builtiz could not answer right now. Nothing was saved. Try again in 1 minute.';
 const BUSY = 'Builtiz has many lookups to do right now. Nothing was saved. Try again in 1 minute.';
 
 /**
@@ -55,7 +56,13 @@ export class ToolsController {
     const address = request.headers[CLIENT_ADDRESS_HEADER];
     const caller = addressKey(typeof address === 'string' ? address : '', this.config.secret);
     // Counted in Postgres (call-limit.ts), so a restart or a second copy of the API does not start the count again.
-    const counted = await callLimitsOf(this.db).take(`mastodon-limit:${caller}`, LOOKUPS_PER_MINUTE, 60);
+    const counted = await callLimitsOf(this.db)
+      .take(`mastodon-limit:${caller}`, LOOKUPS_PER_MINUTE, 60)
+      .catch((error: unknown) => {
+        reportOutage('mastodon-limit-count', error, { where: 'api', route: 'POST /api/tools/mastodon-limit' });
+        throw new ServiceUnavailableException(NOT_COUNTED);
+      });
+    outageOver('mastodon-limit-count');
     if (!counted.allowed) {
       response.setHeader('retry-after', String(counted.retryAfterSeconds));
       throw new HttpException({ message: TOO_MANY }, HttpStatus.TOO_MANY_REQUESTS);

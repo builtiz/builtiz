@@ -81,7 +81,7 @@ describe('The cap on emails', () => {
   it('a count that cannot be made sends the email, and says so in the log', async () => {
     const inner = memoryMailer();
     const lines: string[] = [];
-    const broken = { take: () => Promise.reject(new Error('the database did not answer')), refused: () => undefined };
+    const broken = { take: () => Promise.reject(new Error('the database did not answer')), refused: () => undefined, remember: () => undefined };
     await cappedMailer(inner, broken, { perHour: 1, perDay: 1 }, () => undefined, (line) => lines.push(line)).send(email(0));
     expect(inner.sent).toHaveLength(1);
     expect(lines.join(' ')).toContain('sent uncounted');
