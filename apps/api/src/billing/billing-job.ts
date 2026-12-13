@@ -7,7 +7,7 @@ import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
 import { releasePlanHoldsIn } from '../networks/social-accounts.js';
 import { lockPlan, planMonth, type Billing, type PlanInForce } from './plans.js';
-import { ProviderError, type BillingProvider, type ProviderSubscription } from './provider.js';
+import { ProviderError, type BillingProvider, type ProviderSubscription, type ProviderTransaction } from './provider.js';
 import { reportRevenue, type RevenueChange } from './revenue-events.js';
 
 /**
@@ -142,19 +142,13 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       const done = await applyState(deps, state, from);
       return finish(done.outcome, done.accountId);
     }
-    if (detail.kind === 'adjustment' && subscriptionId && (await endsThePlan(deps, detail, subscriptionId))) {
+    if (detail.kind === 'adjustment' && subscriptionId) {
       // The current period's payment refunded in full, or a chargeback, approved: the plan ends at once (stress cases 9 and 10).
-      let state = await deps.provider.subscription(subscriptionId);
-      if (state.status !== 'canceled') state = await canceled(deps.provider, subscriptionId);
-      const done = await applyState(deps, state, from);
-      // Sent whatever the write found (the cancel's own event may have written it first): once per event, on live.
-      const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
-      if (deps.billing.mode === 'live' && done.accountId && price) {
-        const accountId = done.accountId;
-        // Seeded by the subscription: a refund's two approved events (created, then updated) send it once.
-        afterCommit(() => reportRevenue(deps.db, { accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${subscriptionId}` }));
+      const state = await endedBy(deps, detail, subscriptionId);
+      if (state) {
+        const done = await writeEnded(deps, state, from);
+        return finish(done.outcome === 'older' ? 'applied' : done.outcome, done.accountId);
       }
-      return finish(done.outcome === 'older' ? 'applied' : done.outcome, done.accountId);
     }
     return finish('ignored');
   } catch (error) {
@@ -170,6 +164,30 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
     }
     throw error;
   }
+}
+
+/**
+ * The provider's half of a refund or chargeback that ends a plan (`endsThePlan`): the subscription ended there, as it
+ * stands after. Null when the adjustment does not end the plan. Shared by the event's job and the sweep's read of
+ * lost ones (`reconcilePlans`), so the two cannot differ. `known`: the subscription as just read, to save a read.
+ */
+async function endedBy(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string, known?: ProviderSubscription): Promise<ProviderSubscription | null> {
+  if (!(await endsThePlan(deps, detail, subscriptionId))) return null;
+  const state = known ?? (await deps.provider.subscription(subscriptionId));
+  return state.status === 'canceled' ? state : canceled(deps.provider, subscriptionId);
+}
+
+/** Builtiz's half: the ended state written, the posts settled, and on live the refund counted once per subscription. */
+async function writeEnded(deps: BillingDeps, state: ProviderSubscription, from: EventSource | null, onWrite?: () => void): Promise<Written> {
+  const done = await applyState(deps, state, from, 0, onWrite);
+  // Sent whatever the write found (the cancel's own event may have written it first): once per event, on live.
+  const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
+  if (deps.billing.mode === 'live' && done.accountId && price) {
+    const accountId = done.accountId;
+    // Seeded by the subscription: a refund's two approved events (created, then updated), and the sweep, send it once.
+    afterCommit(() => reportRevenue(deps.db, { accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${state.id}` }));
+  }
+  return done;
 }
 
 /** Ends a subscription now at the provider; anything but a canceled state back is tried again. */
@@ -479,27 +497,51 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
     // Always one read a sweep, so the first plan in line is never starved.
     if (tally.read > 0 && Date.now() - at > budgetMs) break;
     tally.read += 1;
+    // `asked`: past the provider's answers, into Builtiz's own write and settle (a failure there is not Paddle's).
     let asked = false;
     try {
       const state = await provider.subscription(row.providerSubscriptionId);
+      const [clock] = await db.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
+      const now = new Date(clock!.now).getTime();
+      // A refund or a chargeback whose event never arrived: the provider still shows the plan running (only
+      // Builtiz's own cancel ends it), so the subscription's state cannot say it. Its approved refunds and
+      // chargebacks are read too and judged by the event job's own rule (`endedBy`); the first that ends the plan
+      // ends it at the provider. One approved under an hour ago is left to its own event.
+      let ended: ProviderSubscription | null = null;
+      if (state.status !== 'canceled') {
+        // Each payment is read once, however many of its refunds are listed.
+        const payments = new Map<string, Promise<ProviderTransaction>>();
+        const once: BillingDeps = { ...deps, provider: { ...provider, transaction: (id) => payments.get(id) ?? payments.set(id, provider.transaction(id)).get(id)! } };
+        for (const one of await provider.adjustments(row.providerSubscriptionId)) {
+          if (now - one.at.getTime() <= MISSED_AFTER_MS) continue;
+          ended = await endedBy(once, { kind: 'adjustment', action: one.action, status: one.status, type: one.type, transactionId: one.transactionId }, row.providerSubscriptionId, state);
+          if (ended) break;
+        }
+      }
       asked = true;
       seen.keyRefused = false;
       seen.failing.delete(row.id);
       seen.unread.delete(row.id);
-      const [clock] = await db.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
       // Written if newer; the same state settles the account's posts again, which changes nothing once settled.
       // The count and the alarm come from the write itself (a conditional one), never from a read before it: a
       // state an event's job wrote meanwhile is neither. Said once the write commits and before its settle, so a
       // settle that fails does not lose it; a second try finds the state stored and says nothing again.
+      const last = ended;
       await overAMoment(deps, () =>
-        applyState(deps, state, null, 0, () => {
-          tally.applied += 1;
-          console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
-          // A state minutes old may have its own event still on its way: only an old one says a webhook was lost.
-          // A scheduled cancel is read an hour after its date, when the provider's state is about an hour old
-          // too: the date is what says it.
-          if (row.endDue || new Date(clock!.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
-        }),
+        last
+          ? writeEnded(deps, last, null, () => {
+              tally.applied += 1;
+              console.error(`[billing] subscription ${last.id} had a refund or chargeback Builtiz had not applied: ended by the sweep`);
+              alarm('BILLING_EVENT_MISSED');
+            })
+          : applyState(deps, state, null, 0, () => {
+              tally.applied += 1;
+              console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
+              // A state minutes old may have its own event still on its way: only an old one says a webhook was lost.
+              // A scheduled cancel is read an hour after its date, when the provider's state is about an hour old
+              // too: the date is what says it.
+              if (row.endDue || now - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
+            }),
       );
       seen.checked.set(row.id, at);
     } catch (error) {
