@@ -2,13 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, approvalsBesideLead, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, closedLine, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
 import { SHARED_ROUTES } from './site-host';
 import { networkPages } from './site-networks';
 import { assistantSeo, SITE_SEO } from './site-seo';
+
+/** One map of pictures.ts, from its declaration to its own closing brace, so a key in a later map cannot answer for it. */
+function mapIn(source: string, name: string): string {
+  const from = source.indexOf(`export const ${name}: Record`);
+  if (from < 0) throw new Error(`pictures.ts has no map named ${name}.`);
+  return source.slice(from, source.indexOf('};', from));
+}
 
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const one = ASSISTANTS[1]!;
@@ -239,14 +246,15 @@ describe('what every assistant needs before it can be shown', () => {
     }
   });
 
-  it('has its page written: limits, 3 to 5 prompts, how to disconnect, and 4 questions or more', () => {
+  it('has its page written: limits, 3 to 5 prompts, how to disconnect, and 3 questions or more', () => {
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id];
       expect(page, assistant.id).toBeDefined();
       expect(page!.limits.length, assistant.id).toBeGreaterThan(0);
       expect(page!.prompts.length, assistant.id).toBeGreaterThanOrEqual(3);
       expect(page!.prompts.length, assistant.id).toBeLessThanOrEqual(5);
-      expect(page!.faq.length, assistant.id).toBeGreaterThanOrEqual(4);
+      // 3: Claude's and ChatGPT's plan and phone questions went, as "What {name} needs" says them (Register 13 Dec, 4).
+      expect(page!.faq.length, assistant.id).toBeGreaterThanOrEqual(3);
       expect(new Set(page!.faq.map((item) => item.q)).size, assistant.id).toBe(page!.faq.length);
     }
     expect(Object.keys(ASSISTANT_PAGES).sort()).toEqual(ASSISTANTS.map((assistant) => assistant.id).sort());
@@ -360,7 +368,21 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
       // The picture is imported and keyed by the assistant's id, so the page finds it (the page also stops the build without it).
       expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
-      expect(pictures.slice(pictures.indexOf('ALLOW_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+      expect(mapIn(pictures, 'ALLOW_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+    }
+  });
+
+  it('gives each page with these steps a phone capture of Approvals, so its words can be read at 390 px (the 13 Dec site audit)', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    const withSteps = ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect);
+    for (const assistant of withSteps) {
+      const capture = (captureList.captures as { id: string; assistant?: string; phone?: boolean; alt: string; file: string }[]).find((one) => one.id === `approvals-${assistant.id}-phone`);
+      expect(capture?.assistant, assistant.id).toBe(assistant.name);
+      expect(capture?.phone, assistant.id).toBe(true);
+      expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
+      expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
+      expect(mapIn(pictures, 'APPROVALS_PHONE_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
     }
   });
 
@@ -379,7 +401,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
         expect(captureIds, file).not.toContain(file);
         expect(existsSync(join(__dirname, '..', 'site-pictures/assistants', `${file}.webp`)), file).toBe(true);
         expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
-        expect(pictures.slice(pictures.indexOf(list)), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+        expect(mapIn(pictures, list), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
         // Taken on a walk: on or before the day the page says it was last tested, and never in the future.
         expect(shot.takenOn, file).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(shot.takenOn <= assistant.lastTested!, file).toBe(true);
@@ -556,10 +578,14 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(claude.source.readOn).toBe('2026-12-12');
   });
 
-  it('shows the walk\'s chat, which says what was sent, with Approvals beside it rather than beside the lead', () => {
+  it('shows the walk\'s chat, which says what was sent', () => {
     expect(connect.chat?.takenOn).toBe('2026-12-12');
     expect(connect.chat?.alt).toMatch(/^A chat in Claude\. The message: "Save 2 drafts in Builtiz/);
-    expect(approvalsBesideLead(page.connect, true)).toBe(false);
+  });
+
+  it('says the plans and the team once, under "What Claude needs", not also in Questions (Register 13 Dec, 4)', () => {
+    expect(page.faq.map((item) => item.q).join(' ')).not.toMatch(/plan|team/i);
+    expect(page.limits[2]).toContain('Each person then signs in with their own Builtiz account.');
   });
 });
 
@@ -751,22 +777,66 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
     for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(leadCopy(filled(assistant.id), address), assistant.id).toBeNull();
   });
 
-  it('puts Approvals beside the lead only on a page with no chat picture', () => {
-    // Codex has no chat picture: Approvals would sit alone in a row (Fable's review of #138).
-    expect(approvalsBesideLead(filled('codex'), true)).toBe(true);
-    // Claude (since its 12 Dec walk), Claude Code and ChatGPT show a real chat, which Approvals sits beside instead.
-    expect(approvalsBesideLead(filled('claude'), true)).toBe(false);
-    expect(approvalsBesideLead(filled('claude-code'), true)).toBe(false);
-    expect(approvalsBesideLead(filled('chatgpt'), true)).toBe(false);
-    // No Approvals picture, nothing beside the lead.
-    expect(approvalsBesideLead(filled('codex'), false)).toBe(false);
+  it('counts each page\'s steps one way, for its heading and for its rows on the home page and /assistants (Register 13 Dec, 3)', () => {
+    const byId = (id: string) => ASSISTANTS.find((one) => one.id === id)!;
+    expect(assistantConnectTitle(byId('claude'))).toBe('Connect Claude in 3 steps');
+    expect(assistantConnectTitle(byId('claude-code'))).toBe('Connect Claude Code in 3 steps');
+    expect(assistantConnectTitle(byId('codex'))).toBe('Connect Codex in 2 steps');
+    expect(assistantConnectTitle(byId('chatgpt'))).toBe('Connect ChatGPT in 3 steps');
+    // A page still in its tested sentences counts those: the first step and the rest.
+    for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(1 + assistant.steps.length);
+    for (const assistant of ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(ASSISTANT_PAGES[assistant.id]!.connect!.steps.length);
   });
 
-  it('names a Builtiz account in the site\'s phase: not open yet before launch, with the email form while its list is open', () => {
-    expect(accountLine({ prelaunch: true, emailList: true })).toEqual({ words: 'You need a Builtiz account. Builtiz is not open to new accounts yet.', email: true });
-    expect(accountLine({ prelaunch: true, emailList: false })).toEqual({ words: 'You need a Builtiz account. Builtiz is not open to new accounts yet.', email: false });
+  it('lists on the home page the assistants shown today, each with its heading, and none on a copy with no whole address (Register 13 Dec, 3)', () => {
+    expect(assistantRows('', day('2026-12-12'))).toEqual([]);
+    expect(assistantRows('/mcp', day('2026-12-12'))).toEqual([]);
+    const rows = assistantRows('https://app.builtiz.com/mcp', day('2026-12-12'));
+    expect(rows.map((row) => row.id)).toEqual(['claude', 'claude-code', 'codex', 'chatgpt']);
+    for (const row of rows) {
+      const assistant = ASSISTANTS.find((one) => one.id === row.id)!;
+      expect(row).toEqual({ id: assistant.id, name: assistant.name, href: assistantHref(assistant), title: assistantConnectTitle(assistant) });
+    }
+    // Past every test's 90 days, nothing is shown, so the section is not drawn.
+    expect(assistantRows('https://app.builtiz.com/mcp', day('2027-06-01'))).toEqual([]);
+  });
+
+  it('draws every assistant it shows in the steps you copy and see, so a command is never drawn on the light box', () => {
+    // docs/assistant-recipe.md sets `lastTested` and `connect` in the same walk; the tested sentences carry no kind, and
+    // a command among them (`gemini mcp add …`) would be drawn as an address.
+    for (const assistant of ASSISTANTS.filter((one) => one.lastTested !== null)) expect(ASSISTANT_PAGES[assistant.id]!.connect, assistant.id).toBeDefined();
+  });
+
+  it('links "Approvals" in Try it only once anyone can make an account', () => {
+    expect(approvalsHref({ prelaunch: true, appUrl: 'https://app.builtiz.com' })).toBeNull();
+    expect(approvalsHref({ prelaunch: false, appUrl: 'https://app.builtiz.com' })).toBe('https://app.builtiz.com/approvals');
+    expect(approvalsHref({ prelaunch: false, appUrl: null })).toBeNull();
+  });
+
+  it('says no sentence of "What {name} needs" again in Questions, on every page walked in the steps you copy and see (Register 13 Dec, 4)', () => {
+    // A sentence ends at ".", "?" or "!" before a space and a capital, so "2.1.346" stays whole.
+    const sentences = (text: string) => text.split(/(?<=[.?!])\s+(?=["A-Z])/);
+    for (const assistant of ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect)) {
+      const page = ASSISTANT_PAGES[assistant.id]!;
+      const answers = page.faq.map((item) => item.a).join(' ');
+      for (const sentence of page.limits.flatMap(sentences)) expect(answers, `${assistant.id}: ${sentence}`).not.toContain(sentence);
+      // "What {name} can do" answers whether it posts or schedules by itself (docs/site-guide.md, "AI assistant", 7).
+      expect(page.faq.map((item) => item.q).join(' '), assistant.id).not.toMatch(/on its own|without asking|without me/i);
+    }
+  });
+
+  it('names a Builtiz account under What it needs: the need alone before launch, every plan once open', () => {
+    // Before launch, "not open yet" is said once, above the steps (closedLine), not again here (Register 13 Dec, 4 and 5).
+    expect(accountLine({ prelaunch: true })).toBe('You need a Builtiz account.');
     // Open: every plan has the assistant connection, Free too (apps/web/PRODUCT.md), and no "not open" line.
-    expect(accountLine({ prelaunch: false, emailList: true })).toEqual({ words: 'You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.', email: false });
-    expect(accountLine({ prelaunch: false, emailList: false }).words).not.toContain(ACCOUNT_WORDS.closed);
+    expect(accountLine({ prelaunch: false })).toBe('You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.');
+  });
+
+  it('says Builtiz is not open yet above the steps before launch, with no date, and nothing once open (Register 13 Dec, 5)', () => {
+    expect(closedLine({ prelaunch: true, emailList: true })).toEqual({ words: 'Builtiz is not open to new accounts yet.', email: true });
+    expect(closedLine({ prelaunch: true, emailList: false })).toEqual({ words: 'Builtiz is not open to new accounts yet.', email: false });
+    expect(closedLine({ prelaunch: false, emailList: true })).toBeNull();
+    // No launch date on the page: the founder, 13 Dec, "I am fine with communicating message but not date".
+    expect(closedLine({ prelaunch: true, emailList: true })!.words).not.toMatch(/\d|January|February|March|soon|week/i);
   });
 });

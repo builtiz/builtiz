@@ -7,6 +7,8 @@
  */
 
 import { ADDRESS, withAddress } from './assistant-step';
+import { assistantHref, shownAssistants, type Assistant } from './site-assistants';
+import { connectTitle } from './site-networks';
 import { PRICING_WORDS } from './site-pricing';
 
 /**
@@ -135,15 +137,16 @@ export interface AssistantPage {
   /** How to remove Builtiz in the assistant itself; Builtiz's own side is the same for every assistant. */
   disconnect: string;
   /**
-   * At least 4 questions, true and written for this assistant. `lines`: settings lines the answer names, drawn under it
-   * with Copy, one per line (Codex's two in its settings file). `{address}` in an answer or its lines is filled by
-   * `faqWith`.
+   * At least 3 questions, true and written for this assistant, none saying again what `limits` says (Register 13 Dec,
+   * 4). `lines`: settings lines the answer names, drawn under it with Copy, one per line (Codex's two in its settings
+   * file). `{address}` in an answer or its lines is filled by `faqWith`.
    */
   faq: { q: string; a: string; lines?: string }[];
   /**
    * Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. Its
-   * `fixes` are drawn after "Try it", under "If something looks different"; a fact there is not also in `faq`. `chat`
-   * is a real chat in the assistant (`chat-{id}`), drawn above Approvals under the lead.
+   * `fixes` are drawn after "Things to ask", under "If something looks different"; a fact there is not also in `faq`.
+   * `chat` is a real chat in the assistant (`chat-{id}`), drawn in "Try it" as what the person will see (Register
+   * 13 Dec, 2).
    */
   connect?: { steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[]; chat?: AssistantScreen };
 }
@@ -171,20 +174,34 @@ export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assista
 export const ACCOUNT_WORDS = {
   need: 'You need a Builtiz account.',
   closed: PRICING_WORDS.launchLine,
-  /** Drawn after "Leave your email", which links to the form on the home page, as on the pricing page. */
-  email: PRICING_WORDS.noticeEmail,
   open: 'You can connect an AI assistant on every Builtiz plan, Free too.',
 } as const;
 
 /**
  * Builtiz's own need, first under "What {name} needs" on every assistant page (Fable's review of #138): the steps sign
- * in to Builtiz, so a person needs an account there. Said in the site's phase (`SIGNUPS`, docs/ui-copy.md "Public
- * pages"): before launch, that Builtiz is not open to new accounts yet, with the way to the email form while the list
- * is open; once open, that every plan has the assistant connection (apps/web/PRODUCT.md, the free plan's row).
+ * in to Builtiz, so a person needs an account there. Before launch that alone: "not open yet" is said once, above the
+ * steps (`closedLine`, Register 13 Dec, 5). Once open, that every plan has the assistant connection
+ * (apps/web/PRODUCT.md, the free plan's row).
  */
-export function accountLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } {
-  if (!prelaunch) return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`, email: false };
-  return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.closed}`, email: emailList };
+export function accountLine({ prelaunch }: { prelaunch: boolean }): string {
+  return prelaunch ? ACCOUNT_WORDS.need : `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`;
+}
+
+/**
+ * The line under an assistant page's lead, before step 1, while new accounts are closed (Register 13 Dec, 5, which
+ * reverses 12 Dec, 8): that Builtiz is not open yet, then "Leave your email" to the home page's form while its list is
+ * open. No launch date (the founder, 13 Dec). Nothing once sign-ups open.
+ */
+export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } | null {
+  return prelaunch ? { words: ACCOUNT_WORDS.closed, email: emailList } : null;
+}
+
+/**
+ * Where "Approvals" in "Try it" links: the app's Approvals, only once anyone can make an account. Before launch a
+ * visitor with none would land on a sign-in they cannot pass, so it stays a plain word.
+ */
+export function approvalsHref({ prelaunch, appUrl }: { prelaunch: boolean; appUrl: string | null | undefined }): string | null {
+  return !prelaunch && appUrl ? `${appUrl}/approvals` : null;
 }
 
 /** What a page offers to copy under its lead: the command to run, Builtiz's address, or nothing. */
@@ -203,12 +220,27 @@ export function leadCopy(connect: AssistantPage['connect'], address: string): Le
   return first?.kind === 'command' ? { kind: 'command', text: first.command } : { kind: 'address', text: address };
 }
 
+/** How many steps an assistant's page draws: its steps you copy and see once walked in them, else its tested sentences. */
+export function connectCount(assistant: Pick<Assistant, 'id' | 'steps'>): number {
+  return ASSISTANT_PAGES[assistant.id]?.connect?.steps.length ?? 1 + assistant.steps.length;
+}
+
 /**
- * Whether Approvals stands beside the lead from 1024 px (Register 12 Dec, 7): on a page with no chat picture, where
- * the chat would have stood beside it, so it never sits alone in a row of its own.
+ * "Connect Claude in 3 steps": an assistant's row on the home page and on /assistants (Register 13 Dec, 3), counted as
+ * its page counts its steps, in the words a network's row uses.
  */
-export function approvalsBesideLead(connect: AssistantPage['connect'], hasApprovals: boolean): boolean {
-  return hasApprovals && !connect?.chat;
+export function assistantConnectTitle(assistant: Pick<Assistant, 'id' | 'name' | 'steps'>): string {
+  return connectTitle(assistant.name, connectCount(assistant));
+}
+
+/**
+ * The home page's rows of assistants (Register 13 Dec, 3): one per assistant whose own page is drawn, so each row links
+ * to a page that exists: shown today (tested within 90 days), on a copy with a whole address to paste, as the page's
+ * `generateStaticParams` asks. Empty otherwise, and the home page then draws no section.
+ */
+export function assistantRows(address: string, day: Date = new Date()): { id: string; name: string; href: string; title: string }[] {
+  if (!address.startsWith('http')) return [];
+  return shownAssistants(day).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one), title: assistantConnectTitle(one) }));
 }
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
@@ -298,7 +330,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'We tested Builtiz in Claude on the web, on the Ultra plan. There, Claude drafted and scheduled posts. We did not test other plans.',
       // Claude's help page, read 12 Dec 2026. Cowork and the phone apps are cut: not walked, and the page no longer says it.
       'Claude\'s help page says every plan can add a custom connector, and that the free plan can add only one.',
-      'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once in Organization settings.',
+      // Said once, here, not also in Questions (Register 13 Dec, 4). The second sentence is Builtiz's own fact, not the
+      // help page's: an Allow belongs to one Builtiz account.
+      'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then signs in with their own Builtiz account.',
     ],
     prompts: [
       'Save a draft in Builtiz about the release notes I pasted, for Bluesky and LinkedIn.',
@@ -308,9 +342,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // "…", "Refresh tools list", "Disconnect" and "Remove" as claude.ai's Plugins page showed them on 12 Dec 2026.
     disconnect: 'In Claude, open Plugins, press "…" beside Builtiz, then "Remove".',
     faq: [
-      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
-      { q: 'Which Claude plan do I need?', a: 'We tested Builtiz on the Ultra plan. Claude\'s help page says every plan can add a custom connector, and that the free plan can add only one. We did not test other plans.' },
-      { q: 'Can my whole team use it?', a: 'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once. Each person then connects their own Builtiz account. We did not test this.' },
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`; the plans and
+      // the team are in "What Claude needs" only (Register 13 Dec, 4).
       { q: 'Does Claude see my other drafts?', a: 'It can read your drafts and posts in Builtiz while it is connected, to work with them. It never reads your feed or your messages on a network.' },
       { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude", where you approve them.' },
       // 12 Dec 2026, "Permission mode" on "Manual": the box's amber note.
@@ -397,13 +430,13 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // without it, Claude Code's help (2.1.346) says it removes Builtiz from whichever place has it.
     disconnect: 'In your terminal, run `claude mcp logout builtiz` to sign Claude Code out of Builtiz. To remove it too, run `claude mcp remove builtiz`.',
     faq: [
-      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`. No "Can it
+      // schedule without me?": "What Claude Code can do" and "Try it" answer it (docs/site-guide.md, section 7).
       // 12 Dec 2026: from an empty folder, a draft showed "From Claude Code" in Approvals.
       { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. In our test, a draft saved from another project showed "From Claude Code" in Approvals.' },
       // 12 Dec 2026: once added, claude mcp list showed only "builtiz" in any folder, no longer "claude.ai Builtiz".
       { q: 'I connected Builtiz in Claude on the web too. Which one does Claude Code use?', a: 'The Builtiz you add in step 1. In our test, Claude Code then stopped using the one from Claude on the web.' },
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
-      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the chat. Claude Code may also ask before it uses a Builtiz tool. You can unschedule the post in Builtiz.' },
     ],
   },
   codex: {
@@ -638,9 +671,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // "…" and "Uninstall" as ChatGPT's Plugins page showed them on 10 Dec 2026.
     disconnect: 'In ChatGPT, open Plugins, press "…" beside Builtiz, then "Uninstall".',
     faq: [
-      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
-      { q: 'Which ChatGPT plan do I need?', a: 'We tested Builtiz on ChatGPT Plus. There, ChatGPT drafted and scheduled posts. We did not test other plans.' },
-      { q: 'Can I add it on my phone?', a: "No. Add it in ChatGPT on the web. ChatGPT's help page says its phone apps cannot add Builtiz." },
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`; the plan and
+      // the phone apps are in "What ChatGPT needs" only (Register 13 Dec, 4).
       { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
       { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, not Builtiz\'s. Builtiz tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },

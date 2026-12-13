@@ -1,14 +1,17 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
-import { ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { NetworkIcon } from '@/components/network-mark';
+import { AssistantLogo } from '@/components/site/assistant-logo';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
 import { Question, Questions } from '@/components/site/questions';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
+import { serverAddress } from '@/lib/assistants';
+import { assistantRows } from '@/lib/site-assistant-pages';
+import { ASSISTANTS_HREF, ASSISTANTS_WORDS } from '@/lib/site-assistants';
 import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, SITE_PAGES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -21,18 +24,23 @@ import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 import captureList from '@/lib/site-captures.json';
 import { numbersFont } from '@/components/site/numbers-font';
+import { TextLink } from '@/components/site/text-link';
+import { SiteRow, SiteRows } from '@/components/site/site-row';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
- * types a post and sees it shaped for each network, then sees where Builtiz posts, the week and how it posts, and
- * leaves an email for launch. The numbered "How it works" steps were cut on 9 Dec 2026: the demo shows writing once
+ * types a post and sees it shaped for each network, then sees where Builtiz posts, the AI assistants it works in, the
+ * week and how it posts, and leaves an email for launch. The numbered "How it works" steps were cut on 9 Dec 2026: the demo shows writing once
  * and a network's own words, and the week shows choosing a time. Every claim comes from lib/site-claims.ts; the demo
  * runs on the composer's own rules (lib/site-demo.ts).
  */
 export const metadata: Metadata = pageMetadata('/');
 
 /** The site's own address, for the structured data; none on a copy with no site. */
-const siteHost = readSiteSettings(process.env).siteHost;
+const settings = readSiteSettings(process.env);
+const siteHost = settings.siteHost;
+/** Builtiz's address for assistants, read at build: an assistant's page, and so its row here, is drawn only with one. */
+const address = serverAddress(settings.appUrl ?? '');
 
 /** A capture's alt text as lib/site-captures.json holds it, beside the files that draw it. */
 function captureAlt(id: string): string {
@@ -52,6 +60,7 @@ export default function SiteHome() {
   const emailList = emailListOpen();
   const live = liveNetworkNames();
   const pages = networkPages();
+  const assistants = assistantRows(address);
   const tools = SITE_PAGES.filter((page) => page.group === 'tools');
   const soon = soonAnswer(
     demoNetworks()
@@ -101,25 +110,39 @@ export default function SiteHome() {
               ))}
             </div>
             {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
-            <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+            <SiteRows>
               {pages.map((page) => (
-                <li key={page.slug}>
-                  <Link href={page.href} className="group flex min-h-14 items-center gap-4 py-4">
-                    <NetworkIcon network={page.slug} className="size-5 shrink-0" />
-                    <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                      <span className="text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
-                      <span className="text-body text-ink-secondary">{page.title}</span>
-                    </span>
-                    <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
-                  </Link>
-                </li>
+                <SiteRow key={page.slug} size="home" href={page.href} mark={<NetworkIcon network={page.slug} className="size-5 shrink-0" />} name={page.name} detail={page.title} />
               ))}
-            </ul>
+            </SiteRows>
           </div>
         </section>
       ) : null}
 
-      <section aria-labelledby="week" className={pages.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
+      {/* The assistants it works in, in the rows the networks have (Register 13 Dec, 3): each to its own page. */}
+      {assistants.length > 0 ? (
+        <section aria-labelledby="assistants" className={pages.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
+            <div>
+              <h2 id="assistants" className={H2}>
+                {ASSISTANTS_WORDS.title}
+              </h2>
+              <p className="mt-5 text-lead">
+                <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+                  All assistants
+                </Link>
+              </p>
+            </div>
+            <SiteRows>
+              {assistants.map((assistant) => (
+                <SiteRow key={assistant.id} size="home" href={assistant.href} mark={<AssistantLogo id={assistant.id} size="home" />} name={assistant.name} detail={assistant.title} />
+              ))}
+            </SiteRows>
+          </div>
+        </section>
+      ) : null}
+
+      <section aria-labelledby="week" className={pages.length > 0 || assistants.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
         <h2 id="week" className={H2}>
           See your whole week.
         </h2>
@@ -197,9 +220,7 @@ export default function SiteHome() {
             <Question q="Is the demo saved anywhere?">No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.</Question>
             <Question q="What does Builtiz cost?">
               {pricingAnswer()}{' '}
-              <Link href={PRICING_HREF} className="font-medium text-link underline underline-offset-2 hover:text-foreground">
-                See the plans
-              </Link>
+              <TextLink href={PRICING_HREF}>See the plans</TextLink>
               .
             </Question>
           </Questions>

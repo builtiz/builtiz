@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import type { CSSProperties, ReactNode } from 'react';
-import Image from 'next/image';
+import Image, { getImageProps, type StaticImageData } from 'next/image';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
 import { notFound } from 'next/navigation';
@@ -8,7 +8,7 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ACCOUNT_WORDS, accountLine, approvalsBesideLead, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { accountLine, approvalsHref, ASSISTANT_CAN, closedLine, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -19,12 +19,13 @@ import { checkedWords } from '@/lib/site-networks';
 import { assistantSeo, metadataOf } from '@/lib/site-seo';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
 import captureList from '@/lib/site-captures.json';
-import { ALLOW_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
+import { ALLOW_PICTURES, APPROVALS_PHONE_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
+import { TEXT_LINK, TextLink } from '@/components/site/text-link';
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
- * to it, in its own words and commands, what it can do there, prompts to try, its limits, how to disconnect, and
- * questions. Drawn only while the assistant is shown (tested on the real assistant within 90 days,
+ * to it, in its own words and commands, prompts to try, what to do when a step looks different, what it can do there,
+ * its limits, how to disconnect, and questions (the order since Register 13 Dec, 4). Drawn only while the assistant is shown (tested on the real assistant within 90 days,
  * lib/site-assistants.ts); any other address under /assistants answers the site's not-found.
  */
 export const dynamicParams = false;
@@ -65,28 +66,28 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   // Its steps in the form you copy and see, once walked in it (Register 10 Dec, 9), with the address filled in; else
   // its tested sentences.
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
-  const count = connect ? connect.steps.length : steps.length;
+  const count = connectCount(assistant);
   const faq = faqWith(page.faq, address);
   const lead = leadCopy(connect, address);
-  const besideLead = approvalsBesideLead(page.connect, Boolean(picture));
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
-  const account = accountLine({ prelaunch, emailList: prelaunch && emailListOpen() });
-  const approvals = picture ? (
-    <figure className={`m-0 w-full max-w-[42.5rem] ${besideLead ? 'lg:w-1/2 lg:shrink-0' : 'lg:min-w-0 lg:flex-1'}`}>
-      {/* In the first screen from 1024 px, so it does not wait; the chat, where there is one, goes first. */}
-      <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
-      <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
-    </figure>
-  ) : null;
+  const account = accountLine({ prelaunch });
+  const closed = closedLine({ prelaunch, emailList: prelaunch && emailListOpen() });
+  const approvals = approvalsHref({ prelaunch, appUrl: settings.appUrl });
 
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantPageStructuredData(siteOrigin(siteHost), assistant)) }} /> : null}
       {/* A long file path in a step (~/.config/devin/mcp_config.json) breaks rather than widens the page on a phone. */}
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
-        {/* The words first, then the picture beside them: a screen reader and the keyboard meet the lead before it. */}
-        <div className={besideLead ? 'flex flex-col gap-10 lg:flex-row lg:items-start' : undefined}>
-          <header className={besideLead ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
+        {/*
+          Every page opens the same way (Register 13 Dec, 2): the logo, the title, the lead and one Copy, with Approvals,
+          where a draft waits, beside them from 1024 px, so the steps start in the first screen. The words first, then
+          the picture: a screen reader and the keyboard meet the lead before it. A phone has the same order, stacked.
+          32 px between them below 1280 px, so "Builtiz in Claude Code" stays on one line at 1024 and its step 1 in the
+          first screen.
+        */}
+        <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-8 xl:gap-10' : undefined}>
+          <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
             <p className="text-body font-semibold text-ink-secondary">
               <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
                 AI assistants
@@ -98,18 +99,33 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             </div>
             <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
             <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
+            {/* Before launch, that the steps need an account no one can make yet, before step 1, with no date (Register
+                13 Dec, 5); gone once sign-ups open. As the pricing page says it. */}
+            {closed ? (
+              <p className={`mt-3 max-w-[36rem] ${LEAD}`}>
+                <strong className="font-semibold text-foreground">{closed.words}</strong>
+                {closed.email ? (
+                  <>
+                    {' '}
+                    <span className="whitespace-nowrap">
+                      <TextLink href={`/#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.
+                    </span>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
             {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10
                 Dec, 10 (1)). A terminal assistant's first command instead, and its address after "Try it" (12 Dec, 7):
                 what a person copies first there is what they run, and a second Copy box above the steps crowds a phone. */}
             {lead?.kind === 'command' ? (
               <div className="mt-5 max-w-[36rem]">
                 <p className="text-body font-semibold">{`Step 1 of ${count}: run this in your terminal.`}</p>
-                <CopyText text={lead.text} what="the command that adds Builtiz" />
+                <CopyText kind="command" text={lead.text} what="the command that adds Builtiz" />
               </div>
             ) : lead ? (
               <div className="mt-5 max-w-[36rem]">
                 <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
-                <CopyText text={lead.text} what="Builtiz's address" />
+                <CopyText kind="address" text={lead.text} what="Builtiz's address" />
               </div>
             ) : null}
             <p className="mt-3 max-w-[36rem] text-body text-muted-foreground">
@@ -119,21 +135,14 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
             </p>
           </header>
-          {besideLead ? approvals : null}
+          {picture ? (
+            // The page's first picture, in the first screen from 1024 px, so it loads first. 45% of the row below 1280 px, so
+            // Claude Code's command keeps to two lines at 1024 and its step 1 stays in the first screen there.
+            <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`} />
+          ) : null}
         </div>
 
-        {/*
-          A real chat first, then Approvals, where its draft waits: the outcome before the steps (Register 10 Dec, 10).
-          Side by side from 1024 px, so the steps stay near the top; stacked below that.
-        */}
-        {besideLead ? null : (
-          <div className="mt-10 flex flex-col gap-10 lg:flex-row lg:items-start">
-            {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
-            {approvals}
-          </div>
-        )}
-
-        <section aria-labelledby="connect" className="mt-12 max-w-[48rem]">
+        <section aria-labelledby="connect" className="mt-12 max-w-[48rem] lg:mt-8">
           <h2 id="connect" className={H2}>
             {`Connect in ${count} ${count === 1 ? 'step' : 'steps'}`}
           </h2>
@@ -143,10 +152,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               {connect.fixes?.length ? (
                 <p className={`mt-3 ${LEAD}`}>
                   {'If a step looks different, '}
-                  <a href="#different" className="underline underline-offset-4">
-                    see what to do
-                  </a>
-                  .
+                  <TextLink href="#different">see what to do</TextLink>.
                 </p>
               ) : null}
               <ol role="list" className="mt-6 flex flex-col">
@@ -154,11 +160,11 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                   <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
                 ))}
               </ol>
-              <TryItPart tryIt={connect.tryIt} name={assistant.name} toFixes={(connect.fixes?.length ?? 0) > 0} />
+              <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} toFixes={(connect.fixes?.length ?? 0) > 0} approvalsHref={approvals} />
               {lead?.kind === 'command' ? (
                 <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
                   <p className="text-body font-semibold">Adding Builtiz another way? Here is Builtiz's address.</p>
-                  <CopyText text={address} what="Builtiz's address" />
+                  <CopyText kind="address" text={address} what="Builtiz's address" />
                 </div>
               ) : null}
             </>
@@ -176,7 +182,9 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                     <span className="sr-only">{`Step ${index + 1}. `}</span>
                     {wordsWithCode(step.words)}
                   </p>
-                  {step.copy ? <CopyText text={step.copy} what={`step ${index + 1}`} /> : null}
+                  {/* Tested sentences, on a page not yet walked in the steps you copy and see (none shown today): drawn
+                      light, as nothing marks what they copy as a command run in a terminal. */}
+                  {step.copy ? <CopyText kind={step.copy.includes('\n') ? 'lines' : 'address'} text={step.copy} what={`step ${index + 1}`} /> : null}
                 </div>
               </li>
             ))}
@@ -184,11 +192,13 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           )}
         </section>
 
+        {/* What to ask comes next, for the person whose steps worked; what to do when one did not, after it (Register 13
+            Dec, 4). */}
+        <Block id="prompts" title="Things to ask" lines={page.prompts} />
         {connect?.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
-        <Block id="prompts" title="Things to ask" lines={page.prompts} />
-        <Block id="limits" title={`What ${assistant.name} needs`} lines={page.limits} first={<AccountLine account={account} />} />
+        <Block id="limits" title={`What ${assistant.name} needs`} lines={[account, ...page.limits]} />
         <Block id="disconnect" title="How to disconnect" lines={[DISCONNECT_IN_BUILTIZ, page.disconnect]} />
 
         <section aria-labelledby="questions" className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
@@ -202,7 +212,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                 <dd className={`mt-2 ${LEAD}`}>
                   {wordsWithCode(item.a)}
                   {/* Settings lines keep their lines with Copy, so `url = "…"` never breaks after its `=` on a phone. */}
-                  {item.lines ? <CopyText text={item.lines} what="the settings lines" /> : null}
+                  {item.lines ? <CopyText kind="lines" text={item.lines} what="the settings lines" /> : null}
                 </dd>
               </div>
             ))}
@@ -213,14 +223,13 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   );
 }
 
-function Block({ id, title, lines, first }: { id: string; title: string; lines: readonly string[]; first?: ReactNode }) {
+function Block({ id, title, lines }: { id: string; title: string; lines: readonly string[] }) {
   return (
     <section aria-labelledby={id} className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
       <h2 id={id} className={H2}>
         {title}
       </h2>
       <ul className="mt-6 flex flex-col gap-3">
-        {first ? <li className={BULLET}>{first}</li> : null}
         {lines.map((line) => (
           <li key={line} className={BULLET}>
             {wordsWithCode(line)}
@@ -231,44 +240,92 @@ function Block({ id, title, lines, first }: { id: string; title: string; lines: 
   );
 }
 
-/** Builtiz's own need, before the assistant's: an account, in the site's phase (`accountLine`). */
-function AccountLine({ account }: { account: { words: string; email: boolean } }) {
+/**
+ * A place to open as the assistant names it: a white chip with the card's shadow and no line, so it shows on the grey
+ * canvas (`secondary` is the canvas's own grey) and still reads as a label to find, not a button to press. At 15 px, so
+ * it is not small beside the 17 px sentence it finishes.
+ */
+function Label({ children }: { children: string }) {
+  return <span className="inline-flex items-center rounded-md bg-card px-2 py-0.5 text-lead leading-6 font-medium shadow-card">{children}</span>;
+}
+
+/**
+ * Approvals, as the page's first picture: the wide capture from 640 px, and under it the capture taken at a phone's width
+ * (`approvals-{id}-phone`), so its words are not drawn at half size on a phone (the 13 Dec site audit measured 53% at
+ * 390 px). One `<picture>`, so a browser downloads only the one it shows, and still first (`fetchPriority`).
+ */
+function ApprovalsPicture({ id, wide, alt, caption }: { id: string; wide: StaticImageData; alt: string; caption: string }) {
+  const phone = APPROVALS_PHONE_PICTURES[id];
+  const half = (image: StaticImageData) => ({ width: Math.round(image.width / 2), height: Math.round(image.height / 2) });
+  const { props } = getImageProps({ src: phone ?? wide, alt, ...half(phone ?? wide), unoptimized: true, loading: 'eager', fetchPriority: 'high' });
+  return (
+    // Under 640 px the figure, caption too, is no wider than the phone capture's own size, so a wide phone does not blow
+    // it up and the caption keeps to the picture's width.
+    <figure
+      style={phone ? ({ '--phone-width': `${half(phone).width}px` } as CSSProperties) : undefined}
+      className={`m-0 w-full max-w-[42.5rem] lg:w-[45%] lg:shrink-0 xl:w-1/2 ${phone ? 'max-sm:max-w-(--phone-width)' : ''}`}
+    >
+      <picture>
+        {phone ? <source media="(min-width: 640px)" srcSet={wide.src} {...half(wide)} /> : null}
+        <img {...props} alt={alt} className="h-auto w-full rounded-panel shadow-lift" />
+      </picture>
+      <figcaption className="mt-3 text-xs text-muted-foreground">{caption}</figcaption>
+    </figure>
+  );
+}
+
+/**
+ * A picture taken by hand in a walk, which cannot be retaken at a phone's width (Register 12 Dec, 6): a tap on it opens
+ * its file, where it can be zoomed, as a plain link. The image stays an image for screen readers, with its alt; the
+ * tap is an empty layer over it, hidden from them and out of the tab order, since the caption's link (`ZoomLink`)
+ * goes to the same file.
+ */
+function FullSize({ image, children }: { image: StaticImageData; children: ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <a href={image.src} tabIndex={-1} aria-hidden="true" className="absolute inset-0 cursor-zoom-in rounded-panel" />
+    </div>
+  );
+}
+
+/** The caption's way to the same file, named for what it opens so two on a page can be told apart. */
+function ZoomLink({ image, what }: { image: StaticImageData; what: string }) {
   return (
     <>
-      {account.words}
-      {account.email ? (
-        <>
-          {' '}
-          <Link href={`/#${EARLY_ACCESS_ID}`} className="underline underline-offset-4">
-            Leave your email
-          </Link>{' '}
-          {ACCOUNT_WORDS.email}
-        </>
-      ) : null}
+      <a href={image.src} className={TEXT_LINK}>
+        {`Open the ${what} picture to zoom in`}
+      </a>
+      .
     </>
   );
 }
 
-/** A place to open as the assistant names it: flat and grey, so it reads as a label to find, not a button to press. */
-function Label({ children }: { children: string }) {
-  return <span className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-body leading-5 font-medium">{children}</span>;
-}
-
 /**
- * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10). Its text is too small to read on a phone, so
- * its alt says what it shows. The page does not build without the picture.
+ * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10), in "Try it" as what the person will see
+ * (Register 13 Dec, 2). Its text is too small to read on a phone, so its alt says what it shows. The page does not build
+ * without the picture.
  */
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
+  // Its caption says it shows another message than the one to send above it; the sentence before it already says the
+  // assistant words its answer its own way.
   // From 1280 px a wide chat (Claude's) draws at its own half size, so its words are not drawn smaller than ChatGPT's;
   // a tall one, or one narrower than 34rem at half size, keeps 34rem.
   const wide = image.width > image.height ? Math.max(544, Math.round(image.width / 2)) : 544;
   return (
-    // 34rem: small enough to sit beside Approvals at 1280, large enough to read ChatGPT's text there.
-    <figure className="m-0 w-full max-w-[34rem] lg:shrink-0 xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
-      <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
-      <figcaption className="mt-3 text-xs text-muted-foreground">{`Our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. ${name} words its answer differently each time.`}</figcaption>
+    // 34rem: large enough to read ChatGPT's text at 1280; it loads as it nears the screen, below the steps. On a phone it
+    // leaves "Try it"'s indent (3.5rem, which lines up with step numbers "Try it" has none of), so it is drawn the
+    // width of the page's column, as it was in the opening, but never wider than its own size (`--chat-own`).
+    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px`, '--chat-own': `${Math.round(image.width / 2)}px` } as CSSProperties}>
+      <FullSize image={image}>
+        <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
+      </FullSize>
+      <figcaption className="mt-3 text-xs text-muted-foreground">
+        {`Another message, from our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. `}
+        <ZoomLink image={image} what="chat" />
+      </figcaption>
     </figure>
   );
 }
@@ -326,7 +383,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
                   <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
                   <dd className="min-w-0 text-body">
                     {field.copy ? (
-                      <CopyText text={field.value} what={`the ${field.label}, step ${number}`} inCard />
+                      <CopyText kind="address" text={field.value} what={`the ${field.label}, step ${number}`} inCard />
                     ) : field.download ? (
                       <a href={field.download} download className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-8 pointer-coarse:min-h-11">
                         {field.value}
@@ -353,7 +410,10 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          <figure className="m-0 mt-5 w-full max-w-card">
+          {/* Under 448 px, where the step's column is narrower than the screen (360 px), it leaves the step's indent (3.5rem,
+              its number's column), as the chat picture does: 99% of its size at 390 px, 84% in the column (the 13 Dec site
+              audit asks 85% or more). */}
+          <figure className="m-0 mt-5 w-full max-w-card max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]">
             {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
             <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
             <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
@@ -366,7 +426,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          <CopyText text={step.command} what={`the command, step ${number}`} />
+          <CopyText kind="command" text={step.command} what={`the command, step ${number}`} />
         </>
       );
     default: {
@@ -381,9 +441,15 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   const image = FORM_PICTURES[id];
   if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
   return (
-    <figure className="m-0 mt-5 w-full max-w-[30rem]">
-      <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
-      <figcaption className="mt-2 text-xs text-muted-foreground">{`${possessive(name)} form on ${checkedWords(picture.takenOn)}, with the fields to fill marked.`}</figcaption>
+    // Under 448 px it leaves the step's indent, as the Allow screen does; it is still wide, so a tap opens it to zoom in.
+    <figure className="m-0 mt-5 w-full max-w-[30rem] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]">
+      <FullSize image={image}>
+        <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
+      </FullSize>
+      <figcaption className="mt-2 text-xs text-muted-foreground">
+        {`${possessive(name)} form on ${checkedWords(picture.takenOn)}, with the fields to fill marked. `}
+        <ZoomLink image={image} what="form" />
+      </figcaption>
     </figure>
   );
 }
@@ -414,7 +480,8 @@ function SeeLine({ text, prints }: { text?: string; prints?: string }) {
 
 /**
  * What can go differently from the steps, and what to do (Register 10 Dec, 10): a list of pairs, what happens over
- * what to do on a phone, side by side from 640 px, as the fields card is.
+ * what to do on a phone, side by side from 640 px, as the fields card is. At 15 px, the size of words inside a card on
+ * this page; the column names stay at 13 px.
  */
 function Fixes({ fixes }: { fixes: Fix[] }) {
   return (
@@ -430,8 +497,8 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
         <dl className="flex flex-col divide-y divide-input-edge/30">
           {fixes.map((fix) => (
             <div key={fix.happens} className="grid gap-x-6 gap-y-1.5 px-4 py-4 sm:grid-cols-[16rem_minmax(0,1fr)]">
-              <dt className="text-body leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
-              <dd className="text-body leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
+              <dt className="text-lead leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
+              <dd className="text-lead leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
             </div>
           ))}
         </dl>
@@ -440,23 +507,45 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
   );
 }
 
-/** After the steps: what to send, what the assistant shows first, and what Builtiz answers, as the walk showed it. */
-function TryItPart({ tryIt, name, toFixes }: { tryIt: TryIt; name: string; toFixes: boolean }) {
+/**
+ * After the steps: what to send, what the assistant shows first, Builtiz's answer, then the walk's real chat, as what
+ * the person will see (Register 13 Dec, 2), and the way to Approvals.
+ */
+function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: TryIt; id: string; name: string; chat?: AssistantScreen; toFixes: boolean; approvalsHref: string | null }) {
   return (
-    // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width.
+    // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width; only the chat picture leaves it
+    // on a phone.
     <div className="border-t border-input-edge/30 pt-6 pl-14">
       <h3 className="text-title font-semibold">Try it</h3>
       <p className={`mt-2 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
-      <CopyText text={tryIt.prompt} what="the message to send" />
+      <CopyText kind="message" text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{wordsWithCode(tryIt.asks)}</p> : null}
-      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
+      <p className={`mt-4 ${STEP}`}>
+        {`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in `}
+        {approvalsHref ? (
+          <TextLink href={approvalsHref}>Approvals</TextLink>
+        ) : (
+          'Approvals'
+        )}
+        {' in Builtiz.'}
+      </p>
+      {chat ? (
+        <>
+          {/* In the steps' own words and eye, so the picture reads as an example of what comes back, not a match to
+              check: it shows another message than the one above (its caption says so). */}
+          <p className={`mt-4 flex items-start gap-2 ${STEP}`}>
+            <Eye aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-secondary" />
+            <span className="font-semibold">You should see something like this:</span>
+          </p>
+          <ChatPicture id={id} name={name} chat={chat} />
+        </>
+      ) : null}
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}
-        <a href={toFixes ? '#different' : '#questions'} className="underline underline-offset-4">
-          {toFixes ? 'see what to do' : 'see Questions'}
-        </a>
-        .
+        <span className="whitespace-nowrap">
+          <TextLink href={toFixes ? '#different' : '#questions'}>{toFixes ? 'see what to do' : 'see Questions'}</TextLink>.
+        </span>
       </p>
     </div>
   );

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { TEXT_LINK } from '@/components/site/text-link';
 
 /**
  * `Prose`, for the legal pages (privacy, data deletion, terms, refunds): one `h1`, the date it took effect, a short
@@ -98,10 +99,10 @@ export function List({ children, numbered = false }: { children: ReactNode; numb
   return <Tag className={`mt-4 flex flex-col gap-2 pl-6 first:mt-0 ${numbered ? 'list-decimal' : 'list-disc'} marker:text-muted-foreground marker:[font-variant-numeric:normal]`}>{children}</Tag>;
 }
 
-/** A link inside legal text: the link colour, as links in reading text are, and underlined, so it is seen without colour. */
+/** A link inside legal text, in the look of every sentence link on the site (`TEXT_LINK`); a plain `<a>`, as it was. */
 export function A({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a href={href} className="font-medium text-link underline underline-offset-2 hover:decoration-2">
+    <a href={href} className={TEXT_LINK}>
       {children}
     </a>
   );

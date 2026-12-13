@@ -11,6 +11,7 @@ import { readSiteSettings } from '@/lib/site-host';
 import { periodAnnouncement, periodNote, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, xLimitLines, yearlyLabel } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-seo';
 import { jsonLd, pricingStructuredData } from '@/lib/site-structured-data';
+import { TEXT_LINK } from '@/components/site/text-link';
 
 /**
  * Pricing (builtiz.com/pricing, docs/site-guide.md "Pricing"): the plans in one table, then why X is counted apart,
@@ -26,7 +27,6 @@ const siteHost = readSiteSettings(process.env).siteHost;
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
 const LEAD = 'text-title leading-7 text-ink-secondary';
-const LINK = 'font-medium text-link underline underline-offset-2 hover:text-foreground';
 const SMALL = 'text-body text-ink-secondary';
 
 export default function PricingPage() {
@@ -43,7 +43,7 @@ export default function PricingPage() {
           <h1 className="text-hero-phone font-extrabold sm:text-hero">{words.h1}</h1>
           <p className={`mt-5 max-w-[38rem] ${LEAD}`}>
             {words.leadBefore}{' '}
-            <Link href="/" className={LINK}>
+            <Link href="/" className={TEXT_LINK}>
               {words.leadLink}
             </Link>
             . {words.leadAfter}
@@ -54,7 +54,7 @@ export default function PricingPage() {
               {notice.email ? (
                 <>
                   {' '}
-                  <a href={`#${EARLY_ACCESS_ID}`} className={LINK}>
+                  <a href={`#${EARLY_ACCESS_ID}`} className={TEXT_LINK}>
                     Leave your email
                   </a>{' '}
                   {words.noticeEmail}
@@ -115,7 +115,7 @@ export default function PricingPage() {
             </p>
             <p className={`mt-3 max-w-[34rem] ${LEAD}`}>
               {words.refund} The{' '}
-              <Link href="/refunds" className={LINK}>
+              <Link href="/refunds" className={TEXT_LINK}>
                 refund policy
               </Link>{' '}
               says how.
