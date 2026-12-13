@@ -1,5 +1,5 @@
 import type { AttachedMedia, MediaChoices, PostNetwork } from '@builtiz/contracts';
-import { imageProblems, imagesFor, RULES, type ImageProblem } from '@builtiz/connectors/rules';
+import { imageProblems, imagesByChoice, RULES, type ImageProblem } from '@builtiz/connectors/rules';
 import { draftMedia, draftMediaChoices, draftMediaNetworks, media, postMedia, type Database, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Refusal } from '../networks/schedule-checks.js';
@@ -46,11 +46,7 @@ export function refuseImages(network: PostNetwork, images: readonly Image[], tex
 
 /** The images one network gets of a draft's, by its choice: none, the ticked ones, or the first it can take. */
 export function chooseImages<T extends Image>(network: PostNetwork, all: readonly T[], choices: MediaChoices): T[] {
-  const choice = network === 'test' ? undefined : choices[network];
-  if (choice?.mode === 'none') return [];
-  // A network that posts no images yet is given them all, so the check says so: never dropped quietly.
-  if (!RULES[network].images) return [...all];
-  return imagesFor(network, all, choice?.mode === 'chosen' ? choice.mediaIds : null);
+  return imagesByChoice(network, all, network === 'test' ? undefined : choices[network]);
 }
 
 /** For one draft, read once: each network's images, or why it cannot take them with these words. */

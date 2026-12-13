@@ -11,7 +11,8 @@
  */
 
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
-import { linksOver, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
+import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
@@ -67,9 +68,11 @@ const NOTHING_CHANGED = 'Nothing was changed.';
 /**
  * Why words cannot be posted, in the API's words, or null when they can. Counted by the rules of the network the
  * post goes to (`@builtiz/connectors/rules`), which the API reads too; the test network when none is named.
+ * `images`: how many images the post goes out with there.
  */
-export function refuseText(text: string, network: PostNetwork = 'test'): string | null {
-  if (text.trim() === '') return 'Write something first.';
+export function refuseText(text: string, network: PostNetwork = 'test', images = 0): string | null {
+  // Images and no words is a post.
+  if (text.trim() === '') return images > 0 ? null : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text);
@@ -205,7 +208,12 @@ export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'n
 export interface LeftOut {
   account: TargetAccount;
   reason: string;
+  /** Set when the network's image rules leave it out: the left-out list offers that problem's fixes. */
+  image?: ImageProblem;
 }
+
+/** What the rules read of a draft: its words, each network's own, and its images with each network's choice. */
+export type FitDraft = { text: string; versions: Snapshot['versions'] } & Pictured;
 
 /** A post that has started or waits for its time: Schedule leaves its account as it is. A failed post or one on hold is set aside and replaced. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
@@ -214,16 +222,23 @@ const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.st
  * Why an account's words cannot be sent, as its row says it, or null when they fit. `named`: another chosen account
  * on its network has another limit, so a limit of its own (a Mastodon server's) is said of the account.
  */
-function leftReason(account: TargetAccount, draft: { text: string; versions: Snapshot['versions'] }, named = false): string | null {
+function leftReason(account: TargetAccount, draft: FitDraft, named = false): string | { reason: string; image: ImageProblem } | null {
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
-  if (words.trim() === '') return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
+  const image = imageProblemOn(account.network, draft, words);
+  // Images and no words is a post. No words and no images that can go is nothing to post.
+  if (words.trim() === '' && (image !== null || imagesOn(account.network, draft).length === 0)) {
+    if ((draft.media ?? []).length > 0 && image) return { reason: imageLeftSentence(account.network, image), image };
+    return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
+  }
   const extra = linksOver(account.network, words);
   if (extra > 0) {
     const most = RULES[account.network].links!.max;
     return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links, and this has ${most + extra}, so this will not post there.`;
   }
   const over = overLimit(account.network, words, account.textMax);
+  // The words fit: the images are asked next, by the rules the API reads.
+  if (over <= 0 && image) return { reason: imageLeftSentence(account.network, image), image };
   if (over <= 0) return account.leftOut ?? null;
   const characters = over === 1 ? 'character' : 'characters';
   if (named) return `${shownName(account)} on ${name} is ${over} ${characters} over, so this will not post there.`;
@@ -239,7 +254,7 @@ export const WRITE_FIRST = 'Write something first.';
  */
 export function whatFits(
   chosen: readonly TargetAccount[],
-  draft: { text: string; versions: Snapshot['versions'] },
+  draft: FitDraft,
   posts: readonly Pick<Post, 'state' | 'socialAccount'>[] = [],
 ): { targets: TargetAccount[]; left: LeftOut[]; already: TargetAccount[] } {
   const targets: TargetAccount[] = [];
@@ -254,7 +269,7 @@ export function whatFits(
     const limitOf = (one: TargetAccount) => one.textMax ?? RULES[one.network].text.max;
     const named = chosen.some((other) => other.id !== account.id && other.network === account.network && limitOf(other) !== limitOf(account));
     const reason = leftReason(account, draft, named);
-    if (reason) left.push({ account, reason });
+    if (reason) left.push(typeof reason === 'string' ? { account, reason } : { account, ...reason });
     else targets.push(account);
   }
   return { targets, left, already };
@@ -301,7 +316,7 @@ function buttonWhere(accounts: readonly TargetAccount[]): string {
  * API has network keys). With none connected the button then opens the connect form; without, a local or test
  * build posts to the test network as before.
  */
-export function mainButton(input: { chosen: readonly TargetAccount[]; connected: number; draft: { text: string; versions: Snapshot['versions'] }; now: boolean; posts?: readonly Pick<Post, 'state' | 'socialAccount'>[]; canConnect?: boolean }): MainButton {
+export function mainButton(input: { chosen: readonly TargetAccount[]; connected: number; draft: FitDraft; now: boolean; posts?: readonly Pick<Post, 'state' | 'socialAccount'>[]; canConnect?: boolean }): MainButton {
   const plain = input.now ? 'Post now' : 'Schedule';
   const base = { description: null, quiet: false, testNetwork: false, connect: false };
   if (input.chosen.length === 0) {
@@ -344,16 +359,18 @@ export async function scheduleWhatFits(
   if (input.chosen.length === 0 && input.connected > 0) return { ok: false, message: now ? CHOOSE_NOTHING_POSTED : CHOOSE_NOTHING_SCHEDULED };
   const onTest = input.chosen.length === 0;
   // Why nothing can be sent, in the API's words: the first chosen account's reason.
-  const refusal = (draft: { text: string; versions: Snapshot['versions'] }, posts: readonly Post[]): string | null => {
+  const refusal = (draft: FitDraft, posts: readonly Post[]): string | null => {
     if (onTest) {
-      const words = refuseText(draft.text, 'test');
+      const image = imageProblemOn('test', draft, draft.text);
+      if (image) return `${imageLeftSentence('test', image)} ${nothing}`;
+      const words = refuseText(draft.text, 'test', imagesOn('test', draft).length);
       return words ? `${words} ${nothing}` : null;
     }
     const plan = whatFits(input.chosen, draft, posts);
     if (plan.targets.length > 0) return null;
     if (plan.left.length === 0) return ALREADY_ON_EVERY_ACCOUNT;
     const first = plan.left[0]?.account ?? input.chosen[0]!;
-    return `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.left[0]?.reason ?? 'Write something first.'} ${nothing}`;
+    return `${refuseText(wordsFor(first.network, draft), first.network, imagesOn(first.network, draft).length) ?? plan.left[0]?.reason ?? 'Write something first.'} ${nothing}`;
   };
   const before = saver.snapshot();
   const early = refusal(before, before.posts);

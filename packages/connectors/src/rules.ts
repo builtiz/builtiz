@@ -133,6 +133,19 @@ export function imagesFor<T extends RuledImage>(network: PostNetwork, images: re
   return chosen.slice(0, rules.max);
 }
 
+/** How one network takes a draft's images: the first ones it can take (also when nothing is chosen), the ticked ones, or none. */
+export type ImageChoice = { mode: 'first' } | { mode: 'chosen'; mediaIds: readonly string[] } | { mode: 'none' };
+
+/**
+ * The images one network gets of a draft's, by its choice. The composer and the API both call this. A network that
+ * posts no images yet is given them all, so the check says so (`imageProblems`, `not_taken`): never dropped quietly.
+ */
+export function imagesByChoice<T extends RuledImage>(network: PostNetwork, all: readonly T[], choice?: ImageChoice | null): T[] {
+  if (choice?.mode === 'none') return [];
+  if (!RULES[network].images) return [...all];
+  return imagesFor(network, all, choice?.mode === 'chosen' ? choice.mediaIds : null);
+}
+
 /** Why a network cannot take a post's images as they are. `position` counts from 1, in the post's order. */
 export type ImageProblem =
   | { kind: 'not_taken' }

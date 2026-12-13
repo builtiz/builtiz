@@ -91,11 +91,11 @@ export interface MediaUpload {
   expiresAt: string;
 }
 
-function isAttachedMedia(value: unknown): value is AttachedMedia {
+export function isAttachedMedia(value: unknown): value is AttachedMedia {
   return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number';
 }
 
-function isMediaChoices(value: unknown): value is MediaChoices {
+export function isMediaChoices(value: unknown): value is MediaChoices {
   return (
     isRecord(value) &&
     Object.entries(value).every(

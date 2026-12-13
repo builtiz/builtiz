@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import type { AttachedMedia, MediaChoices } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
+import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, postsFirst, undescribedLine, withFirstImages, withoutImages, withTick } from './draft-images';
+import { fixesFor, fixWords, leftOutOf, railNetworks } from './network-rail';
+import { chipStates } from './post-targets';
+import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
+
+const image = (id: string, over: Partial<AttachedMedia> = {}): AttachedMedia => ({ id, kind: 'image', url: `/api/media/${id}/file`, description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000, ...over });
+const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
+const account = (network: TargetAccount['network'], id = network): TargetAccount => ({ id, network, handle: `me-on-${network}`, name: null, state: 'connected' });
+const ids = (images: readonly AttachedMedia[]) => images.map((one) => one.id);
+const draft = (media: AttachedMedia[], mediaChoices: MediaChoices = {}, text = 'Shipped today.') => ({ text, versions: {}, media, mediaChoices });
+
+describe('which images a network posts', () => {
+  it('the first ones it takes, the ticked ones, or none', () => {
+    expect(ids(imagesOn('bluesky', { media: six }))).toEqual(['a', 'b', 'c', 'd']);
+    expect(ids(imagesOn('bluesky', { media: six, mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['f', 'b'] } } }))).toEqual(['b', 'f']);
+    expect(imagesOn('bluesky', { media: six, mediaChoices: { bluesky: { mode: 'none' } } })).toEqual([]);
+    expect(imagesOn('bluesky', {})).toEqual([]);
+  });
+
+  it('a tick adds or takes one image, in the draft\'s order; the last one unticked posts the words alone', () => {
+    const start = { media: six };
+    const without = withTick(start, 'bluesky', 'b', false);
+    expect(without).toEqual({ bluesky: { mode: 'chosen', mediaIds: ['a', 'c', 'd'] } });
+    const swapped = withTick({ media: six, mediaChoices: without }, 'bluesky', 'f', true);
+    expect(swapped).toEqual({ bluesky: { mode: 'chosen', mediaIds: ['a', 'c', 'd', 'f'] } });
+    expect(canTickMore('bluesky', { media: six, mediaChoices: swapped })).toBe(false);
+    expect(canTickMore('bluesky', { media: six, mediaChoices: without })).toBe(true);
+    expect(withTick({ media: [image('a')] }, 'bluesky', 'a', false)).toEqual({ bluesky: { mode: 'none' } });
+    expect(withFirstImages(withoutImages({}, 'x'), 'x')).toEqual({});
+  });
+});
+
+describe('what the screen says about a network and its images', () => {
+  it('a network that takes fewer posts the first ones, said once, until it has a choice of its own', () => {
+    expect(postsFirst(['bluesky', 'x'], { media: six })).toEqual([{ network: 'bluesky', count: 4, words: 'Bluesky posts the first 4 images' }]);
+    expect(postsFirst(['bluesky'], { media: six.slice(0, 4) })).toEqual([]);
+    expect(postsFirst(['bluesky'], { media: six, mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['a'] } } })).toEqual([]);
+  });
+
+  it('a network gets a tab when it takes fewer than the draft holds, or has a choice of its own', () => {
+    expect(needsImageTab('bluesky', { media: six })).toBe(true);
+    expect(needsImageTab('bluesky', { media: six.slice(0, 4) })).toBe(false);
+    expect(needsImageTab('x', { media: six })).toBe(false);
+    expect(needsImageTab('x', { media: six, mediaChoices: { x: { mode: 'none' } } })).toBe(true);
+    expect(needsImageTab('bluesky', { media: [] })).toBe(false);
+  });
+
+  it('a description counts against the shortest limit among the networks that get that image', () => {
+    const max = RULES.bluesky.images!.descriptionMax!;
+    expect(descriptionLimit(['bluesky', 'x'], { media: six }, 'a')).toBe(max);
+    // The fifth image does not go to Bluesky, so its limit does not apply.
+    expect(descriptionLimit(['bluesky', 'x'], { media: six }, 'e')).toBeNull();
+    expect(descriptionCount('A chart', max)).toEqual({ words: `7 of ${max.toLocaleString('en-US')}`, over: false });
+    expect(descriptionCount('d'.repeat(max + 1), max).over).toBe(true);
+    expect(descriptionCount('A chart', null)).toEqual({ words: '7', over: false });
+  });
+
+  it('images with no description are said once before Schedule, counting only images that go out', () => {
+    expect(undescribedLine(['bluesky'], { media: six })).toBe('4 images have no description');
+    expect(undescribedLine(['bluesky'], { media: [image('a')] })).toBe('1 image has no description');
+    expect(undescribedLine(['bluesky'], { media: [image('a', { description: 'A chart' })] })).toBeNull();
+    expect(undescribedLine(['bluesky'], { media: six, mediaChoices: { bluesky: { mode: 'none' } } })).toBeNull();
+  });
+});
+
+describe('Schedule leaves out a network whose images cannot go, and posts the others', () => {
+  it('a network that posts no images yet is left out with its reason, and Bluesky still goes', () => {
+    const plan = whatFits([account('bluesky'), account('x')], draft([image('a')]));
+    expect(plan.targets.map((one) => one.network)).toEqual(['bluesky']);
+    expect(plan.left).toEqual([{ account: account('x'), reason: "X doesn't post images from Builtiz yet.", image: { kind: 'not_taken' } }]);
+    expect(mainButton({ chosen: [account('bluesky'), account('x')], connected: 2, draft: draft([image('a')]), now: false }).label).toBe('Schedule on Bluesky');
+  });
+
+  it('"Post on X without images" sends the words alone there', () => {
+    const plan = whatFits([account('bluesky'), account('x')], draft([image('a')], withoutImages({}, 'x')));
+    expect(plan.targets.map((one) => one.network)).toEqual(['bluesky', 'x']);
+    expect(plan.left).toEqual([]);
+  });
+
+  it('too many images is never a reason: the first ones post', () => {
+    expect(whatFits([account('bluesky')], draft(six)).left).toEqual([]);
+  });
+
+  it('a description too long for one network leaves that network out, with the image named', () => {
+    const long = image('b', { description: 'd'.repeat(RULES.bluesky.images!.descriptionMax! + 40) });
+    const plan = whatFits([account('bluesky')], draft([image('a'), long]));
+    expect(plan.left[0]!.reason).toBe("Image 2's description is 40 over for Bluesky.");
+    expect(imageFixesFor(plan.left[0]!.image!)).toEqual(['shorten']);
+  });
+
+  it('a GIF where the network takes none leaves it out, with "Choose for Bluesky"', () => {
+    const plan = whatFits([account('bluesky')], draft([image('a'), image('g', { contentType: 'image/gif' })]));
+    expect(plan.left[0]!.reason).toBe("Bluesky doesn't take GIFs.");
+    expect(imageFixesFor(plan.left[0]!.image!).map((fix) => imageFixWords(fix, 'bluesky'))).toEqual(['Choose for Bluesky']);
+  });
+
+  it('images and no words is a post where the images go, and nothing to post where they do not', () => {
+    const wordless = draft([image('a')], {}, '');
+    expect(whatFits([account('bluesky')], wordless).targets).toHaveLength(1);
+    expect(mainButton({ chosen: [account('bluesky')], connected: 1, draft: wordless, now: false })).toMatchObject({ label: 'Schedule on Bluesky', disabled: false });
+    // On X the images do not go: its reason is the images, and without them there is nothing to post.
+    expect(whatFits([account('x')], wordless).left[0]!.reason).toBe("X doesn't post images from Builtiz yet.");
+    expect(whatFits([account('x')], draft([image('a')], withoutImages({}, 'x'), '')).left[0]!.reason).toBe('Write something first.');
+  });
+
+  it('words over the limit are said before the images: one reason at a time', () => {
+    const plan = whatFits([account('x')], draft([image('a')], {}, 'w'.repeat(300)));
+    expect(plan.left[0]!.reason).toBe('X is 20 characters over, so this will not post there.');
+    expect(plan.left[0]!.image).toBeUndefined();
+  });
+
+  it('the test network says its image rule in words', () => {
+    expect(imageLeftSentence('test', imageProblemOn('test', { media: [image('a'), image('g', { contentType: 'image/gif' })] }, 'Words.')!)).toBe('Test network takes 1 GIF on its own.');
+  });
+});
+
+describe('the rail: a network left out for its images, and its fix', () => {
+  const rail = (media: AttachedMedia[], mediaChoices: MediaChoices = {}) => {
+    const accounts = [account('bluesky'), account('x')].map((one) => ({ ...one, avatarUrl: null, status: 'connected' as const }));
+    return railNetworks(chipStates(accounts as never, ['bluesky', 'x'], []), draft(media, mediaChoices), []);
+  };
+
+  it('says why under the mark and offers "Post on X without images"', () => {
+    const left = leftOutOf(rail([image('a')]));
+    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['x', 'No images yet', "X doesn't post images from Builtiz yet."]]);
+    expect(fixesFor(left[0]!, 2).map((fix) => fixWords(fix, 'x'))).toEqual(['Post on X without images']);
+  });
+
+  it('is not left out once it posts the words alone', () => {
+    expect(leftOutOf(rail([image('a')], { x: { mode: 'none' } }))).toEqual([]);
+  });
+});

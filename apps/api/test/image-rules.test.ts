@@ -1,4 +1,4 @@
-import { IMAGE_DESCRIPTION_MAX, DRAFT_IMAGES_MAX, imageProblems, imagesFor, NETWORKS, RULES, type RuledImage } from '@builtiz/connectors/rules';
+import { IMAGE_DESCRIPTION_MAX, DRAFT_IMAGES_MAX, imageProblems, imagesByChoice, imagesFor, NETWORKS, RULES, type RuledImage } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 
 const image = (id: string, over: Partial<RuledImage> = {}): RuledImage => ({ id, contentType: 'image/jpeg', description: '', ...over });
@@ -23,6 +23,22 @@ describe('imagesFor: which of a draft\'s images a network gets', () => {
   it('gives a network that takes no images yet none', () => {
     const without = NETWORKS.find((network) => !RULES[network].images);
     if (without) expect(imagesFor(without, six)).toEqual([]);
+  });
+});
+
+describe('imagesByChoice: a network\'s choice among a draft\'s images', () => {
+  it('gives the first ones with no choice or `first`, the ticked ones with `chosen`, and none with `none`', () => {
+    expect(imagesByChoice('test', six).map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(imagesByChoice('test', six, { mode: 'first' }).map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(imagesByChoice('test', six, { mode: 'chosen', mediaIds: ['f', 'b'] }).map((i) => i.id)).toEqual(['b', 'f']);
+    expect(imagesByChoice('test', six, { mode: 'none' })).toEqual([]);
+  });
+
+  it('gives a network that posts no images yet all of them, so the check can say so, and none once the person chose none', () => {
+    const without = NETWORKS.find((network) => !RULES[network].images)!;
+    expect(imagesByChoice(without, six)).toHaveLength(6);
+    expect(imageProblems(without, imagesByChoice(without, six), 'Words.')).toEqual([{ kind: 'not_taken' }]);
+    expect(imagesByChoice(without, six, { mode: 'none' })).toEqual([]);
   });
 });
 
