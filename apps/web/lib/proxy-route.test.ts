@@ -1,0 +1,141 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { NextRequest } from 'next/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GET } from '../app/api/[[...path]]/route';
+
+/**
+ * The proxy route itself, end to end, for an assistant's sign-in link opened in a browser (failure audit and code
+ * review, 9 Dec). A real HTTP server stands in for the API; `lib/proxy-rules.test.ts` covers the rules one by one.
+ */
+
+const SEARCH = '?response_type=code&client_id=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A33418%2Fcallback&state=xyz&scope=drafts+posts';
+const PAGE_LOAD = { 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', accept: 'text/html' };
+const SCRIPT_CALL = { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', accept: 'application/json' };
+
+function openLink(headers: Record<string, string> = PAGE_LOAD): Promise<Response> {
+  const request = new NextRequest(`https://app.builtiz.test/api/auth/oauth2/authorize${SEARCH}`, { method: 'GET', headers });
+  return GET(request, { params: Promise.resolve({ path: ['auth', 'oauth2', 'authorize'] }) });
+}
+
+let api: Server | undefined;
+async function standIn(handler: Parameters<typeof createServer>[1]): Promise<void> {
+  api = createServer(handler);
+  await new Promise<void>((resolve) => api!.listen(0, '127.0.0.1', resolve));
+  process.env.API_URL = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+}
+afterEach(async () => {
+  api?.closeAllConnections();
+  await new Promise((resolve) => (api ? api.close(resolve) : resolve(undefined)));
+  api = undefined;
+  delete process.env.API_URL;
+});
+
+const pageFor = `/assistants/allow?authorize=${encodeURIComponent(SEARCH.slice(1))}`;
+
+describe('an assistant\'s sign-in link opened in a browser', () => {
+  it('opens the permission screen, which says Builtiz did not answer, when the API cannot be reached', async () => {
+    await standIn(() => undefined);
+    const closed = process.env.API_URL!;
+    api!.close();
+    api = undefined;
+    process.env.API_URL = closed;
+    const answer = await openLink();
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get('location')).toBe(pageFor);
+    expect(answer.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('does the same when the API answers with an error, JSON or a host\'s page', async () => {
+    await standIn((_request, response) => {
+      response.writeHead(503, { 'content-type': 'application/json' }).end('{"message":"down"}');
+    });
+    expect((await openLink()).headers.get('location')).toBe(pageFor);
+    api!.removeAllListeners('request');
+    api!.on('request', (_request, response) => {
+      response.writeHead(502, { 'content-type': 'text/html' }).end('<h1>Bad gateway</h1>');
+    });
+    expect((await openLink()).headers.get('location')).toBe(pageFor);
+  });
+
+  it('passes on what the API decided: its own redirect, or a refusal such as too many tries', async () => {
+    await standIn((_request, response) => {
+      response.writeHead(302, { location: 'https://app.builtiz.test/assistants/allow?sig=1' }).end();
+    });
+    const sent = await openLink();
+    expect(sent.status).toBe(302);
+    expect(sent.headers.get('location')).toBe('https://app.builtiz.test/assistants/allow?sig=1');
+    api!.removeAllListeners('request');
+    api!.on('request', (_request, response) => {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '60' }).end('{"message":"Too many tries."}');
+    });
+    const refused = await openLink();
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({ message: 'Too many tries.' });
+  });
+
+  it('answers a script\'s call in JSON, never with a page', async () => {
+    await standIn((_request, response) => {
+      response.writeHead(503, { 'content-type': 'application/json' }).end('{"message":"down"}');
+    });
+    const answer = await openLink(SCRIPT_CALL);
+    expect(answer.status).toBe(503);
+    expect(answer.headers.get('location')).toBeNull();
+  });
+});
+
+describe('the health check, through the web app', () => {
+  const healthz = () => GET(new NextRequest('https://app.builtiz.test/api/healthz', { method: 'GET', headers: { accept: '*/*' } }), { params: Promise.resolve({ path: ['healthz'] }) });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('answers the API\'s commit, and the web app\'s own in a header, so a merge can be checked live (9 Dec)', async () => {
+    await standIn((request, response) => {
+      response.writeHead(request.url === '/api/healthz' ? 200 : 404, { 'content-type': 'application/json' }).end('{"status":"ok","commit":"e9f4e7d0c1b2a3948576e9f4e7d0c1b2a3948576"}');
+    });
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'aaaaaaa0c1b2a3948576e9f4e7d0c1b2a3948576');
+    const answer = await healthz();
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ status: 'ok', commit: 'e9f4e7d0c1b2a3948576e9f4e7d0c1b2a3948576' });
+    expect(answer.headers.get('x-builtiz-web-commit')).toBe('aaaaaaa0c1b2a3948576e9f4e7d0c1b2a3948576');
+  });
+
+  it('leaves the header out where the host names no commit, and still answers', async () => {
+    await standIn((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok","commit":null}');
+    });
+    for (const value of ['', 'not a commit']) {
+      vi.stubEnv('VERCEL_GIT_COMMIT_SHA', value);
+      const answer = await healthz();
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({ status: 'ok', commit: null });
+      expect(answer.headers.get('x-builtiz-web-commit')).toBeNull();
+    }
+  });
+
+  it('still names the web app\'s commit when the API is down or answers a host\'s page, just after a merge (code review, 9 Dec)', async () => {
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'aaaaaaa0c1b2a3948576e9f4e7d0c1b2a3948576');
+    await standIn((_request, response) => {
+      response.writeHead(502, { 'content-type': 'text/html' }).end('<h1>Bad gateway</h1>');
+    });
+    const page = await healthz();
+    expect(page.status).toBe(502);
+    expect(page.headers.get('x-builtiz-web-commit')).toBe('aaaaaaa0c1b2a3948576e9f4e7d0c1b2a3948576');
+    const closed = process.env.API_URL!;
+    api!.close();
+    api = undefined;
+    process.env.API_URL = closed;
+    const down = await healthz();
+    expect(down.status).toBe(502);
+    expect(down.headers.get('x-builtiz-web-commit')).toBe('aaaaaaa0c1b2a3948576e9f4e7d0c1b2a3948576');
+  });
+
+  it('names the web app\'s commit on the health check only', async () => {
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'aaaaaaa0c1b2a3948576e9f4e7d0c1b2a3948576');
+    await standIn((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"signedIn":false}');
+    });
+    const me = await GET(new NextRequest('https://app.builtiz.test/api/me', { method: 'GET', headers: { accept: 'application/json' } }), { params: Promise.resolve({ path: ['me'] }) });
+    expect(me.status).toBe(200);
+    expect(me.headers.get('x-builtiz-web-commit')).toBeNull();
+  });
+});

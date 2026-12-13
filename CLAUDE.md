@@ -24,8 +24,8 @@ These files hold the rules for one kind of work. Read the one that fits before y
 | Research before a slice or a decision | `docs/research-recipe.md`, run through the `builtiz-research` skill |
 | Start a slice (a feature, end to end) | `docs/slice-recipe.md`: the order, with the data names and the decisions settled before any code |
 | Work while another session has a pull request open | `docs/parallel-sessions.md` |
-| Build or change a screen | `apps/web/CLAUDE.md` and `docs/design-system.md`; for a public page also `apps/web/PRODUCT.md`, `apps/web/DESIGN.md` and the row below |
-| Build or change a public page | `docs/site-guide.md` |
+| Build or change a screen | `apps/web/CLAUDE.md` and `docs/design-system.md`; for a public page also `apps/web/PRODUCT.md`, `apps/web/DESIGN.md` and `docs/site-guide.md` |
+| Add or re-check an AI assistant (its page and its Settings step) | `docs/assistant-recipe.md`, which starts with the founder's one kickoff message |
 | Change a table, an index or a migration | `packages/db/CLAUDE.md` |
 | Add or change an API route | `apps/api/CLAUDE.md` |
 | Write words a person sees | `docs/ui-copy.md` |

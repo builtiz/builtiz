@@ -1,5 +1,7 @@
+import { commitOf } from '@builtiz/contracts';
 import type { NextRequest } from 'next/server';
-import { CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { authorizeFallback, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { isPageLoad } from '../../../lib/signed-out';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
 
@@ -18,6 +20,11 @@ import { readSiteSettings } from '../../../lib/site-host';
  * it. Set 1 on a host such as Vercel, or behind one reverse proxy.
  */
 export const dynamic = 'force-dynamic';
+/**
+ * Seconds the host lets one call run. An assistant's token call waits for the API up to `SIGN_IN_WAIT_MS` (55 s,
+ * `lib/proxy-rules.ts`); every other call still gives up after 15.
+ */
+export const maxDuration = 60;
 
 const TIMEOUT_MS = 15_000;
 
@@ -112,6 +119,20 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     if (body === undefined) return answer(413, TOO_LARGE);
   }
 
+  // A browser that opened an assistant's sign-in link gets a page when the API did not answer it, never JSON.
+  const toPage = (status: number | null): Response | null => {
+    const location = authorizeFallback({ path: plan.path, pageLoad: isPageLoad(request.method, request.headers), status, search: request.nextUrl.search });
+    return location ? new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store' } }) : null;
+  };
+
+  // The health check also says which commit this web app runs, beside the API's in the answer, and also when the API
+  // did not answer: just after a merge is when someone looks (9 Dec; code review).
+  const webCommit = plan.path === '/api/healthz' ? commitOf(process.env.VERCEL_GIT_COMMIT_SHA) : null;
+  const stamped = (response: Response): Response => {
+    if (webCommit) response.headers.set('x-builtiz-web-commit', webCommit);
+    return response;
+  };
+
   try {
     const upstream = await fetch(target, {
       method: request.method,
@@ -130,13 +151,16 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     // How long to wait after too many tries, so a screen can say it.
     const wait = upstream.headers.get('x-retry-after') ?? upstream.headers.get('retry-after');
     if (wait && /^\d{1,6}$/.test(wait)) passed.set('retry-after', wait);
+    if (webCommit) passed.set('x-builtiz-web-commit', webCommit);
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
-    if (!isJson(upstream.headers.get('content-type'))) return answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.');
+    if (!isJson(upstream.headers.get('content-type'))) return toPage(null) ?? stamped(answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.'));
+    const page = toPage(upstream.status);
+    if (page) return page;
     passed.set('content-type', 'application/json');
     return new Response(await upstream.text(), { status: upstream.status, headers: passed });
   } catch (error) {
-    return answer(502, notReachedLine(error));
+    return toPage(null) ?? stamped(answer(502, notReachedLine(error)));
   }
 }
 

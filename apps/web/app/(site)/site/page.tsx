@@ -3,17 +3,19 @@ import type { Metadata } from 'next';
 import { ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
-import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
-import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
+import { Question, Questions } from '@/components/site/questions';
+import { EarlyAccessForm } from '@/components/site/early-access-form';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
+import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, SITE_PAGES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-seo';
 import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
+import { PRICING_HREF, pricingAnswer } from '@/lib/site-pricing';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
@@ -50,6 +52,7 @@ export default function SiteHome() {
   const emailList = emailListOpen();
   const live = liveNetworkNames();
   const pages = networkPages();
+  const tools = SITE_PAGES.filter((page) => page.group === 'tools');
   const soon = soonAnswer(
     demoNetworks()
       .filter((one) => one.soon)
@@ -87,6 +90,15 @@ export default function SiteHome() {
                   All networks
                 </Link>
               </p>
+              {/* The free tools, beside the networks they are for (decided 9 Dec 2026), until the bar links them at 3. */}
+              {tools.map((tool) => (
+                <p key={tool.href} className="mt-1 text-lead text-ink-secondary">
+                  {'Free tool: '}
+                  <Link href={tool.href} className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4">
+                    {tool.label}
+                  </Link>
+                </p>
+              ))}
             </div>
             {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
             <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
@@ -169,7 +181,7 @@ export default function SiteHome() {
           <h2 id="questions" className={H2}>
             Questions
           </h2>
-          <dl className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+          <Questions>
             {prelaunch ? (
               <Question q="Can I use Builtiz now?">
                 {emailList ? 'Not yet. Leave your email below, and Builtiz emails you when it opens.' : 'Not yet. New accounts open at launch.'}
@@ -183,7 +195,14 @@ export default function SiteHome() {
             ) : null}
             <Question q="Will Builtiz post without asking?">{PRODUCT_LINES.asks}</Question>
             <Question q="Is the demo saved anywhere?">No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.</Question>
-          </dl>
+            <Question q="What does Builtiz cost?">
+              {pricingAnswer()}{' '}
+              <Link href={PRICING_HREF} className="font-medium text-link underline underline-offset-2 hover:text-foreground">
+                See the plans
+              </Link>
+              .
+            </Question>
+          </Questions>
         </div>
       </section>
 
@@ -204,24 +223,15 @@ export default function SiteHome() {
   );
 }
 
-function Question({ q, children }: { q: string; children: ReactNode }) {
-  return (
-    <div className="py-6">
-      <dt className="text-title font-semibold">{q}</dt>
-      <dd className={`mt-2 max-w-[38rem] ${LEAD}`}>{children}</dd>
-    </div>
-  );
-}
-
 /**
  * The states a post can be in, as the app shows them: its own state badges on sample posts. Drawn out of the tab
  * order, with one sentence for screen readers and a visible "Sample posts." under it.
  */
 function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['network'] }) {
   const rows = [
-    { when: 'Tomorrow, 9:05 AM', words: 'Paperkite 2.4 is out. You can now export any board as a PDF', state: 'scheduled' as const },
-    { when: 'Today, 4:30 PM', words: 'Dark mode covers every screen in Paperkite, menus too', state: 'checking' as const },
-    { when: 'Today, 9:00 AM', words: 'Big boards open twice as fast in the new version', state: 'posted' as const },
+    { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' as const },
+    { when: 'Today, 4:30 PM', words: 'On Telegram and Discord, Builtiz counts each emoji as 2', state: 'checking' as const },
+    { when: 'Today, 9:00 AM', words: 'Now one Allow is enough for an AI assistant to schedule', state: 'posted' as const },
   ];
   const failedAt = 'Yesterday, 6:15 PM';
   const name = RULES[network].name;

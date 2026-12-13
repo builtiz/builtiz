@@ -2,6 +2,7 @@
 
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { commandWords } from '@/components/command-words';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -10,9 +11,10 @@ import { Button } from '@/components/ui/button';
  */
 /**
  * `what` names what is copied for a screen reader, after the visible "Copy" ("step 2"), so the button's spoken name
- * starts with the words on it.
+ * starts with the words on it. `inCard`: inside a white card (a field of an assistant's step), drawn flat and grey with
+ * no space above, so it is not a card inside a card.
  */
-export function CopyText({ text, what }: { text: string; what: string }) {
+export function CopyText({ text, what, inCard = false }: { text: string; what: string; inCard?: boolean }) {
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
@@ -27,12 +29,19 @@ export function CopyText({ text, what }: { text: string; what: string }) {
     clearTimeout(timer.current ?? undefined);
     timer.current = setTimeout(() => setCopied(null), worked ? 2000 : 4000);
   };
+  // Lines of settings keep their lines and scroll sideways on a phone: `url = "…"` broken after `=` reads as 3 lines.
+  // A one-line command wraps instead. A block that scrolls takes the keyboard's focus, so keys can scroll it too.
+  const lines = text.includes('\n');
   return (
-    <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
-      <pre className="min-w-0 flex-1 rounded-lg bg-card px-3.5 py-3 font-mono text-body leading-6 whitespace-pre-wrap shadow-card [overflow-wrap:anywhere]">
-        <code>{text}</code>
+    <div className={`${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
+      <pre
+        tabIndex={lines ? 0 : undefined}
+        className={`min-w-0 flex-1 rounded-lg px-3.5 py-3 font-mono text-body leading-6 ${inCard ? 'bg-secondary' : 'bg-card shadow-card'} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
+      >
+        <code>{commandWords(text)}</code>
       </pre>
-      <Button type="button" variant="secondary" className="h-11 shrink-0 self-start" onClick={() => void copy()}>
+      {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. */}
+      <Button type="button" variant="outline" className="h-11 shrink-0 self-start" onClick={() => void copy()}>
         {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
         {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}
         <span className="sr-only">{` ${what}`}</span>

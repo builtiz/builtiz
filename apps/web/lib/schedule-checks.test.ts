@@ -13,12 +13,14 @@ describe('the check before Schedule', () => {
   });
 
   it('says why an account is left out, with the fix, and what a post uses of the allowance', () => {
-    expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe('@maya used all its X posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.');
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. Remove the link, or choose a later time.");
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya')).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
-    expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links this month.');
+    expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links.');
+    // With the month's end and the zone: the person's own month, by its last moment.
+    expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 }, '2026-12-14T17:30:00.000Z', { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') })).toBe('This is post 1 of your 25 X posts with links. The count starts again Mon, Dec 14, 9:30 AM.');
   });
 
-  it("says when posts come back in the person's own time, since X counts days and months in UTC", () => {
+  it("says when posts come back in the person's own time: X's day in UTC, the person's own month", () => {
     const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') };
     // 4 PM in Los Angeles is midnight UTC: a 5 PM post counts with the next day.
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya', false, when)).toBe('@maya has no X posts left until today, 4:00 PM, so this will not post there. Choose a later time.');
@@ -30,6 +32,9 @@ describe('the check before Schedule', () => {
     expect(leftOutSentence('x', { problem: 'allowance_used', until: '2026-12-01T00:00:00.000Z' }, '@maya', false, when, true)).toBe('@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Write an X version without the link, or choose a later time.');
     // A full day next week leaves the days before it free: no "until".
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-12-06T00:00:00.000Z' }, '@maya', false, when)).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
+    // A month is the person's own, from the sign-up: its end is said however far ahead, and a month that starts
+    // later than now is said with its start, so the days before it are plainly free.
+    expect(leftOutSentence('x', { problem: 'allowance_used', from: '2027-02-14T17:30:00.000Z', until: '2027-03-14T16:30:00.000Z' }, '@maya', false, when)).toBe('@maya has no X posts with links left from Sun, Feb 14, 2027, 9:30 AM to Sun, Mar 14, 2027, 9:30 AM, so this will not post there. Remove the link, or choose an earlier or later time.');
   });
 
   it('asks again when the day or time in the bar changes, and not for the same ask', () => {
@@ -62,17 +67,30 @@ describe('the check before Schedule with a plan (billing on)', () => {
   it('says what a post spends: the allowance alone, or the plan\'s month beside it', () => {
     expect(spendWords('x', { uses: null, planUses: null })).toBeNull();
     expect(spendWords('x', { uses: { kind: 'link_posts', used: 3, of: 25 } })).toBe(usesWords('x', { kind: 'link_posts', used: 3, of: 25 }));
-    expect(spendWords('x', { uses: { kind: 'link_posts', used: 3, of: 25 }, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts this month, 3 of your 25 with links.');
-    expect(spendWords('x', { uses: null, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts this month.');
-    expect(spendWords('bluesky', { uses: null, planUses: { used: 4, of: 15 } })).toBe('Post 4 of your 15 posts this month.');
+    expect(spendWords('x', { uses: { kind: 'link_posts', used: 3, of: 25 }, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts, 3 of your 25 with links.');
+    expect(spendWords('x', { uses: null, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts.');
+    expect(spendWords('bluesky', { uses: null, planUses: { used: 4, of: 15 } })).toBe('Post 4 of your 15 posts.');
+    const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-12-10T18:00:00Z') };
+    expect(spendWords('x', { uses: { kind: 'link_posts', used: 3, of: 25 }, planUses: { used: 12, of: 150 }, monthUntil: '2026-12-14T17:30:00.000Z' }, when)).toBe('Post 12 of your 150 X posts, 3 of your 25 with links. The count starts again Mon, Dec 14, 9:30 AM.');
+    expect(spendWords('bluesky', { uses: null, planUses: { used: 4, of: 15 }, monthUntil: '2026-12-11T17:30:00.000Z' }, when)).toBe('Post 4 of your 15 posts. The count starts again tomorrow, 9:30 AM.');
   });
 
   it('says why a plan leaves an account out, and what to do', () => {
     expect(leftOutSentence('x', { problem: 'needs_plan', until: null }, '@maya')).toBe('X needs a plan, so this will not post there. Post it on your other networks.');
-    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's posts for this month are used, so this will not post on Bluesky. Schedule it for next month.");
-    expect(leftOutSentence('x', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's X posts for this month are used, so this will not post on X. Schedule it for next month.");
-    // A month further than the next reset, or no zone: the month by name, in universal time, never "this month".
-    expect(leftOutSentence('x', { problem: 'plan_used', until: '2027-03-01T00:00:00.000Z' }, '@maya')).toBe("Your plan's X posts for February (in universal time) are used, so this will not post on X. Schedule it for March or later.");
-    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: '2027-01-01T00:00:00.000Z' }, '@maya', false, { zone: 'America/Los_Angeles', now: Date.parse('2026-08-10T12:00:00Z') })).toBe("Your plan's posts for December (in universal time) are used, so this will not post on Bluesky. Schedule it for January or later.");
+    // No zone: the month is not named in another zone's time.
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's posts for this post's month are used, so this will not post on Bluesky. Choose a later time.");
+    expect(leftOutSentence('x', { problem: 'plan_used', until: '2027-03-01T00:00:00.000Z' }, '@maya')).toBe("Your plan's X posts for this post's month are used, so this will not post on X. Choose a later time.");
+    // The month running now, from the sign-up on the 14th: said to its end in the person's zone, past 31 days too.
+    const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-12-10T18:00:00Z') };
+    expect(leftOutSentence('x', { problem: 'plan_used', from: '2026-11-14T17:30:00.000Z', until: '2026-12-14T17:30:00.000Z' }, '@maya', false, when)).toBe("Your plan has no X posts left until Mon, Dec 14, 9:30 AM, so this will not post on X. Choose a later time.");
+    // A month ahead: from its start to its end, never "universal time".
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', from: '2027-02-14T17:30:00.000Z', until: '2027-03-14T16:30:00.000Z' }, '@maya', false, when)).toBe("Your plan has no posts left from Sun, Feb 14, 2027, 9:30 AM to Sun, Mar 14, 2027, 9:30 AM, so this will not post on Bluesky. Choose an earlier or later time.");
+  });
+
+  it('names the account when another chosen account on the same network still posts', () => {
+    const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-12-10T18:00:00Z') };
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: '2026-12-14T17:30:00.000Z' }, '@work', false, when, false, true)).toBe('Your plan has no posts left until Mon, Dec 14, 9:30 AM, so @work will not post this on Bluesky. Choose a later time.');
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', from: '2027-02-14T17:30:00.000Z', until: '2027-03-14T16:30:00.000Z' }, '@work', false, when, false, true)).toBe('Your plan has no posts left from Sun, Feb 14, 2027, 9:30 AM to Sun, Mar 14, 2027, 9:30 AM, so @work will not post this on Bluesky. Choose an earlier or later time.');
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: null }, '@work', false, undefined, false, true)).toBe("Your plan's posts for this post's month are used, so @work will not post this on Bluesky. Choose a later time.");
   });
 });

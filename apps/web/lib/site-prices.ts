@@ -1,5 +1,6 @@
 /**
  * The plans as the public pages read them (`docs/site-guide.md`). One list for the page, the app and the API: the
- * limits live in `packages/contracts`; the prices live at the payment provider and come with the pricing page.
+ * limits and the US dollar prices live in `packages/contracts`; each country's own price lives at the payment
+ * provider and reaches the page with checkout.
  */
-export { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
+export { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';

@@ -113,14 +113,24 @@ const hardCoded = [
 ];
 /** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Discord's settings, Claude's and VS Code's connect labels). */
 const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
-/** The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`). */
-const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
+/**
+ * The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`), and the
+ * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only
+ * sign-in (11 Dec 2026). A printed line (`prints`) is read as quoted, as the page draws it as the terminal's words.
+ */
+const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope'];
 /**
  * A network's own words for its places, allowed only in a sentence that names the network (decided 8 Dec 2026,
- * "Allow, scoped"): a Discord channel and its server. Such a sentence may also quote the labels above. Nowhere else
- * is "channel" or "server" a word people see.
+ * "Allow, scoped"): a Discord channel and its server, and a Mastodon server (Mastodon's own word, and the free tool's
+ * job: "Mastodon character limit by server", 2 Dec 2026). Such a sentence may also quote the labels above. Nowhere
+ * else is "channel" or "server" a word people see.
  */
-const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'servers'] };
+const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'servers'], Mastodon: ['server', 'servers'] };
+/**
+ * Where a network's place words are allowed, by key prefix, when not everywhere: Mastodon's "server" only on the public
+ * pages (9 Dec 2026), so the app's Mastodon screens still never say it (docs/ui-copy.md, "Connect by address").
+ */
+const NETWORK_PLACE_KEYS = { Mastodon: 'site.' };
 /**
  * A network's own labels, quoted only in a sentence that names that network: Discord's settings page ("Integrations",
  * "Webhooks") and its authorize page ("Add a webhook to", read 8 Dec 2026).
@@ -128,6 +138,10 @@ const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'server
 const NETWORK_QUOTED_LABELS = { Discord: ['Integrations', 'Webhooks', 'Add a webhook to'] };
 // The network pages (lib/site-networks.ts) quote each network's own labels too, with the key `site.networks.page`.
 const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/site\/networks\/)/;
+// The free tools (lib/site-tools.ts, app/(site)/site/tools/, their components) and the public pages' search fields
+// (lib/site-seo.ts) are public pages too, with the keys `site.tools.page` and `site.seo.page`.
+const TOOL_PAGE_FILES = /^apps\/web\/(lib\/site-tools\.ts|app\/\(site\)\/site\/tools\/|components\/site\/mastodon-lookup\.tsx)/;
+const SEO_FILES = /^apps\/web\/lib\/site-seo\.ts$/;
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
 // its labels and commands, with the key `site.assistants.page`.
 const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app\/\(site\)\/site\/assistants\/)/;
@@ -135,7 +149,7 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = ['Connectors', 'Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
+const SETTINGS_STEP_LABELS = ['Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
@@ -157,7 +171,7 @@ function checkText(at, key, raw) {
     .split(/(?<=[.?!])\s+/)
     .map((sentence) => {
       // Named by its name, or by a placeholder that holds a network's name (`${name}`): the only network with place words.
-      const network = Object.keys(NETWORK_PLACE_WORDS).find((name) => new RegExp(`(?<![\\w-])(${name}|NetworkName)(?![\\w-])`).test(sentence));
+      const network = Object.keys(NETWORK_PLACE_WORDS).find((name) => (NETWORK_PLACE_KEYS[name] === undefined || key.startsWith(NETWORK_PLACE_KEYS[name])) && new RegExp(`(?<![\\w-])(${name}|NetworkName)(?![\\w-])`).test(sentence));
       if (!network) return sentence;
       const place = new RegExp(`(?<![\\w-])(${NETWORK_PLACE_WORDS[network].join('|')})(?![\\w-])`, 'gi');
       return quoted(sentence, NETWORK_QUOTED_LABELS[network] ?? []).replace(place, '');
@@ -288,7 +302,7 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TSX);
     // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
     const jsxPath = relative(root, file).split(sep).join('/');
-    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
+    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(jsxPath) ? 'site.tools.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
@@ -334,13 +348,14 @@ if (ts) {
   }
 
   // 5. Sentences in plain code (see SENTENCE_DIRS). Comments are not read; strings in tests are not either.
-  // A sentence ends with ".", "?" or "…", or with ":" where it leads to what follows (an email's link).
-  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“])/.test(t) && /[.?…:]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
+  // A sentence ends with ".", "?" or "…", or with ":" where it leads to what follows (an email's link). It may open with
+  // a command between backticks ("`claude mcp list` says…", an assistant page's fix), read as code like any other.
+  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“`])/.test(t) && /[.?…:]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
   for (const file of SENTENCE_DIRS.flatMap((d) => walk(join(root, d), '.ts'))) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
-    const fileKey = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
+    const fileKey = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
     const visit = (n, inRefusals = false) => {
@@ -353,7 +368,10 @@ if (ts) {
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;
       if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
-      const text = literalText(n);
+      const literal = literalText(n);
+      // A line an assistant prints is its words, drawn quoted on its page: only the quoted labels above may hold a barred word.
+      const printed = literal !== null && fileKey === 'site.assistants.page' && ts.isPropertyAssignment(n.parent) && n.parent.name.getText() === 'prints';
+      const text = printed ? `"${literal.trim()}"` : literal;
       if (text !== null && isSentence(text.trim())) {
         checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
         if (alsoKey) checkText(`${relative(root, file)}:${lineOf(src, n)}`, alsoKey, text.trim());

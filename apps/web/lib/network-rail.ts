@@ -64,7 +64,7 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   left: number;
   /** Its state in words, after its name: for screen readers and the hint line under the marks. */
   state: string;
-  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links this month."). */
+  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links. The count starts again …"). */
   uses: string | null;
 }
 

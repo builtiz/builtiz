@@ -5,7 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory } from '../src/billing/billing-job.js';
+import { fillPlanMonths, settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory } from '../src/billing/billing-job.js';
 import { loadBillingProvider, paddleProvider, readPaddle, readPaddleEnvelope, readSubscription } from '../src/billing/paddle.js';
 import { billingFor, graceEndedWithPostsWaiting, lockPlan, readBilling } from '../src/billing/plans.js';
 import { ProviderError, type BillingProvider } from '../src/billing/provider.js';
@@ -245,13 +245,13 @@ describe('the webhook and its job', () => {
   it("applies Paddle's current state, not the event's: a listed account on Builder, past due, then canceled", async () => {
     const maya = await api.person();
     listed(maya);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toMatchObject({ name: 'free', limits: PLANS.free });
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
     stand.subscriptions.set(sub.id, sub);
     // The event's body says paused: the job reads Paddle, which says active.
     const event = await received('subscription.created', { ...sub, status: 'paused' });
     expect(await workBillingEvent(deps, event.id)).toBe('applied');
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
     expect((await handle.db.select().from(billingEvents).where(eq(billingEvents.id, event.id)))[0]).toMatchObject({ outcome: 'applied', accountId: maya.accountId });
     // Past due: the plan stays, and the day it started is kept across repeats.
     stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: new Date(Date.now() + 1000).toISOString() });
@@ -262,19 +262,19 @@ describe('the webhook and its job', () => {
     stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: new Date(Date.now() + 2000).toISOString() });
     await workBillingEvent(deps, (await received('subscription.updated', sub)).id);
     expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince!.getTime()).toBe(row!.pastDueSince!.getTime());
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
     stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: new Date(Date.now() + 3000).toISOString() });
     await workBillingEvent(deps, (await received('subscription.canceled', sub)).id);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
   });
 
   it('a failed payment keeps X for 7 days by the database clock, then X waits; the other networks keep the plan', async () => {
     const maya = await api.person();
     listed(maya);
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'pro', billingInterval: 'month', status: 'past_due', pastDueSince: sql`now() - interval '7 days' + interval '1 minute'`, providerUpdatedAt: new Date() });
-    expect(await planOf(maya)).toEqual({ name: 'pro', limits: PLANS.pro });
+    expect(await planOf(maya)).toMatchObject({ name: 'pro', limits: PLANS.pro });
     await handle.db.update(subscriptions).set({ pastDueSince: sql`now() - interval '7 days' - interval '1 minute'` });
-    expect(await planOf(maya)).toEqual({ name: 'pro', limits: { ...PLANS.pro, xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } });
+    expect(await planOf(maya)).toMatchObject({ name: 'pro', limits: { ...PLANS.pro, xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } });
   });
 
   it('events out of order end on the newest state: an older state read later changes nothing', async () => {
@@ -306,7 +306,7 @@ describe('the webhook and its job', () => {
     // A simulated event names a subscription Paddle does not have.
     expect(await workBillingEvent(deps, (await received('subscription.created', standInSubscription(PRICES.builderMonth, maya.accountId))).id)).toBe('refused');
     expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toMatchObject({ name: 'free', limits: PLANS.free });
   });
 
   it("a simulated event never changes a subscription: a sample Paddle lacks is set aside, and a real one named in it is left alone", async () => {
@@ -369,7 +369,7 @@ describe('the webhook and its job', () => {
     expect(stand.subscriptions.get(second.id)!.status).toBe('canceled');
     expect(stand.subscriptions.get(first.id)!.status).toBe('active');
     expect(stand.calls).toContain(`POST /subscriptions/${second.id}/cancel`);
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 
   it('only an approved full refund or an approved chargeback ends the plan; pending, partial, credits, warnings and reversals do not', async () => {
@@ -411,7 +411,7 @@ describe('the webhook and its job', () => {
     const maya = await api.person();
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'pro', billingInterval: 'year', status: 'active', providerUpdatedAt: new Date() });
     const live = billingFor('live');
-    expect(await live.planOf(handle.db, maya.accountId)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await live.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'free', limits: PLANS.free });
     const [other] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'live', eventId: paddleId('evt'), eventType: 'subscription.created', occurredAt: new Date(), providerSubscriptionId: paddleId('sub'), detail: { kind: 'subscription' } }).returning();
     expect(await workBillingEvent(deps, other!.id)).toBe('refused');
     expect(stand.calls).toHaveLength(0);
@@ -569,7 +569,21 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(deps, (await recorded('subscription.created', again.id)).id)).toBe('applied');
     expect(stand.subscriptions.get(again.id)!.status).toBe('active');
     expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(0);
-    expect(await planOf(maya)).toEqual({ name: 'pro', limits: PLANS.pro });
+    expect(await planOf(maya)).toMatchObject({ name: 'pro', limits: PLANS.pro });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, first.id)))[0]!.stoppedAt).not.toBeNull();
+  });
+
+  it('a stored subscription Paddle no longer has, ended to make room for a new one, gets a stop time', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const first = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(first.id, first);
+    await workBillingEvent(deps, (await recorded('subscription.created', first.id)).id);
+    stand.subscriptions.delete(first.id);
+    const again = standInSubscription(PRICES.proMonth, maya.accountId);
+    stand.subscriptions.set(again.id, again);
+    expect(await workBillingEvent(deps, (await recorded('subscription.created', again.id)).id)).toBe('applied');
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, first.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: expect.any(Date) });
   });
 
   it("a failure after the write leaves the event received; the next try settles the account's posts and ends it", async () => {
@@ -609,7 +623,7 @@ describe('the webhook and its job', () => {
     deps.billing = networks.billing!;
     expect(await planOf(maya)).toMatchObject({ name: 'pro' });
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'builder', billingInterval: 'month', status: 'canceled', providerUpdatedAt: new Date() });
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
   });
 
   it('the sweep finds an account past its 7 days with X posts waiting, however long the worker was away; once settled, not again', async () => {
@@ -738,6 +752,190 @@ describe('the webhook and its job', () => {
     expect(readSubscription({ ...standInSubscription(PRICES.proYear, null), scheduled_change: { action: 'pause', effective_at: at, resume_at: null } }, prices).endsAt).toBeNull();
   });
 
+  it("reads the period's start, and when the plan stopped only while it is ended: the earlier of the pause and the cancel, else the state's time", () => {
+    const prices = readPaddle(paddleEnv(stand), 'sandbox').prices;
+    const base = standInSubscription(PRICES.builderMonth, null, { current_billing_period: { starts_at: '2026-12-20T10:00:00.000Z', ends_at: '2027-01-20T10:00:00.000Z' }, updated_at: '2026-12-25T00:00:00.000Z' });
+    expect(readSubscription(base, prices)).toMatchObject({ currentPeriodStartsAt: new Date('2026-12-20T10:00:00.000Z'), currentPeriodEndsAt: new Date('2027-01-20T10:00:00.000Z'), stoppedAt: null });
+    // A running plan has no stop, even if Paddle still holds an old pause time (a resume).
+    expect(readSubscription({ ...base, paused_at: '2026-12-01T00:00:00.000Z' }, prices).stoppedAt).toBeNull();
+    const ended = { ...base, current_billing_period: null };
+    expect(readSubscription({ ...ended, status: 'paused', paused_at: '2026-12-22T08:00:00.000Z' }, prices)).toMatchObject({ currentPeriodStartsAt: null, stoppedAt: new Date('2026-12-22T08:00:00.000Z') });
+    // Paused, then canceled while paused: the plan stopped at the pause.
+    expect(readSubscription({ ...ended, status: 'canceled', paused_at: '2026-12-22T08:00:00.000Z', canceled_at: '2026-12-23T08:00:00.000Z' }, prices).stoppedAt).toEqual(new Date('2026-12-22T08:00:00.000Z'));
+    expect(readSubscription({ ...ended, status: 'canceled', canceled_at: '2026-12-23T08:00:00.000Z' }, prices).stoppedAt).toEqual(new Date('2026-12-23T08:00:00.000Z'));
+    expect(readSubscription({ ...ended, status: 'canceled' }, prices).stoppedAt).toEqual(new Date('2026-12-25T00:00:00.000Z'));
+  });
+
+  it('the job writes the period start; a pause then a cancel keeps the pause time; a resume empties it; Free counts from the stop', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const start = new Date(Math.floor(Date.now() / 1000) * 1000 - 5 * 86_400_000);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() } });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const row = async () => (await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, sub.id)))[0]!;
+    expect(await row()).toMatchObject({ currentPeriodStartsAt: start, stoppedAt: null });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', monthFrom: start });
+    const paused = new Date(Math.floor(Date.now() / 1000) * 1000 + 1000);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'paused', current_billing_period: null, paused_at: paused.toISOString(), updated_at: new Date(Date.now() + 2000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.paused', sub.id)).id);
+    expect(await row()).toMatchObject({ status: 'paused', stoppedAt: paused, currentPeriodStartsAt: null });
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', current_billing_period: null, paused_at: paused.toISOString(), canceled_at: new Date(Date.now() + 3000).toISOString(), updated_at: new Date(Date.now() + 4000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    expect(await row()).toMatchObject({ status: 'canceled', stoppedAt: paused });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: paused });
+  });
+
+  it("a pause time older than the running plan's stored state is stale (paused, resumed, canceled): the stop is the cancel's state, never the old pause", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const start = new Date(now - 5 * 86_400_000);
+    const running = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() }, updated_at: new Date(now - 86_400_000).toISOString() });
+    stand.subscriptions.set(running.id, running);
+    await workBillingEvent(deps, (await recorded('subscription.created', running.id)).id);
+    // Paddle still holds a pause from before a resume (its docs say it should not): older than the running state stored.
+    const canceledState = new Date(now + 2000);
+    stand.subscriptions.set(running.id, { ...running, status: 'canceled', current_billing_period: null, paused_at: new Date(now - 60 * 86_400_000).toISOString(), canceled_at: new Date(now + 1000).toISOString(), updated_at: canceledState.toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', running.id)).id);
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, running.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: canceledState });
+  });
+
+  it('a resume empties the stop: the plan runs again from its new period', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'paused', current_billing_period: null, paused_at: new Date().toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.paused', sub.id)).id);
+    expect((await handle.db.select().from(subscriptions))[0]!.stoppedAt).not.toBeNull();
+    const resumed = new Date(Math.floor(Date.now() / 1000) * 1000);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'active', current_billing_period: { starts_at: resumed.toISOString(), ends_at: new Date(resumed.getTime() + 30 * 86_400_000).toISOString() }, updated_at: new Date(Date.now() + 1000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.resumed', sub.id)).id);
+    expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({ status: 'active', stoppedAt: null, currentPeriodStartsAt: resumed });
+  });
+
+  it('a renewal event reaches the settle: a waiting X post held in the old period goes back to waiting in the new one, once', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: new Date(now - 20 * 86_400_000).toISOString(), ends_at: new Date(now + 10 * 86_400_000).toISOString() } });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const [x] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'x', networkAccountId: 'x-maya', handle: 'maya' }).returning();
+    for (let i = 0; i < 150; i += 1) {
+      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+      await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: `went ${i}`, publishAt: new Date(now - 2 * 86_400_000 - i * 60_000), socialAccountId: x!.id, network: 'x', status: 'posted' });
+    }
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [waiting] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'in five days', publishAt: new Date(now + 5 * 86_400_000), socialAccountId: x!.id, network: 'x', status: 'scheduled' }).returning();
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 1 });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, waiting!.id)))[0]).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    // Paddle renews early (a change of plan date): the new period started a minute ago, with none of the 150 in it.
+    stand.subscriptions.set(sub.id, { ...sub, current_billing_period: { starts_at: new Date(now - 60_000).toISOString(), ends_at: new Date(now - 60_000 + 30 * 86_400_000).toISOString() }, updated_at: new Date(now + 1000).toISOString() });
+    expect(await workBillingEvent(deps, (await recorded('subscription.updated', sub.id)).id)).toBe('applied');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, waiting!.id)))[0]).toMatchObject({ status: 'scheduled', problem: null });
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 0 });
+  });
+
+  it('the one-off fill reads each stored subscription from Paddle: the two new columns, or the whole state when newer; a dry run changes nothing', async () => {
+    const maya = await api.person();
+    const sam = await api.person();
+    listed(maya);
+    listed(sam);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    // Sam signed up before the plan: Free's month never starts before the sign-up.
+    await handle.db.update(accounts).set({ createdAt: new Date(now - 40 * 86_400_000) }).where(eq(accounts.id, sam.accountId));
+    // Maya's runs; written before migration 0027, so the period start is empty.
+    const start = new Date(now - 5 * 86_400_000);
+    const running = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() } });
+    stand.subscriptions.set(running.id, running);
+    await workBillingEvent(deps, (await recorded('subscription.created', running.id)).id);
+    // Sam's was canceled: the migration's stand-in stop is the time of the stored state, later than Paddle's cancel.
+    const canceledAt = new Date(now - 3 * 86_400_000);
+    const ended = standInSubscription(PRICES.builderMonth, sam.accountId, { status: 'canceled', current_billing_period: null, canceled_at: canceledAt.toISOString(), updated_at: new Date(now - 86_400_000).toISOString() });
+    stand.subscriptions.set(ended.id, ended);
+    await workBillingEvent(deps, (await recorded('subscription.canceled', ended.id)).id);
+    await handle.db.update(subscriptions).set({ currentPeriodStartsAt: null, stoppedAt: null }).where(eq(subscriptions.providerSubscriptionId, running.id));
+    await handle.db.update(subscriptions).set({ stoppedAt: new Date(now - 86_400_000) }).where(eq(subscriptions.providerSubscriptionId, ended.id));
+    const row = async (id: string) => (await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, id)))[0]!;
+
+    expect(await fillPlanMonths(deps, { confirm: false })).toEqual({ read: 2, filled: 2, applied: 0, unchanged: 0, failed: 0, settled: 0 });
+    expect(await row(running.id)).toMatchObject({ currentPeriodStartsAt: null, stoppedAt: null });
+
+    expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 2, filled: 2, applied: 0, unchanged: 0, failed: 0, settled: 2 });
+    expect(await row(running.id)).toMatchObject({ currentPeriodStartsAt: start, stoppedAt: null });
+    expect(await row(ended.id)).toMatchObject({ status: 'canceled', stoppedAt: canceledAt });
+    expect(await planOf(sam)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: canceledAt });
+    // Run again: nothing left to fill.
+    expect(await fillPlanMonths(deps, { confirm: true })).toMatchObject({ read: 2, filled: 0, applied: 0, unchanged: 2 });
+
+    // Paddle holds a newer state (a cancel the webhook never brought): it is written as the job writes it.
+    const later = new Date(now + 5000);
+    stand.subscriptions.set(running.id, { ...running, status: 'canceled', current_billing_period: null, canceled_at: later.toISOString(), updated_at: new Date(now + 6000).toISOString() });
+    expect(await fillPlanMonths(deps, { confirm: true })).toMatchObject({ read: 2, filled: 0, applied: 1, unchanged: 1, failed: 0 });
+    expect(await row(running.id)).toMatchObject({ status: 'canceled', stoppedAt: later });
+  });
+
+  it('the one-off fill keeps a stop the job kept: a pause, then a cancel, stays stopped at the pause', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const paused = new Date(now + 1000);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'paused', current_billing_period: null, paused_at: paused.toISOString(), updated_at: new Date(now + 2000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.paused', sub.id)).id);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', current_billing_period: null, paused_at: paused.toISOString(), canceled_at: new Date(now + 3000).toISOString(), updated_at: new Date(now + 4000).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    // Paddle says the cancel time; the job kept the pause's, and so does the fill, however often it runs.
+    expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 1, filled: 0, applied: 0, unchanged: 1, failed: 0, settled: 0 });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, sub.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: paused });
+  });
+
+  it("the one-off fill takes the pause's time over a later cancel's when the migration's stand-in is all the row has", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    // Signed up before the plan: Free's month never starts before the sign-up.
+    await handle.db.update(accounts).set({ createdAt: new Date(now - 40 * 86_400_000) }).where(eq(accounts.id, maya.accountId));
+    const paused = new Date(now - 4 * 86_400_000);
+    // Paused, then canceled while paused; the job saw only the cancel's state (before migration 0027).
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, paused_at: paused.toISOString(), canceled_at: new Date(now - 2 * 86_400_000).toISOString(), updated_at: new Date(now - 86_400_000).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    // The migration's stand-in stop: the stored state's time.
+    await handle.db.update(subscriptions).set({ stoppedAt: new Date(now - 86_400_000) }).where(eq(subscriptions.providerSubscriptionId, sub.id));
+    expect(await fillPlanMonths(deps, { confirm: true })).toEqual({ read: 1, filled: 1, applied: 0, unchanged: 0, failed: 0, settled: 1 });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, sub.id)))[0]).toMatchObject({ status: 'canceled', stoppedAt: paused });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: paused });
+  });
+
+  it('the one-off fill counts only the rows it wrote: a webhook written while Paddle was asked wins, and the fill says so', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const start = new Date(now - 5 * 86_400_000);
+    const running = standInSubscription(PRICES.builderMonth, maya.accountId, { current_billing_period: { starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 30 * 86_400_000).toISOString() } });
+    stand.subscriptions.set(running.id, running);
+    await workBillingEvent(deps, (await recorded('subscription.created', running.id)).id);
+    await handle.db.update(subscriptions).set({ currentPeriodStartsAt: null }).where(eq(subscriptions.providerSubscriptionId, running.id));
+    // While the fill asks Paddle, a webhook writes a newer state to the row: the fill's guarded write matches nothing.
+    const racing: BillingDeps = {
+      ...deps,
+      provider: {
+        ...deps.provider,
+        subscription: async (id: string) => {
+          const state = await deps.provider.subscription(id);
+          await handle.db.update(subscriptions).set({ providerUpdatedAt: new Date(now + 60_000) }).where(eq(subscriptions.providerSubscriptionId, id));
+          return state;
+        },
+      },
+    };
+    expect(await fillPlanMonths(racing, { confirm: true })).toEqual({ read: 1, filled: 0, applied: 0, unchanged: 1, failed: 0, settled: 0 });
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.providerSubscriptionId, running.id)))[0]).toMatchObject({ currentPeriodStartsAt: null });
+  });
+
   it('a shared account is never deleted, and its plan is left alone', async () => {
     const maya = await api.person();
     const [other] = await handle.db.insert(authUsers).values({ email: `colleague-${paddleId('x')}@builtiz.test`, name: '' }).returning();
@@ -848,7 +1046,7 @@ describe('the webhook and its job', () => {
     const [old] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due', occurredAt: new Date(Date.now() - 10 * 86_400_000), providerSubscriptionId: sub.id, detail: { kind: 'subscription' } }).returning();
     await workBillingEvent(deps, old!.id);
     expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(active);
-    expect(await planOf(maya)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 
   it('refunds end the plan only when the running period is refunded in full: partials adding up do; a full refund of an older payment does not', async () => {
@@ -871,7 +1069,7 @@ describe('the webhook and its job', () => {
     current.adjustments.push({ id: paddleId('adj'), action: 'refund', status: 'approved', type: 'partial', transaction_id: current.id, totals: { total: '500' } });
     expect(await refund(current, 'partial')).toBe('applied');
     expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
   });
 
   it("on the sandbox, the sweep lists only the accounts plans apply to; live is refused at start-up until checkout exists", async () => {
@@ -905,10 +1103,14 @@ describe('the webhook and its job', () => {
     await live.close();
   });
 
-  // ---- A refund or chargeback limits all networks to Free (decided 8 Dec) --------------------------------------
+  // ---- Every end of a plan limits all networks to Free (decided 8 Dec, widened 11 Dec) ------------------------
 
   /** Maya on Builder, with 20 posts next month on LinkedIn and Bluesky (alternating), all ahead. */
-  async function twentyAhead() {
+  /**
+   * `month`: when the 20 posts start. By default two days ahead, so all 20 (over 19 hours) sit in the first Free month
+   * after an end of the plan whatever the hour the test runs (each person's own month, 11 Dec 2026).
+   */
+  async function twentyAhead(month = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 + 2 * 86_400_000)) {
     const maya = await api.person();
     listed(maya);
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
@@ -916,8 +1118,6 @@ describe('the webhook and its job', () => {
     await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
     const [li] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'linkedin', networkAccountId: 'li-maya', handle: 'maya' }).returning();
     const [sky] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'bluesky', networkAccountId: 'sky-maya', handle: 'maya' }).returning();
-    const now = new Date();
-    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2, 12));
     const ids: string[] = [];
     for (let i = 0; i < 20; i += 1) {
       const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
@@ -937,7 +1137,7 @@ describe('the webhook and its job', () => {
   it("a full refund holds the other networks' posts past Free's 15 in a month and keeps the first 15; a plan taken again sends them", async () => {
     const { maya, states, adjustment } = await twentyAhead();
     expect(await workBillingEvent(deps, (await adjustment('refund')).id)).toBe('applied');
-    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: expect.any(Date) });
     const after = await states();
     expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
     expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
@@ -956,10 +1156,54 @@ describe('the webhook and its job', () => {
     expect((await states()).filter((row) => row.status === 'on_hold').length).toBe(5);
   });
 
-  it("an ordinary cancel holds none of the other networks' posts: only X follows the plan", async () => {
-    const { sub, states } = await twentyAhead();
+  // Decided 11 Dec: every end of a plan limits all networks to Free, so one paid month cannot send a year of posts.
+  it("an ordinary cancel holds the other networks' posts past Free's 15 the same way; a plan taken again sends them", async () => {
+    const { maya, sub, states } = await twentyAhead();
     stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: new Date(Date.now() + 1000).toISOString() });
     expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    const after = await states();
+    expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
+    expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
+    const again = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(again.id, again);
+    expect(await workBillingEvent(deps, (await recorded('subscription.created', again.id)).id)).toBe('applied');
+    expect((await states()).every((row) => row.status === 'scheduled' && row.problem === null)).toBe(true);
+  });
+
+  // Decided 11 Dec: Free starts when the plan ends, so posts sent under the plan earlier that month take none of Free's 15.
+  it("posts sent under the plan before it ended take none of Free's 15 for the rest of that month", async () => {
+    const soon = new Date();
+    const { maya, sub, states } = await twentyAhead(new Date(Date.UTC(soon.getUTCFullYear(), soon.getUTCMonth() + 1, 2, 12)));
+    const [li] = await handle.db.select({ id: socialAccounts.id }).from(socialAccounts).where(and(eq(socialAccounts.accountId, maya.accountId), eq(socialAccounts.network, 'linkedin')));
+    const now = new Date();
+    // The plan ends at midnight UTC on the 2nd of next month (a time ahead, so the test never depends on the hour); 15
+    // went under it on the 1st, and the 20 waiting are later on the 2nd.
+    const ended = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2));
+    for (let i = 0; i < 15; i += 1) {
+      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+      await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: `went ${i}`, publishAt: new Date(ended.getTime() - 3_600_000), socialAccountId: li!.id, network: 'linkedin', status: 'posted' });
+    }
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', updated_at: ended.toISOString() });
+    expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free, monthFrom: ended });
+    const after = await states();
+    expect(after.slice(0, 15).every((row) => row.status === 'scheduled')).toBe(true);
+    expect(after.slice(15).every((row) => row.status === 'on_hold' && row.problem === 'needs_plan')).toBe(true);
+  });
+
+  it('a pause holds them the same way', async () => {
+    const { sub, states } = await twentyAhead();
+    stand.subscriptions.set(sub.id, { ...sub, status: 'paused', updated_at: new Date(Date.now() + 1000).toISOString() });
+    expect(await workBillingEvent(deps, (await recorded('subscription.paused', sub.id)).id)).toBe('applied');
+    expect((await states()).filter((row) => row.status === 'on_hold').length).toBe(5);
+  });
+
+  it("a failed payment past its 7 days holds none of the other networks' posts: the plan still runs, only X waits", async () => {
+    const { maya, states } = await twentyAhead();
+    // Past due for 8 days: the worker's sweep settles the account (`graceEndedWithPostsWaiting`).
+    await handle.db.update(subscriptions).set({ status: 'past_due', pastDueSince: sql`now() - interval '8 days'` }).where(eq(subscriptions.accountId, maya.accountId));
+    await settlePlanPosts(deps, maya.accountId);
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: { postsPerMonth: null, xPostsPerMonth: 0 } });
     expect((await states()).every((row) => row.status === 'scheduled')).toBe(true);
   });
 

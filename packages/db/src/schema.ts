@@ -446,6 +446,30 @@ export const serverApps = pgTable(
 ).enableRLS();
 
 /**
+ * The character limit of each Mastodon server the public page "Mastodon character limit by server" lists, read from
+ * the server's own answer when the page asks for the list (apps/api/src/mastodon-limits.ts). Not a person's data: the servers
+ * are Builtiz's own list, never one someone typed. A server that did not answer keeps its last limit and its date.
+ */
+export const mastodonServerLimits = pgTable(
+  'mastodon_server_limits',
+  {
+    /** The server's name, such as `mastodon.social`. */
+    server: text('server').primaryKey(),
+    /** The most characters a post can have there, as the server said; empty until it first said so. */
+    maxCharacters: integer('max_characters'),
+    /** When the server last said its limit. Empty until it first did. */
+    readAt: timestamp('read_at', { withTimezone: true, precision: 3 }),
+    /** When Builtiz last asked, whatever the answer: a server that did not answer is asked again an hour later. */
+    triedAt: timestamp('tried_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    check('mastodon_server_limits_max_characters_check', sql`${t.maxCharacters} > 0`),
+    // A limit always comes with the time it was read.
+    check('mastodon_server_limits_read_check', sql`(${t.maxCharacters} is null) = (${t.readAt} is null)`),
+  ],
+).enableRLS();
+
+/**
  * A network where Builtiz's own account cannot post for now (X: out of credit, or its spending limit reached):
  * Builtiz's problem, not a person's. Posts there wait, scheduled. `/api/status` says so while a row is here, and
  * the instance's owner is emailed once (`owner_told_at`). Removed when a post goes out there again.
@@ -915,7 +939,13 @@ export const assistants = pgTable(
     name: text('name').notNull(),
     clientAddress: text('client_address').notNull(),
     canPost: boolean('can_post').notNull(),
+    /** When the person allowed it (Allow again restarts it while its app has not yet connected). */
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /**
+     * When its app first collected a key after Allow: from then on it is connected. Null while the sign-in is not
+     * finished; such a row is not shown in Settings, and the worker's sweep deletes it once its code can no longer work.
+     */
+    connectedAt: timestamp('connected_at', { withTimezone: true, precision: 3 }),
     /** When it last called Builtiz, to within an hour: it is written once an hour at most, not at every call. */
     lastUsedAt: timestamp('last_used_at', { withTimezone: true, precision: 3 }),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
@@ -1053,10 +1083,20 @@ export const subscriptions = pgTable(
     plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
     billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
     status: text('status').$type<(typeof SUBSCRIPTION_STATUSES)[number]>().notNull(),
+    /**
+     * When the time paid for now started (the provider's billing period): the plan's months are counted from it
+     * (11 Dec 2026). Empty while paused or canceled, and on rows written before it was kept (migration 0027).
+     */
+    currentPeriodStartsAt: timestamp('current_period_starts_at', { withTimezone: true, precision: 3 }),
     /** When the time paid for ends (the next renewal). Empty while paused or canceled. */
     currentPeriodEndsAt: timestamp('current_period_ends_at', { withTimezone: true, precision: 3 }),
     /** A cancel the person scheduled for this time; the plan runs until then. Empty if none. */
     endsAt: timestamp('ends_at', { withTimezone: true, precision: 3 }),
+    /**
+     * When the plan stopped being paid for (a cancel or a pause): Free's month starts then. Set once when the row ends,
+     * kept while it stays ended, and emptied when it runs again (a resume). Empty while the plan runs.
+     */
+    stoppedAt: timestamp('stopped_at', { withTimezone: true, precision: 3 }),
     /** When a payment first failed in this spell of `past_due`: X keeps the plan for 7 days from it (8 Dec 2026). */
     pastDueSince: timestamp('past_due_since', { withTimezone: true, precision: 3 }),
     /** The founding-member discount applies. */

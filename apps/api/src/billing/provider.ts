@@ -24,7 +24,14 @@ export interface ProviderSubscription {
   status: SubscriptionStatus;
   /** The recurring price, one of the four Builtiz sells. Null: none of them (`priceOf` says which). */
   priceId: string | null;
+  /** When the period paid for now started. Null while paused or canceled. */
+  currentPeriodStartsAt: Date | null;
   currentPeriodEndsAt: Date | null;
+  /**
+   * When the plan stopped being paid for, while it is ended (paused or canceled): the provider's cancel time, else its
+   * pause time, else the time of this state. Null while it runs.
+   */
+  stoppedAt: Date | null;
   /** A cancel scheduled for this time. Null if none. */
   endsAt: Date | null;
   /** The discount on it now, if any, and when it ends (null: no end, or none). */

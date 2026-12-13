@@ -36,6 +36,13 @@ export function memoryMailer(): Mailer & { sent: Email[] } {
 }
 
 /** The emails sign-in sends. Whole sentences, no text from outside in a subject. */
+/** The lines both assistant emails share: who it is, what it may do, and what to do if it was not the person. */
+function assistantLines(input: { name: string; address: string; canPost: boolean; settingsLink: string }): string {
+  return `Name: ${input.name}\nConnects through: ${input.address}\n\n${
+    input.canPost ? 'It may write drafts. It may schedule or post one only after you confirm in the chat.' : 'It may write drafts only.'
+  }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`;
+}
+
 export const emails = {
   confirm: (to: string, link: string): Email => ({
     to,
@@ -65,12 +72,16 @@ export const emails = {
    */
   assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
-    // Sent at Allow, before the app collects its sign-in: "allowed" is true even if the app then fails.
-    subject: 'An AI assistant was allowed to use Builtiz',
+    // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
+    subject: 'An AI assistant connected to Builtiz',
     // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
-    text: `An AI assistant was allowed to use your Builtiz account, or was allowed to do more.\n\nName: ${input.name}\nConnects through: ${input.address}\n\n${
-      input.canPost ? 'It may write drafts. It may schedule or post one only after you confirm in the chat.' : 'It may write drafts only.'
-    }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nIf it is not listed there, it did not finish connecting and can't use Builtiz.\n\nIn both cases, sign out of your other devices there, and change your password if you have one.`,
+    text: `An AI assistant connected to your Builtiz account.\n\n${assistantLines(input)}`,
+  }),
+  assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
+    to,
+    // Sent at Allow for an assistant already connected: what it may do changes at once.
+    subject: 'An AI assistant may do more in Builtiz',
+    text: `An AI assistant on your Builtiz account may now do more.\n\n${assistantLines(input)}`,
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,

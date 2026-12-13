@@ -11,25 +11,26 @@ import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 
 /**
- * The sample post the demo starts with. A sample product (Paperkite, at a reserved address no one owns), labelled
- * as a sample under the cards. 303 characters: Bluesky cuts the last 3, LinkedIn folds it after about 210.
+ * The sample post the demo starts with. The sample product is Builtiz itself (Register 10 Dec, 11): every sample says
+ * only what is true of Builtiz the day it goes live, and is labelled as a sample under the cards. 303 characters:
+ * Bluesky cuts the last 3, LinkedIn folds it after about 210.
  */
-export const SAMPLE_POST = `Paperkite 2.4 is out. You can now export any board as a PDF with every layer kept, and big boards open twice as fast. Dark mode covers every screen, menus too.
+export const SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. On both, an emoji counts as 2, so what fits in Builtiz fits there.
 
-Thank you to everyone who sent me broken files to test with. You made this release.
+Threads is next. Which network should come after that?
 
-What changed and why: https://paperkite.example/notes/2-4`;
+How it works on Discord: https://builtiz.com/networks/discord`;
 
 /** The sample account each card shows the post from, as that network names it: Bluesky by @name, LinkedIn by name. */
 export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: string; avatarUrl: null }>> = {
-  bluesky: { name: 'Paperkite', handle: 'paperkite.example', avatarUrl: null },
-  linkedin: { name: 'Paperkite', handle: '', avatarUrl: null },
-  mastodon: { name: 'Paperkite', handle: 'paperkite@social.example', avatarUrl: null },
-  // By name only: any made-up @name could be someone's real X account.
-  x: { name: 'Paperkite', handle: '', avatarUrl: null },
-  threads: { name: 'Paperkite', handle: 'paperkite', avatarUrl: null },
-  // A channel shows by its name; a public one's @name could be someone's real channel.
-  telegram: { name: 'Paperkite', handle: '', avatarUrl: null },
+  // Builtiz's own accounts, by the names they have on each network.
+  bluesky: { name: 'Builtiz', handle: 'builtiz.bsky.social', avatarUrl: null },
+  linkedin: { name: 'Builtiz', handle: '', avatarUrl: null },
+  mastodon: { name: 'Builtiz', handle: 'builtiz@mastodon.social', avatarUrl: null },
+  x: { name: 'Builtiz', handle: 'builtiz', avatarUrl: null },
+  threads: { name: 'Builtiz', handle: 'builtiz.app', avatarUrl: null },
+  // A channel shows by its name.
+  telegram: { name: 'Builtiz', handle: '', avatarUrl: null },
   // The name a person gives the channel in Builtiz: Discord names none.
   discord: { name: '#releases', handle: '', avatarUrl: null },
 };
@@ -242,31 +243,33 @@ export interface DemoMoment {
 }
 
 /**
- * The moment chips (decided 2 Dec 2026, kept on 7 Dec): each fills the box with a sample post about the same sample
- * product, so a visitor sees a post like theirs before typing. A release is the sample the page opens with.
+ * The moment chips (decided 2 Dec 2026, kept on 7 Dec): each fills the box with a sample post about Builtiz itself
+ * (Register 10 Dec, 11), so a visitor sees a post like theirs before typing. A release is the sample the page opens with.
  */
 export const DEMO_MOMENTS: readonly DemoMoment[] = [
   { id: 'release', label: 'A release', text: SAMPLE_POST },
   {
     id: 'fix',
     label: 'A fix',
-    text: `Paperkite 2.4.1 fixes the PDF export that dropped hidden layers on big boards. If a board looked wrong in a PDF this week, export it again. Every layer is back where you left it.
+    // #124, 9 Dec 2026.
+    text: `Fixed: connecting an AI assistant to Builtiz could ask you to allow it twice before it scheduled a post. Now one Allow is enough.
 
-Thank you to the three people who sent broken files. Each one is now a test, so this bug cannot come back.`,
+Builtiz also shows an assistant as connected only once it really is. A sign-in the assistant never finishes shows nowhere in Settings, and is gone in 15 minutes.`,
   },
   {
     id: 'launch',
     label: 'Launch day',
-    text: `Paperkite is out today. It turns a whiteboard into a PDF you can send, with every layer kept.
+    // The free tool, out since 9 Dec 2026 (lib/site-tools.ts): a launch that happened, since Builtiz is not open yet.
+    text: `Out today: a free tool that shows how many characters a Mastodon post can have on your account. Type your Mastodon address, like @name@mastodon.social, and see the limit there.
 
-I built it after losing a week of sketches to a broken export. It is free for one board, and every feature is in the free plan, dark mode included.`,
+You don't need a Builtiz account. It is Builtiz's first free tool for builders who post.`,
   },
   {
     id: 'milestone',
     label: 'A milestone',
-    text: `Paperkite exported its 10,000th board this week. A year ago it was a weekend project with one user: me.
+    text: `Builtiz now posts to 6 networks: Bluesky, Mastodon, Discord, LinkedIn, Telegram and X.
 
-Next up: boards you can share with a link.`,
+Next up: Threads.`,
   },
 ];
 

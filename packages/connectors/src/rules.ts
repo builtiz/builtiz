@@ -21,6 +21,7 @@ import { X_RULES } from './x/rules.ts';
 import type { NetworkRules } from './rules-shape.js';
 
 export type { CountFunction, NetworkRules, TextCount } from './rules-shape.js';
+export { X_FIRST_WEEK } from './x/rules.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
 export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;

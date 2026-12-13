@@ -8,6 +8,7 @@ signal orange (#FF4F00), and the icon, a white "b" on an ink square with an oran
 | `apps/web/public/brand/wordmark.svg` | The wordmark. The letters are one path (Fredoka 600, SIL Open Font License), so it looks the same where the font is not loaded. `components/wordmark.tsx` draws the same path in the app and on the site |
 | `apps/web/public/brand/icon.svg`, `apps/web/app/icon.svg` | The icon, also the browser tab's icon. Readable at 16 px: the dot and the "b" stay apart |
 | `apps/web/app/apple-icon.png` | The icon at 180 px, for a phone's home screen |
+| `apps/web/public/brand/builtiz-icon.png` | The icon at 256 px in 4 KB (palette PNG), for ChatGPT's "Add custom MCP server" form, which takes a PNG of at most 10 KB; ChatGPT's page offers it in step 1. Rendered from `icon.svg` with sharp: `sharp(svg).resize(256).png({ palette: true })` |
 | `scripts/brand/link-preview.html` | The template of the link preview, 1200 x 630 |
 | `apps/web/public/brand/link-preview.png` | The link preview, rendered from the template; every public page names it (`lib/site-seo.ts`, whose alt text names the live networks) |
 | `scripts/brand/link-preview.json` | The networks the picture names (kept beside the template, not served). A test fails when they are not the live networks: render the picture again, then update the list |

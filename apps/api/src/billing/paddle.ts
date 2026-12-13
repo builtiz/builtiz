@@ -100,12 +100,25 @@ export function readSubscription(data: unknown, prices: PaddleConfig['prices']):
     accountId,
     status,
     priceId,
+    currentPeriodStartsAt: date(record(sub.current_billing_period).starts_at),
     currentPeriodEndsAt: date(record(sub.current_billing_period).ends_at),
+    stoppedAt: status === 'paused' || status === 'canceled' ? stopOf(date(sub.paused_at), date(sub.canceled_at), updatedAt) : null,
     endsAt,
     discountId: text(record(sub.discount).id),
     discountEndsAt: date(record(sub.discount).ends_at),
     updatedAt,
   };
+}
+
+/**
+ * When an ended plan stopped: the earlier of the pause and the cancel (paused, then canceled while paused, stopped at
+ * the pause, as the job keeps it), else the state's own time. Paddle's docs say `paused_at` is null when not paused,
+ * but not whether a resume empties it, so only an ended plan has a stop, and the job treats a pause older than a
+ * running row's stored state as stale (paused, resumed, then canceled: `applyState`).
+ */
+function stopOf(pausedAt: Date | null, canceledAt: Date | null, updatedAt: Date): Date {
+  if (pausedAt && canceledAt) return pausedAt < canceledAt ? pausedAt : canceledAt;
+  return canceledAt ?? pausedAt ?? updatedAt;
 }
 
 const AMOUNT = /^\d{1,18}$/;

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { PLAN_ENDS } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-seo';
 
 /**
@@ -110,9 +111,30 @@ export default function TermsPage() {
           <P>Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders.</P>
           <P>A plan renews each month or each year, at the price shown before you pay, until you cancel.</P>
           <P>
+            The price of your plan stays the same for as long as you keep it. The X limits of a plan can change if X changes its prices. Builtiz tells you at
+            least 30 days before they do.
+          </P>
+          <P>
             You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
             your money back.
           </P>
+          <P>{PLAN_ENDS}</P>
+        </>
+      ) : FEATURES.plansShown ? (
+        <>
+          <P>
+            <A href="/pricing">Pricing</A> shows the plans and their prices. Plans cannot be paid for yet, and nothing is charged until they can.
+          </P>
+          <P>When plans start, Paddle.com sells them and takes the payment. A plan renews each month or each year, at the price shown before you pay, until you cancel.</P>
+          <P>
+            The price of your plan stays the same for as long as you keep it. The X limits of a plan can change if X changes its prices. Builtiz tells you at
+            least 30 days before they do.
+          </P>
+          <P>
+            You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
+            your money back.
+          </P>
+          <P>{PLAN_ENDS}</P>
         </>
       ) : (
         <P>Builtiz has no paid plans yet. Before any plan costs money, these terms will say its price and how payment works.</P>
@@ -181,7 +203,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      effective="2026-12-05"
+      effective="2026-12-11"
       summary={{
         title: 'In short',
         body: (

@@ -301,7 +301,7 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 
 /**
  * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("This is post 1
- * of your 25 X posts with links this month."); or `left_out`, with why, and when it fits again where that is known.
+ * of your 25 X posts with links. The count starts again …", with `monthUntil`); or `left_out`, with why, and when it fits again where that is known.
  */
 export type ScheduleCheck =
   | {
@@ -309,11 +309,15 @@ export type ScheduleCheck =
       uses?: { kind: AllowanceKind; used: number; of: number } | undefined;
       /** What the post uses of the plan's posts that month, when `ScheduleInput.plan` was given. */
       planUses?: { used: number; of: number } | undefined;
+      /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words can name it. */
+      monthUntil?: Date | undefined;
     }
   | {
       kind: 'left_out';
       problem: ScheduleProblem;
       until: Date | null;
+      /** For a monthly count (`plan_used`, `allowance_used`): when the full month started, so its words can name it. */
+      from?: Date;
       /** A day full at a smaller count because the account is new to Builtiz (X: 10 a day for 7 days): that count. */
       firstWeekPerDay?: number;
     };
@@ -332,6 +336,12 @@ export interface ScheduleInput {
    * checked not among them. Read by the engine; the connector counts them its own way.
    */
   postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  /**
+   * The person's month that holds an instant, for every count by the month (X's posts with links, a plan's posts):
+   * the plan's month, or without a plan the months from the person's sign-up (Register 11 Dec 2026, 8 and 12). The
+   * engine says it; a connector never counts months itself.
+   */
+  month(at: Date): { start: Date; next: Date };
   /**
    * The person's plan, where billing counts this account's posts: its monthly counts replace the connector's own
    * defaults (X: 25 posts with links per account), and are counted across the plan, not the one account. Left out:

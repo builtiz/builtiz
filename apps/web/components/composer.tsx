@@ -193,7 +193,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check) } : account;
+            const when = { zone: zone.shown, now: Date.now() };
+            // Another chosen account on this network fits: the sentence names this one, not the whole network.
+            const partly = social.accounts.some((other) => other.id !== account.id && other.network === account.network && targets.chosen.includes(other.id) && checks.get(other.id)?.leftOut === null);
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check, when) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
@@ -286,7 +289,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         else next.set(account.id, before);
       }
     }
-    const said = [...fresh, ...back].join(' ');
+    // Two accounts on one network left out for the same reason share one sentence: said once.
+    const said = [...new Set([...fresh, ...back])].join(' ');
     if (!said) {
       checkSaid.current = next;
       return;

@@ -1,6 +1,6 @@
 import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
 import { xLinks } from '@builtiz/connectors';
-import { posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
+import { accounts, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
 import { nothingCanStillPost } from '../late-success.js';
 
@@ -26,10 +26,28 @@ export const CHECKOUT_READY = false;
 
 type Reader = Database | TxDatabase;
 
+/**
+ * A paid plan's billing period, as the payment provider holds it: the plan's months follow it (11 Dec 2026, 8). On a
+ * monthly plan the period is the month; on a yearly one it is cut into months from its start.
+ */
+export interface PlanPeriod {
+  startsAt: Date;
+  endsAt: Date;
+  interval: 'month' | 'year';
+}
+
 /** The plan an account is on now, with the limits in force. */
 export interface PlanInForce {
   name: PlanName;
   limits: Readonly<PlanLimits>;
+  /**
+   * The instant the plan's months are counted from (11 Dec 2026, 8 and 10): on a paid plan, its period's start; on
+   * Free after a paid plan ended, when it ended (if after sign-up); otherwise the exact time the person signed up
+   * (`accounts.created_at`). Always set.
+   */
+  monthFrom: Date;
+  /** On a paid plan with a known period: its months follow the period (`planMonth`). Absent otherwise. */
+  period?: PlanPeriod;
 }
 
 export interface Billing {
@@ -75,12 +93,12 @@ export function billingFor(world: 'sandbox' | 'live', listed: ReadonlyMap<string
     planOf: async (db, accountId) => {
       // The sandbox counts only the listed accounts; everyone else keeps today's behaviour.
       if (world === 'sandbox' && !listed.has(accountId)) return null;
-      const paid = await paidPlanOf(db, accountId, world);
-      if (paid !== 'none') return paid;
+      const read = await readPlan(db, accountId, world);
+      if (read.paid) return read.paid;
       // On the sandbox only, a listed account that never had a subscription may name its plan until checkout exists
       // (pull request 4). Once it has one, the subscription alone says: a cancel or a refund falls to Free.
-      const name = world === 'sandbox' ? (listed.get(accountId) ?? 'free') : 'free';
-      return { name, limits: PLANS[name] };
+      const name = !read.hadOne && world === 'sandbox' ? (listed.get(accountId) ?? 'free') : 'free';
+      return { name, limits: PLANS[name], monthFrom: read.monthFrom };
     },
   };
 }
@@ -88,27 +106,67 @@ export function billingFor(world: 'sandbox' | 'live', listed: ReadonlyMap<string
 /** How long a failed payment keeps the whole plan (8 Dec 2026, question 4): then X waits; the other networks keep it. */
 export const PAST_DUE_GRACE_DAYS = 7;
 
+/** An account that is not there (deleted meanwhile): its months count from 1970; nothing it could schedule reads them. */
+const NO_ACCOUNT = new Date(0);
+
 /**
- * The plan a subscription pays for in this world: `active` (a scheduled cancel stays active until its date) or
- * `past_due`, never `paused` or `canceled`. Past the grace of a failed payment, judged by the database's clock, the
- * plan has no X until the payment goes through. A sandbox row grants nothing on live, nor the reverse.
+ * The account's sign-up time and the subscription that says its plan in this world, in one read (`accounts_pkey`,
+ * then `subscriptions_account_idx`). A plan that is paid for first: `active` (a scheduled cancel stays active until
+ * its date) or `past_due`, never `paused` or `canceled`; else, among ended rows, the one that stopped last, so the
+ * time Free counts from is the same at every read (Fable review 11 Dec, 7). Past the grace of a failed payment, judged
+ * by the database's clock, the plan has no X until the payment goes through. A sandbox row grants nothing on live.
+ *
+ * `monthFrom` (11 Dec 2026, 8, 10, Fable review 5): a paid plan's period start, else its period's end less one interval
+ * (rows written before migration 0027), else the sign-up time; on Free after a plan ended, when it stopped, if after
+ * the sign-up time; on Free that never paid, the sign-up time.
  */
-async function paidPlanOf(db: Reader, accountId: string, world: 'sandbox' | 'live'): Promise<PlanInForce | 'none'> {
-  const [row] = await db
-    .select({
-      plan: subscriptions.plan,
-      status: subscriptions.status,
-      graceOver: sql<boolean>`${subscriptions.status} = 'past_due' and ${subscriptions.pastDueSince} is not null and ${subscriptions.pastDueSince} + make_interval(days => ${PAST_DUE_GRACE_DAYS}) <= now()`,
-    })
-    .from(subscriptions)
-    .where(and(eq(subscriptions.accountId, accountId), eq(subscriptions.providerEnv, world)))
-    // A plan that is paid for first, else any row (the account had a subscription: Free now).
-    .orderBy(sql`case when ${subscriptions.status} in ('active', 'past_due') then 0 else 1 end`)
-    .limit(1);
-  if (!row) return 'none';
-  if (row.status !== 'active' && row.status !== 'past_due') return { name: 'free', limits: PLANS.free };
-  const limits = PLANS[row.plan];
-  return { name: row.plan, limits: row.graceOver ? { ...limits, xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } : limits };
+async function readPlan(db: Reader, accountId: string, world: 'sandbox' | 'live'): Promise<{ paid?: PlanInForce; hadOne: boolean; monthFrom: Date }> {
+  const result = await db.execute<{
+    signed_up: string | Date | null;
+    plan: PlanName | null;
+    status: string | null;
+    billing_interval: 'month' | 'year' | null;
+    starts_at: string | Date | null;
+    ends_at: string | Date | null;
+    stopped: string | Date | null;
+    grace_over: boolean | null;
+  }>(sql`
+    select a.created_at as signed_up, s.plan, s.status, s.billing_interval, s.current_period_starts_at as starts_at,
+      s.current_period_ends_at as ends_at, coalesce(s.stopped_at, s.provider_updated_at) as stopped,
+      (s.status = 'past_due' and s.past_due_since is not null and s.past_due_since + make_interval(days => ${PAST_DUE_GRACE_DAYS}) <= now()) as grace_over
+    from (select ${accountId}::uuid as id) wanted
+    left join accounts a on a.id = wanted.id
+    left join lateral (
+      select * from subscriptions
+      where subscriptions.account_id = wanted.id and subscriptions.provider_env = ${world}
+      order by case when subscriptions.status in ('active', 'past_due') then 0 else 1 end,
+        coalesce(subscriptions.stopped_at, subscriptions.provider_updated_at) desc
+      limit 1
+    ) s on true`);
+  const row = result.rows[0]!;
+  const time = (value: string | Date | null) => (value === null ? null : new Date(value));
+  const signedUp = time(row.signed_up) ?? NO_ACCOUNT;
+  if (!row.status) return { hadOne: false, monthFrom: signedUp };
+  if (row.status !== 'active' && row.status !== 'past_due') {
+    const stopped = time(row.stopped)!;
+    return { hadOne: true, monthFrom: stopped > signedUp ? stopped : signedUp };
+  }
+  const plan = row.plan!;
+  const interval = row.billing_interval ?? 'month';
+  const endsAt = time(row.ends_at);
+  const startsAt = time(row.starts_at) ?? (endsAt ? addMonths(endsAt, interval === 'year' ? -12 : -1) : null);
+  const limits = row.grace_over ? { ...PLANS[plan], xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } : PLANS[plan];
+  const period = startsAt && endsAt && endsAt > startsAt ? { startsAt, endsAt, interval } : undefined;
+  return { hadOne: true, monthFrom: period?.startsAt ?? signedUp, paid: { name: plan, limits, monthFrom: period?.startsAt ?? signedUp, ...(period ? { period } : {}) } };
+}
+
+/**
+ * Without a plan (billing off, or an account the sandbox does not list): months from the sign-up time, so X's 25 posts
+ * with links a month follow the same rule as plans (Register 11 Dec 2026, 12).
+ */
+export async function signUpMonths(db: Reader, accountId: string): Promise<Pick<PlanInForce, 'monthFrom'>> {
+  const [row] = await db.select({ createdAt: accounts.createdAt }).from(accounts).where(eq(accounts.id, accountId));
+  return { monthFrom: row?.createdAt ?? NO_ACCOUNT };
 }
 
 /**
@@ -134,14 +192,56 @@ export async function lockPlan(tx: TxDatabase, accountId: string): Promise<void>
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`plan:${accountId}`}))`);
 }
 
-const monthOf = (at: Date) => {
-  const start = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
-  const next = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
-  return { start, next };
-};
+/**
+ * `anchor` plus `n` months (n may be negative), in UTC, the day kept or clamped to the month's last day and the time
+ * of day kept: 31 Jan + 1 is 28 Feb (29 in a leap year). Always counted from the anchor itself, so months never drift.
+ */
+export function addMonths(anchor: Date, n: number): Date {
+  const total = anchor.getUTCFullYear() * 12 + anchor.getUTCMonth() + n;
+  const year = Math.floor(total / 12);
+  const month = total - year * 12;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = Math.min(anchor.getUTCDate(), last);
+  return new Date(Date.UTC(year, month, day, anchor.getUTCHours(), anchor.getUTCMinutes(), anchor.getUTCSeconds(), anchor.getUTCMilliseconds()));
+}
 
-/** The first instant of the UTC month after `at`: when a month's count starts again. */
-export const nextMonth = (at: Date): Date => monthOf(at).next;
+/** The month counted from `anchor` that holds `at`: the largest n with anchor + n months <= at. Before the anchor too. */
+export function monthAround(anchor: Date, at: Date): { start: Date; next: Date } {
+  let n = (at.getUTCFullYear() - anchor.getUTCFullYear()) * 12 + (at.getUTCMonth() - anchor.getUTCMonth());
+  while (addMonths(anchor, n) > at) n -= 1;
+  while (addMonths(anchor, n + 1) <= at) n += 1;
+  return { start: addMonths(anchor, n), next: addMonths(anchor, n + 1) };
+}
+
+/**
+ * The plan's month that holds `at` (11 Dec 2026, 8, 10 and 11): every count of a plan's posts a month (Schedule, the
+ * claim, the billing job's settle, X's check) asks this one function, so none of them can disagree on an edge.
+ * - A paid plan with a period: inside it, the period itself on a monthly plan, or its months from its start on a
+ *   yearly one (the last one ending with the period, so never more than 12). Past its end, months from the end, so the next renewal falls
+ *   on the provider's own date (a forecast: each renewal's event settles the posts again). Before its start (a claim
+ *   racing a renewal), months counted back from it.
+ * - Otherwise (Free, or a plan named without a subscription on the sandbox), months from `monthFrom`, exact to the
+ *   millisecond. Never a month before it: a post timed before a paid plan ended counts in the first Free month, so
+ *   posts sent under the plan take none of Free's posts. Such a post is checked in that month but not counted in it
+ *   (the counts read from the month's start): only a claim that runs after the end for a post due before it reaches
+ *   this, and a reconnect does not send posts whose time passed. Accepted (code review, 11 Dec 2026).
+ */
+export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: Date): { start: Date; next: Date } {
+  const period = plan.period;
+  if (!period) {
+    if (at < plan.monthFrom) return { start: plan.monthFrom, next: addMonths(plan.monthFrom, 1) };
+    return monthAround(plan.monthFrom, at);
+  }
+  if (at >= period.endsAt) return monthAround(period.endsAt, at);
+  if (at < period.startsAt) return monthAround(period.startsAt, at);
+  if (period.interval === 'month') return { start: period.startsAt, next: period.endsAt };
+  // Twelve months, never a 13th short one: a period longer than 12 months (a date change) adds its extra to month 12,
+  // which keeps one month's count however long it runs.
+  const twelfth = addMonths(period.startsAt, 11);
+  if (at >= twelfth) return { start: twelfth, next: period.endsAt };
+  const month = monthAround(period.startsAt, at);
+  return { start: month.start, next: month.next > period.endsAt ? period.endsAt : month.next };
+}
 
 /**
  * A failed post that may still turn out posted: a try armed within `LATE_SUCCESS_MINUTES` whose outcome is not one
@@ -167,7 +267,7 @@ const notThis = (except: { draftId: string; socialAccountId: string; postId?: st
 
 /**
  * The plan's posts on X (`onX`) or on the other networks, of every social account of the person, from `since` to
- * the end of that month, the post being checked left out. Walks `posts_account_publish_at_idx`.
+ * `until` (one plan month, `planMonth`), the post being checked left out. Walks `posts_account_publish_at_idx`.
  */
 export async function planPostsSince(
   tx: Reader,
@@ -175,6 +275,7 @@ export async function planPostsSince(
   onX: boolean,
   since: Date,
   except: { draftId: string; socialAccountId: string; postId?: string },
+  until: Date,
 ): Promise<Array<{ text: string; publishAt: Date }>> {
   return tx
     .select({ text: posts.text, publishAt: posts.publishAt })
@@ -183,7 +284,7 @@ export async function planPostsSince(
       and(
         eq(posts.accountId, accountId),
         gte(posts.publishAt, since),
-        lt(posts.publishAt, nextMonth(since)),
+        lt(posts.publishAt, until),
         isNotNull(posts.socialAccountId),
         onX ? eq(posts.network, 'x') : and(ne(posts.network, 'x'), ne(posts.network, 'fake')),
         counted,
@@ -193,7 +294,7 @@ export async function planPostsSince(
 }
 
 /**
- * Free's posts a month off X (8 Dec 2026, question 5: each post to each account, UTC month), before Schedule.
+ * Free's posts a month off X (each post to each account, in the plan's month: `planMonth`), before Schedule.
  * `earlier`: the places of the same press already let through, which are not written yet. Undefined: the plan has no
  * such limit, or the network is X (counted by X's check).
  */
@@ -201,32 +302,61 @@ export async function offXCount(
   tx: Reader,
   plan: PlanInForce,
   input: { accountId: string; socialAccountId: string; draftId: string; publishAt: Date; earlier: number; postId?: string },
-): Promise<{ kind: 'fits'; used: number; of: number } | { kind: 'full'; until: Date } | undefined> {
+): Promise<{ kind: 'fits'; used: number; of: number } | { kind: 'full'; from: Date; until: Date } | undefined> {
   const of = plan.limits.postsPerMonth;
   if (of === null) return undefined;
-  const { start, next } = monthOf(input.publishAt);
-  const posted = await planPostsSince(tx, input.accountId, false, start, { draftId: input.draftId, socialAccountId: input.socialAccountId, ...(input.postId ? { postId: input.postId } : {}) });
+  const { start, next } = planMonth(plan, input.publishAt);
+  const posted = await planPostsSince(tx, input.accountId, false, start, { draftId: input.draftId, socialAccountId: input.socialAccountId, ...(input.postId ? { postId: input.postId } : {}) }, next);
   const used = posted.length + input.earlier;
-  if (used >= of) return { kind: 'full', until: next };
+  if (used >= of) return { kind: 'full', from: start, until: next };
   return { kind: 'fits', used: used + 1, of };
 }
 
 /**
- * At the claim of an X post (`publisher.ts`): whether the plan in force still covers it (8 Dec 2026, question 3).
- * Counts X posts that went or are going this month, by their own time (posted, being posted, or being checked), the
+ * At the claim of a post (`publisher.ts`): whether the plan in force still covers it (8 Dec 2026, question 3; off X
+ * on a plan with posts a month, Free, 11 Dec, the same way below).
+ * Counts X posts that went or are going in the post's plan month (`planMonth`), by their own time (posted, being posted, or being checked), the
  * post itself left out, under the plan lock, so two claims at once cannot both take the last one. Posts scheduled
  * later in the month are not counted: a smaller plan holds only the posts past its count, in their order. Answers
- * `needs_plan` to hold the post, or undefined to go. Off X, or with no plan counting the account: undefined.
+ * `needs_plan` to hold the post, or undefined to go. With no plan counting the account, or off X on a plan with no
+ * posts a month: undefined.
  */
 export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>) | undefined {
   if (!billing) return undefined;
   return async (tx, post) => {
-    if (post.network !== 'x' || !post.socialAccountId) return undefined;
+    if (!post.socialAccountId || post.network === 'fake') return undefined;
+    // Whether a plan counts this account at all; then the plan's lock, and the plan read again under it, so a renewal or
+    // an end written meanwhile moves the month before anything is decided (Fable review 11 Dec, 3). Billing on, every
+    // claim of a post the plan counts takes the plan's lock.
+    if (!(await billing.planOf(tx, post.accountId))) return undefined;
+    await lockPlan(tx, post.accountId);
     const plan = await billing.planOf(tx, post.accountId);
     if (!plan) return undefined;
+    const { start, next } = planMonth(plan, post.publishAt);
+    if (post.network !== 'x') {
+      // Free's posts a month off X (decided 11 Dec 2026): the backstop for a post sent by a path Schedule's count did
+      // not see, such as a reconnect sending the posts it held after a plan ended. Counted as for X: what went or is
+      // going in the post's plan month, every network but X together.
+      const of = plan.limits.postsPerMonth;
+      if (of === null) return undefined;
+      const went = await tx
+        .select({ id: posts.id })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.accountId, post.accountId),
+            gte(posts.publishAt, start),
+            lt(posts.publishAt, next),
+            isNotNull(posts.socialAccountId),
+            ne(posts.network, 'x'),
+            ne(posts.network, 'fake'),
+            or(inArray(posts.status, ['posted', 'publishing', 'unconfirmed']), mayStillPost),
+            ne(posts.id, post.id),
+          ),
+        );
+      return went.length >= of ? 'needs_plan' : undefined;
+    }
     if (plan.limits.xPostsPerMonth === 0) return 'needs_plan';
-    await lockPlan(tx, post.accountId);
-    const { start, next } = monthOf(post.publishAt);
     const went = await tx
       .select({ text: posts.text })
       .from(posts)

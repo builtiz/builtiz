@@ -1,9 +1,10 @@
 import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
-import { assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
+import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
 import { nothingCanStillPost } from './late-success.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
@@ -336,6 +337,9 @@ export async function schedule(
       // typing, a Calendar drop, Post now on a day that filled up).
       const leftOut: ScheduleLeftOut[] = [];
       let firstRefusal: Refusal | null = null;
+      // The account's zone, read once for every place this press leaves out.
+      let zone: Promise<string | null> | undefined;
+      const zoneOnce = () => (zone ??= zoneOf(tx, accountId));
       const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
       // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
       // The check counts the UTC day and month of the time the posts are written at, read from that one clock: never
@@ -356,9 +360,9 @@ export async function schedule(
           }
           // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
-          const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers);
+          const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOnce() });
           firstRefusal ??= refusal;
-          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
         if (due.length === 0 && firstRefusal) {
@@ -467,9 +471,10 @@ export async function checkPlaces(
       if (answer.kind === 'fits' && adds) earlier.push(place.network);
       answers.push({
         socialAccountId,
-        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
         ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
+        ...(answer.kind === 'fits' && answer.monthUntil ? { monthUntil: answer.monthUntil.toISOString() } : {}),
       });
     }
     return { kind: 'done', places: answers };
@@ -477,6 +482,27 @@ export async function checkPlaces(
 }
 
 export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late'; post: Post } | ({ kind: 'refused' } & Refusal);
+/**
+ * Posts on hold because the plan did not cover them, each with the end of its plan month (`Post.planUntil`), so the
+ * screen names the day the count starts again. One plan read for the whole list; with billing off, the list as it is.
+ */
+export async function withPlanUntil<T extends Pick<Post, 'state' | 'problem' | 'publishAt' | 'network'>>(db: Reader, billing: Billing | undefined, accountId: string, list: T[]): Promise<T[]> {
+  const held = (post: T) => post.state === 'on_hold' && post.problem === 'needs_plan';
+  if (!billing || !list.some(held)) return list;
+  const plan = await billing.planOf(db, accountId);
+  if (!plan) return list;
+  // Only where the plan in force counts that network by the month: on a plan with no X, an X post's month says
+  // nothing about when it could post, and a month from an ended plan would be a wrong day.
+  const counted = (post: T) => (post.network === 'x' ? plan.limits.xPostsPerMonth > 0 : plan.limits.postsPerMonth !== null);
+  return list.map((post) => (held(post) && counted(post) ? { ...post, planUntil: planMonth(plan, new Date(post.publishAt)).next.toISOString() } : post));
+}
+
+/** The account's zone, for the day a monthly count starts again in a refusal; null until the first schedule. */
+async function zoneOf(tx: Reader, accountId: string): Promise<string | null> {
+  const [row] = await tx.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, accountId));
+  return row?.timeZone ?? null;
+}
+
 export type TimeChangeResult = ChangeResult | { kind: 'changed_elsewhere'; post: Post };
 
 /** Answers why a post that is not `scheduled` (or not the account's) could not be changed. */
@@ -505,9 +531,9 @@ export async function changeTime(
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<TimeChangeResult> => {
     const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
-    // The time it had, under the row's lock: a new time in the same UTC month adds nothing to a plan's count.
+    // The time it had, under the row's lock: the check decides, from the one plan read under the plan's lock, whether
+    // the new time is in the same plan month and so adds nothing to a plan's count.
     const [before] = await tx.select({ publishAt: posts.publishAt }).from(posts).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still)).for('update');
-    const sameMonth = before !== undefined && before.publishAt.getUTCFullYear() === publishAt.getUTCFullYear() && before.publishAt.getUTCMonth() === publishAt.getUTCMonth();
     const [row] = await tx
       .update(posts)
       // A back-off wait from an earlier "not sent" belongs to the old time.
@@ -521,7 +547,7 @@ export async function changeTime(
       if (ifPublishAt && post.state === 'scheduled') return { kind: 'changed_elsewhere', post };
       return { kind: 'too_late', post };
     }
-    const over = await overCount(tx, check, [id], sameMonth);
+    const over = await overCount(tx, check, [id], false, undefined, before ? new Map([[id, before.publishAt]]) : undefined);
     if (over) throw new Undone<TimeChangeResult>({ kind: 'refused', ...over });
     const post = (await readPost(tx, accountId, id))!;
     await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
@@ -708,7 +734,7 @@ export async function changeSocialAccount(
     if (twice) return { kind: 'refused', ...twice };
     if (check && place.id !== row.socialAccountId) {
       const answer = await check(tx, { place, text: row.text, publishAt: row.publishAt, draftId: draft.id, lock: true, postId: id });
-      if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer) };
+      if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer, false, false, { timeZone: await zoneOf(tx, accountId) }) };
     }
     const [taken] = await tx
       .select({ id: posts.id })

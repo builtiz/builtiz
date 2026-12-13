@@ -35,6 +35,8 @@ export interface ScheduleLeftOut {
   /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
   problem: ScheduleProblem;
   until: string | null;
+  /** For a monthly count: when the full month started (the person's own month), so its words can name it. */
+  from?: string;
   /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
   firstWeekPerDay?: number;
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
@@ -137,6 +139,12 @@ export interface Post {
   changed: boolean;
   /** The name of the AI assistant that scheduled it ("Scheduled by Claude"), or null when the person did. */
   scheduledBy: string | null;
+  /**
+   * Only on a post on hold because the plan did not cover it (`needs_plan`), with billing on: when the plan's month
+   * that holds its time ends, so the screen can name the day the count starts again (each person's own month, 11 Dec
+   * 2026). Absent otherwise, and from an API older than the web app.
+   */
+  planUntil?: string;
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
@@ -296,14 +304,17 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
-  leftOut: { problem: ScheduleProblem; until: string | null; firstWeekPerDay?: number } | null;
-  /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
+  /** `from`: for a monthly count, when the full month started (the person's own month). */
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number } | null;
+  /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
   /**
-   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts
-   * this month"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
+   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts.
+   * The count starts again …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
    */
   planUses?: { used: number; of: number } | null;
+  /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words name it. */
+  monthUntil?: string;
 }
 
 export interface ScheduleCheckAnswer {
@@ -318,9 +329,10 @@ export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAns
       (place: unknown) =>
         isRecord(place) &&
         isText(place.socialAccountId) &&
-        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)))) &&
+        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)) && (place.leftOut.from === undefined || isText(place.leftOut.from)))) &&
         (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')) &&
-        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')),
+        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')) &&
+        (place.monthUntil === undefined || isText(place.monthUntil)),
     )
   );
 }
@@ -381,7 +393,7 @@ function isVersions(value: unknown): value is DraftVersions {
 }
 
 function isScheduleLeftOut(left: unknown): left is ScheduleLeftOut {
-  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && typeof left.reason === 'string';
+  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && (left.from === undefined || isText(left.from)) && typeof left.reason === 'string';
 }
 
 export function isScheduled(value: unknown): value is Scheduled {
@@ -481,7 +493,8 @@ export function isPost(value: unknown): value is Post {
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil))
   );
 }
 
@@ -647,8 +660,8 @@ export function isDevices(value: unknown): value is Device[] {
 
 /**
  * How long an assistant's app has after Allow to collect its sign-in: the sign-in library's codes last 10 minutes, and 5
- * more cover a slow app. Past this, one whose app never collected it can never work: Settings stops listing it, and the
- * worker deletes it.
+ * more cover a slow app. Until it collects one it is not listed in Settings; past this, one whose app never did can
+ * never work, and the worker deletes it.
  */
 export const ASSISTANT_SIGN_IN_MINUTES = 15;
 
@@ -787,6 +800,60 @@ export function isEarlyAccessSaved(value: unknown): value is EarlyAccessSaved {
   return isRecord(value) && value.saved === true;
 }
 
+// ---- Free tools on the public pages (9 Dec 2026) ----
+
+/** The most characters the Mastodon lookup takes: a server's name is at most 253, with room for `@name@` or a link. */
+export const MASTODON_LOOKUP_MAX = 400;
+
+/** A host name: labels of letters, digits and hyphens, a dot between them, a last label that starts with a letter. */
+const MASTODON_HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * The server in what a person typed: a host, a link to it, or an address on it (`@name@host`), in lower case; or
+ * undefined when it names none. The API looks up only what this returns; the page names the server it waits for.
+ */
+export function mastodonHost(typed: string): string | undefined {
+  let value = typed.trim().toLowerCase();
+  const address = /^@?[a-z0-9_.-]+@([^@/\s]+)$/.exec(value);
+  if (address) value = address[1]!;
+  value = value.replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
+  return MASTODON_HOST.test(value) ? value : undefined;
+}
+
+/**
+ * A Mastodon server's limit, from `POST /api/tools/mastodon-limit`. `stated` is false when the server answered as a
+ * Mastodon server but did not say its limit (an older version): `maxCharacters` is then Mastodon's own 500.
+ */
+export interface MastodonLimit {
+  server: string;
+  maxCharacters: number;
+  stated: boolean;
+}
+
+export function isMastodonLimit(value: unknown): value is MastodonLimit {
+  return isRecord(value) && typeof value.server === 'string' && Number.isInteger(value.maxCharacters) && typeof value.stated === 'boolean';
+}
+
+/** A server on the page's list, with when its limit was read (ISO 8601). */
+export interface ListedMastodonServer {
+  server: string;
+  maxCharacters: number;
+  readAt: string;
+}
+
+/** `GET /api/tools/mastodon-limits`: the listed servers whose limit has been read, by name. */
+export interface ListedMastodonServers {
+  servers: ListedMastodonServer[];
+}
+
+export function isListedMastodonServers(value: unknown): value is ListedMastodonServers {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.servers) &&
+    value.servers.every((one) => isRecord(one) && typeof one.server === 'string' && Number.isInteger(one.maxCharacters) && typeof one.readAt === 'string' && !Number.isNaN(Date.parse(one.readAt)))
+  );
+}
+
 // ---- AI assistants (the assistant connection, 4 Dec 2026) ----
 
 /** An AI assistant connected to the account, as Settings > AI assistants shows it. */
@@ -806,13 +873,8 @@ export interface Assistant {
   canPost: boolean;
   /** The social accounts it may post to. */
   socialAccountIds: string[];
+  /** When its app first collected its sign-in after Allow. Only such an assistant is listed (Register 9 Dec, 19). */
   connectedAt: string;
-  /**
-   * False from Allow until its app collects its sign-in (seconds, or up to `ASSISTANT_SIGN_IN_MINUTES`): Settings says
-   * Builtiz waits for the app. One that never does is no longer listed after that. Missing from an API a few minutes
-   * older than the web app (each deploys on its own): read as finished, so only `false` means waiting.
-   */
-  signInFinished?: boolean;
   /** When it last used Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
   /** How many posts the account's AI assistants, all of them, scheduled or posted today (of `ASSISTANT_POSTS_PER_DAY`). */
@@ -831,8 +893,6 @@ export function isAssistant(value: unknown): value is Assistant {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
-    // Missing from an API that is a few minutes older than this web app (each deploys on its own): read as finished.
-    (value.signInFinished === undefined || typeof value.signInFinished === 'boolean') &&
     (value.lastUsedAt === null || isText(value.lastUsedAt)) &&
     typeof value.postsToday === 'number' &&
     typeof value.disconnectedSocialAccounts === 'number'
@@ -1005,14 +1065,15 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   );
 }
 
-/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). The prices live at the payment provider. */
+/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). Each country's price lives at the payment provider; the US dollar prices are `PLAN_PRICES_USD`. */
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
 
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
- * own time in the UTC month (8 Dec 2026, question 5). X's two monthly counts are the plan's, across all the
- * account's X accounts; X's daily cap stays per X account (`docs/connectors.md`).
+ * own time in the person's own month: Free's from the sign-up, a paid plan's by its billing period (Register 11 Dec
+ * 2026, 8; it replaced the UTC month of 8 Dec). X's two monthly counts are the plan's, across all the
+ * account's X accounts. A plan has no X posts a day, except in an X account's first week (11 Dec 2026, `docs/connectors.md`).
  */
 export interface PlanLimits {
   /** X posts a month across the plan. 0: the plan has no X. */
@@ -1031,3 +1092,22 @@ export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
   builder: { xPostsPerMonth: 150, xLinkPostsPerMonth: 25, postsPerMonth: null, socialAccountsPerNetwork: 2 },
   pro: { xPostsPerMonth: 300, xLinkPostsPerMonth: 60, postsPerMonth: null, socialAccountsPerNetwork: 5 },
 };
+
+/**
+ * What a paid plan costs in US dollars, before tax, by how often it is paid (the Register's "Pricing (2 Dec, 7)" row; Pro went from $59 to $49 on 12 Dec 2026).
+ * The pricing page reads these; the payment provider holds the same amounts, and each country's own price, and is
+ * what a person is charged. Whole dollars. A change here is a change at the provider too.
+ */
+export const PLAN_PRICES_USD: Readonly<Record<Exclude<PlanName, 'free'>, Readonly<{ month: number; year: number }>>> = {
+  builder: { month: 29, year: 290 },
+  pro: { month: 49, year: 490 },
+};
+
+/**
+ * The commit a deploy runs, as its host names it (`RENDER_GIT_COMMIT` for the API, `VERCEL_GIT_COMMIT_SHA` for the web
+ * app), so a merge can be checked live: `GET /api/healthz` answers the API's, and the web app adds its own as the header
+ * `x-builtiz-web-commit`. Only a commit's lowercase hex, 7 to 40 characters; anything else, or unset, is `null`.
+ */
+export function commitOf(value: string | undefined): string | null {
+  return value !== undefined && /^[0-9a-f]{7,40}$/.test(value) ? value : null;
+}

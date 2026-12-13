@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { NAMED_CRAWLERS, robotsTxt, siteOrigin, sitemapXml } from './site-crawl';
+import { NAMED_CRAWLERS, robotsTxt, siteOrigin, sitemapPaths, sitemapXml } from './site-crawl';
+import { assistantPaths } from './site-assistants';
 import { networkPaths } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 
@@ -31,7 +32,17 @@ describe('sitemap.xml', () => {
   const locs = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
 
   it('lists the home page and every page that exists, and nothing else', () => {
-    expect(locs).toEqual(['https://builtiz.com/', ...[...networkPaths(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
+    expect(locs).toEqual(['https://builtiz.com/', ...[...networkPaths(), ...assistantPaths(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
+  });
+
+  it('lists the assistants tested within 90 days: ChatGPT tested 10 Dec 2026, Codex 11 Dec, Claude Code and Claude 12 Dec, none once every test lapsed', () => {
+    const on = (iso: string) => [...sitemapXml(ORIGIN, sitemapPaths(new Date(`${iso}T12:00:00Z`))).matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
+    const assistants = ['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex', '/assistants/chatgpt'].map((path) => `https://builtiz.com${path}`);
+    expect(on('2026-12-12').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
+    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
+    expect(on('2027-03-10').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-11').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-12').filter((loc) => loc!.includes('/assistants'))).toEqual([]);
   });
 
   it('never lists the inner address, an app route or the app host', () => {

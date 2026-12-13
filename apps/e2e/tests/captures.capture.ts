@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,13 @@ import { E2E } from '../ports.mjs';
  * whose pixels did not change is not written again, so a retake adds nothing to the history but its `.json`.
  */
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string }[] };
+const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string; allow?: string; returnTo?: string }[] };
 
-/** What a capture takes: one element (a form, alone with clear corners), or a part of the window as it is. */
-type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } };
+/**
+ * What a capture takes: one element (a form, alone with clear corners), a part of the window as it is, or the top of
+ * a card down to an element in it (`until`), alone like a form.
+ */
+type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } } | { card: Locator; until: Locator };
 
 /** How each capture is reached on the app's own screens, as a person gets there. */
 const steps: Record<string, (page: Page) => Promise<Shot>> = {
@@ -56,7 +59,7 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(box).toBeVisible();
     return box;
   },
-  // The home page's Calendar: the sample week of 22 Nov 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
+  // The home page's Calendar: the sample week of 6 Dec 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
   // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
   'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
   'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
@@ -102,13 +105,42 @@ async function approvals(page: Page, name: string): Promise<Shot> {
   }
   // The name goes in as a psql variable, quoted by psql itself (`:'name'`), which works only on standard input.
   execFileSync('psql', ['-X', database, '-q', '-v', 'ON_ERROR_STOP=1', '-v', `name=${name}`], { input: "update assistants set name = :'name' where id = '33333333-3333-4333-8333-333333333333';" });
-  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
+  await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
   await page.goto('/approvals');
   const section = page.getByRole('region', { name: 'Drafts from your AI assistants' });
   await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
   // Shown as it is on the screen: its own card, at the width the screen gives it.
   await section.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
   return section;
+}
+
+/**
+ * Builtiz's own Allow screen as an assistant opens it, on the sample week's account (Register 10 Dec, 9): the
+ * assistant's server registers itself with its name and the address its codes go back to (`returnTo`, whose host the
+ * screen names), as ChatGPT's does, then the person's browser opens its sign-in link through the web app, as on
+ * app.builtiz.com. Nothing is pressed, so nothing is connected.
+ */
+async function allowScreen(page: Page, capture: { allow?: string; returnTo?: string }): Promise<Shot> {
+  seedSampleWeek();
+  const name = capture.allow!;
+  const registered = await fetch(`${E2E.apiUrl}/api/auth/oauth2/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ client_name: name, redirect_uris: [capture.returnTo], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
+  });
+  if (registered.status !== 201) throw new Error(`Registering ${name} answered ${registered.status}: ${await registered.text()}`);
+  const { client_id: clientId } = (await registered.json()) as { client_id: string };
+  const challenge = createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url');
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: capture.returnTo!, code_challenge: challenge, code_challenge_method: 'S256', state: 'capture', scope: 'openid offline_access drafts posts', resource: `${E2E.appUrl}/mcp` });
+  await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
+  await page.goto(`/api/auth/oauth2/authorize?${query}`);
+  await expect(page.getByRole('heading', { name: `Allow ${name} to use Builtiz?` })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible();
+  // The card alone, at the width the screen gives it, from its title down to the choices of what the assistant may do:
+  // the page's step names that choice, and Builtiz's own Allow button is not shown to be pressed on a public page.
+  const card = page.locator('#main .max-w-card');
+  await card.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
+  return { card, until: card.getByRole('group', { name: `What ${name} may do` }) };
 }
 
 /** Whether the sample week is in this run's database: its Bluesky account is there. */
@@ -132,21 +164,21 @@ function seedSampleWeek(): void {
 }
 
 /** The pictures taken on the sample week: the Calendar's and the assistants'. The rest are taken before it is seeded. */
-function onSampleWeek(capture: { id: string; assistant?: string }): boolean {
-  return Boolean(capture.assistant) || capture.id.startsWith('calendar-');
+function onSampleWeek(capture: { id: string; assistant?: string; allow?: string }): boolean {
+  return Boolean(capture.assistant) || Boolean(capture.allow) || capture.id.startsWith('calendar-');
 }
 
 async function calendarWeek(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<Shot> {
   seedSampleWeek();
   await page.setViewportSize({ width: 1280, height: 720 });
   // As on Thursday of that week at 9:30 AM in Los Angeles: the day marked, the Now line, and open times ahead.
-  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
-  await page.goto('/calendar?view=week&date=2026-11-22');
+  await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
+  await page.goto('/calendar?view=week&date=2026-12-06');
   // Everything the picture shows has loaded: the week's posts, the failed notice and the drafts tray.
-  await expect(page.getByText('Paperkite 2.4', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
-  await expect(page.getByText('Roadmap for December')).toBeVisible();
-  await expect(page.getByText('Share links', { exact: true })).toBeVisible();
+  await expect(page.getByText('Roadmap for January')).toBeVisible();
+  await expect(page.getByText('Threads next', { exact: true })).toBeVisible();
   return { clip };
 }
 
@@ -169,23 +201,33 @@ test.describe('before the sample week', () => {
 
 test.describe('on the sample week', () => {
   test.beforeAll(() => seedSampleWeek());
-  for (const capture of list.captures.filter((one) => onSampleWeek(one) && !one.assistant)) take(capture, () => {
+  for (const capture of list.captures.filter((one) => onSampleWeek(one) && !one.assistant && !one.allow)) take(capture, () => {
     if (assistantIn(runDatabase())) throw new Error(`"${capture.id}" shows the sample week with no assistant, and the sample assistant is already seeded: run the captures from a fresh database (pnpm --filter @builtiz/e2e captures).`);
   });
 });
 
 test.describe('with the sample assistant', () => {
   test.beforeAll(() => seedSampleWeek());
-  for (const capture of list.captures.filter((one) => Boolean(one.assistant))) take(capture, () => {});
+  // The Allow screens too: a sign-in started there connects nothing, so the order does not matter to them.
+  for (const capture of list.captures.filter((one) => Boolean(one.assistant) || Boolean(one.allow))) take(capture, () => {});
 });
+
+/** The top of a card, down to 16 px below `until`, with clear corners: measured once the fonts have loaded. */
+async function cropped(page: Page, shot: { card: Locator; until: Locator }): Promise<Buffer> {
+  const card = await shot.card.boundingBox();
+  const until = await shot.until.boundingBox();
+  if (!card || !until) throw new Error('The card to crop is not on the screen.');
+  const height = Math.ceil(until.y + until.height + 16 - card.y);
+  return page.screenshot({ animations: 'disabled', omitBackground: true, clip: { x: card.x, y: card.y, width: card.width, height } });
+}
 
 function take(capture: Capture, guard: () => void): void {
   test(`capture ${capture.id}`, async ({ page }) => {
     guard();
-    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : steps[capture.id];
+    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
-    const form = 'clip' in shot ? null : shot;
+    const form = 'clip' in shot ? null : 'card' in shot ? shot.card : shot;
     // Still, with no cursor blinking in a field and nothing moving.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     if (!form) await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' });
@@ -195,7 +237,7 @@ function take(capture: Capture, guard: () => void): void {
         '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture],[data-capture-as-is]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
-    const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
+    const png = 'card' in shot ? await cropped(page, shot) : form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
     const taken = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string; webp?: string }) : {};

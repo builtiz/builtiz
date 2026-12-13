@@ -88,8 +88,9 @@ export const SERVER_ROUTES = ['mcp', '.well-known'] as const;
  * address. Every other `/api` address there gets the site's not-found: the app's calls belong to the app's host.
  */
 export function siteApiPaths(emailList: boolean = emailListOpen()): string[] {
-  // "Email me at launch" saves an address only once the privacy page exists (lib/site-pages.ts `emailListOpen`).
-  return emailList ? ['/api/early-access'] : [];
+  // "Email me at launch" saves an address only once the privacy page exists (lib/site-pages.ts `emailListOpen`). The
+  // Mastodon lookup (lib/site-tools.ts) saves nothing a visitor types, so it needs no such wait.
+  return [...(emailList ? ['/api/early-access'] : []), '/api/tools/mastodon-limit'];
 }
 
 export interface SiteSettings {

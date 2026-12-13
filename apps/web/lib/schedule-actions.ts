@@ -191,7 +191,7 @@ export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post ke
 /**
  * A chosen account. `textMax`: its own text limit, where it has one (a Mastodon server's); left out, the network's.
  * `leftOut`: why its network leaves it out before Schedule (X's allowance or daily cap), from the API's check.
- * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links this month.").
+ * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links. The count starts again …").
  */
 export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & {
   textMax?: number | null;
@@ -403,7 +403,9 @@ export function leftByApi(
   const full = leftOut.flatMap((row) => {
     const account = plan.targets.find((target) => target.id === row.socialAccountId);
     const withOthers = account ? [...chosen].some((network) => network !== account.network) : false;
-    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when, withOthers) }] : [];
+    // Another account on this network still goes: the sentence names this one.
+    const partly = account ? plan.targets.some((target) => target.id !== account.id && target.network === account.network && !leftOut.some((left) => left.socialAccountId === target.id)) : false;
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when, withOthers, partly) }] : [];
   });
   return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }
