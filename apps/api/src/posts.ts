@@ -743,7 +743,9 @@ export async function changeSocialAccount(
     if (taken) return { kind: 'refused', reason: 'This post is already on that account.' };
     const [moved] = await tx
       .update(posts)
-      .set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null })
+      // The key is the post's on one account: the same account chosen again keeps it, so an earlier try that reached
+      // the network (a limit after it stored the post) is still found by it and never sent again (audit, 13 Dec).
+      .set({ socialAccountId: place.id, network: place.network, ...(place.id === row.socialAccountId ? {} : { postKey: null }), problem: null, notBefore: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
       .returning({ id: posts.id });
     if (moved) {
