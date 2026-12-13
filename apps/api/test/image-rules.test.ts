@@ -1,0 +1,70 @@
+import { ALT_TEXT_MAX, DRAFT_IMAGES_MAX, imageProblems, imagesFor, NETWORKS, RULES, type RuledImage } from '@builtiz/connectors/rules';
+import { describe, expect, it } from 'vitest';
+
+const image = (id: string, over: Partial<RuledImage> = {}): RuledImage => ({ id, contentType: 'image/jpeg', altText: '', ...over });
+const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
+
+describe('imagesFor: which of a draft\'s images a network gets', () => {
+  it('gives the first ones, up to the most the network takes, in the draft\'s order', () => {
+    expect(imagesFor('test', six).map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('gives the ones the person picked, still in the draft\'s order and never more than the most', () => {
+    expect(imagesFor('test', six, ['f', 'b']).map((i) => i.id)).toEqual(['b', 'f']);
+    expect(imagesFor('test', six, ['f', 'e', 'd', 'c', 'b']).map((i) => i.id)).toEqual(['b', 'c', 'd', 'e']);
+  });
+
+  it('falls back to the first ones when nothing is picked, or the picked ones are gone', () => {
+    expect(imagesFor('test', six, []).map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(imagesFor('test', six, null).map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(imagesFor('test', six, ['gone']).map((i) => i.id)).toEqual([]);
+  });
+
+  it('gives a network that takes no images yet none', () => {
+    const without = NETWORKS.find((network) => !RULES[network].images);
+    if (without) expect(imagesFor(without, six)).toEqual([]);
+  });
+});
+
+describe('imageProblems: what stops a network taking a post\'s images', () => {
+  it('finds nothing wrong with images that fit, or with no images', () => {
+    expect(imageProblems('test', [image('a', { altText: 'A cat' }), image('b')], 'Hello')).toEqual([]);
+    expect(imageProblems('test', [], 'x'.repeat(5000))).toEqual([]);
+  });
+
+  it('says a network does not take images yet, and nothing else about it', () => {
+    const without = NETWORKS.find((network) => !RULES[network].images);
+    if (without) expect(imageProblems(without, [image('a', { altText: 'x'.repeat(9999) })], 'Hello')).toEqual([{ kind: 'not_taken' }]);
+  });
+
+  it('counts images over the most', () => {
+    expect(imageProblems('test', six.slice(0, 5), '')).toEqual([{ kind: 'too_many', max: 4, count: 5 }]);
+  });
+
+  it('refuses a long alt text with its place and its count, as a person sees characters', () => {
+    const family = '👨‍👩‍👧‍👦';
+    expect(imageProblems('test', [image('a'), image('b', { altText: family.repeat(100) })], '')).toEqual([]);
+    expect(imageProblems('test', [image('a'), image('b', { altText: family.repeat(101) })], '')).toEqual([{ kind: 'alt_too_long', position: 2, max: 100, length: 101 }]);
+  });
+
+  it('takes one GIF alone where the network shows a GIF by itself', () => {
+    const gif = image('g', { contentType: 'image/gif' });
+    expect(imageProblems('test', [gif], '')).toEqual([]);
+    expect(imageProblems('test', [image('a'), gif], '')).toEqual([{ kind: 'gif_not_alone' }]);
+  });
+
+  it('counts the words against the shorter limit a post with images has', () => {
+    expect(imageProblems('test', [image('a')], 'x'.repeat(200))).toEqual([]);
+    expect(imageProblems('test', [image('a')], 'x'.repeat(201))).toEqual([{ kind: 'text_too_long', max: 200, length: 201 }]);
+  });
+
+  it('keeps Builtiz\'s own caps at or under every network that takes images', () => {
+    for (const network of NETWORKS) {
+      const rules = RULES[network].images;
+      if (!rules) continue;
+      expect(rules.max, network).toBeGreaterThan(0);
+      if (rules.altMax !== null) expect(rules.altMax, network).toBeLessThanOrEqual(ALT_TEXT_MAX);
+    }
+    expect(DRAFT_IMAGES_MAX).toBe(10);
+  });
+});

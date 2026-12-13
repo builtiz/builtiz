@@ -22,6 +22,20 @@ export interface CountFunction {
  */
 export type TextCount = 'seen' | 'code-points' | CountFunction;
 
+/** A network's rules for the images of one post. */
+export interface ImageRules {
+  /** The most images one post takes. A draft with more sends this network its first ones, or the ones the person picks. */
+  max: number;
+  /** The most bytes of one image. Builtiz makes a stored image smaller to fit when the post is prepared. */
+  maxBytes: number;
+  /** The most characters of one image's alt text, counted as a person sees them. Null: the network shows no alt text. */
+  altMax: number | null;
+  /** The most characters of the words when the post has images, where that differs (Telegram's caption: 1,024). */
+  textMaxWithImages?: number;
+  /** An animated GIF: `no` not taken, `alone` only as the post's one image (X), `any` like a photo. */
+  gif: 'no' | 'alone' | 'any';
+}
+
 export interface NetworkRules {
   /** The name people see. */
   name: string;
@@ -37,6 +51,11 @@ export interface NetworkRules {
      */
     countNote?: { words: string; when: (text: string) => boolean };
   };
+  /**
+   * What the network takes of images. Left out: Builtiz does not send images there yet, and a post with images is
+   * not scheduled to it. Each network adds its own, read from its documentation, when its images are built.
+   */
+  images?: ImageRules;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
