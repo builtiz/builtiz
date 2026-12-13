@@ -39,7 +39,7 @@ export interface BillingDeps {
 export const BILLING_ALARMS = {
   BILLING_KEY_REFUSED: "Paddle refused Builtiz's API key (401 or 403): check PADDLE_API_KEY and its permissions",
   BILLING_EVENT_STUCK: 'a webhook event is still not applied 2 hours after it came: its job keeps failing, and is tried for a day',
-  BILLING_EVENT_UNREADABLE: 'Paddle signed a webhook event that could not be read (its body, or a subscription event whose id is not in the known shape): it changed nothing; if Paddle changed a shape, every event ends this way',
+  BILLING_EVENT_UNREADABLE: 'Paddle signed a webhook event that could not be read (its body, or a subscription event whose id is not in the known shape): it changed nothing; if Paddle changed a shape, every event ends this way. Paddle sends a refused body again, so one such event is reported once per delivery',
   BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
   BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account was canceled at Paddle: refund it by hand in the dashboard',
   BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
@@ -427,7 +427,14 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   // Never null (an empty date compares to null, and nulls would sort first).
   const overdue = sql<boolean>`(${subscriptions.status} in ('active', 'past_due') and (coalesce(${subscriptions.currentPeriodEndsAt} < now() - interval '1 day', false) or coalesce(${subscriptions.endsAt} < now() - interval '1 hour', false)))`;
   const rows = await db
-    .select({ id: subscriptions.id, accountId: subscriptions.accountId, providerSubscriptionId: subscriptions.providerSubscriptionId, overdue })
+    .select({
+      id: subscriptions.id,
+      accountId: subscriptions.accountId,
+      providerSubscriptionId: subscriptions.providerSubscriptionId,
+      overdue,
+      // A scheduled cancel's date an hour past: its event has had its time, however new the provider's state is.
+      endDue: sql<boolean>`coalesce(${subscriptions.endsAt} < now() - interval '1 hour', false)`,
+    })
     .from(subscriptions)
     .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env), ne(subscriptions.status, 'canceled')))
     .orderBy(sql`${overdue} desc`, asc(subscriptions.providerUpdatedAt), asc(subscriptions.id));
@@ -463,8 +470,9 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
         tally.applied += 1;
         console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
         // Said before the write and its settle, so a settle that fails does not lose it. A state minutes old may
-        // have its own event still on its way: only an old one says a webhook was lost.
-        if (new Date(stored.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
+        // have its own event still on its way: only an old one says a webhook was lost. A scheduled cancel is read
+        // an hour after its date, when the provider's state is about an hour old too: the date is what says it.
+        if (row.endDue || new Date(stored.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
       }
       // Written if newer; the same state settles the account's posts again, which changes nothing once settled.
       await overAMoment(() => applyState(deps, state, null));

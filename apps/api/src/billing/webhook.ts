@@ -70,7 +70,8 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
       const { envelope } = read;
       const { event } = envelope;
       // A subscription event always names its subscription: one that does not, to Builtiz's eyes, is a changed shape.
-      if (event.kind === 'ignored' && envelope.eventType.startsWith('subscription.')) alarm('BILLING_EVENT_UNREADABLE');
+      // Not a simulated one: its data is whatever was typed into Paddle's simulator, and its job is quiet too.
+      if (event.kind === 'ignored' && !envelope.simulated && envelope.eventType.startsWith('subscription.')) alarm('BILLING_EVENT_UNREADABLE');
       const shaped: EventDetail =
         event.kind === 'adjustment'
           ? { kind: 'adjustment', action: event.action, status: event.status, type: event.type, transactionId: event.transactionId }

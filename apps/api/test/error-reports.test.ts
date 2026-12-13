@@ -110,10 +110,13 @@ describe('error reports', () => {
     sentry.envelopes.length = 0;
     reportBillingAlarm('BILLING_KEY_REFUSED');
     reportBillingAlarm('BILLING_SECOND_SUBSCRIPTION');
-    const events = expectClean(await sentry.waitFor(2));
+    // The one alarm raised by the API (the webhook's route) says so.
+    reportBillingAlarm('BILLING_EVENT_UNREADABLE', 'api');
+    const events = expectClean(await sentry.waitFor(3));
     expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
       ['BillingAlarm', 'code BILLING_KEY_REFUSED', { where: 'worker', route: 'billing-key' }],
       ['BillingAlarm', 'code BILLING_SECOND_SUBSCRIPTION', { where: 'worker', route: 'billing-second' }],
+      ['BillingAlarm', 'code BILLING_EVENT_UNREADABLE', { where: 'api', route: 'billing-unreadable' }],
     ]);
     for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
   });

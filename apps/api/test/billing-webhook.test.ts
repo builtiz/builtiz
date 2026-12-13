@@ -234,6 +234,9 @@ describe('the webhook and its job', () => {
     const other = webhook(stand.secret, 'transaction.completed', { id: paddleId('txn') });
     expect((await deliver(other.body, other.signature)).status).toBe(200);
     expect((await deliver(odd.body, 'ts=1;h1=00')).status).toBe(400);
+    // Paddle's simulator sends whatever was typed into it: quiet, as its job is.
+    const typed = webhook(stand.secret, 'subscription.updated', { ...sub, id: 'subscription-7' }, { eventId: `ntfsimevt_${paddleId('x').slice(2)}` });
+    expect((await deliver(typed.body, typed.signature)).status).toBe(200);
     expect(alarms).toEqual(['BILLING_EVENT_UNREADABLE']);
   });
 
@@ -1365,6 +1368,17 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await planOf(maya)).toMatchObject({ name: 'free' });
     // The commonest end of a plan: an event that never came for it is reported too.
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+  });
+
+  it("a scheduled cancel's lost event is reported though Paddle's state is under an hour old: Paddle wrote it minutes after the date, and the sweep reads it an hour after", async () => {
+    const maya = await api.person();
+    listed(maya);
+    // The date was 61 minutes ago; Paddle canceled 3 minutes after it, so its state is 58 minutes old.
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 58 * 60_000).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    await stored(maya, sub, { currentPeriodEndsAt: sql`now() - interval '61 minutes'`, endsAt: sql`now() - interval '61 minutes'` });
+    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
   });
 
