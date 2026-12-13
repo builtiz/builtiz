@@ -79,7 +79,7 @@ describe('the webhook and its job', () => {
     networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BILLING: 'sandbox', X_POST_CAPS: 'on' });
     provider = paddleProvider(readPaddle(paddleEnv(stand), 'sandbox'));
     deps = { db: handle.db, queue, billing: networks.billing!, provider, alarm: (code) => alarms.push(code) };
-    api = await testApp(handle, queue, { networks, billingWebhook: { db: handle.db, queue, provider, secrets: [stand.secret] }, proxySecrets: ['a-proxy-secret-for-tests-only-0123456789'] });
+    api = await testApp(handle, queue, { networks, billingWebhook: { db: handle.db, queue, provider, secrets: [stand.secret], alarm: (code) => alarms.push(code) }, proxySecrets: ['a-proxy-secret-for-tests-only-0123456789'] });
   });
   beforeEach(async () => {
     stand.subscriptions.clear();
@@ -216,9 +216,25 @@ describe('the webhook and its job', () => {
       }
       expect(lines.join('\n')).not.toContain('MARKER');
       expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+      // Paddle signed each and Builtiz could not read it: if a shape changed, every event ends here, so each is reported.
+      expect(alarms).toEqual(Array(4).fill('BILLING_EVENT_UNREADABLE'));
     } finally {
       log.mockRestore();
     }
+  });
+
+  it("reports a subscription event whose subscription id is not in Paddle's shape: it is recorded and ignored, and a person hears of it; a bad signature is never reported", async () => {
+    const sub = standInSubscription(PRICES.builderMonth, null);
+    const odd = webhook(stand.secret, 'subscription.updated', { ...sub, id: 'subscription-7' });
+    expect((await deliver(odd.body, odd.signature)).status).toBe(200);
+    const [row] = await handle.db.select().from(billingEvents);
+    expect(row).toMatchObject({ eventType: 'subscription.updated', providerSubscriptionId: null, detail: { kind: 'ignored' } });
+    expect(alarms).toEqual(['BILLING_EVENT_UNREADABLE']);
+    // An event of a kind Builtiz does not use is no surprise, and anyone can send a body with no good signature.
+    const other = webhook(stand.secret, 'transaction.completed', { id: paddleId('txn') });
+    expect((await deliver(other.body, other.signature)).status).toBe(200);
+    expect((await deliver(odd.body, 'ts=1;h1=00')).status).toBe(400);
+    expect(alarms).toEqual(['BILLING_EVENT_UNREADABLE']);
   });
 
   it('logs a body that cannot be read by its kind alone, and a simulation sent to a live copy as a bad id', async () => {
@@ -995,14 +1011,18 @@ describe('the webhook and its job', () => {
     expect(alarms).toEqual(['BILLING_UNMATCHED']);
   });
 
-  it('the sweep reports an event stuck a day once, and one stuck 4 days once, by age, however late the worker came', async () => {
+  it('the sweep reports an event stuck 2 hours once, and one stuck 4 days once, by age, however late the worker came', async () => {
     const seen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
     const sweep = () => sweepBillingEvents(handle.db, queue, (code) => alarms.push(code), seen);
     const event = await recorded('subscription.created', paddleId('sub'));
     expect(await sweep()).toEqual({ requeued: 0, stuck: 0, abandoned: 0 });
-    // A day and a half: outside the hourly window that queues it again, still reported.
-    await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '1 day' - interval '12 hours' - interval '30 minutes'` }).where(eq(billingEvents.id, event.id));
+    // Just under 2 hours its job is still given its time; just over, a person hears: a new payer has no plan yet.
+    await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '119 minutes'` }).where(eq(billingEvents.id, event.id));
+    expect(await sweep()).toEqual({ requeued: 0, stuck: 0, abandoned: 0 });
+    await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '121 minutes'` }).where(eq(billingEvents.id, event.id));
     expect(await sweep()).toEqual({ requeued: 0, stuck: 1, abandoned: 0 });
+    // A day and a half: outside the hourly window that queues it again, not reported a second time.
+    await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '1 day' - interval '12 hours' - interval '30 minutes'` }).where(eq(billingEvents.id, event.id));
     expect(await sweep()).toEqual({ requeued: 0, stuck: 0, abandoned: 0 });
     expect(alarms).toEqual(['BILLING_EVENT_STUCK']);
     // Five days: the sweep no longer queues it; reported as abandoned, once.
@@ -1105,7 +1125,7 @@ describe('the webhook and its job', () => {
     }
     expect(await graceEndedWithPostsWaiting(handle.db, deps.billing)).toEqual([maya.accountId]);
     expect(await graceEndedWithPostsWaiting(handle.db, readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on' })!)).toEqual([]);
-    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on' })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN: 'https://key@errors.example/1' })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
   });
 
   it('on live, a subscription named only by its unsigned custom data is bound to no account, and reported; the sandbox binds it', async () => {

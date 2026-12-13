@@ -38,7 +38,8 @@ export interface BillingDeps {
  */
 export const BILLING_ALARMS = {
   BILLING_KEY_REFUSED: "Paddle refused Builtiz's API key (401 or 403): check PADDLE_API_KEY and its permissions",
-  BILLING_EVENT_STUCK: 'a webhook event is still not applied a day after it came: its job ran out of tries',
+  BILLING_EVENT_STUCK: 'a webhook event is still not applied 2 hours after it came: its job keeps failing, and is tried for a day',
+  BILLING_EVENT_UNREADABLE: 'Paddle signed a webhook event that could not be read (its body, or a subscription event whose id is not in the known shape): it changed nothing; if Paddle changed a shape, every event ends this way',
   BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
   BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account was canceled at Paddle: refund it by hand in the dashboard',
   BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
@@ -54,6 +55,7 @@ export type Alarm = (code: BillingAlarmCode) => void;
 const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
   BILLING_KEY_REFUSED: 'billing-key',
   BILLING_EVENT_STUCK: 'billing-stuck',
+  BILLING_EVENT_UNREADABLE: 'billing-unreadable',
   BILLING_EVENT_ABANDONED: 'billing-abandoned',
   BILLING_SECOND_SUBSCRIPTION: 'billing-second',
   BILLING_UNMATCHED: 'billing-unmatched',
@@ -74,9 +76,9 @@ export class BillingAlarm extends Error {
  * Logs the alarm and reports it to Sentry (with `SENTRY_DSN`). Each one is sent (`each`): the same alarm twice in a
  * row may be two people, and Sentry's SDK would drop the second as a repeat, however much later it came.
  */
-export const reportBillingAlarm: Alarm = (code) => {
+export const reportBillingAlarm = (code: keyof typeof BILLING_ALARMS, where: 'worker' | 'api' = 'worker'): void => {
   console.error(`[billing] ${BILLING_ALARMS[code]} (${code})`);
-  reportError(new BillingAlarm(code), { where: 'worker', route: ALARM_ROUTE[code], each: true });
+  reportError(new BillingAlarm(code), { where, route: ALARM_ROUTE[code], each: true });
 };
 
 type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
@@ -777,7 +779,8 @@ export interface BillingSweepMemory {
 /**
  * The worker's sweep for billing events: queues again those whose job ran out of tries (`stuckBillingEvents`), only
  * when no job of theirs is waiting, retrying or running, and reports what needs a person. By age, not by the hourly
- * window, so a worker that was down still reports: an event still `received` a day after it came (`BILLING_EVENT_STUCK`)
+ * window, so a worker that was down still reports: an event still `received` 2 hours after it came (`BILLING_EVENT_STUCK`:
+ * its job is tried for a day, but a new payer has no plan meanwhile)
  * and one 4 days after (`BILLING_EVENT_ABANDONED`: no longer queued again), each once per process, in one report per
  * sweep.
  */
@@ -793,7 +796,7 @@ export async function sweepBillingEvents(
   const rows = await db
     .select({ id: billingEvents.id, abandoned: sql<boolean>`${billingEvents.receivedAt} <= now() - interval '4 days'` })
     .from(billingEvents)
-    .where(and(eq(billingEvents.outcome, 'received'), sql`${billingEvents.receivedAt} < now() - interval '1 day'`))
+    .where(and(eq(billingEvents.outcome, 'received'), sql`${billingEvents.receivedAt} < now() - interval '2 hours'`))
     .orderBy(asc(billingEvents.receivedAt))
     .limit(1000);
   const stuck = rows.filter((row) => !row.abandoned).map((row) => row.id);
