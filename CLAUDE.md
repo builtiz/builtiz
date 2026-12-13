@@ -74,21 +74,23 @@ This repo goes public at launch with its full history. The full rules are in `do
 ## Standing rules
 
 - **Secrets** live in 1Password. Refer to them by item name. Never commit a key; `.env` is ignored.
-- **The founder's hands:** passwords, cards, sign-ups, legal attestations and permission grants. Everything else is yours.
-- **Public posts** each wait for the founder's approval of that post.
+- **The founder's hands:** passwords, cards, sign-ups, legal attestations, permission grants, and his approval of each public post. Everything else is yours: ask him only for the smallest step that unblocks you, and take it from there.
 - **Decisions and questions for the founder** are asked once, in one numbered batch of up to five after the day's research, each recorded as its own Register row before anything is built on it. Each gives: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
 - **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`; the `plan-reviewer`, `code-reviewer` and `site-auditor` agents in `.claude/agents/` are set to it.
 - **Names are yours:** pick table, column and route names from the naming rules and record them in the brief; do not ask the founder to approve them.
 - **Blocked by a rule:** do not work around it and do not quietly settle for less. Write an exception request (what is blocked, by which rule, what you would do instead, what it gains, what it risks) and carry on with other work.
 
+## What runs without asking
+
+- **`.claude/settings.json` holds the rules** (the founder, 13 Dec): reading, the build loop, git and draft pull requests on the session's own branch, read-only MCP tools, and browsing in Claude in Chrome and the browser pane run without a prompt. Every delete or step that cannot be undone asks the founder each time; `.env` files, `op read` (use `op run`, which keeps a key off the screen) and pushes to `dev` or `main` are refused. A rule the work needs beyond these is an exception request (above).
+- **Browsing keeps its guard rails:** never type a secret (place the cursor; he pastes); take no screenshot and read no page text while a field shows a secret; get his "yes" before any final Save, Create, Merge, Publish, purchase, send or delete on a site.
+
 ## How to talk to the founder
 
 - Start every reply with a TLDR of one to three short lines.
 - **When a long piece of work ends, or when the founder asks,** close with a summary of three parts, each in at most three short lines: the goal (what he asked for), the outcome (what is done and proven, what is fixed, what is left), and what needs his hands.
-- Keep the rest short and precise. Plain words, no jargon.
-- Do everything you can yourself. Ask the founder only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
-- Work outside the repo (hosting, DNS, sign-in apps, email, merges) takes the hybrid route (Register, 9 Dec): the coordinator changes settings through each provider's API, from the founder's Mac, with keys read by the 1Password CLI and never printed. Clicks, sign-ups, passwords and approvals stay with the founder, by hand or through Claude in Chrome, with one complete prompt that stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the guard rails: Claude in Chrome never types a secret (it places the cursor and he pastes), takes no screenshot and reads no page text while a field shows a secret, and it asks for his "yes" before any final Save, Create, Merge or Publish. Save the prompt in the session's notes folder too.
+- Keep the rest short and precise, in plain words with no jargon; code, commands and numbers stay exact.
+- Work outside the repo (hosting, DNS, sign-in apps, email, merges) takes the hybrid route (Register, 9 Dec): the coordinator changes settings through each provider's API, from the founder's Mac, with keys read by the 1Password CLI and never printed. Clicks, sign-ups, passwords and approvals stay with the founder, by hand or through Claude in Chrome, with one complete prompt that stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the browser's guard rails ("What runs without asking"). Save the prompt in the session's notes folder too.
 - For every change, say in one line what it means for a user.
 - When a change can be seen, leave it running and give the links: the web app, the API, and the database viewer (`pnpm db:studio`). Use a demo database of its own, never the one tests run on.
 - Never drop a risk or cost that bears on a decision; say it in one line.
-- Code, commands and numbers stay exact.
