@@ -10,9 +10,11 @@ import approvalsDevinDesktop from '@/site-pictures/assistants/approvals-devin-de
 import approvalsGeminiCli from '@/site-pictures/assistants/approvals-gemini-cli.webp';
 import approvalsZed from '@/site-pictures/assistants/approvals-zed.webp';
 import allowChatgpt from '@/site-pictures/assistants/allow-chatgpt.webp';
+import allowClaude from '@/site-pictures/assistants/allow-claude.webp';
 import allowClaudeCode from '@/site-pictures/assistants/allow-claude-code.webp';
 import allowCodex from '@/site-pictures/assistants/allow-codex.webp';
 import chatChatgpt from '@/site-pictures/assistants/chat-chatgpt.webp';
+import chatClaude from '@/site-pictures/assistants/chat-claude.webp';
 import chatClaudeCode from '@/site-pictures/assistants/chat-claude-code.webp';
 import formChatgpt from '@/site-pictures/assistants/form-chatgpt.webp';
 
@@ -44,6 +46,7 @@ export const ASSISTANT_PICTURES: Record<string, StaticImageData> = {
  * public/ like the pictures above.
  */
 export const ALLOW_PICTURES: Record<string, StaticImageData> = {
+  'claude': allowClaude,
   'claude-code': allowClaudeCode,
   'codex': allowCodex,
   'chatgpt': allowChatgpt,
@@ -59,6 +62,7 @@ export const FORM_PICTURES: Record<string, StaticImageData> = {
 };
 
 export const CHAT_PICTURES: Record<string, StaticImageData> = {
+  'claude': chatClaude,
   'claude-code': chatClaudeCode,
   'chatgpt': chatChatgpt,
 };

@@ -42,17 +42,16 @@ describe('which assistants are shown', () => {
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
   });
 
-  it('shows the four the founder tested, in the list\'s order and in Settings: Claude tested 9 Dec 2026 and shown through 8 Mar 2027, ChatGPT (10 Dec) through 9 Mar, Codex (11 Dec) through 10 Mar, Claude Code (12 Dec) through 11 Mar', () => {
+  it('shows the four the founder tested, in the list\'s order and in Settings: ChatGPT tested 10 Dec 2026 and shown through 9 Mar 2027, Codex (11 Dec) through 10 Mar, Claude Code and Claude (12 Dec) through 11 Mar', () => {
     const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
     expect(shownAssistants(day('2026-12-12')).map((one) => one.id)).toEqual(four);
     expect(pickerChoices(day('2026-12-12')).map((choice) => choice.id)).toEqual(four);
-    expect(assistantPaths(day('2027-03-08')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
-    // A test day ahead of the day shown hides the assistant: Claude Code's walk was on 12 Dec, Codex's on 11 Dec.
-    expect(shownAssistants(day('2026-12-11')).map((one) => one.id)).toEqual(['claude', 'codex', 'chatgpt']);
-    expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(['claude', 'chatgpt']);
-    expect(shownAssistants(day('2027-03-09')).map((one) => one.id)).toEqual(['claude-code', 'codex', 'chatgpt']);
-    expect(shownAssistants(day('2027-03-10')).map((one) => one.id)).toEqual(['claude-code', 'codex']);
-    expect(shownAssistants(day('2027-03-11')).map((one) => one.id)).toEqual(['claude-code']);
+    expect(assistantPaths(day('2027-03-09')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
+    // A test day ahead of the day shown hides the assistant: Claude's and Claude Code's walks were on 12 Dec, Codex's on 11 Dec.
+    expect(shownAssistants(day('2026-12-11')).map((one) => one.id)).toEqual(['codex', 'chatgpt']);
+    expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(['chatgpt']);
+    expect(shownAssistants(day('2027-03-10')).map((one) => one.id)).toEqual(['claude', 'claude-code', 'codex']);
+    expect(shownAssistants(day('2027-03-11')).map((one) => one.id)).toEqual(['claude', 'claude-code']);
     expect(shownAssistants(day('2027-03-12'))).toEqual([]);
     // The six not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed.
     expect(ASSISTANTS.filter((one) => one.lastTested === null).map((one) => one.id)).toEqual(['grok-build', 'vs-code', 'antigravity', 'devin-desktop', 'gemini-cli', 'zed']);
@@ -159,14 +158,20 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(words('chatgpt')).not.toMatch(/Primary is now connected/);
   });
 
-  it('connects Claude with "Sign in when needed" and "Reconnect", and leaves the second Allow the API fix removes to a question', () => {
+  it('connects Claude from "Plugins" with "OAuth" and "Sign in when needed", then "Reconnect" from a chat, as the 12 Dec walk did (Register 12 Dec, 9)', () => {
     const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
     // Settings shows only the first step unfolded: without the sign-in choice there, Claude never offers sign-in.
-    expect(claude.step.words).toContain('"Sign in when needed"');
-    expect(steps('claude')).toContain('"Authorization required"');
-    expect(steps('claude')).toContain('"Couldn\'t connect"');
-    expect(steps('claude')).not.toMatch(/Allow additional access|"Continue"/);
-    expect(ASSISTANT_PAGES.claude!.faq.map((item) => item.q).join(' ')).toContain('"Allow additional access to continue"');
+    expect(claude.step.words).toMatch(/^In Claude, open Plugins, press "Add", then "Add custom connector"/);
+    expect(claude.step.words).toContain('Under "Sign-in method", choose "OAuth".');
+    expect(claude.step.words).toContain('In "Other options", turn on "Sign in when needed"');
+    // Claude's place before 12 Dec, and the sign-in choice it no longer has.
+    expect(steps('claude')).not.toMatch(/Customize|"Connectors"|"No sign-in"|Connected to Builtiz/);
+    expect(steps('claude')).toContain('"Authorization required": press "Reconnect".');
+    // The menu that turns on "Sign in when needed" was not seen: neither Settings nor the page says to press "…" for it.
+    expect(steps('claude')).not.toContain('…');
+    // "Couldn't connect" was seen on 9 Dec only: a fix on the page, not a step.
+    expect(steps('claude')).not.toContain('"Couldn\'t connect"');
+    expect(claude.lastTested).toBe('2026-12-12');
   });
 
   it('adds Builtiz to Claude Code for all projects and signs in from the shell, as the 12 Dec walk did (Register 12 Dec, 1 and 3)', () => {
@@ -407,7 +412,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
   });
 
   it('keeps the other assistants in their tested sentences until each is walked again', () => {
-    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['claude-code', 'codex', 'chatgpt']);
+    expect(Object.entries(ASSISTANT_PAGES).filter(([, page]) => page.connect).map(([id]) => id)).toEqual(['claude', 'claude-code', 'codex', 'chatgpt']);
   });
 });
 
@@ -462,6 +467,85 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
   it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
     const faq = ASSISTANT_PAGES['claude-code']!.faq.map((item) => `${item.q} ${item.a}`).join(' ');
     expect(faq).not.toMatch(/browser does not open|\/mcp|needs additional permissions/);
+  });
+});
+
+describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them (Register 12 Dec, 9)', () => {
+  const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
+  const page = ASSISTANT_PAGES.claude!;
+  const connect = page.connect!;
+  const of = <K extends ConnectStep['kind']>(kind: K) => connect.steps.find((step) => step.kind === kind) as Extract<ConnectStep, { kind: K }>;
+  const fix = (words: string) => connect.fixes!.find((one) => one.happens.includes(words))!;
+  const quoted = (text: string) => [...text.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+
+  it('draws the form from "Plugins", a card to press in a chat, then Builtiz\'s Allow, and then Try it', () => {
+    expect(connect.steps.map((step) => step.kind)).toEqual(['path', 'press', 'allow']);
+    expect(of('path').where).toBe("In Claude's left sidebar, open");
+    expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom connector']);
+    expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`, 'Sign-in method: OAuth', 'Other options: Sign in when needed']);
+    // The one thing to copy is Builtiz's address, as in the first step Settings shows.
+    expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([claude.step.copy]);
+    // The menu that turns "Sign in when needed" on was not seen: the line says only what claude.ai's warning says, and
+    // what then shows beside "…". No form picture: it would show the result, which the line says, not the click.
+    expect(of('path').line).toContain('In "Other options", turn on "Sign in when needed".');
+    expect(of('path').line).not.toMatch(/press "…"/);
+    expect(of('path').picture).toBeUndefined();
+    expect(of('press').line).toContain('"Authorization required"');
+    expect(of('press').line).toContain('Press "Reconnect" on it.');
+    expect(of('press').see).toContain('"Allow Claude to use Builtiz?"');
+    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
+    // Claude did not ask again by itself after Allow.
+    expect(of('allow').see).toContain('Ask Claude again');
+    expect(connect.steps.every((step) => step.see)).toBe(true);
+    expect(connect.tryIt.prompt).toBe('Save a draft in Builtiz that says: "Shipped dark mode today."');
+  });
+
+  it('names in its menu path, fields and buttons only the labels Claude\'s tested steps name, so the page and Settings agree', () => {
+    const tested = [claude.step.words, ...claude.steps.map((step) => step.words)].join(' ');
+    // Every field but the address, which Settings says as "this address"; "…" is only where the chip then shows.
+    const fields = of('path').fields.filter((field) => !field.copy).flatMap((field) => [field.label, field.value]);
+    const labels = [...of('path').path, ...fields, ...quoted(of('path').line).filter((label) => label !== '…'), ...quoted(of('press').line)];
+    for (const label of labels) expect(tested, label).toContain(label);
+  });
+
+  it('answers what went differently in the walks, each with what to do', () => {
+    expect(fix('"Add anyway"').todo).toContain('Turn on "Sign in when needed" in "Other options".');
+    // Claude's own sentence on a first sign-in, from one run: the fix says it had not expired, and how to sign in.
+    expect(fix('has expired').todo).toMatch(/^In our test, Claude said this before anyone had signed in/);
+    expect(fix('has expired').todo).toContain('"Reconnect"');
+    // Seen on 9 Dec only, so it says an earlier test.
+    expect(fix('"Couldn\'t connect"').todo).toContain('In an earlier test, the second press opened Builtiz.');
+    // "Drafts only" at Allow, then scheduling allowed in Settings: claude.ai's card, and "Reconnect" on it.
+    expect(fix('does not schedule').todo).toContain('"Drafts only"');
+    expect(fix('does not schedule').todo).toContain('"Allow additional access to continue"');
+    expect(fix('"Allow additional access to continue"').todo).toMatch(/^Press "Reconnect" on that card, press Allow in Builtiz/);
+    // "Draft a post…" got the words in the chat: the fix names Builtiz and asks to save.
+    expect(fix('in the chat, not in Builtiz').todo).toContain('"Save a draft in Builtiz…"');
+    // Claude's own box was seen in "Manual" only, so the line says "If"; "Always allow" was not tested.
+    expect(connect.tryIt.asks).toMatch(/^If Claude's "Permission mode" is "Manual"/);
+    expect(connect.tryIt.asks).toContain('"Allow once"');
+    expect(connect.tryIt.asks).not.toContain('Always allow');
+  });
+
+  it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
+    const faq = page.faq.map((item) => `${item.q} ${item.a}`).join(' ');
+    expect(faq).not.toMatch(/Couldn't connect|Allow additional access|Add anyway|Authorization required|has expired/);
+  });
+
+  it('claims only what the walk saw: the plan tested, the help page for the rest, and Remove in Plugins', () => {
+    expect(page.limits[0]).toBe('We tested Builtiz in Claude on the web, on the Ultra plan. There, Claude drafted and scheduled posts. We did not test other plans.');
+    expect(page.limits.slice(1).every((limit) => limit.startsWith('Claude\'s help page says'))).toBe(true);
+    // Cowork and the phone apps were not walked, and the help page read on 12 Dec does not say it.
+    expect([...page.limits, ...page.faq.map((item) => item.a)].join(' ')).not.toMatch(/Cowork|phone|Customize/);
+    expect(page.disconnect).toBe('In Claude, open Plugins, press "…" beside Builtiz, then "Remove".');
+    // The prompts ask to save in Builtiz: "Draft a post…" alone got the words in the chat.
+    expect(page.prompts.filter((prompt) => /^Draft /.test(prompt))).toEqual([]);
+    expect(claude.source.readOn).toBe('2026-12-12');
+  });
+
+  it('shows the walk\'s chat, which says what was sent, so Approvals stands below the steps', () => {
+    expect(connect.chat?.takenOn).toBe('2026-12-12');
+    expect(connect.chat?.alt).toMatch(/^A chat in Claude\. The message: "Save 2 drafts in Builtiz/);
   });
 });
 
@@ -647,16 +731,17 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
   it('keeps the address under the lead where the first step is not a command, and offers nothing for the tested sentences', () => {
     // ChatGPT's first step is its form, where the address is what you paste (Register 10 Dec, 10 (1)).
     expect(leadCopy(filled('chatgpt'), address)).toEqual({ kind: 'address', text: address });
-    // Claude, and every page not yet walked in the steps you copy and see, keep their sentences and offer nothing.
-    expect(leadCopy(filled('claude'), address)).toBeNull();
+    // Claude's first step is its form too, so the address; every page not yet walked in the steps you copy and see keeps
+    // its sentences and offers nothing.
+    expect(leadCopy(filled('claude'), address)).toEqual({ kind: 'address', text: address });
     for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(leadCopy(filled(assistant.id), address), assistant.id).toBeNull();
   });
 
   it('puts Approvals beside the lead only on a page with no chat picture', () => {
-    // Codex and Claude have no chat picture: Approvals would sit alone in a row (Fable's review of #138).
+    // Codex has no chat picture: Approvals would sit alone in a row (Fable's review of #138).
     expect(approvalsBesideLead(filled('codex'), true)).toBe(true);
-    expect(approvalsBesideLead(filled('claude'), true)).toBe(true);
-    // Claude Code and ChatGPT show a real chat, which Approvals sits beside instead.
+    // Claude (since its 12 Dec walk), Claude Code and ChatGPT show a real chat, which Approvals sits beside instead.
+    expect(approvalsBesideLead(filled('claude'), true)).toBe(false);
     expect(approvalsBesideLead(filled('claude-code'), true)).toBe(false);
     expect(approvalsBesideLead(filled('chatgpt'), true)).toBe(false);
     // No Approvals picture, nothing beside the lead.

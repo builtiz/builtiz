@@ -35,13 +35,13 @@ describe('sitemap.xml', () => {
     expect(locs).toEqual(['https://builtiz.com/', ...[...networkPaths(), ...assistantPaths(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
   });
 
-  it('lists the assistants tested within 90 days: the four tested on 9 Dec 2026 (ChatGPT again on 10 Dec, Codex on 11 Dec, Claude Code on 12 Dec), none once every test lapsed', () => {
+  it('lists the assistants tested within 90 days: ChatGPT tested 10 Dec 2026, Codex 11 Dec, Claude Code and Claude 12 Dec, none once every test lapsed', () => {
     const on = (iso: string) => [...sitemapXml(ORIGIN, sitemapPaths(new Date(`${iso}T12:00:00Z`))).matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
     const assistants = ['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex', '/assistants/chatgpt'].map((path) => `https://builtiz.com${path}`);
     expect(on('2026-12-12').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
-    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude-code', '/assistants/codex', '/assistants/chatgpt'].map((path) => `https://builtiz.com${path}`));
-    expect(on('2027-03-10').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude-code', '/assistants/codex'].map((path) => `https://builtiz.com${path}`));
-    expect(on('2027-03-11').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude-code'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
+    expect(on('2027-03-10').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-11').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code'].map((path) => `https://builtiz.com${path}`));
     expect(on('2027-03-12').filter((loc) => loc!.includes('/assistants'))).toEqual([]);
   });
 
