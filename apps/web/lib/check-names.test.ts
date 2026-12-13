@@ -27,6 +27,12 @@ type Options = {
   fork?: boolean;
   /** The script's path, when it is not the repo's own. */
   script?: string;
+  /** Tracked links: the path of each, and the text it points at (which need not exist). */
+  links?: Record<string, string>;
+  /** Take every file out of git's list before the run, leaving them on disk. */
+  untrackAll?: boolean;
+  /** The folder inside the repo to run from, when it is not the root. */
+  from?: string;
 };
 
 function run(files: Record<string, string | Buffer>, options: Options = {}) {
@@ -40,8 +46,13 @@ function run(files: Record<string, string | Buffer>, options: Options = {}) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
+  for (const [path, target] of Object.entries(options.links ?? {})) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    symlinkSync(target, join(root, path));
+  }
   git('add', '-A');
   git('commit', '-q', '--allow-empty', '-m', options.commitMessage ?? 'change');
+  if (options.untrackAll) git('rm', '-r', '-q', '--cached', '.');
   // Written after the commit, so it is untracked, as the ignored file is in the real repo.
   if (options.localFile !== undefined) writeFileSync(join(root, '.check-names.local'), options.localFile);
   const env: NodeJS.ProcessEnv = { ...process.env, PR_TITLE: options.prTitle ?? '' };
@@ -51,7 +62,7 @@ function run(files: Record<string, string | Buffer>, options: Options = {}) {
   if (options.ci) env.GITHUB_ACTIONS = 'true';
   if (options.fork !== undefined) env.PR_FROM_FORK = String(options.fork);
   const args = [options.script ?? join(repo, 'scripts/check-names.mjs'), ...(options.commitMessage ? ['--commits', 'HEAD~1..HEAD'] : [])];
-  const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', env });
+  const result = spawnSync(process.execPath, args, { cwd: options.from ? join(root, options.from) : root, encoding: 'utf8', env });
   return { failed: result.status !== 0, out: `${result.stdout}${result.stderr}` };
 }
 
@@ -65,7 +76,33 @@ describe('the name check', () => {
     const result = run({ 'docs/a.md': 'The founder decided.\n' });
     expect(result.failed).toBe(false);
     // It says what it read, so a run that did nothing cannot look like a pass.
-    expect(result.out).toContain('3 tracked files, none names the founder.');
+    expect(result.out).toContain('check-names: 2 tracked files, none names the founder.');
+  });
+
+  it('fails when git lists no files: a check that read nothing is not a pass', () => {
+    const result = run({ 'docs/a.md': 'The founder decided.\n' }, { untrackAll: true });
+    expect(result.failed).toBe(true);
+    expect(result.out).toContain('git lists no tracked files here; the check read nothing.');
+  });
+
+  it('reads the whole repo, and the local word file at its root, when run from a folder inside it', () => {
+    const files = { 'notes.md': `asked ${NAME} today\n`, 'docs/a.md': 'The founder decided.\n' };
+    const result = run(files, { from: 'docs' });
+    expect(result.failed).toBe(true);
+    expect(result.out).toContain('notes.md:1');
+    const local = run(files, { from: 'docs', names: null, localFile: `${NAME}\n` });
+    expect(local.failed).toBe(true);
+    expect(local.out).toContain('notes.md:1');
+  });
+
+  it('reads where a tracked link points, without following it', () => {
+    // Git keeps a link as the text it points at, so that text goes public. The targets here do not exist.
+    const result = run({}, { links: { 'docs/latest': `../${NAME.toLowerCase()}/notes.md`, 'docs/fine': '../nowhere.md' } });
+    expect(result.failed).toBe(true);
+    expect(result.out).toContain('docs/latest (where its link points)');
+    expect(result.out).not.toContain('docs/fine');
+    expect(result.out).not.toMatch(new RegExp(NAME, 'i'));
+    expect(run({}, { links: { 'docs/fine': '../nowhere.md' } }).failed).toBe(false);
   });
 
   it('finds the name in any case, in text and in a path, and says where', () => {

@@ -9,9 +9,12 @@
 // With no words the check cannot look, and says so: "skipped" on a local run, a warning on a pull request from a fork
 // (GitHub passes a fork no secrets), a failure anywhere else in CI. Matching ignores case. Only third-party licence
 // texts are skipped: a file named LICENSE, LICENCE, COPYING or NOTICE, with no extension or .txt or .md, at the root or
-// in a `licenses` or `licences` folder. A file such as notice.tsx is scanned.
+// in a `licenses` or `licences` folder. A file such as notice.tsx is scanned. A tracked link is read as the text it
+// points at, which is what git keeps, and never followed. It reads the whole repo from any folder inside it, and fails
+// when git lists no files. Known limit: a word written with look-alike or zero-width letters is not found.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const LOCAL_FILE = '.check-names.local';
@@ -31,14 +34,14 @@ function wordsIn(text) {
 }
 
 /**
- * The blocked words: BLOCKED_NAMES, else the local file. In CI only the secret counts, so a missing secret is never
- * papered over by a file someone committed.
+ * The blocked words: BLOCKED_NAMES, else the local file at the repo's root. In CI only the secret counts, so a missing
+ * secret is never papered over by a file someone committed.
  */
-export function blockedNames({ env = process.env, inCi = false } = {}) {
+export function blockedNames({ env = process.env, inCi = false, root = '.' } = {}) {
   const fromEnv = wordsIn(env.BLOCKED_NAMES ?? '');
   if (fromEnv.length > 0 || inCi) return fromEnv;
   try {
-    return wordsIn(readFileSync(LOCAL_FILE, 'utf8'));
+    return wordsIn(readFileSync(join(root, LOCAL_FILE), 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
@@ -72,7 +75,9 @@ export function namesIn(bytes, pattern) {
 function main() {
   const args = process.argv.slice(2);
   const inCi = process.env.GITHUB_ACTIONS === 'true';
-  const names = blockedNames({ inCi });
+  // The repo's root, so a run from a folder inside it reads everything. Outside a git repo this throws, and the run fails.
+  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  const names = blockedNames({ inCi, root });
   if (names.length === 0) {
     const skipped = `check-names: skipped, no blocked names set (BLOCKED_NAMES or ${LOCAL_FILE}).`;
     if (!inCi) return console.log(skipped);
@@ -86,22 +91,34 @@ function main() {
   const pattern = patternFor(names);
   const everywhere = new RegExp(pattern.source, 'gi');
   const found = [];
-  const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0');
+  const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
+  if (files.length === 0) {
+    console.error('check-names: git lists no tracked files here; the check read nothing.');
+    process.exit(1);
+  }
   for (const file of files) {
     // A file's path can name someone too.
     if (pattern.test(file)) found.push(`${file.replace(everywhere, '***')} (its path)`);
     if (isLicenceText(file)) continue;
-    let bytes;
+    const onDisk = join(root, file);
+    let kind;
     try {
-      bytes = readFileSync(file);
-    } catch {
-      continue; // listed but not on disk (deleted in the working tree)
+      kind = lstatSync(onDisk);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue; // listed but not on disk (deleted in the working tree)
+      throw error;
     }
-    for (const where of namesIn(bytes, pattern)) found.push(`${file.replace(everywhere, '***')}:${where}`);
+    if (kind.isSymbolicLink()) {
+      // Git keeps a link as the text it points at. Read that text, and never what it leads to.
+      if (pattern.test(readlinkSync(onDisk))) found.push(`${file.replace(everywhere, '***')} (where its link points)`);
+      continue;
+    }
+    if (kind.isDirectory()) continue; // another repo kept inside this one: git lists its folder, not its files
+    for (const where of namesIn(readFileSync(onDisk), pattern)) found.push(`${file.replace(everywhere, '***')}:${where}`);
   }
   const range = args[0] === '--commits' ? args[1] : undefined;
   if (range) {
-    const log = execFileSync('git', ['log', range, '--format=%H%x00%B%x01'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const log = execFileSync('git', ['log', range, '--format=%H%x00%B%x01'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     for (const entry of log.split('\u0001')) {
       const [sha, message] = entry.trim().split('\0');
       if (sha && message && pattern.test(message)) found.push(`commit ${sha.slice(0, 7)} (its message)`);
