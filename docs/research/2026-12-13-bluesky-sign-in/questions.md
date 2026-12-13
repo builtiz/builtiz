@@ -29,7 +29,7 @@ As of 13 Dec 2026. Asked once. **Answered in part, 13 Dec:** Bluesky keeps app p
 | **A. Narrow: create posts, upload pictures (and videos, if the live check proves them). If the live check shows Bluesky's hosting does not grant it, B until it does** | The page says what Builtiz says of itself: it posts, it never reads messages or deletes. A stolen sign-in can only post. Covers images now, so nobody signs in twice for them | Not yet proven on Bluesky's hosting. The live check can no longer delete its own test post (deleted by hand, or with an app password). Results' "deleted on Bluesky" reads need no permission, but any later feature that edits or deletes would need a new sign-in from everyone | None beyond the live check's first step |
 | B. Broad, as an app password | Known to work today. Nothing to ask again for later features | The page reads as far more than a scheduler needs, the opposite of why the page is being added. Bluesky means to remove it | None |
 
-**Recommendation: A.** What would change it: the live check shows the narrow way fails or confuses on real Bluesky. **Confidence 75%.**
+**Decided 13 Dec: B, broad.** The research recommended A (75%); the founder chose B, knowing its cost: Bluesky's page shows wide access, Bluesky means to remove this permission, and narrowing later makes everyone connected by then sign in once more.
 
 ## 3. Which address names Builtiz at Bluesky: app.builtiz.com or builtiz.com?
 

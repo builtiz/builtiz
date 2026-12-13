@@ -2,7 +2,9 @@
 
 As of 13 Dec 2026. Facts only, each with its source and the day it was read; no recommendations (those are in `handover.md`). "Read live" means a request made on 13 Dec 2026 and its answer. A page that would not load is named under "Not checked", never filled from memory.
 
-The job, as asked (13 Dec): research for sign-up gate 5, so a person connects Bluesky on Bluesky's own sign-in page (OAuth) instead of pasting an app password, before sign-ups open the week of 1 Feb 2027. Covered: the protocol as it is now (app description, pushed requests, key-bound passes, the app's own key, lifetimes, what to ask for), maintained libraries and their licence, competitors, self-hosting, and what the move does to posts already scheduled.
+**Parked, 13 Dec 2026.** Decided the same day, after this was written: Bluesky keeps app passwords at launch, its own sign-in page is built after launch, and that build asks for the broad permission, the same as an app password (`handover.md`, top). Read these facts again before building: they are dated.
+
+The job, as asked (13 Dec): research so a person connects Bluesky on Bluesky's own sign-in page (OAuth) instead of pasting an app password. It was asked as one of the things to finish before sign-ups open the week of 1 Feb 2027; the decision above took it off that list. Covered: the protocol as it is now (app description, pushed requests, key-bound passes, the app's own key, lifetimes, what to ask for), maintained libraries and their licence, competitors, self-hosting, and what the move does to posts already scheduled.
 
 ## 1. How the sign-in works
 
@@ -81,7 +83,7 @@ No scheduler's own page that loaded describes Bluesky's sign-in page; app passwo
 
 - No end date is published. The spec says only that the `transition:` permissions are to go "eventually". A search summary quoted Bluesky's guidance as "no plans to deprecate either the transition scopes or the use of App Passwords"; the page it came from answered 404 on 13 Dec, so this is a claim, not a read.
 - Bluesky's guidelines ask apps with user sign-in to use its sign-in page, and allow app passwords for bots and tools (`docs/connectors-research.md`, read 22 Nov).
-- An account with email two-factor sign-in connects by app password today without it (the app password skips it); Builtiz refuses a main password by its shape.
+- Builtiz refuses a main password by its shape (`packages/connectors/src/bluesky/connector.ts`). Whether an app password skips email two-factor sign-in was not read on any page: see "Not checked".
 
 ## 7. Self-hosting
 
@@ -104,9 +106,13 @@ No scheduler's own page that loaded describes Bluesky's sign-in page; app passwo
 
 - **Whether `bsky.social` grants `include:app.bsky.authCreatePosts` and `blob:` permissions,** and what its page then shows the person. The docs say shipped; the server's own list does not name them; only a real sign-in proves it.
 - The lifetimes `bsky.social` runs with (section 2), and what it answers to a renewal after 2 years.
+- **Which service address the video calls of `app.bsky.authCreatePosts` need** as `aud` on the `include:` (section 3): no page read gives it. It matters only for the narrow permission.
+- **What a nonce refusal at the token address does to the renewal pass:** whether the pass stays unused and the resend succeeds. The server code checks the proof before the grant (`packages/oauth/oauth-provider`, read 13 Dec); not tested.
+- **The shape of the granted scope in the token answer:** whether `include:` comes back as asked or expanded, which the return's check of "covers creating posts" must read.
+- How often a create is refused for a stale nonce once `prepare` has learned one: Bluesky's code keeps a nonce 3 minutes (`DPOP_NONCE_MAX_AGE`); the rate on real Bluesky was not measured.
 - That a call refused for a stale nonce is refused before anything is written: read from the server code's shape (the sign-in check runs before the method), not from a test.
 - What the sign-in page shows for Builtiz: its name and logo, or only its address.
-- Whether an account with email two-factor sign-in, or on its own server, signs in on the page without trouble.
+- Whether an account with email two-factor sign-in, or on its own server, signs in on the page without trouble; and whether an app password skips email two-factor sign-in today.
 - What happens to a sign-in when the person changes their password or moves their account to another server: no page read says.
 - The Decision Register itself was not opened in this session; its rows (22 Nov: an app password now, Bluesky's own page before sign-ups open; 13 Dec: research now, app passwords kept alongside unless research says otherwise) were read from the hand-over and `docs/connectors-research.md`.
 - `atproto.com/guides/oauth`, `atproto.com/guides/scopes` (404) and `bsky.network/docs/advanced-guides/oauth-client` (empty) on 13 Dec.

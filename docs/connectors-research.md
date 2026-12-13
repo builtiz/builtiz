@@ -1,6 +1,6 @@
 # Connectors: the research
 
-As of 27 Nov 2026. What each network's own documentation says, read on the dates below, and the sources. "Not documented" means the official pages do not say; nothing in the design may rest on it until a live test proves it. How to add a network, the contract and the shared suite are in `docs/connectors.md`; what is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 27 Nov 2026; the Bluesky sign-in decision ("Changed 13 Dec" below) was added 13 Dec. What each network's own documentation says, read on the dates below, and the sources. "Not documented" means the official pages do not say; nothing in the design may rest on it until a live test proves it. How to add a network, the contract and the shared suite are in `docs/connectors.md`; what is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What the three networks do
 
