@@ -6,15 +6,26 @@ import { commandWords } from '@/components/command-words';
 import { Button } from '@/components/ui/button';
 
 /**
- * A command, a few lines of settings or an address to copy, on a public page: the text is drawn by the server, so it
- * can be read and selected without JavaScript; the button copies it once the code has loaded, and says so for 2 s.
+ * What is copied, which sets how it is drawn (Register 13 Dec, 1), so "run this", "paste this" and "say this" never
+ * look alike:
+ * - `command`: a command to run in a terminal, in the terminal's monospace on a dark box (the ink colour, with the
+ *   canvas's grey for its text). Only a command is dark: no window frame, no dots, no `$`, and what it prints stays
+ *   outside, under "You should see" (docs/design-system.md, "Drawn stand-ins").
+ * - `address`: an address to paste into a form, in monospace on the light box.
+ * - `lines`: lines of a settings file, in monospace on the light box; they keep their lines and scroll sideways.
+ * - `message`: a message to send in a chat, a sentence a person says, so in the page's own font at a sentence's size.
  */
+export type CopyKind = 'command' | 'address' | 'lines' | 'message';
+
 /**
+ * Something to copy on a public page: the text is drawn by the server, so it can be read and selected without
+ * JavaScript; the button copies it once the code has loaded, and says so for 2 s.
+ *
  * `what` names what is copied for a screen reader, after the visible "Copy" ("step 2"), so the button's spoken name
  * starts with the words on it. `inCard`: inside a white card (a field of an assistant's step), drawn flat and grey with
  * no space above, so it is not a card inside a card.
  */
-export function CopyText({ text, what, inCard = false }: { text: string; what: string; inCard?: boolean }) {
+export function CopyText({ text, what, kind, inCard = false }: { text: string; what: string; kind: CopyKind; inCard?: boolean }) {
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
@@ -32,16 +43,26 @@ export function CopyText({ text, what, inCard = false }: { text: string; what: s
   // Lines of settings keep their lines and scroll sideways on a phone: `url = "…"` broken after `=` reads as 3 lines.
   // A one-line command wraps instead. A block that scrolls takes the keyboard's focus, so keys can scroll it too.
   const lines = text.includes('\n');
+  // On the dark box, selected text turns light-on-ink to ink-on-light: the site's orange tint (`[data-site]
+  // ::selection` in globals.css, which a plain utility does not outrank) left it unreadable there.
+  const box = kind === 'command' ? 'bg-foreground text-background selection:bg-background! selection:text-foreground' : inCard ? 'bg-secondary' : 'bg-card shadow-card';
   return (
     <div className={`${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
-      <pre
-        tabIndex={lines ? 0 : undefined}
-        className={`min-w-0 flex-1 rounded-lg px-3.5 py-3 font-mono text-body leading-6 ${inCard ? 'bg-secondary' : 'bg-card shadow-card'} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
-      >
-        <code>{commandWords(text)}</code>
-      </pre>
-      {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. */}
-      <Button type="button" variant="outline" className="h-11 shrink-0 self-start" onClick={() => void copy()}>
+      {kind === 'message' ? (
+        <p className={`min-w-0 flex-1 rounded-lg px-3.5 py-2 text-title leading-7 ${box}`}>{text}</p>
+      ) : (
+        <pre
+          tabIndex={lines ? 0 : undefined}
+          className={`min-w-0 flex-1 rounded-lg px-3.5 py-2.5 font-mono text-body leading-6 ${box} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
+        >
+          <code>{commandWords(text)}</code>
+        </pre>
+      )}
+      {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. Its hover is
+          `accent`, as `outline`'s own `muted` is the page's grey too and the button vanished under the pointer. One width
+          from 640 px, so the box beside it does not move or rewrap when "Copy" turns to "Copied" or "Not copied". A
+          one-line box is 44 px tall, as the button is. */}
+      <Button type="button" variant="outline" className="h-11 shrink-0 self-start hover:bg-accent sm:w-28" onClick={() => void copy()}>
         {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
         {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}
         <span className="sr-only">{` ${what}`}</span>

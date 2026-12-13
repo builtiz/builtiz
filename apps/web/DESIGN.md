@@ -189,7 +189,7 @@ The app's tokens that the public pages do not use are not listed here. Those are
 - One orange button in view at a time.
 - State is a pastel pair plus words, never colour alone.
 - Pieces of the app appear as themselves, inert, with a caption that says they are samples.
-- Light only. A dark look is not built.
+- Light only. A dark look is not built. The one dark surface is the box of a command to run in a terminal, on an assistant's page (`CopyText`'s `command`, Register 13 Dec, 1): ink with the canvas's grey for its text, never a drawn terminal.
 
 ## Colors
 

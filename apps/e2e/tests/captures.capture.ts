@@ -16,7 +16,7 @@ import { E2E } from '../ports.mjs';
  * whose pixels did not change is not written again, so a retake adds nothing to the history but its `.json`.
  */
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string; allow?: string; returnTo?: string }[] };
+const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string; phone?: boolean; allow?: string; returnTo?: string }[] };
 
 /**
  * What a capture takes: one element (a form, alone with clear corners), a part of the window as it is, or the top of
@@ -97,7 +97,7 @@ function ask(database: string, sql: string): string {
  * An assistant page's picture: Approvals with the sample draft, marked "From {assistant}". The sample assistant is
  * seeded once (scripts/site-assistant-seed.sql) and renamed for each picture; as on the sample week's Thursday morning.
  */
-async function approvals(page: Page, name: string): Promise<Shot> {
+async function approvals(page: Page, name: string, phone = false): Promise<Shot> {
   seedSampleWeek();
   const database = runDatabase();
   if (!assistantIn(database)) {
@@ -106,6 +106,9 @@ async function approvals(page: Page, name: string): Promise<Shot> {
   // The name goes in as a psql variable, quoted by psql itself (`:'name'`), which works only on standard input.
   execFileSync('psql', ['-X', database, '-q', '-v', 'ON_ERROR_STOP=1', '-v', `name=${name}`], { input: "update assistants set name = :'name' where id = '33333333-3333-4333-8333-333333333333';" });
   await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
+  // `phone`: the screen as a 390 px phone lays it out, for the assistant page under 640 px, where the wide picture would
+  // be drawn at half its size (the 13 Dec site audit).
+  if (phone) await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/approvals');
   const section = page.getByRole('region', { name: 'Drafts from your AI assistants' });
   await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
@@ -224,7 +227,7 @@ async function cropped(page: Page, shot: { card: Locator; until: Locator }): Pro
 function take(capture: Capture, guard: () => void): void {
   test(`capture ${capture.id}`, async ({ page }) => {
     guard();
-    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
+    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!, capture.phone) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
     const form = 'clip' in shot ? null : 'card' in shot ? shot.card : shot;

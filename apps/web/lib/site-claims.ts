@@ -126,7 +126,11 @@ export const PRODUCT_LINES = {
   checks: 'When a network does not answer, Builtiz first checks whether the post is there. It sends the post again only when the post is not there.',
   failed: 'If a post fails, Builtiz says why, and you can try again.',
   promises: ['Builtiz never posts without your yes.', 'It never sends private messages for you.', "It never replies as you in other people's conversations."],
-  asks: 'No. Builtiz posts only after you schedule a post or press Post now. You can unschedule a post until it posts.',
+  /**
+   * The home page's answer to "Will Builtiz post without asking?", beside its AI assistants (Register 13 Dec, 6): it
+   * names the assistant you allowed, as /assistants does, so the promise above it stays true once one is connected.
+   */
+  asks: 'No. Builtiz posts only after you schedule a post, press Post now, or let an AI assistant you allowed schedule one. You can unschedule anything before it posts.',
 } as const;
 
 /**
