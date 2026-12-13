@@ -5,9 +5,10 @@ import { createApp } from './app.module.js';
 import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
-import { closeErrorReports, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, startErrorReports } from './error-reports.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
+import { liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
@@ -25,6 +26,8 @@ async function main(): Promise<void> {
   const networks = await loadNetworks();
   // Where uploaded images are kept; none set: this copy runs text only.
   const storage = storageFromEnv();
+  // Live billing's alarms reach a person only through error reports: no start without them.
+  liveNeedsErrorReports(networks.billing, errorReportsOn());
   // What accounts do, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
   useAnalytics(analyticsFromEnv());
   // A person is waiting on the API, so it gives up sooner than the worker does.

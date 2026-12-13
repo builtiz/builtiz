@@ -22,7 +22,8 @@ export interface ErrorPlace {
   network?: string;
   /**
    * Every one of these is sent, even the same error twice in a row, which Sentry's SDK otherwise drops as a repeat
-   * with no limit of time: for an alarm where each one may be another person. The per-minute limit still holds.
+   * with no limit of time: for an alarm where each one may be another person. The per-minute limit still holds, and
+   * `reportError` answers `dropped` for one it kept back.
    */
   each?: true;
 }
@@ -42,8 +43,9 @@ export function errorReportsOn(): boolean {
 
 /**
  * Starts Sentry when `SENTRY_DSN` is set; does nothing otherwise. Call once, first thing in `main`.
- * A DSN Sentry cannot read, or a Sentry that cannot load or start, leaves reports off and says so in the log; it
- * never stops the start.
+ * A DSN Sentry cannot read, or a Sentry that cannot load or start, leaves reports off and says so in the log. This
+ * function never stops the start; with `BILLING=live` the API and the worker then refuse to start
+ * (`liveNeedsErrorReports`, called after it).
  */
 export async function startErrorReports(
   env: NodeJS.ProcessEnv,
@@ -91,7 +93,7 @@ export async function startErrorReports(
       beforeBreadcrumb: () => null,
     });
     if (!client?.getDsn()) {
-      // Reports are never a reason not to start (the worker would stop posting): off, and said once, loudly.
+      // Off, and said once, loudly. Only live billing then refuses to start (`liveNeedsErrorReports`).
       await loaded.close(0).catch(() => undefined);
       console.error('[errors] SENTRY_DSN is set but Sentry cannot read it, so no errors are reported. Check the value, or unset it.');
       return;
@@ -109,10 +111,12 @@ export async function startErrorReports(
 
 /**
  * Reports an error that Builtiz did not expect. Returns at once and never throws. Does nothing without `SENTRY_DSN`.
- * The caller still handles the error as before: this only reports it.
+ * The caller still handles the error as before: this only reports it. Answers `dropped` when reports are on and the
+ * per-minute limit kept this one back or Sentry's own code refused it, so a caller that says a thing once can say it again later; nothing otherwise
+ * (with reports off nothing is to be said again: the caller's own log line is all there is).
  */
-export function reportError(error: unknown, place: ErrorPlace): void {
-  if (!sentry) return;
+export function reportError(error: unknown, place: ErrorPlace): 'dropped' | undefined {
+  if (!sentry) return undefined;
   // At most this many a minute from one place, so a burst (a database outage, a caller sending what fails) cannot
   // spend Sentry's quota. The rest are counted in the log.
   const key = `${place.where} ${place.route ?? ''}`;
@@ -120,7 +124,7 @@ export function reportError(error: unknown, place: ErrorPlace): void {
   const window = recent.get(key);
   if (window && now - window.since < 60_000 && window.count >= PER_MINUTE) {
     window.dropped += 1;
-    return;
+    return 'dropped';
   }
   if (!window || now - window.since >= 60_000) {
     if (window?.dropped) console.error(`[errors] ${key.trim()}: ${window.dropped} more not reported in the last minute`);
@@ -134,9 +138,12 @@ export function reportError(error: unknown, place: ErrorPlace): void {
     // Sentry groups them as before.
     const id = sentry.captureException(error, place.each ? { tags, fingerprint: [`each-${(eachCount += 1)}`] } : { tags });
     console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} sent to Sentry as ${id}`);
-  } catch {
-    // Reporting is never a reason for anything else to fail.
+  } catch (failure) {
+    // Reporting is never a reason for anything else to fail. It was not sent, so the caller hears `dropped`.
+    console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} not sent to Sentry (${typeOf(failure)})`);
+    return 'dropped';
   }
+  return undefined;
 }
 
 /** Outages already reported, by name: reported once until the place works again. */
