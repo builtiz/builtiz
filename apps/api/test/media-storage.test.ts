@@ -85,12 +85,18 @@ describe('storage', () => {
 describe('the address a browser uploads to', () => {
   it('takes one file of the signed content type, and nothing after its time', async () => {
     clock = new Date();
-    const url = await storage.uploadUrl('u/photo', 'image/heic', 900);
+    const url = await storage.uploadUrl('u/photo', 'image/heic', 11, 900);
     expect(new URL(url).searchParams.get('X-Amz-SignedHeaders')).toContain('content-type');
+    expect(new URL(url).searchParams.get('X-Amz-SignedHeaders')).toContain('content-length');
     expect(url).not.toContain(stand.secretAccessKey);
 
     const wrongType = await fetch(url, { method: 'PUT', body: 'x', headers: { 'content-type': 'text/html' } });
     expect(wrongType.status).toBe(403);
+    expect(stand.bucket('files').has('u/photo')).toBe(false);
+
+    // The size is signed too: an address for 11 bytes takes no larger file.
+    const wrongSize = await fetch(url, { method: 'PUT', body: 'a much larger file than was signed for', headers: { 'content-type': 'image/heic' } });
+    expect(wrongSize.status).toBe(403);
     expect(stand.bucket('files').has('u/photo')).toBe(false);
 
     const sent = await fetch(url, { method: 'PUT', body: 'photo bytes', headers: { 'content-type': 'image/heic' } });
@@ -108,7 +114,7 @@ describe('the address a browser uploads to', () => {
   });
 
   it("answers the web app's browser, and no other site's", async () => {
-    const url = await storage.uploadUrl('u/cors', 'image/png', 900);
+    const url = await storage.uploadUrl('u/cors', 'image/png', 4, 900);
     const ask = (origin: string) => fetch(url, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'PUT', 'access-control-request-headers': 'content-type' } });
     const ours = await ask(ORIGIN);
     expect(ours.status).toBe(204);

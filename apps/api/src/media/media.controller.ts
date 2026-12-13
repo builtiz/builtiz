@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException, Body } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException, Body } from '@nestjs/common';
 import { IMAGE_UPLOAD_MAX_BYTES, UPLOAD_CONTENT_TYPES, type Media, type MediaUpload, type UploadContentType } from '@builtiz/contracts';
 import { media as mediaTable, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -45,7 +45,9 @@ export class MediaController {
       throw new BadRequestException("Builtiz couldn't read the image's size. Send `bytes` as a whole number. Nothing was uploaded.");
     }
     if (bytes > IMAGE_UPLOAD_MAX_BYTES) throw new BadRequestException(`An image can be at most ${IMAGE_UPLOAD_MAX_BYTES / 1_000_000} MB. Nothing was uploaded.`);
-    return startUpload(this.db, storage, currentAccount(request), contentType as UploadContentType);
+    const started = await startUpload(this.db, storage, currentAccount(request), contentType as UploadContentType, bytes);
+    if (started === 'too_many') throw new HttpException('Too many images are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.', 429);
+    return started;
   }
 
   @Post(':id/done')

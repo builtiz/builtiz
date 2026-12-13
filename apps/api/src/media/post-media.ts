@@ -1,0 +1,128 @@
+import type { AttachedMedia, MediaChoices, PostNetwork } from '@builtiz/contracts';
+import { imageProblems, imagesFor, RULES, type ImageProblem } from '@builtiz/connectors/rules';
+import { draftMedia, draftMediaChoices, draftMediaNetworks, media, postMedia, type Database, type TxDatabase } from '@builtiz/db';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import type { Refusal } from '../networks/schedule-checks.js';
+import { readDraftMedia, readMediaChoices } from './draft-media.js';
+import { fileUrl, lockReadyMedia } from './media.js';
+
+/**
+ * The images a post goes out with: chosen from its draft's images for the post's network, checked by the one set
+ * of rules the composer uses too (packages/connectors, `imageProblems`), and copied onto the post at approval, as
+ * its words are. Later changes to the draft reach the post only with Update post.
+ */
+
+type Reader = Database | TxDatabase;
+type Image = Pick<AttachedMedia, 'id' | 'contentType' | 'description'>;
+
+/** Why a network cannot take these images, as a sentence and what to do. */
+function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal> {
+  const name = RULES[network].name;
+  switch (problem.kind) {
+    case 'not_taken':
+      return { reason: `${name} doesn't post images from Builtiz yet.`, more: `Post the words alone on ${name}, or leave it out.` };
+    case 'too_many':
+      return { reason: `${name} takes up to ${problem.max} images in a post. This one has ${problem.count}.`, more: `Choose the images for ${name}.` };
+    case 'description_too_long': {
+      const over = problem.length - problem.max;
+      return { reason: `Image ${problem.position}'s description is ${over.toLocaleString('en-US')} ${over === 1 ? 'character' : 'characters'} over for ${name}.`, more: 'Shorten it.' };
+    }
+    case 'gif_not_taken':
+      return { reason: `${name} doesn't take GIFs.`, more: `Choose other images for ${name}.` };
+    case 'gif_not_alone':
+      return { reason: `${name} takes 1 GIF on its own.`, more: `Choose the images for ${name}.` };
+    case 'text_too_long': {
+      const over = problem.length - problem.max;
+      return { reason: over === 1 ? `Cut 1 character to post this with images on ${name}.` : `Cut ${over.toLocaleString('en-US')} characters to post this with images on ${name}.`, more: `${name} takes ${problem.max.toLocaleString('en-US')} characters with images.` };
+    }
+  }
+}
+
+/** What stops these images, as approved, from going to a network; undefined when nothing does. */
+export function refuseImages(network: PostNetwork, images: readonly Image[], text: string): Required<Refusal> | undefined {
+  const [first] = imageProblems(network, images, text);
+  return first ? sentence(network, first) : undefined;
+}
+
+/** The images one network gets of a draft's, by its choice: none, the ticked ones, or the first it can take. */
+export function chooseImages<T extends Image>(network: PostNetwork, all: readonly T[], choices: MediaChoices): T[] {
+  const choice = network === 'test' ? undefined : choices[network];
+  if (choice?.mode === 'none') return [];
+  // A network that posts no images yet is given them all, so the check says so: never dropped quietly.
+  if (!RULES[network].images) return [...all];
+  return imagesFor(network, all, choice?.mode === 'chosen' ? choice.mediaIds : null);
+}
+
+/** For one draft, read once: each network's images, or why it cannot take them with these words. */
+export async function imagesOfDraft(db: Reader, draftId: string): Promise<(network: PostNetwork, text: string) => { images: AttachedMedia[] } | { refusal: Required<Refusal> }> {
+  const all = await readDraftMedia(db, draftId);
+  const choices = all.length > 0 ? await readMediaChoices(db, draftId, all.map((image) => image.id)) : {};
+  return (network, text) => {
+    const images = chooseImages(network, all, choices);
+    const refusal = refuseImages(network, images, text);
+    return refusal ? { refusal } : { images };
+  };
+}
+
+/**
+ * Writes a post's images, replacing any it had (Update post). The files are locked first, so a delete of one
+ * waits and then finds it on a post. A network's saved copies of the old images go with their rows.
+ */
+export async function copyToPost(tx: TxDatabase, accountId: string, postId: string, images: readonly AttachedMedia[]): Promise<void> {
+  await tx.delete(postMedia).where(eq(postMedia.postId, postId));
+  if (images.length === 0) return;
+  const found = await lockReadyMedia(tx, accountId, images.map((image) => image.id));
+  if (found.length !== images.length) throw new Error('An image of the draft is gone.');
+  await tx.insert(postMedia).values(images.map((image, position) => ({ postId, mediaId: image.id, position, description: image.description })));
+}
+
+/** The images of each of these posts, in order. A deleted file (a post long gone out) is left out. */
+export async function readPostMedia(db: Reader, postIds: string[]): Promise<Map<string, AttachedMedia[]>> {
+  const answer = new Map<string, AttachedMedia[]>();
+  if (postIds.length === 0) return answer;
+  const rows = await db
+    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes })
+    .from(postMedia)
+    .innerJoin(media, eq(media.id, postMedia.mediaId))
+    .where(and(inArray(postMedia.postId, postIds), isNull(media.deletedAt)))
+    .orderBy(asc(postMedia.position));
+  for (const row of rows) {
+    const list = answer.get(row.postId) ?? [];
+    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0 });
+    answer.set(row.postId, list);
+  }
+  return answer;
+}
+
+/**
+ * For many posts at once (a list page): each post's images, and whether its draft's images for its network now
+ * differ from them (other images, another order, another description): the person has changes not in the post yet.
+ */
+export async function mediaOfPosts(db: Reader, posts: ReadonlyArray<{ id: string; draftId: string; network: PostNetwork }>): Promise<Map<string, { media: AttachedMedia[]; changed: boolean }>> {
+  const answer = new Map<string, { media: AttachedMedia[]; changed: boolean }>();
+  if (posts.length === 0) return answer;
+  const draftIds = [...new Set(posts.map((post) => post.draftId))];
+  const [onPosts, onDrafts, choiceRows, ticks] = await Promise.all([
+    readPostMedia(db, posts.map((post) => post.id)),
+    db
+      .select({ draftId: draftMedia.draftId, id: media.id, description: draftMedia.description, contentType: media.contentType })
+      .from(draftMedia)
+      .innerJoin(media, eq(media.id, draftMedia.mediaId))
+      .where(and(inArray(draftMedia.draftId, draftIds), isNull(media.deletedAt)))
+      .orderBy(asc(draftMedia.position), asc(draftMedia.id)),
+    db.select().from(draftMediaChoices).where(inArray(draftMediaChoices.draftId, draftIds)),
+    db.select().from(draftMediaNetworks).where(inArray(draftMediaNetworks.draftId, draftIds)),
+  ]);
+  for (const post of posts) {
+    const mine = onPosts.get(post.id) ?? [];
+    const all = onDrafts.filter((row) => row.draftId === post.draftId).map((row) => ({ id: row.id, description: row.description, contentType: row.contentType ?? '' }));
+    const choices: MediaChoices = {};
+    for (const choice of choiceRows.filter((row) => row.draftId === post.draftId)) {
+      choices[choice.network] = choice.mode === 'none' ? { mode: 'none' } : { mode: 'chosen', mediaIds: ticks.filter((tick) => tick.draftId === post.draftId && tick.network === choice.network).map((tick) => tick.mediaId) };
+    }
+    const now = chooseImages(post.network, all, choices);
+    const changed = now.length !== mine.length || now.some((image, at) => image.id !== mine[at]!.id || image.description !== mine[at]!.description);
+    answer.set(post.id, { media: mine, changed });
+  }
+  return answer;
+}

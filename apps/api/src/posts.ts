@@ -1,7 +1,7 @@
-import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
+import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
-import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
 import { planMonth, type Billing } from './billing/plans.js';
@@ -10,6 +10,7 @@ import { nothingCanStillPost } from './late-success.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { copyToPost, imagesOfDraft, mediaOfPosts, readPostMedia, refuseImages } from './media/post-media.js';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -115,7 +116,16 @@ function selectPosts(db: Reader) {
 /** One post of the account that is not canceled. A canceled one answers "not found", as a missing one does. */
 export async function readPost(db: Reader, accountId: string, id: string): Promise<Post | undefined> {
   const [row] = await selectPosts(db).where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])));
-  return row ? toPost(row) : undefined;
+  return row ? (await withMedia(db, [toPost(row)]))[0] : undefined;
+}
+
+/**
+ * Adds each post's images, and counts a change of the draft's images as "changed", as a change of its words is.
+ * A few reads for the whole list, however long it is.
+ */
+async function withMedia<T extends Pick<Post, 'id' | 'draftId' | 'network' | 'changed'>>(db: Reader, list: T[]): Promise<Array<T & { media: AttachedMedia[] }>> {
+  const found = await mediaOfPosts(db, list);
+  return list.map((post) => ({ ...post, media: found.get(post.id)?.media ?? [], changed: post.changed || (found.get(post.id)?.changed ?? false) }));
 }
 
 /** The draft's posts that are not canceled, one per social account (and one on the test network), oldest first. */
@@ -123,7 +133,7 @@ export async function readPostsOfDraft(db: Reader, accountId: string, draftId: s
   const rows = await selectPosts(db)
     .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
     .orderBy(asc(posts.createdAt), asc(posts.id));
-  return rows.map(toPost);
+  return withMedia(db, rows.map(toPost));
 }
 
 /** A draft's words for one network: its version for that network, else the shared words. */
@@ -322,9 +332,14 @@ export async function schedule(
       ]);
       if (twice) return { kind: 'refused', ...twice };
       const words = await wordsOf(tx, draftId);
+      const images = await imagesOfDraft(tx, draftId);
       for (const place of due) {
         const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax);
         if (reason) return { kind: 'refused', reason };
+        // The draft's images for this network, by the rules the composer shows: a network that cannot take them
+        // is refused in words, never posted with the images quietly left off.
+        const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
+        if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
       }
       if (input.publishAt !== 'now') {
         const reason = refuseTime(input.publishAt);
@@ -406,6 +421,9 @@ export async function schedule(
           .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold, ...(by ? { assistantId: by.assistantId } : {}) })
           .returning({ id: posts.id, publishAt: posts.publishAt, approvedAt: posts.approvedAt });
         if (!row) throw new Error('Insert returned no row.');
+        // The images are approved with the words: copied now, as `text` is.
+        const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
+        if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
         written.push(row.id);
         scheduled.push({ id: row.id, network: place?.network ?? null, publishAt: row.publishAt, approvedAt: row.approvedAt, assistantId: by?.assistantId ?? null, ...(waits ? { heldFor: hold.problem as 'needs_reconnecting' | 'account_cannot_post' } : {}) });
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
@@ -732,7 +750,10 @@ export async function updateText(db: Database, accountId: string, id: string, re
     const text = (await wordsOf(tx, row.draftId))(network);
     const reason = refuseText(text, network, row.textMax);
     if (reason) return { kind: 'refused', reason };
+    const pictured = (await imagesOfDraft(tx, row.draftId))(network, text);
+    if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    await copyToPost(tx, accountId, id, pictured.images);
     // New words may spend an allowance the old ones did not (a link added on X); the old words say whether they do.
     const over = await overCount(tx, check, [id], true, new Map([[id, row.text]]));
     if (over) throw new Undone<UpdateResult>({ kind: 'refused', ...over });
@@ -771,6 +792,10 @@ export async function changeSocialAccount(
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     const reason = refuseText(row.text, place.network, place.textMax);
     if (reason) return { kind: 'refused', reason };
+    // The post's images, as approved, must fit the new network too.
+    const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
+    const unfit = refuseImages(place.network, pictures, row.text);
+    if (unfit) return { kind: 'refused', ...unfit };
     // One account per post on a network that asks for it (X): the draft's other live posts count.
     const others = await tx
       .select({ id: socialAccounts.id, network: socialAccounts.network })
@@ -796,6 +821,8 @@ export async function changeSocialAccount(
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
       .returning({ id: posts.id });
     if (moved) {
+      // A network's own copy of an image is the old account's: the new account uploads its own.
+      if (place.id !== row.socialAccountId) await tx.update(postMedia).set({ networkMediaId: null, networkMediaSavedAt: null }).where(eq(postMedia.postId, id));
       await queue.schedulePublish(id, laneOf({ socialAccountId: place.id, accountId }), row.publishAt, executor);
       // The draft now goes to the new account, and no longer to the old one unless another of its posts is there.
       await tx.insert(draftSocialAccounts).values({ draftId: draft.id, socialAccountId: place.id }).onConflictDoNothing();
@@ -875,7 +902,7 @@ export async function listPosts(
   const page = rows.slice(0, PAGE_SIZE);
   const last = page.at(-1);
   return {
-    posts: page.map(toSummary),
+    posts: await withMedia(db, page.map(toSummary)),
     total: total?.total ?? 0,
     next: rows.length > PAGE_SIZE && last ? encodeCursor(last) : null,
   };
@@ -887,7 +914,7 @@ export async function listPostsBetween(db: Reader, accountId: string, from: Date
     .where(and(eq(posts.accountId, accountId), gte(posts.publishAt, from), lt(posts.publishAt, to), inArray(posts.status, [...LIVE_POST_STATUSES])))
     .orderBy(asc(posts.publishAt), asc(posts.id))
     .limit(RANGE_LIMIT + 1);
-  return { posts: rows.slice(0, RANGE_LIMIT).map(toSummary), complete: rows.length <= RANGE_LIMIT };
+  return { posts: await withMedia(db, rows.slice(0, RANGE_LIMIT).map(toSummary)), complete: rows.length <= RANGE_LIMIT };
 }
 
 function toSummary(row: Row): PostSummary {
@@ -984,12 +1011,17 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     }
     const words = await wordsOf(tx, draftId);
     const networkOf = (row: { network: string }) => (row.network === 'fake' ? 'test' : (row.network as PostNetwork));
+    const images = await imagesOfDraft(tx, draftId);
     for (const row of waiting) {
       const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax);
       if (reason) return { kind: 'refused', reason };
+      const pictured = images(networkOf(row), words(networkOf(row)));
+      if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     }
     for (const row of waiting) {
       await tx.update(posts).set({ text: words(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
+      const pictured = images(networkOf(row), words(networkOf(row)));
+      if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
     }
     const over = await overCount(tx, check, waiting.map((row) => row.id), true, new Map(waiting.map((row) => [row.id, row.text])));
     if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });

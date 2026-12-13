@@ -58,11 +58,29 @@ export async function readMedia(db: Reader, accountId: string, id: string): Prom
   return row ? toMedia(row) : undefined;
 }
 
-/** Starts an upload: a row for the file, and an address the browser can PUT exactly this type to. */
-export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType): Promise<MediaUpload> {
-  const [row] = await db.insert(media).values({ accountId, kind: 'image' }).returning();
-  if (!row) throw new Error('Insert returned no row.');
-  const uploadUrl = await storage.uploadUrl(uploadKey(row.id), contentType, UPLOAD_SECONDS);
+/** How many uploads one account can have open (started, not yet checked) at once. */
+export const OPEN_UPLOADS_MAX = 40;
+
+/**
+ * Starts an upload: a row for the file, and an address the browser can PUT exactly this type and size to.
+ * `too_many`: the account already has `OPEN_UPLOADS_MAX` uploads open, so nobody fills storage with files that
+ * are never used; the sweep clears unfinished ones after a day. The account's row is locked for the count, so
+ * requests sent at once cannot each see room.
+ */
+export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType, bytes: number): Promise<MediaUpload | 'too_many'> {
+  const row = await inTransaction(db, async ({ db: tx }) => {
+    await tx.execute(sql`select 1 from accounts where id = ${accountId} for update`);
+    const [open] = await tx
+      .select({ total: sql<number>`count(*)::int` })
+      .from(media)
+      .where(and(eq(media.accountId, accountId), isNull(media.uploadedAt), isNull(media.deletedAt), isNull(media.problem)));
+    if ((open?.total ?? 0) >= OPEN_UPLOADS_MAX) return undefined;
+    const [created] = await tx.insert(media).values({ accountId, kind: 'image' }).returning();
+    if (!created) throw new Error('Insert returned no row.');
+    return created;
+  });
+  if (!row) return 'too_many';
+  const uploadUrl = await storage.uploadUrl(uploadKey(row.id), contentType, bytes, UPLOAD_SECONDS);
   return { media: toMedia(row), uploadUrl, contentType, expiresAt: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
 }
 

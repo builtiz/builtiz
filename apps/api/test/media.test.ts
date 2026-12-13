@@ -6,7 +6,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { checkUpload, deleteMedia, removeDeletedFiles, sweepMedia, uploadKey } from '../src/media/media.js';
+import { checkUpload, deleteMedia, OPEN_UPLOADS_MAX, removeDeletedFiles, sweepMedia, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { saveDraft } from '../src/drafts.js';
@@ -94,7 +94,10 @@ describe('POST /api/media: starting an upload', () => {
     // Another type than the one signed is refused by storage itself.
     const wrong = await fetch(started.body.uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: new Uint8Array(4) });
     expect(wrong.status).toBe(403);
-    const right = await fetch(started.body.uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: new Uint8Array(4) });
+    // So is another size than the one said: an address for 1,000 bytes cannot store a larger file.
+    const larger = await fetch(started.body.uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: new Uint8Array(1001) });
+    expect(larger.status).toBe(403);
+    const right = await fetch(started.body.uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: new Uint8Array(1000) });
     expect(right.status).toBe(200);
     expect(files().has(uploadKey(started.body.media.id))).toBe(true);
   });
@@ -107,6 +110,18 @@ describe('POST /api/media: starting an upload', () => {
     await http().post('/api/media').send({ contentType: 'image/jpeg' }).expect(400);
     await http().post('/api/media').send('nonsense').expect(400);
     expect(await handle.db.select().from(media)).toHaveLength(0);
+  });
+
+  it('lets one account have only so many uploads open at once, and frees room as they finish', async () => {
+    await handle.db.insert(media).values(Array.from({ length: OPEN_UPLOADS_MAX - 1 }, () => ({ accountId: me.accountId })));
+    // Sent at once for the last free place: one gets it.
+    const both = await Promise.all([http().post('/api/media').send({ contentType: 'image/png', bytes: 10 }), http().post('/api/media').send({ contentType: 'image/png', bytes: 10 })]);
+    expect(both.map((answer) => answer.status).sort()).toEqual([201, 429]);
+    expect(both.find((answer) => answer.status === 429)!.body.message).toBe('Too many images are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.');
+    // Another account is not counted, and a finished upload makes room.
+    await someoneElse.agent.post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
+    await handle.db.update(media).set({ problem: 'not_an_image' }).where(eq(media.id, both.find((answer) => answer.status === 201)!.body.media.id));
+    await http().post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
   });
 
   it('needs a signed-in person', async () => {
@@ -274,8 +289,8 @@ describe('the sweep of files', () => {
   const dayAgo = (days: number) => sql`now() - make_interval(days => ${days})`;
 
   it('removes an upload never finished after a day, and leaves a newer one', async () => {
-    const old = await http().post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
-    const fresh = await http().post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
+    const old = await http().post('/api/media').send({ contentType: 'image/png', bytes: 4 }).expect(201);
+    const fresh = await http().post('/api/media').send({ contentType: 'image/png', bytes: 4 }).expect(201);
     await fetch(old.body.uploadUrl, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: new Uint8Array(4) });
     await handle.db.update(media).set({ createdAt: dayAgo(2) }).where(eq(media.id, old.body.media.id));
     const swept = await sweepMedia({ db: handle.db, storage });

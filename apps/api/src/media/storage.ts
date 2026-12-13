@@ -89,13 +89,14 @@ export function createStorage(config: StorageConfig) {
     config,
 
     /**
-     * An address a browser can PUT one file to, for `seconds`. The content type is part of the signature: a
-     * browser that sends another type is refused by storage.
+     * An address a browser can PUT one file to, for `seconds`. The content type and the size in bytes are part of
+     * the signature: a browser that sends another type, or a file of another size, is refused by storage, so an
+     * address signed for a small image cannot be used to store a large file.
      */
-    async uploadUrl(key: string, contentType: string, seconds: number): Promise<string> {
+    async uploadUrl(key: string, contentType: string, bytes: number, seconds: number): Promise<string> {
       const url = new URL(address(key));
       url.searchParams.set('X-Amz-Expires', String(seconds));
-      const signed = await client.sign(url.toString(), { method: 'PUT', headers: { 'content-type': contentType }, aws: { signQuery: true, allHeaders: true } });
+      const signed = await client.sign(url.toString(), { method: 'PUT', headers: { 'content-type': contentType, 'content-length': String(bytes) }, aws: { signQuery: true, allHeaders: true } });
       return signed.url;
     },
 
