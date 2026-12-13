@@ -259,7 +259,8 @@ export async function saveConnection(
       .set({ status: 'scheduled', problem: null, notBefore: null })
       // A post held because the plan did not cover it waits for the person (Schedule again) or, held ahead of its time,
       // for the plan (`releasePlanHolds`): never for a reconnect.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.publishAt} > now()`))
+      // Nor one Builtiz paused after a restore: only the person's "Post as planned" sends it (posts.ts).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`, sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
     // A post left waiting for the person only because its account could not be read (disconnected, a sign-in that

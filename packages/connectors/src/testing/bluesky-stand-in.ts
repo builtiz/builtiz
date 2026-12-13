@@ -223,6 +223,22 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           if (at >= 0) stand.records.splice(at, 1);
           return send(res, 200, {});
         }
+        case 'com.atproto.repo.listRecords': {
+          if (failingReads > 0) {
+            failingReads -= 1;
+            return send(res, 503, { error: 'ServiceUnavailable', message: 'try later' });
+          }
+          // As the published server code does: newest key first, 100 at most, and the cursor is the last key returned.
+          const did = url.searchParams.get('repo') ?? '';
+          const limit = Math.min(Number(url.searchParams.get('limit') ?? 50), 100);
+          const cursor = url.searchParams.get('cursor');
+          const all = stand.records.filter((r) => r.did === did && (cursor === null || r.rkey < cursor)).sort((a, b) => (a.rkey < b.rkey ? 1 : -1));
+          const page = all.slice(0, limit);
+          return send(res, 200, {
+            records: page.map((r) => ({ uri: `at://${did}/app.bsky.feed.post/${r.rkey}`, cid: 'bafyrei', value: r.record })),
+            ...(page.length > 0 ? { cursor: page.at(-1)!.rkey } : {}),
+          });
+        }
         case 'com.atproto.repo.getRecord': {
           if (failingReads > 0) {
             failingReads -= 1;

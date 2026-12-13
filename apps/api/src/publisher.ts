@@ -356,7 +356,8 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed.
+ * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed, or on hold for the person when
+ * the post came back in a restore from a backup.
  * A read error throws, so the queue retries with growing waits.
  * `includeFailed` lets a later confirmation override a failed status.
  * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
@@ -365,7 +366,7 @@ export async function checkPost(
   deps: PublisherDeps,
   postId: string,
   options: { includeFailed?: boolean } = {},
-): Promise<'posted' | 'failed' | 'skipped'> {
+): Promise<'posted' | 'failed' | 'on_hold' | 'skipped'> {
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -390,6 +391,28 @@ export async function checkPost(
     return 'posted';
   }
   if (post.status !== 'unconfirmed') return 'skipped';
+  // A post the settle step of a restore sent to be checked (restore-settle.ts): "absent" is what the network says of
+  // the copy's words, key and social account, and the person may have changed any of them after the backup, or moved
+  // the post to drafts. So it is neither failed nor sent again: it waits on hold, and the person says what happens.
+  // Only for the restore's own check: once a try has gone out since, an absent answer means what it always does.
+  if (post.restoredAt) {
+    const held = await deps.db
+      .update(posts)
+      .set({ status: 'on_hold', problem: 'posting_paused', notBefore: null, lastError: 'Not found on the network after a restore from a backup.' })
+      .where(
+        and(
+          eq(posts.id, postId),
+          eq(posts.status, 'unconfirmed'),
+          sql`${posts.problem} is distinct from 'unclear'`,
+          sql`not exists (select 1 from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id} and ${publishAttempts.armedAt} > ${posts.restoredAt})`,
+        ),
+      )
+      .returning({ id: posts.id, at: sql<Date>`now()` });
+    if (held[0]) {
+      sendEvent(deps.db, post.accountId, 'post_on_hold', { post_id: postId, network: countedNetwork(post.network), reason: 'posting_paused' }, { seed: `restore:${postId}`, at: new Date(held[0].at) });
+      return 'on_hold';
+    }
+  }
   const failed = await deps.db
     .update(posts)
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })

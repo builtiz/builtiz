@@ -23,7 +23,7 @@ import { placeChecker, refusalSentence, type CheckPlace } from './networks/sched
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
+import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, postAsPlanned, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -367,6 +367,21 @@ export class PostsController {
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     throw new ConflictException('This post no longer needs your answer. Nothing was changed.');
+  }
+
+  /**
+   * "Post as planned": the person's yes for a post Builtiz paused after it restored its data from a backup. The post
+   * goes at its own time. Safe to send twice.
+   */
+  @Post('posts/:id/post-as-planned')
+  @HttpCode(200)
+  async postAsPlanned(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await postAsPlanned(this.db, this.queue, currentAccount(request), id);
+    if (result.kind === 'done') return result.post;
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'time_passed') throw new ConflictException("This post's time has passed. Nothing was posted. Pick a time and schedule it again.");
+    throw new ConflictException('Builtiz did not pause this post. Nothing was changed.');
   }
 
   /** Undo of Move to drafts, shortly after it. */

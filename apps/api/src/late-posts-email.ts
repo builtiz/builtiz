@@ -32,7 +32,7 @@ export async function emailLatePosts(db: Database, mailer: Mailer, appUrl: strin
       .from(memberships)
       .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
       .where(and(eq(memberships.accountId, late.accountId), eq(memberships.role, 'owner')));
-    for (const owner of owners) await mailer.send(latePostsEmail({ to: owner.email, tooLate: late.tooLate, unreachable: late.unreachable, link: `${appUrl}/scheduled` }));
+    for (const owner of owners) await mailer.send(latePostsEmail({ to: owner.email, tooLate: late.tooLate, unreachable: late.unreachable, link: `${appUrl}/calendar` }));
     return owners.length;
   } catch (error) {
     console.error(`[late-posts] the email about posts that were not posted was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);

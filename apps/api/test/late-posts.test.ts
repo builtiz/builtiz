@@ -211,11 +211,11 @@ describe('24 hours late', () => {
   });
 
   it('the email says how many posts, that nothing was posted, and what to do', () => {
-    const email = latePostsEmail({ to: 'maya@example.com', tooLate: 2, unreachable: 1, link: 'https://app.example/scheduled' });
+    const email = latePostsEmail({ to: 'maya@example.com', tooLate: 2, unreachable: 1, link: 'https://app.example/calendar' });
     expect(email.subject).toBe('3 posts were not posted');
     expect(email.text).toContain('Builtiz was more than 24 hours late with 2 posts, so it did not post them.');
     expect(email.text).toContain('Builtiz could not reach the network for 24 hours, so 1 post failed.');
     expect(email.text).toContain('Nothing was posted.');
-    expect(email.text.trim().endsWith('https://app.example/scheduled')).toBe(true);
+    expect(email.text.trim().endsWith('https://app.example/calendar')).toBe(true);
   });
 });

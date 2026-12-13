@@ -533,4 +533,12 @@ export interface Connector {
    * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
    */
   findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
+  /**
+   * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
+   * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts
+   * created at or after `sentAfter`. It answers `absent` only when it read every post back to `sentAfter`; when
+   * there are more than it reads, `cannot_check`, and the person is asked. A network without it cannot say. Throws on a
+   * read that failed.
+   */
+  findPostByWords?(ctx: CallContext, lookup: Pick<PostLookup, 'text' | 'sentAfter'>): Promise<Found | 'absent' | 'cannot_check'>;
 }
