@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -353,6 +353,23 @@ describe("the caller's address", () => {
   });
 });
 
+describe('the warning at start', () => {
+  it('says so when the API is behind this proxy and no caller address can be passed on (audit, 13 Dec)', () => {
+    // Every sign-in guess would then count as one caller, so a few wrong guesses lock everyone out.
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40) })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '0' })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: 'one' })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1.5' })).toBe(true);
+  });
+
+  it('says nothing when a proxy in front is counted, or when the API is not behind this proxy (a copy on one machine)', () => {
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1' })).toBe(false);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '2' })).toBe(false);
+    expect(callersCountedTogether({})).toBe(false);
+    expect(callersCountedTogether({ PROXY_SECRET: '', TRUSTED_PROXY_HOPS: '0' })).toBe(false);
+  });
+});
+
 describe('what is passed on with a call', () => {
   it('includes the cookie and the account the call is meant for, which the API checks against each other', () => {
     expect([...PASSED_ON].sort()).toEqual(['cookie', 'origin', 'user-agent', 'x-builtiz-account']);
@@ -402,6 +419,7 @@ describe('the LinkedIn sign-in round trip', () => {
   it('passes on the answer to "did it reach the network?"', () => {
     expect(forwarded('POST', `posts/${ID}/settle`)).toBe(`/api/posts/${ID}/settle`);
     expect(forwarded('GET', `posts/${ID}/settle`)).toBe('refused 404');
+    expect(forwarded('POST', `posts/${ID}/post-as-planned`)).toBe(`/api/posts/${ID}/post-as-planned`);
   });
 });
 

@@ -12,6 +12,7 @@ import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { readServerApp } from '../src/networks/server-apps.js';
 import { freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { changeSocialAccount } from '../src/posts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -953,10 +954,25 @@ describe('the engine, for what the three networks need', () => {
     expect(await read(id)).toMatchObject({ status: 'posted', text: 'the earlier words' });
   });
 
+  it('choosing the same social account again keeps the post\'s key, so an earlier try that reached the network is still found (audit, 13 Dec)', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('stored_limited');
+    const id = await newPost(row);
+    expect(await publishPost(deps, id)).toBe('limited');
+    const key = (await read(id)).postKey;
+    expect(await changeSocialAccount(handle.db, queue, row.accountId, id, row.id)).toMatchObject({ kind: 'done' });
+    expect((await read(id)).postKey).toBe(key);
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(1);
+  });
+
   it('a post the network holds under earlier words is recorded with them, and the check is told when it was sent', async () => {
     const row = await connected(new FakeConnector('exact', { networkKey: true }));
     fake.next('lost_reply');
     const id = await newPost(row, 'the new words', new Date(Date.now() - 3_600_000));
+    // An hour late: it goes at the moment the sweeper gave it (late-posts.test.ts), not at its job's old time.
+    await handle.db.update(posts).set({ notBefore: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     fake.foundAs = 'the earlier words';
     expect(await checkPost(deps, id)).toBe('posted');

@@ -14,7 +14,7 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 | **B. One ruled table:** a row per limit, a column per plan | Shortest; differences side by side, in the brand's ruled look | Three narrow columns on a phone; reads as a spreadsheet |
 | **C. Free first, paid side by side** | Makes Free the clear start | Paid cards cramped on a phone |
 
-**Recommendation: A.** What would change it: price conversations showing people compare line by line (then B's rows go under A's cards on a wide screen). **Confidence: 70%.**
+**Recommendation: A.** What would change it: people saying they compare line by line (then B's rows go under A's cards on a wide screen). **Confidence: 70%.**
 
 ## 2. Show the pricing page before billing opens, so Paddle can approve the domains?
 
@@ -24,11 +24,11 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 
 | Option | Pros | Cons | Cost |
 | --- | --- | --- | --- |
-| **A. Pricing page now; payment only in the app.** builtiz.com/pricing goes live with the plans under "Plans start when Builtiz opens." and "Email me at launch"; the terms and refund page name Paddle; Paddle.js runs only on the app's checkout and `app.builtiz.com/pay` | Unblocks the review weeks before launch; builtiz.com keeps "no cookies, nothing from another site"; the price talks can point at a real page | Prices are public before the price talks end; a change after is a pull request | Prices visible to competitors earlier |
-| **B. Pricing page only at launch** | Prices stay private until the talks end | The domain review waits until then, and launch may wait on it | Possible days of delay at launch |
+| **A. Pricing page now; payment only in the app.** builtiz.com/pricing goes live with the plans under "Plans start when Builtiz opens." and "Email me at launch"; the terms and refund page name Paddle; Paddle.js runs only on the app's checkout and `app.builtiz.com/pay` | Unblocks the review weeks before launch; builtiz.com keeps "no cookies, nothing from another site" | Prices are public before launch; a change after is a pull request | Prices visible to competitors earlier |
+| **B. Pricing page only at launch** | Prices stay private until launch | The domain review waits until then, and launch may wait on it | Possible days of delay at launch |
 | **C. Pricing page now, with checkout on builtiz.com too** | One step fewer for an existing account | Breaks the site's no-third-party rule; Retain runs on the site | A rule change |
 
-**Recommendation: A.** What would change it: Paddle answering that `app.builtiz.com` must itself show the terms, refund policy, privacy policy and pricing in its navigation (the sign-in card links only the terms and privacy policy today), which adds those links to the app; or the price conversations moving the numbers a lot, which argues for B. Option A changes the site guide's rule 2 ("decided is not built") for this one page, under "Plans start when Builtiz opens.". **Confidence: 70%.**
+**Recommendation: A.** What would change it: Paddle answering that `app.builtiz.com` must itself show the terms, refund policy, privacy policy and pricing in its navigation (the sign-in card links only the terms and privacy policy today), which adds those links to the app; or the prices changing a lot before launch, which argues for B. Option A changes the site guide's rule 2 ("decided is not built") for this one page, under "Plans start when Builtiz opens.". **Confidence: 70%.**
 
 ## 3. When a plan ends or gets smaller, what happens to posts already scheduled?
 
@@ -67,7 +67,7 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 | **A. Each post to each account counts** | Matches what posts and what X charges; one rule for X and Free | Free's 15 is 5 announcements on three networks |
 | **B. Each draft counts once off X** (X still per account) | Free goes further | Two rules to explain |
 
-**Recommendation: A**, said on the page: "15 posts a month, each network counted". The month stays UTC, as X's caps today. What would change it: price conversations showing 15 feels small, which moves the number, not the rule. **Confidence: 65%.**
+**Recommendation: A**, said on the page: "15 posts a month, each network counted". The month stays UTC, as X's caps today. What would change it: people saying 15 feels small, which moves the number, not the rule. **Confidence: 65%.**
 
 ## Also
 

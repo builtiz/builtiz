@@ -47,8 +47,16 @@ describe('BILLING and BILLING_ACCOUNTS at start-up', () => {
 
   it('refuses live until checkout exists, so no paying person is put on Free', () => {
     expect(CHECKOUT_READY).toBe(false);
-    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on' })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
-    expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID })).toThrow('BILLING=live needs checkout');
+    const SENTRY_DSN = 'https://key@errors.example/1';
+    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+    expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID, SENTRY_DSN })).toThrow('BILLING=live needs checkout');
+  });
+
+  it("refuses live without error reports: billing's alarms reach a person only through them; the sandbox runs without", () => {
+    for (const SENTRY_DSN of [undefined, '', '  ']) {
+      expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN })).toThrow('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
+    }
+    expect(readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on' })).toBeDefined();
   });
 
   it('PLANS holds the 2 Dec numbers', () => {
@@ -242,7 +250,7 @@ describe('plans through the API and the worker', () => {
     // The same Bluesky account again is a reconnect, never a new one.
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:one'))).kind).toBe('connected');
     // Another network has its own count.
-    expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', { ...connection('109'), account: { ...connection('109').account, serverUrl: 'https://mastodon.social' } })).kind).toBe('connected');
+    expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', { ...connection('109'), account: { ...connection('109').account, serverUrl: 'https://social.example' } })).kind).toBe('connected');
     // A disconnected account frees its place; connecting it again counts as new.
     await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.networkAccountId, 'did:plc:one'));
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:two'))).kind).toBe('connected');

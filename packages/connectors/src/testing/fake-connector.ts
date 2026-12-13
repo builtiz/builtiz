@@ -5,6 +5,8 @@ import type { NetworkRules } from '../rules-shape.js';
 export type FakeCreate = 'ok' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
 
 export interface FakeOptions {
+  /** A network read by key (`exact`) that can also look for a post by its words (`findPostByWords`), as Bluesky can. */
+  wordsRead?: boolean;
   /** The network names each post itself in `prepare` (Threads' container id), and that name is the post's key. */
   networkKey?: boolean;
   /** The network's refusals come before it writes (`refusesBeforeWriting`, as X). */
@@ -53,8 +55,17 @@ export class FakeConnector implements Connector {
   private keys = 0;
   private readonly options: FakeOptions;
 
+  /** Only on a network made with `wordsRead`: the read for a post that has no key. */
+  findPostByWords?: (ctx: unknown, lookup: Pick<PostLookup, 'text' | 'sentAfter'>) => Promise<Found | 'absent' | 'cannot_check'>;
+
   constructor(check: 'exact' | 'words' | 'none' = 'exact', options: FakeOptions = {}) {
     this.options = options;
+    if (options.wordsRead) {
+      this.findPostByWords = async (_ctx, lookup) => {
+        const match = this.posts.find((post) => post.text === lookup.text && post.at.getTime() >= lookup.sentAfter.getTime());
+        return match ? { externalId: `fake:${match.key}`, url: `https://fake.example/${match.key}` } : 'absent';
+      };
+    }
     this.rules = {
       name: 'Fake',
       text: { max: 280, count: 'seen' },

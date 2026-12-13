@@ -3,16 +3,16 @@ import { addressHint, addressProblemWords, addressWords, leaving, readAddress } 
 
 describe('a Mastodon address', () => {
   it('is read with or without its first @, with no spaces, the server in small letters', () => {
-    expect(readAddress('@maya@mastodon.social')).toBe('@maya@mastodon.social');
-    expect(readAddress(' maya@Mastodon.Social ')).toBe('@maya@mastodon.social');
-    expect(readAddress('maya_dev@fosstodon.org')).toBe('@maya_dev@fosstodon.org');
+    expect(readAddress('@maya@social.example')).toBe('@maya@social.example');
+    expect(readAddress(' maya@Social.Example ')).toBe('@maya@social.example');
+    expect(readAddress('maya_dev@fosstodon.example')).toBe('@maya_dev@fosstodon.example');
   });
 
   it('is refused when it lacks a part', () => {
-    for (const typed of ['', 'maya', '@maya', 'mastodon.social', '@maya@', '@maya@localhost', 'maya@@mastodon.social']) expect(readAddress(typed)).toBeNull();
+    for (const typed of ['', 'maya', '@maya', 'social.example', '@maya@', '@maya@localhost', 'maya@@social.example']) expect(readAddress(typed)).toBeNull();
     // A copied profile link is read as the address it shows.
-    expect(readAddress('https://Mastodon.Social/@maya/')).toBe('@maya@mastodon.social');
-    expect(readAddress('https://mastodon.social/@maya/123')).toBeNull();
+    expect(readAddress('https://Social.Example/@maya/')).toBe('@maya@social.example');
+    expect(readAddress('https://social.example/@maya/123')).toBeNull();
   });
 
   it('says what to type, where it goes, and each problem in a whole sentence', () => {
@@ -20,7 +20,7 @@ describe('a Mastodon address', () => {
     expect(addressHint('mastodon')).toBe('It looks like @name@mastodon.social. Builtiz opens the sign-in page for your Mastodon account. You allow posting there, then return here.');
     expect(addressProblemWords('mastodon', 'no_address', '')).toBe('Enter your Mastodon address, like @name@mastodon.social.');
     // A server asking Builtiz to wait is not a server Builtiz could not reach.
-    expect(addressProblemWords('mastodon', 'limited', '@maya@mastodon.social')).toBe('Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.');
+    expect(addressProblemWords('mastodon', 'limited', '@maya@social.example')).toBe('Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.');
     expect(addressProblemWords('mastodon', 'address_shape', 'maya')).toBe('That is not a Mastodon address. Write it with both parts, like @name@mastodon.social.');
     expect(addressProblemWords('mastodon', 'address_not_found', 'nobody@one.example')).toBe("Builtiz couldn't find @nobody@one.example. Check the spelling of both parts.");
     expect(addressProblemWords('mastodon', 'network_unreachable', '@maya@down.example')).toBe("Builtiz couldn't reach down.example. Check the part after the last @, or try again in 1 minute.");
@@ -29,7 +29,7 @@ describe('a Mastodon address', () => {
 
 describe('where the browser goes after Continue', () => {
   it('names the host of the sign-in page on the button, and leaves at once, whatever the address\'s domain', () => {
-    expect(leaving('mastodon', 'https://mastodon.social/oauth/authorize?client_id=1')).toBe('Opening mastodon.social…');
+    expect(leaving('mastodon', 'https://social.example/oauth/authorize?client_id=1')).toBe('Opening social.example…');
     // An address whose domain sends people to another host: the host is named; the browser's address bar shows it too.
     expect(leaving('mastodon', 'https://ap.other.example/oauth/authorize')).toBe('Opening ap.other.example…');
   });

@@ -50,7 +50,7 @@ describe('how Mastodon counts characters', () => {
   });
 
   it('counts a mention of someone on another server by its @name only', () => {
-    expect(countMastodon('thanks @maya@mastodon.social!')).toBe('thanks @maya!'.length);
+    expect(countMastodon('thanks @maya@social.example!')).toBe('thanks @maya!'.length);
     expect(countMastodon('thanks @maya')).toBe('thanks @maya'.length);
     // An email address is not a mention.
     expect(countMastodon('mail me@example.com')).toBe('mail me@example.com'.length);
@@ -67,7 +67,7 @@ describe('how Mastodon counts characters', () => {
     const stand = await startMastodonStandIn();
     try {
       stand.autoAllow = true;
-      const { connector, ctx } = await signedIn(stand, 'maya@mastodon.social');
+      const { connector, ctx } = await signedIn(stand, 'maya@social.example');
       const fits = `${'a'.repeat(477)}https://example.com/${'x'.repeat(300)}`;
       expect(await connector.publish(ctx, { text: fits }, 'k1')).toMatchObject({ kind: 'posted' });
       expect(await connector.publish(ctx, { text: `a${fits}` }, 'k2')).toMatchObject({ kind: 'rejected', problem: 'too_long' });
@@ -101,8 +101,8 @@ describe('connecting a Mastodon account', () => {
 
   it('finds the server from an address in any of the shapes people paste', async () => {
     const connector = mastodonConnector({ standInUrl: stand.url });
-    for (const typed of ['@maya@mastodon.social', 'maya@mastodon.social', ' @Maya@Mastodon.Social ', 'https://mastodon.social/@maya']) {
-      expect(await connector.findServer!(typed, base)).toBe(`${stand.url}/s/mastodon.social`);
+    for (const typed of ['@maya@social.example', 'maya@social.example', ' @Maya@Social.Example ', 'https://social.example/@maya']) {
+      expect(await connector.findServer!(typed, base)).toBe(`${stand.url}/s/social.example`);
     }
   });
 
@@ -113,10 +113,10 @@ describe('connecting a Mastodon account', () => {
 
   it('refuses what is not an address, and an address with no account', async () => {
     const connector = mastodonConnector({ standInUrl: stand.url });
-    for (const typed of ['maya', '@maya', 'maya@', 'https://mastodon.social/maya', 'maya@local host']) {
+    for (const typed of ['maya', '@maya', 'maya@', 'https://social.example/maya', 'maya@local host']) {
       await expect(connector.findServer!(typed, base)).rejects.toMatchObject({ problem: 'address_shape' });
     }
-    await expect(connector.findServer!('@nobody@mastodon.social', base)).rejects.toMatchObject({ problem: 'address_not_found' });
+    await expect(connector.findServer!('@nobody@social.example', base)).rejects.toMatchObject({ problem: 'address_not_found' });
   });
 
   it('answers that the server cannot be reached when it does not answer', async () => {
@@ -128,18 +128,18 @@ describe('connecting a Mastodon account', () => {
   it('a real server must be a plain https host', async () => {
     const connector = mastodonConnector({});
     const named = (href: string): BaseContext => ({ ...base, http: { request: async () => answer(200, { links: [{ rel: 'self', type: 'application/activity+json', href }] }) } });
-    expect(await connector.findServer!('@maya@mastodon.social', named('https://mastodon.social/users/maya'))).toBe('https://mastodon.social');
+    expect(await connector.findServer!('@maya@social.example', named('https://social.example/users/maya'))).toBe('https://social.example');
     expect(await connector.findServer!('@maya@example.com', named('https://Social.Example.com/users/maya'))).toBe('https://social.example.com');
-    for (const href of ['http://mastodon.social/users/maya', 'https://mastodon.social:8443/users/maya', 'https://127.0.0.1/users/maya']) {
-      await expect(connector.findServer!('@maya@mastodon.social', named(href))).rejects.toMatchObject({ problem: 'address_not_found' });
+    for (const href of ['http://social.example/users/maya', 'https://social.example:8443/users/maya', 'https://127.0.0.1/users/maya']) {
+      await expect(connector.findServer!('@maya@social.example', named(href))).rejects.toMatchObject({ problem: 'address_not_found' });
     }
   });
 
   it('registers once with the scopes it signs in with, and sends PKCE', async () => {
     const connector = mastodonConnector({ standInUrl: stand.url });
-    const serverUrl = await connector.findServer!('@maya@mastodon.social', base);
+    const serverUrl = await connector.findServer!('@maya@social.example', base);
     const app = await connector.registerApp!(serverUrl, returnTo, base);
-    expect(stand.registrations.get('mastodon.social')).toBe(1);
+    expect(stand.registrations.get('social.example')).toBe(1);
     const address = new URL(connector.signInAddress!({ state: 's'.repeat(30), returnTo, codeChallenge: 'challenge', app: { serverUrl, ...app } }));
     expect(address.origin + address.pathname).toBe(`${serverUrl}/oauth/authorize`);
     expect(Object.fromEntries(address.searchParams)).toMatchObject({ response_type: 'code', client_id: app.clientId, redirect_uri: returnTo, scope: MASTODON_SCOPES, code_challenge: 'challenge', code_challenge_method: 'S256' });
@@ -147,15 +147,15 @@ describe('connecting a Mastodon account', () => {
 
   it('answers "wait" when the server has had too many registrations from us', async () => {
     const connector = mastodonConnector({ standInUrl: stand.url });
-    const serverUrl = await connector.findServer!('@maya@mastodon.social', base);
+    const serverUrl = await connector.findServer!('@maya@social.example', base);
     for (let i = 0; i < 5; i += 1) await connector.registerApp!(serverUrl, returnTo, base);
     await expect(connector.registerApp!(serverUrl, returnTo, base)).rejects.toMatchObject({ problem: 'limited' });
   });
 
   it('connects the person with their address on the server\'s own domain, a stable id per server, and the server\'s limit', async () => {
-    const { ctx } = await signedIn(stand, '@maya@mastodon.social');
-    expect(ctx.account).toMatchObject({ handle: 'maya@mastodon.social', name: 'Maya', serverUrl: `${stand.url}/s/mastodon.social` });
-    expect(ctx.account.networkAccountId).toMatch(/^\d+@mastodon\.social$/);
+    const { ctx } = await signedIn(stand, '@maya@social.example');
+    expect(ctx.account).toMatchObject({ handle: 'maya@social.example', name: 'Maya', serverUrl: `${stand.url}/s/social.example` });
+    expect(ctx.account.networkAccountId).toMatch(/^\d+@social\.example$/);
     expect(Object.keys(ctx.secrets)).toEqual(['token']);
     stand.setLimit('big.example', 1000);
     const big = await signedIn(stand, '@maya@big.example');
@@ -172,7 +172,7 @@ describe('connecting a Mastodon account', () => {
   });
 
   it('reads the server\'s own limit, and leaves the default empty', async () => {
-    expect((await signedIn(stand, '@maya@mastodon.social')).ctx).toBeTruthy();
+    expect((await signedIn(stand, '@maya@social.example')).ctx).toBeTruthy();
     const connector = mastodonConnector({ standInUrl: stand.url });
     const limitOf = async (address: string) => {
       const { createHash } = await import('node:crypto');
@@ -182,7 +182,7 @@ describe('connecting a Mastodon account', () => {
       const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
       return (await connector.finishConnect!({ code, returnTo, codeVerifier: 'w'.repeat(43), app }, base)).textMax;
     };
-    expect(await limitOf('@maya@mastodon.social')).toBeNull();
+    expect(await limitOf('@maya@social.example')).toBeNull();
     expect(await limitOf('@maya@big.example')).toBe(1000);
     stand.setLimit('long.example', 5000);
     expect(await limitOf('@maya@long.example')).toBe(5000);
@@ -203,13 +203,13 @@ describe('connecting a Mastodon account', () => {
   });
 
   it('refuses a username Mastodon does not allow, so an address never names another domain', async () => {
-    stand.signInAs('mastodon.social', 'maya@phish.example');
-    await expect(signedIn(stand, '@maya@mastodon.social')).rejects.toMatchObject({ problem: 'network_unreachable' });
+    stand.signInAs('social.example', 'maya@phish.example');
+    await expect(signedIn(stand, '@maya@social.example')).rejects.toMatchObject({ problem: 'network_unreachable' });
   });
 
   it('refuses an account waiting for approval', async () => {
-    stand.pending('mastodon.social', 'maya');
-    await expect(signedIn(stand, '@maya@mastodon.social')).rejects.toMatchObject({ problem: 'account_cannot_post' });
+    stand.pending('social.example', 'maya');
+    await expect(signedIn(stand, '@maya@social.example')).rejects.toMatchObject({ problem: 'account_cannot_post' });
   });
 });
 
@@ -264,35 +264,35 @@ describe('posting once', () => {
   afterEach(async () => stand.close());
 
   it('sends the post\'s key, so a send repeated within the hour gives back the first post', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     const first = await connector.publish(ctx, { text: 'hello' }, 'post-key-1');
     const again = await connector.publish(ctx, { text: 'hello' }, 'post-key-1');
     expect(again).toEqual(first);
-    expect(stand.postsOf('mastodon.social', 'maya', 'hello')).toBe(1);
+    expect(stand.postsOf('social.example', 'maya', 'hello')).toBe(1);
     expect(stand.posts[0]!.key).toBe('post-key-1');
-    expect(first).toMatchObject({ kind: 'posted', url: expect.stringMatching(/^https:\/\/mastodon\.social\/@maya\/\d+$/) });
+    expect(first).toMatchObject({ kind: 'posted', url: expect.stringMatching(/^https:\/\/social\.example\/@maya\/\d+$/) });
   });
 
   it('after the hour the key is forgotten: that is why a lost reply is read back before any second send', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     await connector.publish(ctx, { text: 'hello' }, 'post-key-1');
     stand.advance(3_601_000);
     await connector.publish(ctx, { text: 'hello' }, 'post-key-1');
-    expect(stand.postsOf('mastodon.social', 'maya', 'hello')).toBe(2);
+    expect(stand.postsOf('social.example', 'maya', 'hello')).toBe(2);
   });
 
   it('finds a post whose reply was lost by its words, from the post\'s time on', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     const sentAfter = new Date();
     stand.next('lost_reply');
-    const text = 'Shipped: dark mode. https://example.com/changelog\n\nThanks @sam@fosstodon.org and @Bob@mastodon.social!';
+    const text = 'Shipped: dark mode. https://example.com/changelog\n\nThanks @sam@fosstodon.example and @Bob@social.example!';
     expect(await connector.publish(ctx, { text }, 'k')).toMatchObject({ kind: 'unknown' });
     const found = await connector.findPost(ctx, { postKey: 'k', text, sentAfter });
-    expect(found).toMatchObject({ externalId: stand.posts[0]!.id, url: `https://mastodon.social/@maya/${stand.posts[0]!.id}` });
+    expect(found).toMatchObject({ externalId: stand.posts[0]!.id, url: `https://social.example/@maya/${stand.posts[0]!.id}` });
   });
 
   it('never takes the same words posted before the post\'s time for it', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     await connector.publish(ctx, { text: 'same words' }, 'by-hand');
     stand.advance(120_000);
     const sentAfter = stand.now();
@@ -300,7 +300,7 @@ describe('posting once', () => {
   });
 
   it('answers absent when the post is not there, after reading back to its time', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     const sentAfter = new Date();
     stand.next('error_unsent');
     expect(await connector.publish(ctx, { text: 'not sent' }, 'k')).toMatchObject({ kind: 'unknown' });
@@ -309,7 +309,7 @@ describe('posting once', () => {
   });
 
   it('reads further pages, and never answers absent without having read back to the post\'s time', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     const sentAfter = new Date();
     await connector.publish(ctx, { text: 'the one' }, 'k');
     for (let i = 0; i < 45; i += 1) await connector.publish(ctx, { text: `later ${i}` }, `k${i}`);
@@ -319,18 +319,18 @@ describe('posting once', () => {
   });
 
   it('throws on a read that failed, so the check is tried again', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     stand.revokeAll();
     await expect(connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).rejects.toThrow(/401/);
   });
 
   it('reads a post\'s words from its HTML on a server too old to give its source', () => {
-    const text = 'Shipped <b>v2</b> & more: https://example.com/a/very/long/path/that/is/cut/in/the/middle\nline two\n\nThanks @sam@fosstodon.org';
-    expect(plainWords(mastodonContent(text))).toBe(text.replace('@sam@fosstodon.org', '@sam'));
+    const text = 'Shipped <b>v2</b> & more: https://example.com/a/very/long/path/that/is/cut/in/the/middle\nline two\n\nThanks @sam@fosstodon.example';
+    expect(plainWords(mastodonContent(text))).toBe(text.replace('@sam@fosstodon.example', '@sam'));
   });
 
   it('checks a sign-in with the server, and says when it was removed', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     const { secrets: checked } = renewalOf(await connector.refresh(ctx.account, ctx.secrets, ctx));
     expect(checked.token).toBe(ctx.secrets.token);
     expect(checked.checkedAt).toBeTruthy();
@@ -339,16 +339,16 @@ describe('posting once', () => {
   });
 
   it('ends the sign-in on the server at Disconnect', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     await connector.signOut(ctx.account, ctx.secrets, ctx);
     await expect(connector.refresh(ctx.account, ctx.secrets, ctx)).rejects.toMatchObject({ problem: 'needs_reconnecting' });
   });
 
   it('deletes a post by its id (the live check only)', async () => {
-    const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
+    const { connector, ctx } = await signedIn(stand, '@maya@social.example');
     const posted = await connector.publish(ctx, { text: 'bye' }, 'k');
     await connector.deletePost!(ctx, (posted as { externalId: string }).externalId);
-    expect(stand.postsOf('mastodon.social', 'maya', 'bye')).toBe(0);
+    expect(stand.postsOf('social.example', 'maya', 'bye')).toBe(0);
     await connector.deletePost!(ctx, (posted as { externalId: string }).externalId);
   });
 });
@@ -376,7 +376,7 @@ describe('reading a server\'s answers safely', () => {
     const handleWith = async (domain: string) => (await connector.finishConnect!({ code: 'c', returnTo, codeVerifier: 'v', app }, server(domain))).account.handle;
     expect(await handleWith('example.com')).toBe('maya@example.com');
     expect(await handleWith('social.example.com')).toBe('maya@social.example.com');
-    expect(await handleWith('mastodon.social')).toBe('maya@social.example.com');
+    expect(await handleWith('other.example')).toBe('maya@social.example.com');
     expect(await handleWith('ample.com')).toBe('maya@social.example.com');
   });
 });
@@ -395,7 +395,7 @@ describe('a server too old to give a post\'s source', () => {
   });
   it('takes the post when its shown words match space for space, and never answers absent for the same letters', async () => {
     const connector = mastodonConnector({});
-    const text = 'Hello @sam@fosstodon.org, see https://example.com/a';
+    const text = 'Hello @sam@fosstodon.example, see https://example.com/a';
     expect(await connector.findPost(serving(mastodonContent(text)), { postKey: 'k', text, sentAfter })).toMatchObject({ externalId: '9' });
     // The same letters shown differently: it cannot say, so it throws and the check is tried again; never absent.
     await expect(connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).rejects.toThrow(/cannot be read/);
@@ -409,9 +409,9 @@ describe('a server too old to give a post\'s source', () => {
 });
 
 describe('reading a post back on any server', () => {
-  const account = { networkAccountId: '7@mastodon.social', handle: 'maya@mastodon.social', name: '', serverUrl: 'https://mastodon.social' };
+  const account = { networkAccountId: '7@social.example', handle: 'maya@social.example', name: '', serverUrl: 'https://social.example' };
   const sentAfter = new Date('2026-11-27T12:00:00Z');
-  const status = (id: string, content: string, at = '2026-11-27T12:00:05Z') => ({ id, url: `https://mastodon.social/@maya/${id}`, created_at: at, content });
+  const status = (id: string, content: string, at = '2026-11-27T12:00:05Z') => ({ id, url: `https://social.example/@maya/${id}`, created_at: at, content });
   const serving = (pages: Array<HttpAnswer>, source: HttpAnswer): CallContext & { asked: string[] } => {
     const asked: string[] = [];
     return {
@@ -431,8 +431,8 @@ describe('reading a post back on any server', () => {
 
   it('finds a post whose mentions the server rewrote in its source, as Mastodon does', async () => {
     // Mastodon keeps a mention of someone on its own server as `@name`, in the case the account has.
-    const text = 'Thanks @bob@mastodon.social and @gargron@mastodon.social, and @sam@fosstodon.org!';
-    const kept = 'Thanks @bob and @Gargron, and @sam@fosstodon.org!';
+    const text = 'Thanks @bob@social.example and @carol@social.example, and @sam@fosstodon.example!';
+    const kept = 'Thanks @bob and @Carol, and @sam@fosstodon.example!';
     const ctx = serving([answer(200, [status('9', mastodonContent(kept))])], answer(200, { id: '9', text: kept, spoiler_text: '' }));
     expect(await mastodonConnector({}).findPost(ctx, { postKey: 'k', text, sentAfter })).toMatchObject({ externalId: '9' });
   });
@@ -447,13 +447,13 @@ describe('reading a post back on any server', () => {
   });
 
   it('reads on past a short page when the server says there are more', async () => {
-    const more = { link: '<https://mastodon.social/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
+    const more = { link: '<https://social.example/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
     const ctx = serving([answer(200, [status('8', '<p>later</p>')], more), answer(200, [status('5', '<p>hello</p>')])], answer(200, { id: '5', text: 'hello', spoiler_text: '' }));
     expect(await mastodonConnector({}).findPost(ctx, { postKey: 'k', text: 'hello', sentAfter })).toMatchObject({ externalId: '5' });
   });
 
   it('never answers absent from an empty page that names a next one', async () => {
-    const more = { link: '<https://mastodon.social/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
+    const more = { link: '<https://social.example/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
     await expect(mastodonConnector({}).findPost(serving([answer(200, [], more)], answer(404)), { postKey: 'k', text: 'hello', sentAfter })).rejects.toThrow(/next/);
   });
 

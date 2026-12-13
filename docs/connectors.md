@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 11 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92) and Discord are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 13 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92) and Discord are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
@@ -14,6 +14,10 @@ A person connects a social account once. A post scheduled to it is posted there 
 4. It passes the shared suite (`describeConnector` in `apps/api/test/connector-suite.ts`) against a stand-in for the network, and gets a table of "what each answer means" with a test per row.
 
 A network that signs people in on its own page (LinkedIn, X; Threads when built) uses the sign-in round trip, built with LinkedIn: its connector fills `signInAddress` and `finishConnect` instead of `connect`, its rules say `signIn: 'network-page'`, and the start route, the return route and the `connect_starts` row (`apps/api/src/networks/connect-starts.ts`) need no change. Its name goes in `SIGN_IN_PAGE_NETWORKS` in the web proxy (`apps/web/lib/proxy-rules.ts`). A network that gives no way to renew a sign-in says `renewal: 'person'`, and its connect answers the date the sign-in ends: the engine ends it on time and the worker reminds the person.
+
+## A post with no key, after a restore (13 Dec 2026)
+
+A post restored from a backup made before it was sent has no key in the copy. The engine then asks by words (`docs/architecture.md`, "After a restore"): a `check: 'words'` network as always; a `check: 'exact'` network through its optional `findPostByWords`, which only Bluesky has. Bluesky's reads `com.atproto.repo.listRecords` (no sign-in; newest key first, 100 a call, the cursor is the last key: read 13 Dec 2026 from Bluesky's published server code, not from a live call), up to 5 calls. Builtiz's keys hold their time, so it answers "absent" only at the end of the records or at the first key more than 5 minutes older than the post's time; an answer not in that order, more than 500 records since, or a refused read (400: the account is gone from that server) is "cannot say". A record counts when its own time is no more than 10 seconds before the post's time (two clocks). Not yet run against the real network.
 
 ## The shared base for X, Mastodon and Threads (25 Nov 2026)
 
@@ -115,7 +119,7 @@ What each answer means (`classifyThreadsAnswer`; Threads documents almost none o
 | 190 | The sign-in is refused: needs reconnecting. Subcode 463 (ran out): renewed once and sent again |
 | 10, 200–299 | A permission is missing: needs reconnecting |
 | 368 | The profile is blocked from posting: on hold, `account_cannot_post` |
-| 429, 4, 17, 32, 613 | Limited: waits an hour |
+| 429, 4, 17, 32, 613 | Limited: waits an hour. At the publish, the container is read again, as for a refusal: a limit only when it reads as not published; published or unreadable is unclear, so the post goes to Checking and never back to Scheduled as unsent (audit, 13 Dec). Known cost: a post that was only limited, whose container could not be read just then, is Failed once Threads says nothing was published, and the person schedules it again; it does not go out by itself an hour later. Not closed: a post Threads would store only after that read said "not published", and a post moved to another account and back (its key is cleared) |
 | 9007 | The container is not ready: not sent, the next try uses it |
 | 5xx, 1, 2, `is_transient` | At the container: not sent. At the publish: unclear, checked by the container |
 | `THREADS_API__LINK_LIMIT_EXCEEDED`, any other 4xx | Refused. At the publish, the container is read again: refused when it reads clearly as not published, or is gone; published or unreadable is unclear, never failed |

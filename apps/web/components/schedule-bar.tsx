@@ -402,7 +402,9 @@ export function SettledBar({
     </Button>
   ) : null;
   return (
-    <div ref={bar} data-compose-bar data-settled={settled.kind} className={BAR}>
+    // Reachable by code, not by Tab: when the rows above fold away because they would only repeat this bar, the
+    // keyboard comes here (post-rows-pane.tsx), never to nothing.
+    <div ref={bar} tabIndex={-1} data-compose-bar data-settled={settled.kind} className={BAR}>
       <div className={ROW}>
         <div className="flex w-full min-w-0 items-center gap-2.5 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:-ml-4">
           {mark}

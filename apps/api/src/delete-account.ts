@@ -100,7 +100,7 @@ async function endPlans(db: Database, accountId: string, options: DeletionOption
 
 /** The settings billing reads (`readBilling`, `readPaddle`), named from the code. */
 export const BILLING_SETTINGS = (world?: string) =>
-  `${world ? `BILLING=${world}` : 'BILLING'}, X_POST_CAPS=on, PADDLE_API_KEY, PADDLE_WEBHOOK_SECRETS, PADDLE_PRICE_BUILDER_MONTH, PADDLE_PRICE_BUILDER_YEAR, PADDLE_PRICE_PRO_MONTH and PADDLE_PRICE_PRO_YEAR`;
+  `${world ? `BILLING=${world}` : 'BILLING'}, X_POST_CAPS=on, ${world === 'live' ? 'SENTRY_DSN, ' : ''}PADDLE_API_KEY, PADDLE_WEBHOOK_SECRETS, PADDLE_PRICE_BUILDER_MONTH, PADDLE_PRICE_BUILDER_YEAR, PADDLE_PRICE_PRO_MONTH and PADDLE_PRICE_PRO_YEAR`;
 
 /** Why a paying account was not deleted, and what to do: deletion has a legal deadline, so the line names each setting. */
 export const planNotEnded = (report: Extract<DeletionReport, { kind: 'plan_not_ended' }>) =>

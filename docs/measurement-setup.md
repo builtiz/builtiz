@@ -1,10 +1,11 @@
 # Measurement: turning on the keys
 
-As of 9 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry reports errors from the API and the worker; the web app's reports (`NEXT_PUBLIC_SENTRY_DSN`, step 3) wait 30 days after the notice email. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
+As of 13 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry reports errors from the API and the worker; the web app's reports (`NEXT_PUBLIC_SENTRY_DSN`, step 3) wait 30 days after the notice email. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
 
-1. One prompt for Claude in Chrome, which drives the browser through the eight steps. Each step can also be followed by hand.
+1. One prompt for Claude in Chrome, which drives the browser through the nine steps. Each step can also be followed by hand.
 2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
 3. What to run after each account deletion.
+4. Why Builtiz's own visits to the site are counted.
 
 The order matters:
 
@@ -117,10 +118,10 @@ Step 6. The six dashboards.
   internal = true (I will name the accounts). A person appears in PostHog only after its account sends an
   event, so this waits until each such account has "Share how I use Builtiz" on and has done something.
   An app tile whose event PostHog has never received cannot be picked yet: report which, and skip it.
-  Pre-launch checklist item, report it as done or not: Global Privacy Control (or Do Not Track) is on in
-  every browser that visits builtiz.com for Builtiz, mine and the one you drive, on every device; the site
-  then sends nothing from it. Its limit: a browser without it, or a visit from another device, is counted
-  as a visitor, so the site tiles stay a little high until launch.
+  Builtiz's own visits to builtiz.com are counted like anyone's (decided 13 Dec 2026): nothing to set up,
+  and the site tiles read a little high by them. Do not add a filter by IP address: PostHog cannot apply
+  one to these events (section 4 says why). A browser that sends Global Privacy Control or Do Not Track
+  still sends nothing, so use one for a long test run you want kept out.
   The "Where visits come from" tile counts unique visitors, never pageviews: the referrer rides on every
   pageview of a visit.
   The revenue tiles name events that are not built yet: create the dashboard with a text card saying
@@ -134,6 +135,23 @@ Step 8. PostHog's backup copies.
   The question to PostHog about how long deleted data stays in its backups is drafted in the body of
   pull request #72 in the Builtiz repository. Open privacy@builtiz.com's mail and start a new email to
   PostHog's privacy contact with that text. Do not send it: I read it and press Send myself.
+
+Step 9. Sentry's alert on billing's alarms. Before BILLING=live, and worth having on the sandbox.
+  Each billing alarm reaches Sentry as an error of type BillingAlarm with a tag "route" that starts with
+  "billing-": billing-key, billing-second, billing-unmatched, billing-stuck, billing-abandoned,
+  billing-unreadable, billing-set-aside, billing-unsold-price, billing-missed, billing-not-read. Most come
+  from the worker, billing-unreadable from the API, so filter on the route tag, never on where.
+  a. In Sentry, open the server project, Alerts > Create Alert > Issues.
+  b. Condition: every event, not only a new issue. An alarm's second event may be another person, so
+     "a new issue is created" alone is wrong; use "the issue is seen more than 0 times in one minute", or
+     the closest your plan offers. Filter: the event's tag route starts with billing-.
+  c. Action: email me. Set how often it may act to the shortest allowed.
+  d. Ask for my "yes" before saving. Report the rule's name and its exact condition, filter and interval.
+  e. Open Issues, search BillingAlarm, and report whether each alarm code (the error's value, such as
+     "code BILLING_KEY_REFUSED") is an issue of its own or several codes share one. This was not checked
+     when the alarms were built; if they share one, tell me, since one muted issue would then hide them all.
+  Note: the menu names above were not checked against Sentry on 13 Dec 2026. If they differ, do what the
+  step means and report what you clicked.
 ```
 
 ## 2. The notice email (draft)
@@ -167,3 +185,14 @@ node apps/api/dist/delete-account-command.js --analytics --confirm
 ```
 
 Run it where the API runs (its shell on Render), as `docs/account-deletion.md` does: it needs the API's `DATABASE_URL`, `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`. It asks PostHog again to delete what it holds for every deleted account PostHog has not confirmed, and for those it confirmed in the last 7 days, and the same for every account turned off in "Share how I use Builtiz".
+
+## 4. Builtiz's own visits to the site are counted
+
+Decided 13 Dec 2026: visits to builtiz.com by the people who build Builtiz are counted like anyone's, and the site tiles read a little high by them. Nothing was built and nothing was changed in PostHog. What was looked at first, on 13 Dec:
+
+- **A filter by IP address in PostHog cannot work for the site.** The site counts in PostHog's cookieless mode, and PostHog's docs say such events "lose their IP address before transformations run" (posthog.com/docs/privacy/data-collection). So nothing that drops events as they arrive sees an address, its "Filter Bot Events" list of addresses included. Its "Filter out internal and test users" setting only hides events in an insight, and by its docs "doesn't work if your project discards client IP data" (posthog.com/docs/product-analytics/best-practices); step 5 turns that on, and a cookieless event stores no address either way.
+- **Getting the address back** means leaving cookieless mode, so a cookie or an id kept in the browser, and a banner. The 2 Dec decision rules that out.
+- **A "don't count this browser" switch on the site** would keep a mark in the browser, which the site never does. Wireframes were drawn and the idea was dropped.
+- **What still works with nothing built:** a browser that sends Global Privacy Control or Do Not Track sends nothing (`apps/web/lib/site-analytics.ts`, `browserSaysNo`). For Global Privacy Control: Firefox has the setting, Brave and DuckDuckGo's browsers send it by default, Chrome needs an extension, and Safari has none, on an iPhone too. Chrome has Do Not Track in its own settings.
+- **The app is not affected:** its tiles leave out accounts whose person property `internal` is true (step 6).
+

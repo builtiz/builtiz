@@ -1,11 +1,11 @@
 # Builtiz
 
-Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in `builtiz/ops` and the claude.ai Project "Social Message Scheduling".
+Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in private notes. Their links are in `CLAUDE.local.md` at the main checkout's root, which Claude Code loads with this file there and in a session worktree under `.claude/worktrees/` (a worktree anywhere else needs its own copy); it is kept out of git and holds private links only.
 
 ## Every session
 
 1. **Start:** fetch `dev` and list the open pull requests (`gh pr list`). Read "Now" and "Next" in `docs/PROGRESS.md`, and the sections of `docs/architecture.md` for the area you touch (its contents list says where).
-2. **Decisions:** the Decision Register is the authority and wins every conflict: https://claude.ai/artifact/USS5XXCi3AwN7accdjqx7Y. Entry point: the Hub, https://claude.ai/artifact/CzyFwywqDkeT2n8EiXmeJQ. If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
+2. **Decisions:** the Decision Register (private) is the authority and wins every conflict. Entry point: the Hub (private). If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
 3. **End:** update `docs/PROGRESS.md` with what changed and what comes next. When code changes something `docs/architecture.md` states, fix it in the same commit.
 4. **One session per phase:** a slice runs as four sessions (research, build, reviews, wrap-up), each handed over through a note. How, in `docs/slice-recipe.md`.
 5. **Token log (until 1 Dec 2026):** before a session closes, run `node scripts/session-tokens.mjs` and add its row to the Token Log. How, in `docs/slice-recipe.md`.
@@ -37,7 +37,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 - `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`; the web app's tests, which it also runs, need no database).
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
-- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers. It also fails on the founder's name in any tracked file.
+- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers. It also fails on the founder's name in any tracked file, when the names are set (`docs/public-repo.md`); with none it says "skipped".
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`, and commit the generated migration; `pnpm db:migrate` applies migrations (needs a build first).
 - `pnpm db:studio` opens a viewer for the tables of the database `DATABASE_URL` names. If its port is taken, run `pnpm --filter @builtiz/db exec drizzle-kit studio --port <another>`.
 
@@ -65,7 +65,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 ## Public on GitHub
 
-This repo goes public at launch with its full history. The full rules are in `docs/public-repo.md`; these three hold for every commit:
+At launch a fresh public repo opens with this repo's commit history, rewritten once to take the founder's name and the private links out (decided 13 Dec 2026); after that everything written here is public at once. The full rules are in `docs/public-repo.md`; these three hold for every commit:
 
 - **Never on GitHub:** secrets or keys; account, billing or vendor details; legal notes; personal details about the founder; user data; links to private documents.
 - **Commits carry GitHub's noreply address,** never a personal one. A machine's git setting may hold a personal address, so pass the noreply one on each commit and check `git log --format='%ae %ce' origin/dev..HEAD` before every push.

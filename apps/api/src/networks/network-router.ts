@@ -427,11 +427,16 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
 
     async findPost(post: Post) {
       if (!post.socialAccountId) return fallback.findPost ? fallback.findPost(post) : 'cannot_check';
-      // No key means nothing was ever sent for this post.
-      if (!post.postKey) return 'absent';
+      // No key means nothing was ever sent for this post. Not so for a post the settle step of a restore marked
+      // (`restored_at`): the backup may be older than its send, so it is looked for by its words, below.
+      const keyless = !post.postKey;
+      if (keyless && !post.restoredAt) return 'absent';
       const account = await readForPosting(db, post.socialAccountId);
       if (!account) return 'cannot_check';
       const rules = networks.connectors[account.network].rules;
+      // A network read by key, asked about a post with no key: only its read by words can say, where it has one.
+      const wordsRead = keyless && rules.check === 'exact' ? networks.connectors[account.network].findPostByWords : undefined;
+      if (keyless && rules.check === 'exact' && !wordsRead) return 'cannot_check';
       // Reading back by words reads the account's own posts with its sign-in (X, Mastodon); by key, a network reads
       // the post itself (Bluesky). Without a sign-in, a words network cannot read: the person is asked, instead of a
       // check tried every hour for ever.
@@ -465,7 +470,10 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       secrets ??= (await readStoredSecrets(db, networks, account.id)) ?? {};
       const base = await contextFor(db, networks, account);
       const triedAt = await lastArmed(db, post.id);
-      const read = (with_: Secrets) => networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey!, text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}) });
+      const read = (with_: Secrets) =>
+        wordsRead
+          ? wordsRead({ ...base, account: asNetworkAccount(account), secrets: with_ }, { text: post.text, sentAfter: post.publishAt })
+          : networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey ?? '', text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}) });
       let found: Awaited<ReturnType<Connector['findPost']>>;
       try {
         found = await read(secrets);
@@ -489,7 +497,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       }
       // Words found that another post here already holds are that post's; this one may be further down the list, so
       // the network cannot say, and the person is asked. Never "absent": that would fail a post that may be up.
-      if (needsSignIn && typeof found === 'object' && (await heldElsewhere(post, found.externalId))) return 'cannot_check';
+      if ((needsSignIn || wordsRead) && typeof found === 'object' && (await heldElsewhere(post, found.externalId))) return 'cannot_check';
       return found;
     },
   };

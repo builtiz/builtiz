@@ -17,7 +17,7 @@ import { buildLinkPreview } from '../link-preview.js';
 import { RULES, overLimit } from '../rules.js';
 import { BLUESKY_DEFAULTS, isHandle, readHandle, resolveHandle, resolveServer, type BlueskyConfig } from './identity.js';
 import { findMarks } from './text.js';
-import { newTid } from './tid.js';
+import { newTid, tidFloor } from './tid.js';
 
 /** Read 22 Nov 2026 from Bluesky's documentation and its published server code. */
 const COLLECTION = 'app.bsky.feed.post';
@@ -28,6 +28,16 @@ const CALL_TIMEOUT_MS = 10_000;
 const PREVIEW_IMAGE_BYTES = 1_000_000;
 /** The most mentions looked up for one post. */
 const MENTIONS_MAX = 10;
+/** A read by words asks for this many records a call (Bluesky's most) and makes at most this many calls. */
+const LIST_PAGE = 100;
+const LIST_PAGES_MAX = 5;
+/** How far the clock that made a post's key may have run behind the clock that set its time. */
+const KEY_CLOCK_SLACK_MS = 5 * 60_000;
+/**
+ * How far a record's own time (the worker's clock at the send) may fall before the post's time (the database's clock).
+ * Short on purpose: wider, the same words the person posted by hand a few minutes earlier would be taken for this post.
+ */
+const MADE_CLOCK_SLACK_MS = 10_000;
 /** An app password as Bluesky makes them: four groups of four. A main password never has this shape. */
 const APP_PASSWORD = /^[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}$/;
 
@@ -282,6 +292,46 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       // Only this exact answer means "no such post". Anything else is a read that failed, and is tried again.
       if (answer.status === 400 && errorName(answer) === 'RecordNotFound') return 'absent';
       throw new Error(`read ${detail(answer)}`);
+    },
+
+    /**
+     * For a post with no key (restored from a backup made before it was sent): the account's own records, newest
+     * key first (read 13 Dec 2026 from Bluesky's published server code: ordered by key, descending; the cursor is
+     * the last key; 100 a call; no sign-in). Builtiz's keys hold their time, so once the read reaches a key older than
+     * the post's time, every post Builtiz could have made for it has been seen. "Absent" is answered only then, or at
+     * the end of the account's records; an answer out of that order, or more records than are read, is "cannot say".
+     */
+    async findPostByWords(ctx, { text, sentAfter }): Promise<Found | 'absent' | 'cannot_check'> {
+      const floor = tidFloor(sentAfter.getTime() - KEY_CLOCK_SLACK_MS);
+      let cursor: string | undefined;
+      let last: string | undefined;
+      for (let page = 0; page < LIST_PAGES_MAX; page += 1) {
+        const url = new URL(xrpc(ctx.account, 'com.atproto.repo.listRecords'));
+        url.searchParams.set('repo', ctx.account.networkAccountId);
+        url.searchParams.set('collection', COLLECTION);
+        url.searchParams.set('limit', String(LIST_PAGE));
+        if (cursor) url.searchParams.set('cursor', cursor);
+        const answer = await ctx.http.request({ method: 'GET', url: url.toString(), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 2_000_000 });
+        // A refused request (the account is gone from this server: deleted, deactivated or moved): asking again
+        // would get the same answer every hour, so the person is asked. Any other failure is tried again.
+        if (answer.status === 400) return 'cannot_check';
+        if (answer.status !== 200) throw new Error(`read ${detail(answer)}`);
+        const { records, cursor: next } = body(answer) as { records?: unknown; cursor?: unknown };
+        if (!Array.isArray(records)) throw new Error('read answered no list of records');
+        for (const one of records as Array<{ uri?: unknown; value?: { text?: unknown; createdAt?: unknown } }>) {
+          const rkey = typeof one.uri === 'string' ? one.uri.split('/').pop() ?? '' : '';
+          // Not newest key first: the rule this read stands on does not hold for this answer.
+          if (!rkey || (last !== undefined && rkey >= last)) return 'cannot_check';
+          last = rkey;
+          if (rkey < floor) return 'absent';
+          const made = typeof one.value?.createdAt === 'string' ? Date.parse(one.value.createdAt) : NaN;
+          if (one.value?.text === text && Number.isFinite(made) && made >= sentAfter.getTime() - MADE_CLOCK_SLACK_MS) return found(ctx.account, rkey);
+        }
+        // The end of the account's records.
+        if (records.length === 0 || typeof next !== 'string' || !next) return 'absent';
+        cursor = next;
+      }
+      return 'cannot_check';
     },
   };
 }
