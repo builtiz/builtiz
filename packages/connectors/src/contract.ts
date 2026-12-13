@@ -42,6 +42,16 @@ export const PROBLEMS = [
   'duplicate',
   /** The person's plan does not cover the post (an X post on Free, or past the month's X posts). The engine's, never a connector's: it waits on hold, for the person (held at its time) or for the plan (held ahead of it). */
   'needs_plan',
+  /**
+   * Builtiz restored its data from a backup and can no longer tell whether the person changed this post after it, or
+   * whether it already went out (docs/backup-and-restore.md). The engine's, never a connector's: the post waits on hold
+   * until the person says "Post as planned", gives it a new time or moves it to drafts.
+   */
+  'posting_paused',
+  /** Builtiz was more than 24 hours late with the post, so it was not posted (Register 13 Dec 2026, 18). The engine's: it waits on hold for the person. */
+  'too_late',
+  /** Builtiz could not reach the network for 24 hours of tries, each of which sent nothing. The engine's: the post is failed. */
+  'network_unreachable',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 

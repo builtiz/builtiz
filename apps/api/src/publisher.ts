@@ -39,6 +39,18 @@ export interface PublisherDeps {
   holdFor?: (tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>;
   /** True once the worker is stopping: a publish its stop ends is not reported as a timeout. */
   stopping?: () => boolean;
+  /**
+   * Called once per account per sweep, after the change committed, when the sweeper stopped posts that were more than
+   * 24 hours late: the worker emails the account's owners (late-posts-email.ts). Left out: the app alone says so.
+   */
+  tellLate?: (late: LateTold) => Promise<unknown>;
+}
+
+/** What one sweep stopped for one account: posts put on hold as too late, and posts failed after a day of "not sent". */
+export interface LateTold {
+  accountId: string;
+  tooLate: number;
+  unreachable: number;
 }
 
 export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';
@@ -51,12 +63,40 @@ export interface Claimed {
 /** Minutes to wait after each "not sent" outcome, then hourly (docs/architecture.md, "How a post goes out"). */
 export const BACKOFF_MINUTES = [1, 2, 5, 10, 20, 30, 60] as const;
 const CHECK_DELAY_MS = 60_000;
+/** How long after its moment a post on a social account can still be claimed. Later, the sweeper gives it a new moment. */
+export const LATE_MINUTES = 10;
+/** A post on a social account this late is never posted: it waits for the person, or fails (sweeper.ts). */
+export const TOO_LATE_HOURS = 24;
+
+/**
+ * What the claim takes: a post still `scheduled`, due by the database clock and past its `not_before` time. On a
+ * social account, also only at its moment (Register 13 Dec 2026, 18): within `LATE_MINUTES` of the later of its time
+ * and its `not_before`, and never more than `TOO_LATE_HOURS` after its time. A post that missed its moment is given a
+ * new one by the sweeper, 30 minutes behind the last on its social account, so a backlog never goes out in a burst:
+ * the jobs queued when the posts were scheduled all find nothing to claim. A post on the test network, which posts
+ * nowhere, goes whenever it is due.
+ */
+const claimable = (postId: string) =>
+  and(
+    eq(posts.id, postId),
+    eq(posts.status, 'scheduled'),
+    lte(posts.publishAt, sql`now()`),
+    or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`)),
+    or(
+      isNull(posts.socialAccountId),
+      and(
+        sql`greatest(${posts.publishAt}, coalesce(${posts.notBefore}, ${posts.publishAt})) > now() - make_interval(mins => ${LATE_MINUTES})`,
+        sql`${posts.publishAt} > now() - make_interval(hours => ${TOO_LATE_HOURS})`,
+      ),
+    ),
+  );
 const RECORD_DEADLINE_MS = 9 * 60_000;
 
 /**
  * Step 1, the claim: one transaction moves the post out of `scheduled` only if it
- * is still scheduled, due by the database clock and past its not-before time, and
- * writes the attempt row. A second delivery, or a second worker, finds nothing.
+ * is still scheduled, due by the database clock, past its not-before time and, on a
+ * social account, at its moment (`claimable`), and writes the attempt row. A second
+ * delivery, or a second worker, finds nothing.
  */
 export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused' | 'on_hold'> {
   if (deps.paused?.()) return 'paused';
@@ -69,7 +109,7 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
       const [due] = await db
         .select()
         .from(posts)
-        .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled'), lte(posts.publishAt, sql`now()`), or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`))))
+        .where(claimable(postId))
         .for('update');
       if (!due) return 'skipped';
       if ((await deps.holdFor(db, due)) === 'needs_plan') {
@@ -86,14 +126,7 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
     const [post] = await db
       .update(posts)
       .set({ status: 'publishing', attempts: sql`${posts.attempts} + 1` })
-      .where(
-        and(
-          eq(posts.id, postId),
-          eq(posts.status, 'scheduled'),
-          lte(posts.publishAt, sql`now()`),
-          or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`)),
-        ),
-      )
+      .where(claimable(postId))
       .returning();
     if (!post) return 'skipped';
     const [attempt] = await db.insert(publishAttempts).values({ postId }).returning({ id: publishAttempts.id });
