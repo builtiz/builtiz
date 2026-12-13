@@ -18,6 +18,7 @@
     "linkedin-live-check": "node --env-file-if-exists=../../.env dist/linkedin-live-check.js",
     "x-stand-in": "node dist/dev-x.js",
     "x-live-check": "node --env-file-if-exists=../../.env dist/x-live-check.js",
+    "x-image-check": "node --env-file-if-exists=../../.env dist/x-image-check.js",
     "mastodon-stand-in": "node dist/dev-mastodon.js",
     "mastodon-live-check": "node --env-file-if-exists=../../.env dist/mastodon-live-check.js",
     "threads-stand-in": "node dist/dev-threads.js",
