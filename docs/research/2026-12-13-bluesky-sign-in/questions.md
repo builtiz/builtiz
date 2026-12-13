@@ -10,21 +10,21 @@ As of 13 Dec 2026. Asked once. Decided before this batch: an app password now, B
 
 | Option | For | Against | Cost |
 |---|---|---|---|
-| **A. By hand, in the connector, against the spec** | Fits the engine as it is: same stores, same lock, same guarded client, same stand-in tests, so the once-only proof covers it. No new packages to watch before a public launch. The protocol's steps are fixed and small (about 400 lines on Node's own crypto) | Builtiz owns a security protocol: a mistake is ours to find. Bluesky's later changes (its description format "is still a draft") are ours to follow | About 4 days build; an independent security review of that file against the spec in the reviews session; the live check on real Bluesky |
-| B. Bluesky's library, with adapters | Bluesky's own code does the protocol and follows its changes. Less of the protocol to review | Adapters for its two stores, its lock, its network calls and its self-renewal, each written against a library still below 1.0 that shipped 111 versions; its resend inside `publish` goes around the engine's rule and needs the same tests anyway; its 9 packages and the ones they bring, in a copy people self-host | About 4 days build as well: the protocol is saved, the adapters are added |
-| C. By hand, and the library as a dev-only reference in the tests (the stand-in checks our proofs with it) | A's fit, with Bluesky's code as the second opinion on every test run | A dev dependency to keep current | A, plus half a day |
+| A. By hand, in the connector, against the spec | Fits the engine as it is: same stores, same lock, same guarded client, same stand-in tests, so the once-only proof covers it. No new packages to watch before a public launch. The protocol's steps are fixed and small (on Node's own crypto) | Builtiz owns a security protocol: a mistake is ours to find. Bluesky's later changes (its description format "is still a draft") are ours to follow | 6 to 8 days build; an independent security review of that file against the spec in the reviews session; the live check on real Bluesky |
+| B. Bluesky's library, with adapters | Bluesky's own code does the protocol and follows its changes. Less of the protocol to review | Adapters for its two stores, its lock, its network calls and its self-renewal, each written against a library still below 1.0 that shipped 111 versions; its resend inside `publish` goes around the engine's rule and needs the same tests anyway; its 9 packages and the ones they bring, in a copy people self-host | About the same: the protocol is saved, the adapters are added |
+| **C. By hand, and the library as a dev-only reference in the tests (the stand-in checks our proofs with it)** | A's fit, with Bluesky's code as the second opinion on every test run | A dev dependency to keep current | A, plus half a day |
 
-**Recommendation: A.** The library's design (its own stores, its own retries) pulls against the parts of Builtiz that prove a post goes out once, and the saving is small. What would change it: you would rather not own this code at all, then B; or the security review finds more than small points, then C. **Confidence 65%.**
+**Recommendation: C.** The library's design (its own stores, its own retries) pulls against the parts of Builtiz that prove a post goes out once, so the product code is ours. But our tests would then check our code against a stand-in we also wrote, from one reading of the spec; Bluesky's own code in the tests is the second reading, and it never ships to anyone. What would change it: you want no new package at all, then A, with the live check as the only outside proof; or you would rather not own this code, then B. **Confidence 65%.**
 
 ## 2. What Builtiz asks Bluesky for: only posting, or everything an app password gives?
 
 **Why it needs you:** it is what every person reads on Bluesky's page before they allow Builtiz, and what the network page and privacy policy promise.
 
-**Found** (`study.md` 3): the broad permission (`transition:generic`) equals an app password: write and delete anything, read and change preferences. Bluesky's docs call what people are shown for it "access to nearly everything", and say it is to be removed "eventually". The narrow way is Bluesky's own set "Create Bluesky Posts" ("Can not update or delete posts.") plus uploads for pictures and videos. The docs say the narrow way shipped; Bluesky's server does not list it, so the build's live check must prove it first. Changing what is asked later makes every person sign in again.
+**Found** (`study.md` 3): the broad permission (`transition:generic`) equals an app password: write and delete anything, read and change preferences. Bluesky's docs call what people are shown for it "access to nearly everything", and say it is to be removed "eventually". The narrow way is Bluesky's own set "Create Bluesky Posts" ("Can not update or delete posts.") plus uploads for pictures and videos. The docs say the narrow way shipped; Bluesky's server does not list it, so the build's live check must prove it first. Changing what is asked later makes every person sign in again: so if Builtiz starts broad and narrows later, everyone connected by then signs in once more. Video's calls need a detail no page read gives (`study.md` 3.4): if the live check cannot prove it, the video slice asks people to sign in again.
 
 | Option | For | Against | Cost |
 |---|---|---|---|
-| **A. Narrow: create posts, upload pictures and videos. If the live check shows Bluesky's hosting does not grant it, B until it does** | The page says what Builtiz says of itself: it posts, it never reads messages or deletes. A stolen sign-in can only post. Covers images and video now, so nobody signs in twice for them | Not yet proven on Bluesky's hosting. The live check can no longer delete its own test post (deleted by hand, or with an app password). Results' "deleted on Bluesky" reads need no permission, but any later feature that edits or deletes would need a new sign-in from everyone | None beyond the live check's first step |
+| **A. Narrow: create posts, upload pictures (and videos, if the live check proves them). If the live check shows Bluesky's hosting does not grant it, B until it does** | The page says what Builtiz says of itself: it posts, it never reads messages or deletes. A stolen sign-in can only post. Covers images now, so nobody signs in twice for them | Not yet proven on Bluesky's hosting. The live check can no longer delete its own test post (deleted by hand, or with an app password). Results' "deleted on Bluesky" reads need no permission, but any later feature that edits or deletes would need a new sign-in from everyone | None beyond the live check's first step |
 | B. Broad, as an app password | Known to work today. Nothing to ask again for later features | The page reads as far more than a scheduler needs, the opposite of why the page is being added. Bluesky means to remove it | None |
 
 **Recommendation: A.** What would change it: the live check shows the narrow way fails or confuses on real Bluesky. **Confidence 75%.**
@@ -37,28 +37,16 @@ As of 13 Dec 2026. Asked once. Decided before this batch: an app password now, B
 
 | Option | For | Against | Cost |
 |---|---|---|---|
-| **A. `https://app.builtiz.com/oauth-client-metadata.json`** | The API serves it, as on a self-hosted copy, so one code path. It is where the person just was and returns to | People see "app.builtiz.com", not the bare name | None |
+| **A. `https://app.builtiz.com/oauth-client-metadata.json`** | The API serves it, as on a self-hosted copy, so one code path. It is where the person just was and returns to. The app's link shown beside it must be on the same host (`study.md` 1.2), so it is app.builtiz.com too | People see "app.builtiz.com", not the bare name | None |
 | B. `https://builtiz.com/oauth-client-metadata.json` | The bare name on Bluesky's page | The public site's host must serve a file about the app, a second path only the hosted copy has; if the site and the app ever part ways, every sign-in ends | About half a day, and a rule to keep |
 
 **Recommendation: A.** What would change it: you want the bare name on Bluesky's page enough to carry B's rule. **Confidence 70%.**
-
-## 4. When is it built?
-
-**Why it needs you:** it sits beside checkout in the order of work before the week of 1 Feb 2027.
-
-**Found** (`handover.md` 8): about 6.5 days over three sessions. It changes the Bluesky connector's main file, which the images slice also changes, so one must merge first.
-
-| Option | For | Against | Cost |
-|---|---|---|---|
-| **A. Right after the images slice's Bluesky part merges, alongside checkout** | Done well before sign-ups open, with time for the live check's surprises. Different files from checkout | Two slices in review at once | None |
-| B. After checkout ships | One thing at a time | Leaves the gate to January, with Bluesky's unproven parts found late | None |
-| C. Now, before images | Soonest | The images slice then rebuilds on a changed connector | A rebase for images |
-
-**Recommendation: A.** **Confidence 70%.**
 
 ## For your approval (not questions)
 
 - **Connected pieces** (`handover.md` 7): Bluesky's network page (previews before the merge), the privacy policy and deletion page, the app's connect dialog and account menu, the README's self-host part and `.env.example`, the docs. Nothing on the home page, `/networks` or the assistant pages changes.
 - **The page first, the app password second:** the connect dialog opens on the handle and "Continue to Bluesky"; "Use an app password instead" sits under it. On a self-hosted copy without a key, the app password alone, as today.
 - **Accounts connected by app password are left as they are,** with "Sign in on Bluesky's page instead" in their menu. Nobody is made to move.
+- **What Bluesky's page may show for Builtiz:** the name "Builtiz", its icon, and links to the terms and the privacy policy on builtiz.com. Bluesky shows these only for apps it trusts; otherwise the address of question 3.
+- **When:** 8.5 to 10.5 days over three sessions (`handover.md` 8). The coordinator places it: it changes the Bluesky connector's main file, as the images slice's Bluesky part does, so one merges first; recommended right after that part, alongside checkout, not left to late January, because Bluesky's unproven parts are found only by the live check.
 - **One new secret,** `BLUESKY_CLIENT_KEYS`, made and set by the coordinator through the host's API after your yes; and your sign-in and allow press on Bluesky's page for the live check.
