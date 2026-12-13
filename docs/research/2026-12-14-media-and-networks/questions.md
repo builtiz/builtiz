@@ -8,7 +8,7 @@ As of 13 Dec 2026. Five questions, asked once. Already decided and not asked aga
 
 **Why it needs you:** only you can decide on a business and verify it with Meta.
 
-**Found:** Meta's Instagram overview (updated 29 Oct 2026, re-read 13 Dec): Advanced Access, needed to serve accounts the app's owner does not manage, "requires App Review and Business Verification"; Meta's general pages say "may" or "might" (`4-instagram.md`, 2). Business Verification asks for a business "registered with local authorities", its legal name, address, phone and an HTTPS website, and can take up to 14 business days; whether a registered sole trader passes is not stated (`4-instagram.md`, 6, Not confirmed 4 and 5). Without it, an app serves up to 50 testers, and a tester must be "your employee" or act on your behalf by agreement. Threads waits on the same step. TikTok and YouTube need no business on the pages read.
+**Found:** Meta's Instagram overview (updated 29 Oct 2026, re-read 13 Dec): Advanced Access, needed to serve accounts the app's owner does not manage, "requires App Review and Business Verification"; Meta's general pages say "may" or "might" (`4-instagram.md`, 2). Business Verification asks for a business "registered with local authorities", its legal name, address, phone and an HTTPS website, and can take up to 14 business days (`4-instagram.md`, 6, Not confirmed 4 and 5). Without it, an app serves up to 50 testers, and a tester must be "your employee" or act on your behalf by agreement. Threads waits on the same step. TikTok and YouTube need no business on the pages read.
 
 The options, their costs and a recommendation are in the ops records, since they concern the founder's own business choices (`docs/public-repo.md`).
 
@@ -71,7 +71,7 @@ Order inside the networks: YouTube, then TikTok, then Instagram, by how soon eac
 
 **Why it needs you:** it goes on the privacy policy, and a change to data comes with a 30-day email notice (privacy page, "Before a change that affects your data").
 
-**Found (`1-media-base.md`):** R2 costs $0.0185 per GB a month from 1 Jan 2027, with no cost to read files out; it keeps no versions, so a deleted or overwritten file is gone. The privacy policy promises the rest of an account is deleted within 7 days of a request. No plan has a storage limit today. A network keeps its own copy once posted, but a draft's or a waiting post's files exist only in R2.
+**Found (`1-media-base.md`):** R2 costs $0.0185 per GB a month from 1 Jan 2027 (a subscription started before then keeps $0.015 until 15 Mar 2027), with no cost to read files out; it keeps no versions, so a deleted or overwritten file is gone. The privacy policy promises the rest of an account is deleted within 7 days of a request. No plan has a storage limit today. A network keeps its own copy once posted, but a draft's or a waiting post's files exist only in R2.
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
