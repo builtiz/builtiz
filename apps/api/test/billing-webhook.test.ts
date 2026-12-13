@@ -2,7 +2,7 @@ import { createAnalytics, fakeTransport, useAnalytics, type Analytics, type Fake
 import { PLANS } from '@builtiz/contracts';
 import { accounts, authUsers, billingEvents, drafts, inTransaction, memberships, posts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fillPlanMonths, reconcilePlans, settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory, type PlanCheckMemory } from '../src/billing/billing-job.js';
@@ -176,6 +176,25 @@ describe('the webhook and its job', () => {
     expect((await request(failing.app.getHttpServer()).post('/api/billing/webhook/paddle').set('paddle-signature', signature).send(body)).status).toBe(503);
     expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
     await failing.close();
+  });
+
+  it("says in the log how long before it came a refused delivery was signed, so a retry's signing time can be read on the sandbox", async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      const sub = standInSubscription(PRICES.builderMonth, null);
+      const now = Math.floor(Date.now() / 1000);
+      const wrong = webhook('pdl_ntfset_not_the_secret', 'subscription.created', sub, { tsSeconds: now - 45 });
+      expect((await deliver(wrong.body, wrong.signature)).status).toBe(400);
+      expect(lines.at(-1)).toMatch(/^\[billing\] webhook refused: signature mismatch \(signed 4[5-9] s before it came\)$/);
+      const old = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: now - 3600 });
+      expect((await deliver(old.body, old.signature)).status).toBe(400);
+      expect(lines.at(-1)).toMatch(/^\[billing\] webhook refused: signature old \(signed 360\d s before it came\)$/);
+      expect((await deliver(old.body, undefined)).status).toBe(400);
+      expect(lines.at(-1)).toBe('[billing] webhook refused: signature missing');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("says in the log why a signed body was refused, never what it held", async () => {
@@ -1264,9 +1283,9 @@ describe('the webhook and its job', () => {
 
   // ---- The sweep reads Paddle again (exactly-once audit 13 Dec, finding 2) ------------------------------------------
 
-  const fresh = (): PlanCheckMemory => ({ checked: new Map(), unread: new Set() });
+  const fresh = (): PlanCheckMemory => ({ checked: new Map(), unread: new Set(), unsettled: new Set() });
   /** A stored subscription, written as the job would have, for `sub` as Paddle held it then. */
-  async function stored(person: TestPerson, sub: ReturnType<typeof standInSubscription>, over: Partial<typeof subscriptions.$inferInsert> = {}) {
+  async function stored(person: TestPerson, sub: ReturnType<typeof standInSubscription>, over: { [K in keyof typeof subscriptions.$inferInsert]?: (typeof subscriptions.$inferInsert)[K] | SQL } = {}) {
     const [row] = await handle.db
       .insert(subscriptions)
       .values({
@@ -1423,6 +1442,103 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 1, failed: 0 });
     expect(seen.unread.size).toBe(0);
     expect(await planOf(maya)).toMatchObject({ name: 'free' });
+  });
+
+
+  // ---- Settles that yield, traced 13 Dec against the publishing engine (the audit's gap) ---------------------------
+
+  /** A cancel Paddle holds that Builtiz never heard of, on a stored active plan, with an X post waiting ahead. */
+  async function lostCancel() {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 2 * 86_400_000).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    const row = await stored(maya, sub);
+    const post = await xPostAhead(maya);
+    return { maya, sub, row, post, postId: (await post()).id };
+  }
+
+  it("the sweep's read writes a cancel while a change holds a post's row for a moment: its settle is tried again at once, and the post waits", async () => {
+    const { post, postId } = await lostCancel();
+    let done: Promise<unknown> | undefined;
+    await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
+      done = reconcilePlans(deps, fresh());
+      // Long enough for the first settle to meet the held row; the change then commits.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(await done).toEqual({ read: 1, applied: 1, failed: 0 });
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+  });
+
+  it("a settle that kept yielding after the cancel was written is not lost with the row's place in the sweep: the next sweep settles the account", async () => {
+    const { maya, row, post, postId } = await lostCancel();
+    const seen = fresh();
+    await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
+      expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1 });
+    });
+    // The cancel is written, so the sweep no longer lists the row, and its post was not held ahead yet.
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'canceled' });
+    expect(await post()).toMatchObject({ status: 'scheduled' });
+    expect([...seen.unsettled]).toEqual([maya.accountId]);
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0 });
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect(seen.unsettled.size).toBe(0);
+  });
+
+  it("the one-off fill meets a post's row held for a moment: its settle is tried again at once, never left for a second run that would skip it", async () => {
+    const maya = await api.person();
+    listed(maya);
+    // Canceled at Paddle three days ago; stored with the migration's stand-in stop (the stored state's time).
+    const canceledAt = new Date(Math.floor(Date.now() / 1000) * 1000 - 3 * 86_400_000);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, canceled_at: canceledAt.toISOString(), updated_at: new Date(canceledAt.getTime() + 86_400_000).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    const at = new Date(sub.updated_at);
+    await stored(maya, sub, { status: 'canceled', currentPeriodStartsAt: null, currentPeriodEndsAt: null, stoppedAt: at, providerUpdatedAt: at });
+    const post = await xPostAhead(maya);
+    const postId = (await post()).id;
+    let done: ReturnType<typeof fillPlanMonths> | undefined;
+    await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
+      done = fillPlanMonths(deps, { confirm: true });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(await done).toMatchObject({ filled: 1, settled: 1 });
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+  });
+
+  it("the settle yields to a reconnect holding the social account's row: it ends at once, and the next try sends the held post back to waiting once", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const post = await xPostAhead(maya);
+    const { id: postId, socialAccountId } = await post();
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_plan' }).where(eq(posts.id, postId));
+    await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select().from(socialAccounts).where(eq(socialAccounts.id, socialAccountId!)).for('update');
+      await expect(settlePlanPosts(deps, maya.accountId)).rejects.toThrow("an account's post was being changed while its plan was settled");
+    });
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 1, held: 0 });
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 0 });
+    expect(await post()).toMatchObject({ status: 'scheduled', problem: null });
+  });
+
+  it('two settles of one account at once (an event and the sweep) place each post once: one hold, one release, between them', async () => {
+    const maya = await api.person();
+    listed(maya);
+    // On Free: the X post ahead is past the plan; the Bluesky post held for a plan is within Free's 15.
+    const onX = await xPostAhead(maya);
+    const [sky] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'bluesky', networkAccountId: 'sky-maya', handle: 'maya' }).returning();
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [held] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'on Bluesky later', publishAt: new Date(Date.now() + 3 * 3_600_000), socialAccountId: sky!.id, network: 'bluesky', status: 'on_hold', problem: 'needs_plan' }).returning();
+    const both = await Promise.all([settlePlanPosts(deps, maya.accountId), settlePlanPosts(deps, maya.accountId)]);
+    expect({ released: both[0]!.released + both[1]!.released, held: both[0]!.held + both[1]!.held }).toEqual({ released: 1, held: 1 });
+    expect(await onX()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, held!.id)))[0]).toMatchObject({ status: 'scheduled', problem: null });
   });
 
 

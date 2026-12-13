@@ -51,7 +51,8 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
       const rawBody = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
       const checked = verifyPaddleSignature(rawBody, request.headers['paddle-signature'], deps.secrets, (deps.now ?? Date.now)());
       if (!checked.ok) {
-        console.log(`[billing] webhook refused: signature ${checked.why}`);
+        // With how long before it came it was signed, where a time was read: never the body or the signature.
+        console.log(`[billing] webhook refused: signature ${checked.why}${'signedSecondsAgo' in checked ? ` (signed ${checked.signedSecondsAgo} s before it came)` : ''}`);
         return answer(response, 400, 'The signature does not match.');
       }
       const read = deps.provider.readEnvelope(rawBody);

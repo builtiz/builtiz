@@ -364,6 +364,26 @@ export interface PlanCheckMemory {
   checked: Map<string, number>;
   /** Rows the provider did not have or refused, reported once each per process. */
   unread: Set<string>;
+  /**
+   * Accounts whose plan was written while their posts could not be settled (a post being changed each time): settled
+   * first by the next sweep, since a row written as canceled is no longer among those the sweep reads.
+   */
+  unsettled: Set<string>;
+}
+
+/**
+ * A settle yields to a change holding a post's row (`settlePlanPosts`), which is held for a moment: tried again at
+ * once, a few times, before the work is left to a later run. Only a "try again" is tried again.
+ */
+async function overAMoment<T>(work: () => Promise<T>, tries = 3, pauseMs = 250): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof ProviderError && error.kind === 'retry') || attempt >= tries) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+  }
 }
 
 /** A plan still running is read again once a day; one that is overdue (`reconcilePlans`), once an hour. */
@@ -392,7 +412,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   // Never null (an empty date compares to null, and nulls would sort first).
   const overdue = sql<boolean>`(${subscriptions.status} in ('active', 'past_due') and (coalesce(${subscriptions.currentPeriodEndsAt} < now() - interval '1 day', false) or coalesce(${subscriptions.endsAt} < now(), false)))`;
   const rows = await db
-    .select({ id: subscriptions.id, providerSubscriptionId: subscriptions.providerSubscriptionId, providerUpdatedAt: subscriptions.providerUpdatedAt, overdue, now: sql<Date>`now()` })
+    .select({ id: subscriptions.id, accountId: subscriptions.accountId, providerSubscriptionId: subscriptions.providerSubscriptionId, providerUpdatedAt: subscriptions.providerUpdatedAt, overdue, now: sql<Date>`now()` })
     .from(subscriptions)
     .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env), ne(subscriptions.status, 'canceled')))
     .orderBy(sql`${overdue} desc`, asc(subscriptions.providerUpdatedAt), asc(subscriptions.id));
@@ -400,16 +420,27 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   const running = new Set(rows.map((row) => row.id));
   for (const id of seen.checked.keys()) if (!running.has(id)) seen.checked.delete(id);
   for (const id of seen.unread) if (!running.has(id)) seen.unread.delete(id);
+  // Accounts an earlier sweep wrote but could not settle: first, whatever their row says now.
+  for (const accountId of [...seen.unsettled]) {
+    await settlePlanPosts(deps, accountId).then(
+      () => seen.unsettled.delete(accountId),
+      (error: unknown) => {
+        if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
+      },
+    );
+  }
   const at = Date.now();
   const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
   const tally = { read: 0, applied: 0, failed: 0 };
   for (const row of due) {
     tally.read += 1;
+    let asked = false;
     try {
       const state = await provider.subscription(row.providerSubscriptionId);
+      asked = true;
       const newer = state.updatedAt.getTime() > row.providerUpdatedAt.getTime();
       // Written if newer; the same state settles the account's posts again, which changes nothing once settled.
-      await applyState(deps, state, null);
+      await overAMoment(() => applyState(deps, state, null));
       seen.checked.set(row.id, at);
       seen.unread.delete(row.id);
       if (!newer) continue;
@@ -429,8 +460,12 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
         alarm('BILLING_KEY_REFUSED');
         break;
       }
-      // Busy, down, or a post being changed while its plan was settled: read again the next sweep.
-      if (error.kind === 'retry') continue;
+      // Busy or down: read again the next sweep. Past the read, the state may be written and its settle not done (a
+      // post being changed each time): the account is settled by the next sweep, even if its row then reads canceled.
+      if (error.kind === 'retry') {
+        if (asked) seen.unsettled.add(row.accountId);
+        continue;
+      }
       // The provider does not have it, or refused: the plan is kept as stored, asked again in an hour or a day, and
       // reported once (a key of another Paddle account answers this for every plan).
       console.error(`[billing] subscription ${row.providerSubscriptionId} could not be read from Paddle: ${error.message}`);
@@ -488,7 +523,7 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
     const given = state.updatedAt.getTime();
     if (given > stored) {
       tally.applied += 1;
-      if (confirm) await applyState(deps, state, null);
+      if (confirm) await overAMoment(() => applyState(deps, state, null));
       continue;
     }
     const same = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
@@ -519,7 +554,8 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
     toSettle.add(row.accountId);
   }
   for (const accountId of toSettle) {
-    await settlePlanPosts(deps, accountId);
+    // Tried again at once when a post is being changed: a second run would find the columns filled and skip the settle.
+    await overAMoment(() => settlePlanPosts(deps, accountId));
     tally.settled += 1;
   }
   return tally;

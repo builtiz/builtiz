@@ -111,7 +111,7 @@ async function main(): Promise<void> {
     });
   }
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
-  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set() };
+  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set() };
   let lastPruned = 0;
   const sweepOnce = async () => {
     const result = await sweep(deps);
