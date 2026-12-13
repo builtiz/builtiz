@@ -1,7 +1,7 @@
 // The after-deploy check's judge (scripts/check-deploy.mjs). Pure: no network, no clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deploymentOf, judge } from './check-deploy.mjs';
+import { deploymentOf, judge, WORKER_SETTLE_MS } from './check-deploy.mjs';
 
 const SHA = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -9,13 +9,14 @@ const OLD = 'b'.repeat(40);
 /** Everything as it is after a good deploy of SHA. */
 function healthy() {
   return {
-    apiDeploy: { state: 'success', url: 'https://api.example' },
-    workerDeploy: { state: 'success', url: null },
+    now: 1_000_000_000,
+    apiDeploy: { state: 'success', url: 'https://api.example', at: 1_000_000_000 - 200_000 },
+    workerDeploy: { state: 'success', url: null, at: 1_000_000_000 - WORKER_SETTLE_MS },
     appHealth: { status: 200, apiCommit: SHA, webCommit: SHA },
     apiHealth: { commit: SHA },
     apiStatus: { status: 200, body: { status: 'ok', problems: [] } },
-    appPage: { status: 200, deployment: 'dpl_one' },
-    sitePage: { status: 200, deployment: 'dpl_one' },
+    appPage: { status: 200, host: 'app.builtiz.com', deployment: 'dpl_one' },
+    sitePage: { status: 200, host: 'builtiz.com', deployment: 'dpl_one' },
   };
 }
 
@@ -62,6 +63,23 @@ test('a deploy not yet reported or still running keeps it waiting', () => {
   assert.equal(verdict.ok, false);
   assert.equal(verdict.failed, false);
   assert.equal(verdict.problems.length, 2);
+});
+
+test('a worker live for under 3 minutes keeps it waiting: /api/status may still show the old one', () => {
+  const seen = healthy();
+  seen.workerDeploy.at = seen.now - WORKER_SETTLE_MS + 1;
+  const verdict = judge(SHA, seen);
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.problems[0], /new worker went live/);
+  const unknown = healthy();
+  unknown.workerDeploy.at = Number.NaN;
+  assert.equal(judge(SHA, unknown).ok, false);
+});
+
+test('a page that ends on another host is a failure, not a match', () => {
+  const seen = healthy();
+  seen.appPage.host = 'builtiz.com';
+  assert.equal(judge(SHA, seen).problems.length, 1);
 });
 
 test('/api/status failing is a failure, with its sentences', () => {

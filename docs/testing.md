@@ -20,7 +20,7 @@ The browser tests (`apps/e2e`) ran 25 tests on `dev` at 0107257: every app scree
 
 ## Rule 1: one merge at a time, each on a head level with `dev`
 
-The coordinator merges, with the founder's yes, one pull request at a time. Before each merge:
+Pull requests merge one at a time, on the founder's yes; the coordinator brings each one and makes these true first:
 
 1. The pull request is brought level with `dev` as it is now (`dev` merged into it, or a rebase), and CI passes on that head. "Mergeable" plus an older green run proves nothing about the combination (`docs/parallel-sessions.md`).
 2. The after-deploy check of the previous merge is green (rule 2). A red one is looked at before anything else merges.
@@ -32,11 +32,13 @@ The coordinator merges, with the founder's yes, one pull request at a time. Befo
 - Render reported a successful deploy of that commit for the API and for the worker (GitHub's deployments).
 - The API answers that commit at `/api/healthz`, directly and through app.builtiz.com.
 - The web app answers that commit (`x-builtiz-web-commit`), and builtiz.com is served by the same Vercel deployment (the page's deployment id matches app.builtiz.com's).
-- The API's `/api/status` says posting works.
+- The API's `/api/status` says posting works, read at least 3 minutes after the new worker went live. `/api/status` calls posting stopped only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's.
 
 Anything it cannot see is a failure, never a pass: a missing commit, header, deployment id or deploy record keeps it red. A deploy Render reports as failed ends it at once. The API's own address comes from Render's deploy record, so no file names it. A newer push cancels an older run; the newer one covers both.
 
 The coordinator can run the same check from a Mac: `GITHUB_TOKEN=$(gh auth token) node scripts/check-deploy.mjs <commit>`.
+
+Two limits. builtiz.com is tied to the commit through the deployment id it shares with app.builtiz.com, read in the same round as the web app's commit, not by a commit of its own. And if Render's "deploy after CI checks pass" is ever turned on, this workflow must not be one of the checks it waits for. At launch, when Render and Vercel move to `main`, the workflow's branch moves with them.
 
 ## Rule 3: each slice adds browser tests for its main paths
 
@@ -48,7 +50,7 @@ In place of the founder testing by hand, Claude in Chrome walks the main paths o
 
 - **When:** weekly; in the week before Show HN (week of 11 Jan 2027); in the week before sign-ups open (week of 1 Feb 2027).
 - **What it reports:** pass or fail per path, with the words it saw on screen.
-- **Guard rails** (`CLAUDE.md`, "How to talk to the founder"): it never types a secret, reads no page and takes no screenshot while a field shows one, asks the founder's yes before any final Save, Create, Publish, Delete or Disconnect, and posts nothing in public without his yes for that post.
+- **Guard rails** (`CLAUDE.md`, "How to talk to the founder"): it never types a secret, reads no page and takes no screenshot while a field shows one, asks the founder's yes before any final Save, Create, Schedule, Post now, Publish, Delete, Disconnect or Pay, and posts nothing in public without his yes for that post.
 - **A failed path** becomes a Task Board card and, where it can be, a browser test that fails until it is fixed.
 
 ## Rule 5: gates before sign-ups (unchanged)

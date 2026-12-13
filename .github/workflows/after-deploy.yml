@@ -11,13 +11,16 @@ permissions:
   contents: read
   deployments: read
 
-# Its own group: CI's runs are never cancelled by this one. A newer merge supersedes an older check.
+# Its own group, so CI's runs are never cancelled by this one; a newer merge supersedes an older check.
+# The group names the branch, so a run started by hand elsewhere never cancels the check of dev.
 concurrency:
-  group: after-deploy
+  group: after-deploy-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   production:
+    # Only the hosted copy's own repository and branch: a fork or another branch has no deploy to check.
+    if: github.repository == 'builtiz/builtiz' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

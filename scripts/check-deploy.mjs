@@ -8,7 +8,8 @@
 // - the API answers this commit at /api/healthz, directly and through app.builtiz.com;
 // - the web app on Vercel answers this commit (its header x-builtiz-web-commit);
 // - builtiz.com is served by that same Vercel deployment (the page's deployment id matches app.builtiz.com's);
-// - the API's /api/status says posting works.
+// - the API's /api/status says posting works, read at least 3 minutes after the new worker went live: /api/status
+//   fails only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's.
 // The API's own address comes from Render's deploy record, so no file here names it. Nothing seen is a failure,
 // never a pass: a missing commit, header, deployment id or record keeps the check red.
 import { execFileSync } from 'node:child_process';
@@ -18,6 +19,8 @@ export const APP = 'https://app.builtiz.com';
 export const SITE = 'https://builtiz.com';
 const API_ENV = 'dev - builtiz-api';
 const WORKER_ENV = 'dev - builtiz-worker';
+/** /api/status calls posting stopped after 120 s without a heartbeat (apps/api/src/status.ts); a minute more to be sure. */
+export const WORKER_SETTLE_MS = 180_000;
 
 /**
  * Judges one look at production. Pure, so its tests need no network and no clock.
@@ -32,6 +35,12 @@ export function judge(sha, seen) {
       failed = true;
       problems.push(`Render reported the ${name}'s deploy of ${short(sha)} as "${deploy.state}".`);
     } else if (deploy.state !== 'success') problems.push(`The ${name}'s deploy of ${short(sha)} is "${deploy.state}".`);
+  }
+  if (seen.workerDeploy?.state === 'success') {
+    const since = seen.now - seen.workerDeploy.at;
+    if (!(since >= WORKER_SETTLE_MS)) {
+      problems.push(`The new worker went live ${Number.isFinite(since) ? `${Math.round(since / 1000)} s` : 'an unknown time'} ago; /api/status is trusted from ${WORKER_SETTLE_MS / 1000} s.`);
+    }
   }
   if (seen.appHealth?.error) problems.push(`${APP}/api/healthz did not answer: ${seen.appHealth.error}`);
   else if (seen.appHealth) {
@@ -50,10 +59,11 @@ export function judge(sha, seen) {
       problems.push(`/api/status answered ${seen.apiStatus.status}${said ? `: ${said}` : '.'}`);
     }
   } else problems.push('/api/status was not read.');
-  for (const [name, page] of [['app.builtiz.com/sign-in', seen.appPage], ['builtiz.com', seen.sitePage]]) {
+  for (const [name, page, host] of [['app.builtiz.com/sign-in', seen.appPage, new URL(APP).host], ['builtiz.com', seen.sitePage, new URL(SITE).host]]) {
     if (!page) problems.push(`${name} was not read.`);
     else if (page.error) problems.push(`${name} did not answer: ${page.error}`);
     else if (page.status !== 200) problems.push(`${name} answered ${page.status}.`);
+    else if (page.host !== host) problems.push(`${name} ended on ${page.host ?? 'no host'}, not ${host}.`);
     else if (!page.deployment) problems.push(`${name} shows no Vercel deployment id.`);
   }
   if (seen.appPage?.deployment && seen.sitePage?.deployment && seen.appPage.deployment !== seen.sitePage.deployment) {
@@ -97,7 +107,9 @@ async function deployOf(repo, token, sha, environment) {
   const statuses = await get(`https://api.github.com/repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`, { headers });
   if (statuses.error || statuses.response.status !== 200) throw new Error(`GitHub's deploy statuses did not answer: ${statuses.error ?? statuses.response.status}`);
   const newest = json(statuses.text)?.[0];
-  return newest ? { state: newest.state, url: newest.environment_url || null } : { state: 'pending', url: null };
+  return newest
+    ? { state: newest.state, url: newest.environment_url || null, at: Date.parse(newest.created_at) }
+    : { state: 'pending', url: null, at: Number.NaN };
 }
 
 async function look(repo, token, sha) {
@@ -108,8 +120,10 @@ async function look(repo, token, sha) {
     get(`${APP}/sign-in`),
     get(`${SITE}/`),
   ]);
-  const page = (read) => (read.error ? { error: read.error } : { status: read.response.status, deployment: deploymentOf(read.text) });
+  const page = (read) =>
+    read.error ? { error: read.error } : { status: read.response.status, host: new URL(read.response.url).host, deployment: deploymentOf(read.text) };
   const seen = {
+    now: Date.now(),
     apiDeploy,
     workerDeploy,
     appHealth: app.error
@@ -148,6 +162,10 @@ async function main() {
   }
   const repo = repoOf();
   const minutes = Number(process.env.DEADLINE_MINUTES ?? 20);
+  if (!Number.isFinite(minutes) || minutes < 0) {
+    console.error('error    DEADLINE_MINUTES must be a number of minutes, 0 or more.');
+    process.exit(2);
+  }
   const deadline = Date.now() + minutes * 60_000;
   let verdict = { problems: ['Nothing was read.'] };
   for (let round = 1; ; round += 1) {
