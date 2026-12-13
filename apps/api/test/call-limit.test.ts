@@ -146,6 +146,8 @@ describe('Calls a minute to the API', () => {
     await raw(`x_session_token=${Date.now()}; ${real}`).expect(429);
     await raw(`builtiz.session_token=made-up.sig; ${real}`).expect(429);
     await raw(`${real}; builtiz.session_token=made-up.sig`).expect(429);
+    // Nor do many made-up ones under the sign-in cookie's other name, which the library does not read.
+    await raw(`${Array.from({ length: 40 }, (_, n) => `__Secure-builtiz.session_token=made-up-${n}.sig`).join('; ')}; ${real}`).expect(429);
     // A made-up sign-in alone is nobody: told to sign in, and nothing is remembered for it.
     await raw('builtiz.session_token=made-up.sig').expect(401);
     // Nothing is stored about the sign-in: the table holds the two accounts' counts only.

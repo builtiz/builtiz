@@ -102,8 +102,6 @@ export class RequestLimit {
 
 /** The sign-in cookie's names: `cookiePrefix` in sign-in/auth.ts, with the browser's prefix when the app is on https. */
 const SIGN_IN_COOKIES = new Set(['builtiz.session_token', '__Secure-builtiz.session_token']);
-/** Cookies of that name looked at in one call: a browser sends one. */
-const LOOKED_AT = 8;
 
 /** A sign-in as it is remembered: a hash of its token, in memory only. */
 function signInKey(sessionToken: string): string {
@@ -113,7 +111,9 @@ function signInKey(sessionToken: string): string {
 /**
  * The session tokens a `cookie` header carries under the sign-in cookie's name. The cookie's value is the token, a
  * dot and a signature, written for an address (`%2B` for `+`); the signature is not checked here, since a token is
- * only compared with ones the sign-in library already read from a real sign-in.
+ * only compared with ones the sign-in library already read from a real sign-in. Every such cookie is read, with no
+ * cap: the library takes the first of the one name it uses, so a cap could be filled with made-up ones under the other
+ * name. The header itself is at most 16 KB (Node's limit), a few hundred hashes at the very most.
  */
 export function sessionTokensIn(cookie: string): string[] {
   const tokens: string[] = [];
@@ -129,7 +129,6 @@ export function sessionTokensIn(cookie: string): string[] {
     }
     const token = value.split('.')[0];
     if (token) tokens.push(token);
-    if (tokens.length >= LOOKED_AT) break;
   }
   return tokens;
 }
