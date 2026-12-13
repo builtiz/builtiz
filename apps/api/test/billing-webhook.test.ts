@@ -1805,6 +1805,28 @@ describe('the webhook and its job', () => {
     expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
   });
 
+  it("the same when Paddle's own cancel event writes the plan ended before the sweep reads it again: the refund is still said, once", async () => {
+    const { sub, status, cancels } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
+    const seen = fresh();
+    const lost: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async (id) => {
+      await provider.cancelNow(id);
+      throw new ProviderError('retry', 'paddle POST unreachable: TimeoutError');
+    } } };
+    expect(await reconcilePlans(lost, seen)).toMatchObject({ read: 1, applied: 0, failed: 1 });
+    expect(alarms).toEqual([]);
+    // The cancel landed, so Paddle sends its event, and the event's job writes the row: the sweep no longer reads it.
+    expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    expect(await status()).toBe('canceled');
+    expect(alarms).toEqual([]);
+    seen.checked.clear();
+    expect(await reconcilePlans(deps, seen)).toMatchObject({ read: 0 });
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+    expect(cancels()).toBe(1);
+  });
+
   it("a lost refund ends the plan by the event job's own rule: the running period paid back in full, by one refund or by partials; an older payment's refund, a pending one, a credit and a reversed chargeback do not", async () => {
     const { sub, status, cancels } = await running();
     const older = standInTransaction(sub.id, '1500', new Date(Date.now() - 86_400_000), [{ type: 'full', total: '1500' }]);

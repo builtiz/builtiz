@@ -494,6 +494,20 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   for (const id of seen.refunds?.failing.keys() ?? []) if (!running.has(id)) seen.refunds!.failing.delete(id);
   for (const id of seen.refunds?.said ?? []) if (!running.has(id)) seen.refunds!.said.delete(id);
   for (const id of seen.soon ?? []) if (!running.has(id)) seen.soon!.delete(id);
+  // A cancel for a lost refund that an earlier sweep sent and never heard back from, whose plan is stored as ended
+  // by now (the provider's own cancel event wrote it, so the sweep no longer reads it): the refund is said here.
+  const ending = [...(seen.refunds?.ending ?? [])].filter((id) => !running.has(id));
+  if (ending.length > 0) {
+    const ended = await db
+      .select({ id: subscriptions.id, accountId: subscriptions.accountId, providerSubscriptionId: subscriptions.providerSubscriptionId, plan: subscriptions.plan, billingInterval: subscriptions.billingInterval, status: subscriptions.status })
+      .from(subscriptions)
+      .where(inArray(subscriptions.id, ending));
+    for (const id of ending) {
+      const row = ended.find((one) => one.id === id);
+      seen.refunds!.ending!.delete(id);
+      if (row?.status === 'canceled') saidRefund(deps, row);
+    }
+  }
   const tally = { read: 0, applied: 0, failed: 0, unsettled: 0 };
   // Accounts an earlier sweep wrote but could not settle: first, whatever their row says now.
   for (const accountId of [...seen.unsettled]) {
@@ -595,14 +609,22 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
 /**
  * A plan read as ended whose cancel for a lost refund was sent by an earlier sweep and never answered: that cancel
  * landed (or another did meanwhile; the refund was still not applied here), so the refund is said now, and counted
- * on live. Kept in the worker's memory: a restart in between leaves it an ordinary cancel, with nothing said.
+ * on live, whether this sweep reads the ended state itself or finds the row already written as ended by the
+ * provider's own cancel event. Kept in the worker's memory: a restart in between leaves it an ordinary cancel, with
+ * nothing said.
  */
 function saidIfEnded(deps: BillingDeps, seen: PlanCheckMemory, row: { id: string; accountId: string }, state: ProviderSubscription): void {
   if (!seen.refunds?.ending?.delete(row.id)) return;
-  console.error(`[billing] subscription ${state.id} had a refund or chargeback Builtiz had not applied: ended at Paddle by an earlier sweep`);
-  (deps.alarm ?? reportBillingAlarm)('BILLING_REFUND_MISSED');
   const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
-  if (deps.billing.mode === 'live' && price) afterCommit(() => reportRevenue(deps.db, { accountId: row.accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${state.id}` }));
+  saidRefund(deps, { accountId: row.accountId, providerSubscriptionId: state.id, plan: price?.plan ?? null, billingInterval: price?.billingInterval ?? null });
+}
+
+function saidRefund(deps: BillingDeps, row: { accountId: string; providerSubscriptionId: string; plan: 'builder' | 'pro' | null; billingInterval: 'month' | 'year' | null }): void {
+  console.error(`[billing] subscription ${row.providerSubscriptionId} had a refund or chargeback Builtiz had not applied: ended at Paddle by an earlier sweep`);
+  (deps.alarm ?? reportBillingAlarm)('BILLING_REFUND_MISSED');
+  const { plan, billingInterval } = row;
+  // The same id as the event's job gives it, so a late event counts nothing twice.
+  if (deps.billing.mode === 'live' && plan && billingInterval) afterCommit(() => reportRevenue(deps.db, { accountId: row.accountId, before: null, after: { plan, status: 'canceled', billingInterval }, refunded: true, eventId: `refund:${row.providerSubscriptionId}` }));
 }
 
 /**
