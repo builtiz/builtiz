@@ -10,7 +10,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * allows `SIGNATURE_TOLERANCE_SECONDS` either way: room for this clock and Paddle's to differ, and for the delivery's
  * own time on the way. Paddle signs each retry anew (seen on the sandbox, 13 Dec 2026:
  * `docs/research/2026-12-08-billing/sandbox-checks.md`), so the window needs no room for a retry, and a delivery
- * refused for its age is sent again with a new signing time: a clock that differs costs a retry, never the event.
+ * that was slow on its way is sent again with a new signing time. A clock steadily more than the window from
+ * Paddle's refuses every delivery until it is set right (`docs/architecture.md`, Known gaps).
  * A replay inside the window changes nothing: each event is recorded once by its id.
  */
 export const SIGNATURE_TOLERANCE_SECONDS = 60;
