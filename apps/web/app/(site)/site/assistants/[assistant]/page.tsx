@@ -8,7 +8,7 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ACCOUNT_WORDS, accountLine, approvalsBesideLead, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -23,8 +23,8 @@ import { ALLOW_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
- * to it, in its own words and commands, what it can do there, prompts to try, its limits, how to disconnect, and
- * questions. Drawn only while the assistant is shown (tested on the real assistant within 90 days,
+ * to it, in its own words and commands, prompts to try, what to do when a step looks different, what it can do there,
+ * its limits, how to disconnect, and questions (the order since Register 13 Dec, 4). Drawn only while the assistant is shown (tested on the real assistant within 90 days,
  * lib/site-assistants.ts); any other address under /assistants answers the site's not-found.
  */
 export const dynamicParams = false;
@@ -68,25 +68,24 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const count = connect ? connect.steps.length : steps.length;
   const faq = faqWith(page.faq, address);
   const lead = leadCopy(connect, address);
-  const besideLead = approvalsBesideLead(page.connect, Boolean(picture));
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const account = accountLine({ prelaunch, emailList: prelaunch && emailListOpen() });
-  const approvals = picture ? (
-    <figure className={`m-0 w-full max-w-[42.5rem] ${besideLead ? 'lg:w-1/2 lg:shrink-0' : 'lg:min-w-0 lg:flex-1'}`}>
-      {/* In the first screen from 1024 px, so it does not wait; the chat, where there is one, goes first. */}
-      <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
-      <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
-    </figure>
-  ) : null;
+  // "Approvals" in Try it links to the app's Approvals only once anyone can make an account: before launch, a visitor
+  // with none would land on a sign-in they cannot pass.
+  const approvalsHref = !prelaunch && settings.appUrl ? `${settings.appUrl}/approvals` : null;
 
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantPageStructuredData(siteOrigin(siteHost), assistant)) }} /> : null}
       {/* A long file path in a step (~/.config/devin/mcp_config.json) breaks rather than widens the page on a phone. */}
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
-        {/* The words first, then the picture beside them: a screen reader and the keyboard meet the lead before it. */}
-        <div className={besideLead ? 'flex flex-col gap-10 lg:flex-row lg:items-start' : undefined}>
-          <header className={besideLead ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
+        {/*
+          Every page opens the same way (Register 13 Dec, 2): the logo, the title, the lead and one Copy, with Approvals,
+          where a draft waits, beside them from 1024 px, so the steps start in the first screen. The words first, then
+          the picture: a screen reader and the keyboard meet the lead before it. A phone has the same order, stacked.
+        */}
+        <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start' : undefined}>
+          <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
             <p className="text-body font-semibold text-ink-secondary">
               <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
                 AI assistants
@@ -104,12 +103,12 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             {lead?.kind === 'command' ? (
               <div className="mt-5 max-w-[36rem]">
                 <p className="text-body font-semibold">{`Step 1 of ${count}: run this in your terminal.`}</p>
-                <CopyText text={lead.text} what="the command that adds Builtiz" />
+                <CopyText kind="command" text={lead.text} what="the command that adds Builtiz" />
               </div>
             ) : lead ? (
               <div className="mt-5 max-w-[36rem]">
                 <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
-                <CopyText text={lead.text} what="Builtiz's address" />
+                <CopyText kind="address" text={lead.text} what="Builtiz's address" />
               </div>
             ) : null}
             <p className="mt-3 max-w-[36rem] text-body text-muted-foreground">
@@ -119,19 +118,14 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
             </p>
           </header>
-          {besideLead ? approvals : null}
+          {picture ? (
+            <figure className="m-0 w-full max-w-[42.5rem] lg:w-1/2 lg:shrink-0">
+              {/* The page's first picture, in the first screen from 1024 px, so it loads first. */}
+              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
+              <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
+            </figure>
+          ) : null}
         </div>
-
-        {/*
-          A real chat first, then Approvals, where its draft waits: the outcome before the steps (Register 10 Dec, 10).
-          Side by side from 1024 px, so the steps stay near the top; stacked below that.
-        */}
-        {besideLead ? null : (
-          <div className="mt-10 flex flex-col gap-10 lg:flex-row lg:items-start">
-            {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
-            {approvals}
-          </div>
-        )}
 
         <section aria-labelledby="connect" className="mt-12 max-w-[48rem]">
           <h2 id="connect" className={H2}>
@@ -154,11 +148,11 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                   <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
                 ))}
               </ol>
-              <TryItPart tryIt={connect.tryIt} name={assistant.name} toFixes={(connect.fixes?.length ?? 0) > 0} />
+              <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} toFixes={(connect.fixes?.length ?? 0) > 0} approvalsHref={approvalsHref} />
               {lead?.kind === 'command' ? (
                 <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
                   <p className="text-body font-semibold">Adding Builtiz another way? Here is Builtiz's address.</p>
-                  <CopyText text={address} what="Builtiz's address" />
+                  <CopyText kind="address" text={address} what="Builtiz's address" />
                 </div>
               ) : null}
             </>
@@ -176,7 +170,9 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                     <span className="sr-only">{`Step ${index + 1}. `}</span>
                     {wordsWithCode(step.words)}
                   </p>
-                  {step.copy ? <CopyText text={step.copy} what={`step ${index + 1}`} /> : null}
+                  {/* Tested sentences, on a page not yet walked in the steps you copy and see (none shown today): drawn
+                      light, as nothing marks what they copy as a command run in a terminal. */}
+                  {step.copy ? <CopyText kind={step.copy.includes('\n') ? 'lines' : 'address'} text={step.copy} what={`step ${index + 1}`} /> : null}
                 </div>
               </li>
             ))}
@@ -184,10 +180,12 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           )}
         </section>
 
+        {/* What to ask comes next, for the person whose steps worked; what to do when one did not, after it (Register 13
+            Dec, 4). */}
+        <Block id="prompts" title="Things to ask" lines={page.prompts} />
         {connect?.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
-        <Block id="prompts" title="Things to ask" lines={page.prompts} />
         <Block id="limits" title={`What ${assistant.name} needs`} lines={page.limits} first={<AccountLine account={account} />} />
         <Block id="disconnect" title="How to disconnect" lines={[DISCONNECT_IN_BUILTIZ, page.disconnect]} />
 
@@ -202,7 +200,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                 <dd className={`mt-2 ${LEAD}`}>
                   {wordsWithCode(item.a)}
                   {/* Settings lines keep their lines with Copy, so `url = "…"` never breaks after its `=` on a phone. */}
-                  {item.lines ? <CopyText text={item.lines} what="the settings lines" /> : null}
+                  {item.lines ? <CopyText kind="lines" text={item.lines} what="the settings lines" /> : null}
                 </dd>
               </div>
             ))}
@@ -249,14 +247,18 @@ function AccountLine({ account }: { account: { words: string; email: boolean } }
   );
 }
 
-/** A place to open as the assistant names it: flat and grey, so it reads as a label to find, not a button to press. */
+/**
+ * A place to open as the assistant names it: a white chip with the card's shadow and no line, so it shows on the grey
+ * canvas (`secondary` is the canvas's own grey) and still reads as a label to find, not a button to press.
+ */
 function Label({ children }: { children: string }) {
-  return <span className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-body leading-5 font-medium">{children}</span>;
+  return <span className="inline-flex items-center rounded-md bg-card px-2 py-0.5 text-body leading-5 font-medium shadow-card">{children}</span>;
 }
 
 /**
- * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10). Its text is too small to read on a phone, so
- * its alt says what it shows. The page does not build without the picture.
+ * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10), in "Try it" as what the person will see
+ * (Register 13 Dec, 2). Its text is too small to read on a phone, so its alt says what it shows. The page does not build
+ * without the picture.
  */
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
@@ -265,9 +267,9 @@ function ChatPicture({ id, name, chat }: { id: string; name: string; chat: Assis
   // a tall one, or one narrower than 34rem at half size, keeps 34rem.
   const wide = image.width > image.height ? Math.max(544, Math.round(image.width / 2)) : 544;
   return (
-    // 34rem: small enough to sit beside Approvals at 1280, large enough to read ChatGPT's text there.
-    <figure className="m-0 w-full max-w-[34rem] lg:shrink-0 xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
-      <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
+    // 34rem: large enough to read ChatGPT's text at 1280; it loads as it nears the screen, below the steps.
+    <figure className="m-0 mt-5 w-full max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
+      <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
       <figcaption className="mt-3 text-xs text-muted-foreground">{`Our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. ${name} words its answer differently each time.`}</figcaption>
     </figure>
   );
@@ -326,7 +328,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
                   <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
                   <dd className="min-w-0 text-body">
                     {field.copy ? (
-                      <CopyText text={field.value} what={`the ${field.label}, step ${number}`} inCard />
+                      <CopyText kind="address" text={field.value} what={`the ${field.label}, step ${number}`} inCard />
                     ) : field.download ? (
                       <a href={field.download} download className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-8 pointer-coarse:min-h-11">
                         {field.value}
@@ -366,7 +368,7 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          <CopyText text={step.command} what={`the command, step ${number}`} />
+          <CopyText kind="command" text={step.command} what={`the command, step ${number}`} />
         </>
       );
     default: {
@@ -414,7 +416,8 @@ function SeeLine({ text, prints }: { text?: string; prints?: string }) {
 
 /**
  * What can go differently from the steps, and what to do (Register 10 Dec, 10): a list of pairs, what happens over
- * what to do on a phone, side by side from 640 px, as the fields card is.
+ * what to do on a phone, side by side from 640 px, as the fields card is. At 15 px, the size of words inside a card on
+ * this page; the column names stay at 13 px.
  */
 function Fixes({ fixes }: { fixes: Fix[] }) {
   return (
@@ -430,8 +433,8 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
         <dl className="flex flex-col divide-y divide-input-edge/30">
           {fixes.map((fix) => (
             <div key={fix.happens} className="grid gap-x-6 gap-y-1.5 px-4 py-4 sm:grid-cols-[16rem_minmax(0,1fr)]">
-              <dt className="text-body leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
-              <dd className="text-body leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
+              <dt className="text-lead leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
+              <dd className="text-lead leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
             </div>
           ))}
         </dl>
@@ -440,16 +443,30 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
   );
 }
 
-/** After the steps: what to send, what the assistant shows first, and what Builtiz answers, as the walk showed it. */
-function TryItPart({ tryIt, name, toFixes }: { tryIt: TryIt; name: string; toFixes: boolean }) {
+/**
+ * After the steps: what to send, what the assistant shows first, Builtiz's answer, then the walk's real chat, as what
+ * the person will see (Register 13 Dec, 2), and the way to Approvals.
+ */
+function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: TryIt; id: string; name: string; chat?: AssistantScreen; toFixes: boolean; approvalsHref: string | null }) {
   return (
     // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width.
     <div className="border-t border-input-edge/30 pt-6 pl-14">
       <h3 className="text-title font-semibold">Try it</h3>
       <p className={`mt-2 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
-      <CopyText text={tryIt.prompt} what="the message to send" />
+      <CopyText kind="message" text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{wordsWithCode(tryIt.asks)}</p> : null}
-      <p className={`mt-4 ${STEP}`}>{`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in Approvals in Builtiz.`}</p>
+      <p className={`mt-4 ${STEP}`}>
+        {`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in `}
+        {approvalsHref ? (
+          <a href={approvalsHref} className="underline underline-offset-4">
+            Approvals
+          </a>
+        ) : (
+          'Approvals'
+        )}
+        {' in Builtiz.'}
+      </p>
+      {chat ? <ChatPicture id={id} name={name} chat={chat} /> : null}
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}

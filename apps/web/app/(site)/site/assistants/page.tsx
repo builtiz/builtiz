@@ -3,17 +3,18 @@ import { notFound } from 'next/navigation';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { AssistantLogo } from '@/components/site/assistant-logo';
+import { assistantConnectTitle } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { checkedWords } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-seo';
 import { assistantsStructuredData, jsonLd } from '@/lib/site-structured-data';
 
 /**
  * The list of AI assistants (builtiz.com/assistants, docs/site-guide.md "AI assistants", picked 7 Dec 2026): one row
- * per assistant tested within 90 days (lib/site-assistants.ts), each to its own page. While none is shown, it answers
- * the site's not-found, and no link, footer or sitemap names it.
+ * per assistant tested within 90 days (lib/site-assistants.ts), each to its own page, saying what the click costs,
+ * "Connect Claude in 3 steps", as the home page's rows do (Register 13 Dec, 3); the day it was tested is on its page.
+ * While none is shown, it answers the site's not-found, and no link, footer or sitemap names it.
  */
 export function generateMetadata(): Metadata {
   // No title or description for a page that answers not-found: the site's not-found brings its own.
@@ -46,10 +47,7 @@ export default function AssistantsPage() {
                 <AssistantLogo id={assistant.id} />
                 <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
                   <span className="text-step font-bold underline-offset-4 group-hover:underline">{assistant.name}</span>
-                  <span className="text-body text-ink-secondary">
-                    {'Last tested '}
-                    <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-                  </span>
+                  <span className="text-body text-ink-secondary">{assistantConnectTitle(assistant)}</span>
                 </span>
                 <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
               </Link>

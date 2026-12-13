@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, approvalsBesideLead, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -239,14 +239,15 @@ describe('what every assistant needs before it can be shown', () => {
     }
   });
 
-  it('has its page written: limits, 3 to 5 prompts, how to disconnect, and 4 questions or more', () => {
+  it('has its page written: limits, 3 to 5 prompts, how to disconnect, and 3 questions or more', () => {
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id];
       expect(page, assistant.id).toBeDefined();
       expect(page!.limits.length, assistant.id).toBeGreaterThan(0);
       expect(page!.prompts.length, assistant.id).toBeGreaterThanOrEqual(3);
       expect(page!.prompts.length, assistant.id).toBeLessThanOrEqual(5);
-      expect(page!.faq.length, assistant.id).toBeGreaterThanOrEqual(4);
+      // 3: Claude's and ChatGPT's plan and phone questions went, as "What {name} needs" says them (Register 13 Dec, 4).
+      expect(page!.faq.length, assistant.id).toBeGreaterThanOrEqual(3);
       expect(new Set(page!.faq.map((item) => item.q)).size, assistant.id).toBe(page!.faq.length);
     }
     expect(Object.keys(ASSISTANT_PAGES).sort()).toEqual(ASSISTANTS.map((assistant) => assistant.id).sort());
@@ -556,10 +557,14 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(claude.source.readOn).toBe('2026-12-12');
   });
 
-  it('shows the walk\'s chat, which says what was sent, with Approvals beside it rather than beside the lead', () => {
+  it('shows the walk\'s chat, which says what was sent', () => {
     expect(connect.chat?.takenOn).toBe('2026-12-12');
     expect(connect.chat?.alt).toMatch(/^A chat in Claude\. The message: "Save 2 drafts in Builtiz/);
-    expect(approvalsBesideLead(page.connect, true)).toBe(false);
+  });
+
+  it('says the plans and the team once, under "What Claude needs", not also in Questions (Register 13 Dec, 4)', () => {
+    expect(page.faq.map((item) => item.q).join(' ')).not.toMatch(/plan|team/i);
+    expect(page.limits[2]).toContain('Each person then connects their own Builtiz account.');
   });
 });
 
@@ -751,15 +756,25 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
     for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(leadCopy(filled(assistant.id), address), assistant.id).toBeNull();
   });
 
-  it('puts Approvals beside the lead only on a page with no chat picture', () => {
-    // Codex has no chat picture: Approvals would sit alone in a row (Fable's review of #138).
-    expect(approvalsBesideLead(filled('codex'), true)).toBe(true);
-    // Claude (since its 12 Dec walk), Claude Code and ChatGPT show a real chat, which Approvals sits beside instead.
-    expect(approvalsBesideLead(filled('claude'), true)).toBe(false);
-    expect(approvalsBesideLead(filled('claude-code'), true)).toBe(false);
-    expect(approvalsBesideLead(filled('chatgpt'), true)).toBe(false);
-    // No Approvals picture, nothing beside the lead.
-    expect(approvalsBesideLead(filled('codex'), false)).toBe(false);
+  it('counts each page\'s steps one way, for its heading and for its rows on the home page and /assistants (Register 13 Dec, 3)', () => {
+    const byId = (id: string) => ASSISTANTS.find((one) => one.id === id)!;
+    expect(assistantConnectTitle(byId('claude'))).toBe('Connect Claude in 3 steps');
+    expect(assistantConnectTitle(byId('claude-code'))).toBe('Connect Claude Code in 3 steps');
+    expect(assistantConnectTitle(byId('codex'))).toBe('Connect Codex in 2 steps');
+    expect(assistantConnectTitle(byId('chatgpt'))).toBe('Connect ChatGPT in 3 steps');
+    // A page still in its tested sentences counts those: the first step and the rest.
+    for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(1 + assistant.steps.length);
+    for (const assistant of ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(ASSISTANT_PAGES[assistant.id]!.connect!.steps.length);
+  });
+
+  it('says no sentence of "What {name} needs" again in Questions, on every page walked in the steps you copy and see (Register 13 Dec, 4)', () => {
+    // A sentence ends at ".", "?" or "!" before a space and a capital, so "2.1.346" stays whole.
+    const sentences = (text: string) => text.split(/(?<=[.?!])\s+(?=["A-Z])/);
+    for (const assistant of ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect)) {
+      const page = ASSISTANT_PAGES[assistant.id]!;
+      const answers = page.faq.map((item) => item.a).join(' ');
+      for (const sentence of page.limits.flatMap(sentences)) expect(answers, `${assistant.id}: ${sentence}`).not.toContain(sentence);
+    }
   });
 
   it('names a Builtiz account in the site\'s phase: not open yet before launch, with the email form while its list is open', () => {
