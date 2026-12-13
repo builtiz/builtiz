@@ -1,11 +1,11 @@
 # Builtiz
 
-Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in `builtiz/ops` and the claude.ai Project "Social Message Scheduling".
+Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in private notes. Their links are in `CLAUDE.local.md`, which Claude Code loads beside this file; it is kept out of git and holds private links only.
 
 ## Every session
 
 1. **Start:** fetch `dev` and list the open pull requests (`gh pr list`). Read "Now" and "Next" in `docs/PROGRESS.md`, and the sections of `docs/architecture.md` for the area you touch (its contents list says where).
-2. **Decisions:** the Decision Register is the authority and wins every conflict: https://claude.ai/artifact/USS5XXCi3AwN7accdjqx7Y. Entry point: the Hub, https://claude.ai/artifact/CzyFwywqDkeT2n8EiXmeJQ. If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
+2. **Decisions:** the Decision Register (private) is the authority and wins every conflict. Entry point: the Hub (private). If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
 3. **End:** update `docs/PROGRESS.md` with what changed and what comes next. When code changes something `docs/architecture.md` states, fix it in the same commit.
 4. **One session per phase:** a slice runs as four sessions (research, build, reviews, wrap-up), each handed over through a note. How, in `docs/slice-recipe.md`.
 5. **Token log (until 1 Dec 2026):** before a session closes, run `node scripts/session-tokens.mjs` and add its row to the Token Log. How, in `docs/slice-recipe.md`.

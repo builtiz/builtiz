@@ -43,10 +43,10 @@ describe('a Bluesky post key', () => {
 
 describe('what a person types as a handle', () => {
   it('is read with or without the @, the profile address, or capital letters', () => {
-    expect(readHandle('@Builder.bsky.social')).toBe('builder.bsky.social');
-    expect(readHandle('  builder.dev ')).toBe('builder.dev');
-    expect(readHandle('https://bsky.app/profile/builder.bsky.social')).toBe('builder.bsky.social');
-    expect(readHandle('builder')).toBe('builder.bsky.social');
+    expect(readHandle('@Name.bsky.social')).toBe('name.bsky.social');
+    expect(readHandle('  builder.example ')).toBe('builder.example');
+    expect(readHandle('https://bsky.app/profile/name.bsky.social')).toBe('name.bsky.social');
+    expect(readHandle('name')).toBe('name.bsky.social');
   });
 
   it('is refused when it cannot be a handle', () => {
@@ -76,9 +76,9 @@ describe('links, mentions and hashtags in a post', () => {
   });
 
   it('finds mentions and hashtags, and not an email address or a number', () => {
-    const found = marks('thanks @friend.bsky.social! #buildinpublic #2026 mail me@example.com #日本語');
+    const found = marks('thanks @friend.example! #buildinpublic #2026 mail me@example.com #日本語');
     expect(found.map((mark) => [mark.kind, mark.shown])).toEqual([
-      ['mention', '@friend.bsky.social'],
+      ['mention', '@friend.example'],
       ['tag', '#buildinpublic'],
       ['tag', '#日本語'],
     ]);

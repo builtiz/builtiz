@@ -242,7 +242,7 @@ describe('plans through the API and the worker', () => {
     // The same Bluesky account again is a reconnect, never a new one.
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:one'))).kind).toBe('connected');
     // Another network has its own count.
-    expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', { ...connection('109'), account: { ...connection('109').account, serverUrl: 'https://mastodon.social' } })).kind).toBe('connected');
+    expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', { ...connection('109'), account: { ...connection('109').account, serverUrl: 'https://social.example' } })).kind).toBe('connected');
     // A disconnected account frees its place; connecting it again counts as new.
     await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.networkAccountId, 'did:plc:one'));
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:two'))).kind).toBe('connected');
