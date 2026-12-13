@@ -6,6 +6,7 @@ import {
   assistants,
   assistantSocialAccounts,
   authOauthAccessTokens,
+  authOneTimeCodes,
   authOauthClients,
   authOauthConsents,
   authOauthRefreshTokens,
@@ -93,16 +94,33 @@ export interface LiveAssistant {
  *
  * A row its app has not yet connected answers only a key made since its Allow (`issuedAt`, the token's `iat`). An older
  * key is from an earlier connection, disconnected since and still within its 15 minutes: it must not mark this Allow
- * connected, email the person or keep the row from the sweep (reviews, 9 Dec). A connected row answers any key it is
- * given, as a second computer's key survives the person allowing the same app again.
+ * connected, email the person or keep the row from the sweep (reviews, 9 Dec). A connected row answers a second
+ * computer's key, which survives the person allowing the same app again.
+ *
+ * No row answers a key made before the app was last disconnected on this account (Disconnect, or a password change):
+ * such a key cannot be taken back and lives 15 minutes, so without this it would speak for the next Allow of the same
+ * app, with what that Allow permits (audit, 13 Dec). Compared in whole seconds, as a key's time is: a key made in the
+ * very second of the Disconnect is the one case let through, so that a new key is never refused.
  */
 export async function liveAssistant(db: Database, userId: string, clientId: string, issuedAt: unknown): Promise<LiveAssistant | undefined> {
   const [row] = await db
-    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, connectedAt: assistants.connectedAt, allowedAt: assistants.createdAt })
+    .select({
+      id: assistants.id,
+      accountId: assistants.accountId,
+      userId: assistants.userId,
+      name: assistants.name,
+      canPost: assistants.canPost,
+      connectedAt: assistants.connectedAt,
+      allowedAt: assistants.createdAt,
+      // Written with the table's name, as `madeSinceAllow` is: the second of this app's last disconnect on the account.
+      disconnectedSecond: sql<string | null>`(select floor(extract(epoch from max(earlier.disconnected_at)))::text from "assistants" earlier
+        where earlier.account_id = "assistants"."account_id" and earlier.client_id = "assistants"."client_id" and earlier.disconnected_at is not null)`,
+    })
     .from(assistants)
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
   if (!row) return undefined;
+  if (row.disconnectedSecond !== null && (typeof issuedAt !== 'number' || issuedAt < Number(row.disconnectedSecond))) return undefined;
   if (row.connectedAt === null && madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
   await db
     .update(assistants)
@@ -523,9 +541,18 @@ export async function forgetYes(db: Database, userId: string, clientId: string, 
   await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), eq(authOauthConsents.userId, userId)));
 }
 
-/** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten. */
+/**
+ * Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten, and any
+ * sign-in code the app has not collected yet deleted (it lives 10 minutes, and would otherwise be a key for the next
+ * Allow of the same app; audit, 13 Dec).
+ */
 async function forgetSignIn(db: Database, accountId: string, clientId: string): Promise<void> {
   const people = db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
+  // The library keeps a code as JSON beside its other one-time codes: only rows that start as a sign-in code are read as JSON.
+  await db.execute(sql`delete from ${authOneTimeCodes} c
+    where c.value like '{"type":"authorization_code",%'
+      and (case when c.value like '{"type":"authorization_code",%' then c.value::jsonb -> 'query' ->> 'client_id' end) = ${clientId}
+      and (case when c.value like '{"type":"authorization_code",%' then c.value::jsonb ->> 'userId' end) in (select m.user_id::text from ${memberships} m where m.account_id = ${accountId})`);
   await db
     .update(authOauthRefreshTokens)
     .set({ revoked: sql`now()` })
