@@ -89,9 +89,11 @@ onAlsoChanged((posts, owner) => {
   loadSocialAccounts(true);
   const zone = accountZone(owner, theSession().state().me?.timeZone ?? null) ?? browserZone();
   const words = alsoHeldSentence(posts, zone, Date.now());
-  // One message, whichever of a whole post's requests answers: the next takes its place. Taken away when a later
-  // change (its Undo) sends the posts back to waiting.
-  if (words) say(words, { tone: 'done', id: ALSO_HELD });
+  // One message, whichever of a whole post's requests answers: the next takes its place. It stays until it is
+  // closed, so the action's own message ("Moved to …", with its Undo), which comes after this one, shows over it and
+  // never erases it (lib/toast-time.ts `replacedIds`). Taken away when a later change (its Undo) sends the posts
+  // back to waiting.
+  if (words) say(words, { tone: 'news', id: ALSO_HELD, duration: Number.POSITIVE_INFINITY });
   else if (posts.some((post) => post.state === 'scheduled')) toast.dismiss(ALSO_HELD);
 });
 

@@ -327,10 +327,14 @@ export function emptyWords(view: CalendarView, days: readonly string[], today: s
 
 /**
  * Why a picked-up post cannot move, as a sentence, or null when it can. Every post can be picked up, so a drag
- * always answers: a post that is posted, posting, failed or on hold says why it stays.
+ * always answers: a post that is posted, posting, failed or on hold says why it stays. One waiting for the plan
+ * ahead of its time can move, as its menu offers (`canChangeTime`); in a block of several accounts (`group`), one
+ * account that can move is enough, and the move names the ones that stayed.
  */
-export function cannotMove(post: Pick<PostSummary, 'state'>): string | null {
-  return post.state === 'scheduled' ? null : CANNOT_MOVE[post.state];
+type Movable = Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt'>>;
+export function cannotMove(post: Movable, group: readonly Movable[] = [], now = Date.now()): string | null {
+  if (post.state === 'scheduled' || [post, ...group].some((row) => canChangeTime(row, now))) return null;
+  return CANNOT_MOVE[post.state];
 }
 
 /**

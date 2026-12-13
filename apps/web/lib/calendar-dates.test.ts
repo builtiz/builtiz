@@ -256,6 +256,14 @@ describe('a drag always answers', () => {
     expect(cannotMove({ state: 'checking' })).toBe('Builtiz is posting this now. Nothing was changed.');
     // On hold: it waits for its social account, so it has no time to move to.
     expect(cannotMove({ state: 'on_hold' })).toBe('This post is on hold. Nothing was posted. Open it to see why.');
+    // Held for the plan ahead of its time can move (a time with room posts it), as its menu offers; with a block of
+    // several accounts, one that can move is enough. Its time passed, or any other hold: it stays.
+    const ahead = new Date(Date.now() + 3_600_000).toISOString();
+    const heldAhead = { state: 'on_hold' as const, problem: 'needs_plan' as const, publishAt: ahead };
+    expect(cannotMove(heldAhead)).toBeNull();
+    expect(cannotMove({ state: 'on_hold', problem: 'posting_paused', publishAt: ahead }, [heldAhead])).toBeNull();
+    expect(cannotMove({ ...heldAhead, publishAt: new Date(Date.now() - 60_000).toISOString() })).toBe('This post is on hold. Nothing was posted. Open it to see why.');
+    expect(cannotMove({ state: 'on_hold', problem: 'needs_reconnecting', publishAt: ahead })).toBe('This post is on hold. Nothing was posted. Open it to see why.');
     expect(canMove({ state: 'on_hold' })).toBe(false);
     expect(cannotMove({ state: 'failed' })).toBe('This post failed, so nothing was posted. Open it to schedule it again.');
   });
