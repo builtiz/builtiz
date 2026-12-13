@@ -3,11 +3,11 @@
  * Runs the browser tests end to end, the same way locally and in CI:
  *
  *   1. recreates the database `builtiz_e2e` (never any other) and applies the migrations;
- *   2. starts the API on port 3100, with sign-ups at their default (first person only), and reads the set-up code
+ *   2. starts a stand-in for file storage on port 3102 (images are kept in memory), then the API on port 3100, with sign-ups at their default (first person only), and reads the set-up code
  *      it writes to its log;
  *   3. builds the web app as the hosted copy is built (public pages on builtiz.com, a PostHog key and a Sentry
  *      address that the tests catch in the browser, so nothing reaches either service), and starts it on port 3101;
- *   4. runs Playwright, then stops both.
+ *   4. runs Playwright, then stops them all. The worker runs too: it checks each uploaded image, as on the hosted copy.
  *
  * It needs Postgres on localhost:5432 (`docker compose up -d`), the `psql` client on the PATH, and a build of the API
  * (`pnpm build`).
@@ -149,7 +149,8 @@ psql(`DROP DATABASE IF EXISTS ${E2E.database} WITH (FORCE)`);
 psql(`CREATE DATABASE ${E2E.database}`);
 run('node', ['dist/migrate.js'], { cwd: api, env: envWith({ DATABASE_URL: databaseUrl, DIRECT_DATABASE_URL: null }) });
 
-// 2. The API. Its secrets are made for this run only. Analytics and error reports stay off on the server.
+// 2. File storage's stand-in, then the API. Its secrets are made for this run only. Analytics and error reports stay off on the server.
+await start('storage', 'node', [join(here, 'storage-stand-in.mjs')], { cwd: here, env: {}, ready: /listening on/ });
 const tokenKeys = execFileSync('node', ['dist/keygen.js'], { cwd: api }).toString().trim().split('\n').pop();
 const apiEnv = {
   DATABASE_URL: databaseUrl,
@@ -163,6 +164,13 @@ const apiEnv = {
   SENTRY_DSN: null,
   SMTP_URL: null,
   NODE_ENV: 'production',
+  // Images on, against the stand-in (its keys are its own, not secrets).
+  STORAGE_ENDPOINT: E2E.storageUrl,
+  STORAGE_BUCKET: 'files',
+  STORAGE_ACCESS_KEY_ID: 'stand-in-key',
+  STORAGE_SECRET_ACCESS_KEY: 'stand-in-secret',
+  STORAGE_REGION: null,
+  STORAGE_BACKUP_BUCKET: null,
   // For the pictures of the public pages only: LinkedIn, X, Telegram and Discord are offered, so their rows in Social
   // accounts show. The values are made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
   ...(process.env.E2E_CAPTURES === '1'
@@ -181,6 +189,8 @@ await start('api', 'node', ['dist/main.js'], {
   },
 });
 if (!setupCode) throw new Error('The API did not write a set-up code to its log.');
+// The worker checks each uploaded image (and would post a post whose time came; the tests schedule none that near).
+await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready: /\[worker\] started/ });
 
 // 3. The web app, built as the hosted copy is: with its public pages, a PostHog key and a Sentry address.
 const webEnv = {
