@@ -1,7 +1,7 @@
-import { ALT_TEXT_MAX, DRAFT_IMAGES_MAX, imageProblems, imagesFor, NETWORKS, RULES, type RuledImage } from '@builtiz/connectors/rules';
+import { IMAGE_DESCRIPTION_MAX, DRAFT_IMAGES_MAX, imageProblems, imagesFor, NETWORKS, RULES, type RuledImage } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 
-const image = (id: string, over: Partial<RuledImage> = {}): RuledImage => ({ id, contentType: 'image/jpeg', altText: '', ...over });
+const image = (id: string, over: Partial<RuledImage> = {}): RuledImage => ({ id, contentType: 'image/jpeg', description: '', ...over });
 const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
 
 describe('imagesFor: which of a draft\'s images a network gets', () => {
@@ -28,13 +28,13 @@ describe('imagesFor: which of a draft\'s images a network gets', () => {
 
 describe('imageProblems: what stops a network taking a post\'s images', () => {
   it('finds nothing wrong with images that fit, or with no images', () => {
-    expect(imageProblems('test', [image('a', { altText: 'A cat' }), image('b')], 'Hello')).toEqual([]);
+    expect(imageProblems('test', [image('a', { description: 'A cat' }), image('b')], 'Hello')).toEqual([]);
     expect(imageProblems('test', [], 'x'.repeat(5000))).toEqual([]);
   });
 
   it('says a network does not take images yet, and nothing else about it', () => {
     const without = NETWORKS.find((network) => !RULES[network].images);
-    if (without) expect(imageProblems(without, [image('a', { altText: 'x'.repeat(9999) })], 'Hello')).toEqual([{ kind: 'not_taken' }]);
+    if (without) expect(imageProblems(without, [image('a', { description: 'x'.repeat(9999) })], 'Hello')).toEqual([{ kind: 'not_taken' }]);
   });
 
   it('counts images over the most', () => {
@@ -43,8 +43,8 @@ describe('imageProblems: what stops a network taking a post\'s images', () => {
 
   it('refuses a long alt text with its place and its count, as a person sees characters', () => {
     const family = '👨‍👩‍👧‍👦';
-    expect(imageProblems('test', [image('a'), image('b', { altText: family.repeat(100) })], '')).toEqual([]);
-    expect(imageProblems('test', [image('a'), image('b', { altText: family.repeat(101) })], '')).toEqual([{ kind: 'alt_too_long', position: 2, max: 100, length: 101 }]);
+    expect(imageProblems('test', [image('a'), image('b', { description: family.repeat(100) })], '')).toEqual([]);
+    expect(imageProblems('test', [image('a'), image('b', { description: family.repeat(101) })], '')).toEqual([{ kind: 'description_too_long', position: 2, max: 100, length: 101 }]);
   });
 
   it('takes one GIF alone where the network shows a GIF by itself', () => {
@@ -63,7 +63,7 @@ describe('imageProblems: what stops a network taking a post\'s images', () => {
       const rules = RULES[network].images;
       if (!rules) continue;
       expect(rules.max, network).toBeGreaterThan(0);
-      if (rules.altMax !== null) expect(rules.altMax, network).toBeLessThanOrEqual(ALT_TEXT_MAX);
+      if (rules.descriptionMax !== null) expect(rules.descriptionMax, network).toBeLessThanOrEqual(IMAGE_DESCRIPTION_MAX);
     }
     expect(DRAFT_IMAGES_MAX).toBe(10);
   });

@@ -24,6 +24,90 @@ export interface Draft {
   updatedAt: string;
   /** The posts approved from this draft that are not canceled, one per social account, oldest first. Empty for a draft that is not scheduled. */
   posts: Post[];
+  /** The draft's images, in order, each with its description. Part of the revision. Missing from an API older than the web app (they deploy apart): read as none. */
+  media?: AttachedMedia[];
+  /** How a network takes the images when it is not the default (the first ones it can take). Part of the revision. */
+  mediaChoices?: MediaChoices;
+}
+
+/** The most images one draft carries, and the longest description of one. */
+export const DRAFT_MEDIA_MAX = 10;
+export const MEDIA_DESCRIPTION_MAX = 4000;
+
+/** One image on a draft or a post. `url` is the API's own address for the file, answered only to its signed-in owner. */
+export interface AttachedMedia {
+  id: string;
+  kind: MediaKind;
+  url: string;
+  /** What the image shows, for people who cannot see it (a network's "alt text"). Empty when none was written. */
+  description: string;
+  contentType: string;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+/** `chosen`: only these images, in the draft's order. `none`: the words alone. */
+export type MediaChoice = { mode: 'chosen'; mediaIds: string[] } | { mode: 'none' };
+export type MediaChoices = Partial<Record<SocialNetwork, MediaChoice>>;
+
+export const MEDIA_KINDS = ['image', 'video'] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+/** Where an uploaded file is: the browser is still sending it, Builtiz is checking it, it can be used, or it was refused. */
+export const MEDIA_STATES = ['uploading', 'checking', 'ready', 'refused'] as const;
+export type MediaState = (typeof MEDIA_STATES)[number];
+
+/** Why a file was refused. The web app has a sentence for each (docs/ui-copy.md). */
+export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing'] as const;
+export type MediaProblem = (typeof MEDIA_PROBLEMS)[number];
+
+/** The types a browser may upload. What Builtiz stores is a JPEG, a PNG or a GIF. */
+export const UPLOAD_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'] as const;
+export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
+export const IMAGE_UPLOAD_MAX_BYTES = 25_000_000;
+
+/** One uploaded file as the API answers it. The stored file's facts are null until it is ready. */
+export interface Media {
+  id: string;
+  kind: MediaKind;
+  state: MediaState;
+  problem: MediaProblem | null;
+  url: string | null;
+  contentType: string | null;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+}
+
+/** The answer to starting an upload: where the browser PUTs the file, with exactly this content type, before `expiresAt`. */
+export interface MediaUpload {
+  media: Media;
+  uploadUrl: string;
+  contentType: UploadContentType;
+  expiresAt: string;
+}
+
+function isAttachedMedia(value: unknown): value is AttachedMedia {
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number';
+}
+
+function isMediaChoices(value: unknown): value is MediaChoices {
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([network, choice]) => isOneOf(SOCIAL_NETWORKS, network) && isRecord(choice) && (choice.mode === 'none' || (choice.mode === 'chosen' && Array.isArray(choice.mediaIds) && choice.mediaIds.every(isText))),
+    )
+  );
+}
+
+export function isMedia(value: unknown): value is Media {
+  const optional = (field: unknown, type: 'string' | 'number') => field === null || typeof field === type;
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number');
+}
+
+export function isMediaUpload(value: unknown): value is MediaUpload {
+  return isRecord(value) && isMedia(value.media) && isText(value.uploadUrl) && isOneOf(UPLOAD_CONTENT_TYPES, value.contentType) && isText(value.expiresAt);
 }
 
 /** A draft's own words per network. A network missing here posts the shared words. */
@@ -135,10 +219,12 @@ export interface Post {
   url: string | null;
   /** Why the post failed, is on hold, or waits: one of our own codes. The web app has a sentence for each. */
   problem: PostProblem | null;
-  /** True when the draft's words differ from the post's: the person has changes they have not approved yet. */
+  /** True when the draft's words or images differ from the post's: the person has changes they have not approved yet. */
   changed: boolean;
   /** The name of the AI assistant that scheduled it ("Scheduled by Claude"), or null when the person did. */
   scheduledBy: string | null;
+  /** The images the post goes out with, in order, as approved. Answered with one post or a draft's posts, not in lists; missing reads as none. */
+  media?: AttachedMedia[];
   /**
    * Only on a post on hold because the plan did not cover it (`needs_plan`), with billing on: when the plan's month
    * that holds its time ends, so the screen can name the day the count starts again (each person's own month, 11 Dec
@@ -384,7 +470,9 @@ export function isDraft(value: unknown): value is Draft {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     Array.isArray(value.posts) &&
-    value.posts.every(isPost)
+    value.posts.every(isPost) &&
+    (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
+    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices))
   );
 }
 

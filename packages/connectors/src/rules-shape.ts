@@ -28,8 +28,8 @@ export interface ImageRules {
   max: number;
   /** The most bytes of one image. Builtiz makes a stored image smaller to fit when the post is prepared. */
   maxBytes: number;
-  /** The most characters of one image's alt text, counted as a person sees them. Null: the network shows no alt text. */
-  altMax: number | null;
+  /** The most characters of one image's description (the network's "alt text"), counted as a person sees them. Null: the network shows none. */
+  descriptionMax: number | null;
   /** The most characters of the words when the post has images, where that differs (Telegram's caption: 1,024). */
   textMaxWithImages?: number;
   /** An animated GIF: `no` not taken, `alone` only as the post's one image (X), `any` like a photo. */

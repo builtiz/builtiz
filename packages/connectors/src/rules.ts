@@ -41,7 +41,7 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
     name: 'Test network',
     text: { max: 280, count: 'code-points' },
     // Small numbers on purpose, so every image rule can be met in a test and a local demo.
-    images: { max: 4, maxBytes: 1_000_000, altMax: 100, textMaxWithImages: 200, gif: 'alone' },
+    images: { max: 4, maxBytes: 1_000_000, descriptionMax: 100, textMaxWithImages: 200, gif: 'alone' },
     linkPreview: 'none',
     check: 'exact',
     signIn: 'none',
@@ -107,9 +107,9 @@ export function overLimit(network: PostNetwork, text: string, textMax?: number |
   return 0;
 }
 
-/** The most images one draft carries, and the most characters Builtiz keeps of one alt text: below every network's own. */
+/** The most images one draft carries, and the most characters Builtiz keeps of one image description: below every network's own. */
 export const DRAFT_IMAGES_MAX = 10;
-export const ALT_TEXT_MAX = 4000;
+export const IMAGE_DESCRIPTION_MAX = 4000;
 /** The types a browser may send. What is stored is always a JPEG, a PNG or a GIF (the worker converts). */
 export const UPLOAD_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'] as const;
 export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
@@ -119,7 +119,7 @@ export const IMAGE_UPLOAD_MAX_BYTES = 25_000_000;
 export interface RuledImage {
   id: string;
   contentType: string;
-  altText: string;
+  description: string;
 }
 
 /**
@@ -137,7 +137,7 @@ export function imagesFor<T extends RuledImage>(network: PostNetwork, images: re
 export type ImageProblem =
   | { kind: 'not_taken' }
   | { kind: 'too_many'; max: number; count: number }
-  | { kind: 'alt_too_long'; position: number; max: number; length: number }
+  | { kind: 'description_too_long'; position: number; max: number; length: number }
   | { kind: 'gif_not_taken'; position: number }
   | { kind: 'gif_not_alone' }
   | { kind: 'text_too_long'; max: number; length: number };
@@ -156,10 +156,10 @@ export function imageProblems(network: PostNetwork, images: readonly RuledImage[
   const gifs = images.filter((image) => image.contentType === 'image/gif').length;
   if (gifs > 0 && rules.gif === 'no') problems.push({ kind: 'gif_not_taken', position: images.findIndex((image) => image.contentType === 'image/gif') + 1 });
   if (gifs > 0 && rules.gif === 'alone' && images.length > 1) problems.push({ kind: 'gif_not_alone' });
-  if (rules.altMax !== null) {
+  if (rules.descriptionMax !== null) {
     images.forEach((image, at) => {
-      const length = countSeen(image.altText);
-      if (length > rules.altMax!) problems.push({ kind: 'alt_too_long', position: at + 1, max: rules.altMax!, length });
+      const length = countSeen(image.description);
+      if (length > rules.descriptionMax!) problems.push({ kind: 'description_too_long', position: at + 1, max: rules.descriptionMax!, length });
     });
   }
   if (rules.textMaxWithImages !== undefined) {

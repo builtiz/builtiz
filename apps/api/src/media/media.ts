@@ -1,0 +1,266 @@
+import { randomUUID } from 'node:crypto';
+import { IMAGE_UPLOAD_MAX_BYTES, type Media, type MediaProblem, type MediaUpload, type UploadContentType } from '@builtiz/contracts';
+import { inTransaction, media, storageDeletions, type Database, type MediaRow, type TxDatabase } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { and, asc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { convertImage, type StoredContentType } from './convert.js';
+import { ObjectTooLarge, type Storage } from './storage.js';
+
+/**
+ * A person's uploaded files: the upload address, the check that turns an upload into the one file Builtiz stores,
+ * and deleting. A file is deleted only by a conditional change that finds nothing using it, under the file's row
+ * lock, so a delete and a draft or post taking the file never both win (docs/architecture.md, "Images").
+ */
+
+type Reader = Database | TxDatabase;
+
+/** How long the browser has to send the file to the address it was given. */
+export const UPLOAD_SECONDS = 15 * 60;
+/** An upload never finished, or never checked, is removed after this long. */
+export const UNFINISHED_HOURS = 24;
+/** A ready file nothing has used for this long is removed (Register 13 Dec 2026, 14). */
+export const UNUSED_DAYS = 30;
+/**
+ * How long a stored file's deletion waits before the sweep acts on it. The check of an upload writes down its new
+ * file's key as "to delete" before storing it, and takes that back once the row points at the file: a check that
+ * died in between leaves no file behind. The wait keeps the sweep away from a check still at work.
+ */
+export const DELETION_WAIT_MINUTES = 15;
+/** How many files one sweep deletes or removes at most; the next sweep takes the rest. */
+const SWEEP_BATCH = 200;
+
+/** Where the browser sends a file, before it is checked. */
+export const uploadKey = (id: string): string => `uploads/${id}`;
+/** The API's own address for a stored file, answered only to its signed-in owner. */
+export const fileUrl = (id: string): string => `/api/media/${id}/file`;
+
+const EXTENSION: Record<StoredContentType, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif' };
+
+const ownMedia = (accountId: string, id: string) => and(eq(media.id, id), eq(media.accountId, accountId), isNull(media.deletedAt));
+
+export function toMedia(row: MediaRow): Media {
+  const ready = row.uploadedAt !== null && row.problem === null;
+  return {
+    id: row.id,
+    kind: row.kind,
+    state: row.problem ? 'refused' : row.uploadedAt ? 'ready' : row.receivedAt ? 'checking' : 'uploading',
+    problem: (row.problem as MediaProblem | null) ?? null,
+    url: ready ? fileUrl(row.id) : null,
+    contentType: ready ? row.contentType : null,
+    width: ready ? row.width : null,
+    height: ready ? row.height : null,
+    bytes: ready ? row.bytes : null,
+  };
+}
+
+export async function readMedia(db: Reader, accountId: string, id: string): Promise<Media | undefined> {
+  const [row] = await db.select().from(media).where(ownMedia(accountId, id));
+  return row ? toMedia(row) : undefined;
+}
+
+/** Starts an upload: a row for the file, and an address the browser can PUT exactly this type to. */
+export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType): Promise<MediaUpload> {
+  const [row] = await db.insert(media).values({ accountId, kind: 'image' }).returning();
+  if (!row) throw new Error('Insert returned no row.');
+  const uploadUrl = await storage.uploadUrl(uploadKey(row.id), contentType, UPLOAD_SECONDS);
+  return { media: toMedia(row), uploadUrl, contentType, expiresAt: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
+}
+
+export type DoneResult = { kind: 'done'; media: Media } | { kind: 'not_found' } | { kind: 'not_arrived' };
+
+/**
+ * The browser says the file is in storage. Its size is read from storage (never from the browser): a file over the
+ * limit is refused and removed without being read. Otherwise the check is queued, once: saying "done" again answers
+ * the file as it is.
+ */
+export async function uploadDone(db: Database, storage: Storage, queue: Pick<Queue, 'scheduleMediaConvert'>, accountId: string, id: string): Promise<DoneResult> {
+  const [row] = await db.select().from(media).where(ownMedia(accountId, id));
+  if (!row) return { kind: 'not_found' };
+  if (row.receivedAt || row.uploadedAt || row.problem) return { kind: 'done', media: toMedia(row) };
+  const object = await storage.head(uploadKey(id));
+  if (!object) return { kind: 'not_arrived' };
+  if (object.bytes > IMAGE_UPLOAD_MAX_BYTES) {
+    await refuse(db, storage, id, 'too_large');
+  } else {
+    await inTransaction(db, async ({ db: tx, executor }) => {
+      const marked = await tx
+        .update(media)
+        .set({ receivedAt: sql`now()` })
+        .where(and(ownMedia(accountId, id), isNull(media.receivedAt), isNull(media.problem)))
+        .returning({ id: media.id });
+      // Said twice at once: the first one queued the check.
+      if (marked.length > 0) await queue.scheduleMediaConvert(id, executor);
+    });
+  }
+  const after = await readMedia(db, accountId, id);
+  return after ? { kind: 'done', media: after } : { kind: 'not_found' };
+}
+
+/** Marks a file refused, only while it is still unchecked, and removes its upload. */
+async function refuse(db: Database, storage: Storage, id: string, problem: MediaProblem): Promise<void> {
+  await db
+    .update(media)
+    .set({ problem, receivedAt: sql`coalesce(${media.receivedAt}, now())` })
+    .where(and(eq(media.id, id), isNull(media.uploadedAt), isNull(media.problem)));
+  await storage.remove(uploadKey(id));
+}
+
+export interface MediaDeps {
+  db: Database;
+  storage: Storage;
+}
+
+/**
+ * The worker's job for one upload: read it, refuse it in words or store the one converted file, then remove the
+ * upload. Safe to run twice: a file already checked, refused or deleted is left alone. A storage fault throws, so
+ * the queue tries again; nothing is half done, because the row points at the stored file only once it is there.
+ */
+export async function checkUpload({ db, storage }: MediaDeps, id: string): Promise<void> {
+  const [row] = await db.select().from(media).where(eq(media.id, id));
+  if (!row || row.deletedAt || row.uploadedAt || row.problem || !row.receivedAt) return;
+  let upload: Awaited<ReturnType<Storage['get']>>;
+  try {
+    upload = await storage.get(uploadKey(id), IMAGE_UPLOAD_MAX_BYTES);
+  } catch (error) {
+    if (error instanceof ObjectTooLarge) return refuse(db, storage, id, 'too_large');
+    throw error;
+  }
+  if (!upload) return refuse(db, storage, id, 'upload_missing');
+  const converted = await convertImage(upload.body);
+  if (!converted.ok) return refuse(db, storage, id, converted.refusal);
+
+  const storageKey = `images/${randomUUID()}.${EXTENSION[converted.contentType]}`;
+  // Written down as "to delete" before it exists: if this run dies after storing it, the sweep removes it.
+  await db.insert(storageDeletions).values({ storageKey });
+  const etag = await storage.put(storageKey, converted.bytes, converted.contentType);
+  const kept = await inTransaction(db, async ({ db: tx }) => {
+    const stored = await tx
+      .update(media)
+      .set({ contentType: converted.contentType, bytes: converted.bytes.length, width: converted.width, height: converted.height, etag, storageKey, uploadedAt: sql`now()` })
+      .where(and(eq(media.id, id), isNull(media.deletedAt), isNull(media.uploadedAt), isNull(media.problem)))
+      .returning({ id: media.id });
+    // Deleted or checked by another run meanwhile: this run's file stays "to delete".
+    if (stored.length === 0) return false;
+    const taken = await tx.delete(storageDeletions).where(eq(storageDeletions.storageKey, storageKey)).returning({ id: storageDeletions.id });
+    // The sweep already acted on it (this run took far too long): the file may be gone, so nothing points at it.
+    if (taken.length === 0) throw new Error('the stored file was swept while it was being checked');
+    return true;
+  });
+  if (kept) await storage.remove(uploadKey(id));
+}
+
+/**
+ * Nothing that still needs the file points at it: no draft that is not deleted (or was deleted within a day, so
+ * its Undo still brings back a whole draft), and no post that has not gone out. Written with the tables' names by
+ * hand: inside a change of `media`, Drizzle writes a column without its table (packages/db/CLAUDE.md).
+ */
+const notUsed = sql`not exists (
+    select 1 from draft_media dm join drafts d on d.id = dm.draft_id
+    where dm.media_id = media.id and (d.deleted_at is null or d.deleted_at > now() - interval '1 day')
+  ) and not exists (
+    select 1 from post_media pm join posts p on p.id = pm.post_id
+    where pm.media_id = media.id and p.status in ('scheduled', 'on_hold', 'publishing', 'unconfirmed', 'failed')
+  )`;
+
+/** And nothing pointed at it lately: the sweep's rule, so a post that just went out keeps its picture for a while. */
+const notUsedLately = sql`${notUsed} and not exists (
+    select 1 from draft_media dm join drafts d on d.id = dm.draft_id
+    where dm.media_id = media.id and d.deleted_at > now() - make_interval(days => ${UNUSED_DAYS})
+  ) and not exists (
+    select 1 from post_media pm join posts p on p.id = pm.post_id
+    where pm.media_id = media.id and greatest(p.created_at, p.approved_at, coalesce(p.posted_at, p.created_at), coalesce(p.canceled_at, p.created_at)) > now() - make_interval(days => ${UNUSED_DAYS})
+  )`;
+
+/**
+ * Deletes one file if `unless` finds nothing using it. The row is locked first and the change is a new statement,
+ * so a save that just added the file to a draft (it locks the row too, `lockReadyMedia`) is seen: reading "unused"
+ * and deleting in one statement would miss it. The stored file goes through `storage_deletions`, after the commit.
+ */
+async function deleteIf(tx: TxDatabase, where: ReturnType<typeof and>, unless: ReturnType<typeof sql>): Promise<'deleted' | 'not_found' | 'in_use'> {
+  const [own] = await tx.select({ id: media.id }).from(media).where(where).for('update');
+  if (!own) return 'not_found';
+  const [gone] = await tx
+    .update(media)
+    .set({ deletedAt: sql`now()` })
+    .where(and(eq(media.id, own.id), isNull(media.deletedAt), unless))
+    .returning({ id: media.id, storageKey: media.storageKey });
+  if (!gone) return 'in_use';
+  await tx.insert(storageDeletions).values([{ storageKey: uploadKey(gone.id) }, ...(gone.storageKey ? [{ storageKey: gone.storageKey }] : [])]);
+  return 'deleted';
+}
+
+/** Delete, by the person: refused while a draft or a post that has not gone out uses the file. */
+export async function deleteMedia(db: Database, accountId: string, id: string): Promise<'deleted' | 'not_found' | 'in_use'> {
+  return inTransaction(db, async ({ db: tx }) => deleteIf(tx, ownMedia(accountId, id), notUsed));
+}
+
+/**
+ * Locks the account's ready files with these ids, for a draft or post about to point at them, and answers the ones
+ * it found. A delete of one of them waits for this transaction, then sees what it wrote; one deleted first is not
+ * answered here.
+ */
+export async function lockReadyMedia(tx: TxDatabase, accountId: string, ids: string[]): Promise<MediaRow[]> {
+  if (ids.length === 0) return [];
+  return tx
+    .select()
+    .from(media)
+    .where(and(eq(media.accountId, accountId), sql`${media.id} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`, isNull(media.deletedAt), isNotNull(media.uploadedAt), isNull(media.problem)))
+    .orderBy(asc(media.id))
+    .for('share');
+}
+
+/**
+ * The sweep's part for files: uploads never finished or never checked after a day, and ready files nothing has
+ * used for 30 days. Each goes by the same locked, conditional delete as a person's own.
+ */
+export async function sweepMedia({ db }: MediaDeps): Promise<{ unfinished: number; unused: number }> {
+  const stale = await db
+    .select({ id: media.id })
+    .from(media)
+    .where(and(isNull(media.uploadedAt), isNull(media.deletedAt), lt(media.createdAt, sql`now() - make_interval(hours => ${UNFINISHED_HOURS})`)))
+    .orderBy(asc(media.createdAt))
+    .limit(SWEEP_BATCH);
+  let unfinished = 0;
+  for (const { id } of stale) {
+    const result = await inTransaction(db, async ({ db: tx }) => deleteIf(tx, and(eq(media.id, id), isNull(media.deletedAt), isNull(media.uploadedAt)), sql`true`));
+    if (result === 'deleted') unfinished += 1;
+  }
+  const old = await db
+    .select({ id: media.id })
+    .from(media)
+    .where(and(isNotNull(media.uploadedAt), isNull(media.deletedAt), lt(media.uploadedAt, sql`now() - make_interval(days => ${UNUSED_DAYS})`), notUsedLately))
+    .orderBy(asc(media.uploadedAt))
+    .limit(SWEEP_BATCH);
+  let unused = 0;
+  for (const { id } of old) {
+    const result = await inTransaction(db, async ({ db: tx }) => deleteIf(tx, and(eq(media.id, id), isNull(media.deletedAt)), notUsedLately));
+    if (result === 'deleted') unused += 1;
+  }
+  return { unfinished, unused };
+}
+
+/**
+ * Removes from storage the files written down as "to delete" at least `waitMinutes` ago, and forgets each once it
+ * is gone. A file storage could not remove stays written down for the next sweep. Answers how many were removed.
+ */
+export async function removeDeletedFiles({ db, storage }: MediaDeps, waitMinutes = DELETION_WAIT_MINUTES): Promise<number> {
+  const due = await db
+    .select()
+    .from(storageDeletions)
+    .where(sql`${storageDeletions.createdAt} <= now() - make_interval(mins => ${waitMinutes})`)
+    .orderBy(asc(storageDeletions.createdAt))
+    .limit(SWEEP_BATCH);
+  let removed = 0;
+  for (const row of due) {
+    try {
+      await storage.remove(row.storageKey);
+      if (storage.config.backupBucket) await storage.remove(row.storageKey, storage.config.backupBucket);
+    } catch (error) {
+      console.error(`[media] a stored file could not be removed and stays for the next sweep: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      continue;
+    }
+    await db.delete(storageDeletions).where(eq(storageDeletions.id, row.id));
+    removed += 1;
+  }
+  return removed;
+}
