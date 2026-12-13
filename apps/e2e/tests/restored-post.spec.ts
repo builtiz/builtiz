@@ -11,22 +11,25 @@ function runDatabase(): string {
 const sql = (text: string): string => execFileSync('psql', ['-X', runDatabase(), '-At', '-v', 'ON_ERROR_STOP=1', '-c', text]).toString().trim();
 
 const PLACE = '22222222-2222-4222-8222-222222222222';
+/** A second account, whose sign-in has ended. */
+const ENDED = '22222222-2222-4222-8222-333333333333';
 
 test.describe('a post Builtiz paused after it went back to a copy of its data', () => {
   test.beforeAll(() => {
     const account = sql('select id from accounts order by created_at limit 1');
     sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${PLACE}', '${account}', 'bluesky', 'did:plc:restoredpost1', 'paused.bsky.social', 'Paused')`);
-    for (const [title, hours] of [['Ahead', 3], ['Passed', -2], ['Turning', 4]] as const) {
+    sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name, status) values ('${ENDED}', '${account}', 'bluesky', 'did:plc:restoredpost2', 'ended.bsky.social', 'Ended', 'needs_reconnecting')`);
+    for (const [title, hours, place] of [['Ahead', 3, PLACE], ['Passed', -2, PLACE], ['Turning', 4, PLACE], ['Waiting', 5, ENDED]] as const) {
       const draft = sql(`insert into drafts (account_id, title) values ('${account}', '${title}') returning id`).split('\n')[0]!;
       sql(`insert into draft_texts (draft_id, text) values ('${draft}', 'A post that was ${title.toLowerCase()} when the copy came back.')`);
-      sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${PLACE}')`);
-      sql(`insert into posts (account_id, draft_id, text, network, status, problem, publish_at, social_account_id, restored_at) values ('${account}', '${draft}', 'A post that was ${title.toLowerCase()} when the copy came back.', 'bluesky', 'on_hold', 'posting_paused', now() + interval '${hours} hours', '${PLACE}', now())`);
+      sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${place}')`);
+      sql(`insert into posts (account_id, draft_id, text, network, status, problem, publish_at, social_account_id, restored_at) values ('${account}', '${draft}', 'A post that was ${title.toLowerCase()} when the copy came back.', 'bluesky', 'on_hold', 'posting_paused', now() + interval '${hours} hours', '${place}', now())`);
     }
   });
   test.afterAll(() => {
-    sql(`delete from posts where social_account_id = '${PLACE}'`);
-    sql(`delete from drafts where id in (select draft_id from draft_social_accounts where social_account_id = '${PLACE}')`);
-    sql(`delete from social_accounts where id = '${PLACE}'`);
+    sql(`delete from posts where social_account_id in ('${PLACE}', '${ENDED}')`);
+    sql(`delete from drafts where id in (select draft_id from draft_social_accounts where social_account_id in ('${PLACE}', '${ENDED}'))`);
+    sql(`delete from social_accounts where id in ('${PLACE}', '${ENDED}')`);
   });
 
   // By its address, as a link from the list or the email's list opens it.
@@ -73,6 +76,17 @@ test.describe('a post Builtiz paused after it went back to a copy of its data', 
     await expect(button).toHaveCount(0);
     await expect(page.getByText("and this post's time passed. Look for it on Bluesky.")).toBeVisible();
     expect(post('Turning')).toBe('on_hold posting_paused');
+    expect(await page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body)).toBe(true);
+  });
+
+  test('on an account whose sign-in ended: the press is the yes, the post then waits for the reconnect, and the screen says so', async ({ page }) => {
+    await open(page, 'Waiting');
+    await page.getByRole('button', { name: /Post as planned/ }).click();
+    await expect(page.getByRole('region', { name: 'Messages' }).getByText('This post is on hold until you reconnect Bluesky. It posts at its time only if you reconnect before then.')).toBeVisible();
+    expect(post('Waiting')).toBe('on_hold needs_reconnecting');
+    await expect(page.getByRole('button', { name: /Post as planned/ })).toHaveCount(0);
+    await expect(page.getByText('Builtiz paused posting after')).toHaveCount(0);
+    await expect(page.locator('[data-post-id]').getByRole('link', { name: /Reconnect/ }).or(page.locator('[data-post-id]').getByRole('button', { name: /Reconnect/ })).first()).toBeVisible();
     expect(await page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body)).toBe(true);
   });
 });

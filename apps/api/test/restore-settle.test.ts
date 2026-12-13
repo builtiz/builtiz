@@ -628,6 +628,42 @@ describe('Post as planned', () => {
     }
   });
 
+  it('the draft scheduled again, or posted now, from the editor: the paused post is moved aside, one post waits with one job, and a late "Post as planned" sends nothing more', async () => {
+    for (const [passed, body] of [[false, { publishAt: new Date(Date.now() + 2 * HOUR).toISOString() }], [false, { now: true }], [true, { publishAt: new Date(Date.now() + 2 * HOUR).toISOString() }]] as const) {
+      // A restore is settled once: each round is a restore of its own.
+      await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+      await handle.pool.query(`delete from job_runs where name = 'restore-settle'`);
+      await handle.pool.query(`delete from pgboss.job where name = $1`, [PUBLISH_QUEUE]);
+      const { person, id, place } = await held(60);
+      if (passed) await handle.pool.query(`update posts set publish_at = now() - interval '1 hour' where id = $1`, [id]);
+      const { draftId } = await read(id);
+      const draft = await person.agent.get(`/api/drafts/${draftId}`);
+      const answer = await person.agent.post(`/api/drafts/${draftId}/schedule`).send({ revision: draft.body.revision, ...body });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+      const planned = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+      expect(planned.status).toBe(404);
+      const rows = await handle.db.select().from(posts).where(eq(posts.socialAccountId, place.id));
+      expect(rows.map((row) => row.status).sort()).toEqual(['canceled', 'scheduled']);
+      expect(rows.find((row) => row.status === 'canceled')!.id).toBe(id);
+      expect((await handle.pool.query(`select count(*)::int as jobs from pgboss.job where name = $1`, [PUBLISH_QUEUE])).rows[0].jobs).toBe(1);
+    }
+  });
+
+  it('moved to drafts and brought back by Undo, a paused post is paused again: Undo is not the yes to send it', async () => {
+    const { person, id } = await held();
+    const { draftId } = await read(id);
+    const moved = await person.agent.post(`/api/drafts/${draftId}/cancel`).send({});
+    expect(moved.status, JSON.stringify(moved.body)).toBeLessThan(300);
+    expect((await read(id)).status).toBe('canceled');
+    const back = await person.agent.post(`/api/posts/${id}/restore`).send({});
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
+    // The yes still works after it.
+    expect((await person.agent.post(`/api/posts/${id}/post-as-planned`).send({})).status).toBe(200);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(1);
+  });
+
   it('a paused post cannot be edited or moved to another time as a post on hold for a reconnect: the refusal names the pause', async () => {
     const { person, id } = await held();
     const answer = await person.agent.patch(`/api/posts/${id}`).send({ publishAt: new Date(Date.now() + 5 * HOUR).toISOString() });

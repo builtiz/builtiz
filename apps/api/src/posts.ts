@@ -664,7 +664,7 @@ export async function restore(
 ): Promise<RestoreResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<RestoreResult> => {
     const [canceled] = await tx
-      .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
+      .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, problem: posts.problem, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
       .from(posts)
       .innerJoin(drafts, and(eq(drafts.id, posts.draftId), isNull(drafts.deletedAt)))
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')))
@@ -693,13 +693,16 @@ export async function restore(
       .for('share', { of: socialAccounts });
     const waits = place !== undefined && place.status !== 'connected';
     const held = place?.status === 'disconnected' ? 'disconnected' : place?.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
+    // A post Builtiz paused after a restore comes back paused: Undo puts back what was, and only "Post as planned"
+    // is the person's yes to send it (restore-settle.ts).
+    const paused = canceled.problem === 'posting_paused';
     await tx
       .update(posts)
-      .set({ status: waits ? 'on_hold' : 'scheduled', problem: waits ? held : null, canceledAt: null })
+      .set({ status: waits || paused ? 'on_hold' : 'scheduled', problem: paused ? 'posting_paused' : waits ? held : null, canceledAt: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
     const over = await overCount(tx, check, [id]);
     if (over) throw new Undone<RestoreResult>({ kind: 'refused', ...over });
-    if (!waits) await queue.schedulePublish(id, laneOf({ socialAccountId: canceled.socialAccountId, accountId }), canceled.publishAt, executor);
+    if (!waits && !paused) await queue.schedulePublish(id, laneOf({ socialAccountId: canceled.socialAccountId, accountId }), canceled.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
 }
