@@ -212,13 +212,13 @@ describe('Undo of Schedule', () => {
     const asked = { ...post, state: 'checking', problem: 'unclear' };
     openDraftId.mockReturnValue('open-draft');
     readDraft.mockResolvedValue({ posts: [asked] });
-    cancelPost.mockRejectedValue(new ApiRefusal(409, "Builtiz couldn't check Mastodon for the post that failed. Nothing was moved to drafts."));
+    cancelPost.mockRejectedValue(new ApiRefusal(409, "Builtiz couldn't check whether the post that failed is on Mastodon. Nothing was moved to drafts."));
     scheduled(post, ZONE, 'owner');
     lastSaid()[1].undo!();
     await answered();
     openDraftId.mockReturnValue(null);
     // The sentence is the API's, unchanged, and the open draft now shows what the API holds.
-    expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't check Mastodon for the post that failed. Nothing was moved to drafts.");
+    expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't check whether the post that failed is on Mastodon. Nothing was moved to drafts.");
     expect(readDraft).toHaveBeenCalledWith('open-draft', 'owner');
     expect(setOpenDraftPosts).toHaveBeenCalledWith('open-draft', [asked]);
   });

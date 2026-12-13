@@ -323,7 +323,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           // answer here would cost a connected app its sign-in (its refresh token is already rotated).
           const connected = issued ? await hasLiveAssistant(db, issued.userId, issued.clientId).catch((error: unknown) => (reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }), true)) : true;
           if (issued && !connected) {
-            throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'This app is not connected. Sign in again.' });
+            throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.' });
           }
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }

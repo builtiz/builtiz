@@ -12,8 +12,8 @@ const sql = (text: string): string => execFileSync('psql', ['-X', runDatabase(),
 
 /** A Mastodon account on a server that cannot be reached: every read of it fails. */
 const PLACE = '22222222-2222-4222-8222-444444444444';
-const COULD_NOT_CHECK = "Builtiz couldn't check Mastodon for the post that failed.";
-const WHERE_TO_ANSWER = 'Look at your posts on Mastodon, then say under Scheduled whether it is there.';
+const COULD_NOT_CHECK = "Builtiz couldn't check whether the post that failed is on Mastodon.";
+const WHERE_TO_ANSWER = 'That post now waits for you under Scheduled. Look for it on Mastodon, then press "It\'s on Mastodon" or "It\'s not there".';
 
 test.describe('a Mastodon post that failed as not found, when Mastodon cannot be read (Register 13 Dec, 42)', () => {
   test.beforeAll(() => {

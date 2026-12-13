@@ -28,7 +28,11 @@ export const READ_FIRST_MS = 10_000;
  */
 export type ReadFirst = (db: Database, accountId: string, which: { draftId: string; socialAccountIds?: string[] | null | undefined } | { postId: string }) => Promise<{ refusal: Refusal } | { absent: string[] }>;
 
-export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS): ReadFirst {
+/**
+ * `reader` is who reads the refusal: a person gets the buttons' names, an AI assistant is told what to ask the person
+ * (it has no such button).
+ */
+export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS, reader: 'person' | 'assistant' = 'person'): ReadFirst {
   return async (db, accountId, which) => {
     const failed = await db
       .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId })
@@ -66,7 +70,15 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS)
         .where(and(eq(posts.id, post.id), eq(posts.accountId, accountId), eq(posts.status, 'failed'), eq(posts.problem, 'not_found_after_check')))
         .returning({ id: posts.id });
       if (asked.length === 0) continue;
-      return { refusal: { reason: `Builtiz couldn't check ${rules.name} for the post that failed.`, more: `Look at your posts on ${rules.name}, then say under Scheduled whether it is there.` } };
+      return {
+        refusal: {
+          reason: `Builtiz couldn't check whether the post that failed is on ${rules.name}.`,
+          more:
+            reader === 'assistant'
+              ? `That post now waits for the person under Scheduled in Builtiz. Ask them to look for it on ${rules.name}, then to say in Builtiz whether it is there.`
+              : `That post now waits for you under Scheduled. Look for it on ${rules.name}, then press "It's on ${rules.name}" or "It's not there".`,
+        },
+      };
     }
     return { absent };
   };

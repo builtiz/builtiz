@@ -373,9 +373,9 @@ describe('a post still being checked after 24 hours', () => {
   it('the email asks the person to look and never says nothing was posted', () => {
     const one = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, unclear: 1, appUrl: 'https://app.example' });
     expect(one.subject).toBe('1 post needs you to check');
-    expect(one.text).toBe("Builtiz could not find out for 24 hours whether 1 post was posted. We don't know if it was posted.\n\nOpen Scheduled, look at your social account, then say whether the post is there:\n\nhttps://app.example/?view=scheduled");
+    expect(one.text).toBe("Builtiz tried for 24 hours and could not see whether 1 post was posted.\n\nOpen Scheduled, look at your social account, then say whether the post is there:\n\nhttps://app.example/?view=scheduled");
     const mixed = latePostsEmail({ to: 'maya@example.com', tooLate: 1, unreachable: 0, unclear: 2, appUrl: 'https://app.example' });
-    expect(mixed.subject).toBe('3 posts need you');
-    expect(mixed.text).toBe("Builtiz was more than 24 hours late with 1 post, so it did not post it. Builtiz could not find out for 24 hours whether 2 posts were posted. We don't know if they were posted.\n\nOpen Scheduled to give it a new time, or move it to drafts:\n\nhttps://app.example/?view=scheduled\n\nFor the posts Builtiz could not check, look at your social account, then say under Scheduled whether they are there.");
+    expect(mixed.subject).toBe('3 posts need a check or a new time');
+    expect(mixed.text).toBe("Builtiz was more than 24 hours late with 1 post, so it did not post it. Builtiz tried for 24 hours and could not see whether 2 posts were posted.\n\nOpen Scheduled to give it a new time, or move it to drafts:\n\nhttps://app.example/?view=scheduled\n\nFor the posts Builtiz could not check, look at your social account, then say under Scheduled whether they are there.");
   });
 });

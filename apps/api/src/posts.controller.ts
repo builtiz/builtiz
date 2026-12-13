@@ -391,7 +391,7 @@ export class PostsController {
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was scheduled.'));
     if (result.kind === 'time_passed') throw new ConflictException("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
-    throw new ConflictException('Builtiz no longer pauses this post. Nothing was changed.');
+    throw new ConflictException('Builtiz no longer pauses this post. Nothing was changed. Open it to see its time.');
   }
 
   /** Undo of Move to drafts, shortly after it. */

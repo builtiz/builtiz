@@ -25,7 +25,7 @@ export function latePostsEmail(input: { to: string; tooLate: number; unreachable
     input.unreachable > 0 ? `${input.unreachable === 1 ? '1 post' : `${input.unreachable} posts`} failed, because Builtiz could not post ${input.unreachable === 1 ? 'it' : 'them'} for 24 hours.` : null,
     // A post Builtiz could not read on its network for 24 hours (Register 13 Dec 2026, 28): it may be there, so this
     // email never says nothing was posted.
-    unclear > 0 ? `Builtiz could not find out for 24 hours whether ${posts(unclear)} ${unclear === 1 ? 'was' : 'were'} posted. We don't know if ${unclear === 1 ? 'it was' : 'they were'} posted.` : null,
+    unclear > 0 ? `Builtiz tried for 24 hours and could not see whether ${posts(unclear)} ${unclear === 1 ? 'was' : 'were'} posted.` : null,
   ].filter((fact) => fact !== null);
   const one = settled === 1;
   const next =
@@ -37,7 +37,7 @@ export function latePostsEmail(input: { to: string; tooLate: number; unreachable
   const alsoCheck = settled > 0 && unclear > 0 ? `\n\nFor the ${unclear === 1 ? 'post' : 'posts'} Builtiz could not check, look at your social account, then say under Scheduled whether ${unclear === 1 ? 'it is' : 'they are'} there.` : '';
   return {
     to: input.to,
-    subject: unclear === 0 ? (total === 1 ? '1 post was not posted' : `${total} posts were not posted`) : settled === 0 ? `${unclear === 1 ? '1 post needs' : `${unclear} posts need`} you to check` : `${total} posts need you`,
+    subject: unclear === 0 ? (total === 1 ? '1 post was not posted' : `${total} posts were not posted`) : settled === 0 ? `${unclear === 1 ? '1 post needs' : `${unclear} posts need`} you to check` : `${total} posts need a check or a new time`,
     text: `${facts.join(' ')}${unclear === 0 ? ' Nothing was posted.' : ''}\n\n${next}${alsoCheck}`,
   };
 }
