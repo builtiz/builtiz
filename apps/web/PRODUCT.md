@@ -59,7 +59,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 ## Never
 
-Decided 2 Dec 2026: running ads, influencer outreach, paid reposts, AI video, daily unprompted articles, automatic search "fixes", invented scores, credits, "AI CMO", "autopilot" or "ban-safe" claims, Instagram, TikTok, Pinterest, agency seats, and an assistant posting without the person's yes.
+Decided 2 Dec 2026: running ads, influencer outreach, paid reposts, AI video, daily unprompted articles, automatic search "fixes", invented scores, credits, "AI CMO", "autopilot" or "ban-safe" claims, Pinterest, agency seats, and an assistant posting without the person's yes. Instagram and TikTok left this list on 13 Dec 2026: images, video, Instagram, TikTok and YouTube are planned before launch, and each opens where its platform allows it (research in `docs/research/2026-12-14-media-and-networks/`).
 
 ## Accessibility & Inclusion
 
