@@ -8,7 +8,7 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -65,14 +65,12 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   // Its steps in the form you copy and see, once walked in it (Register 10 Dec, 9), with the address filled in; else
   // its tested sentences.
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
-  const count = connect ? connect.steps.length : steps.length;
+  const count = connectCount(assistant);
   const faq = faqWith(page.faq, address);
   const lead = leadCopy(connect, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const account = accountLine({ prelaunch, emailList: prelaunch && emailListOpen() });
-  // "Approvals" in Try it links to the app's Approvals only once anyone can make an account: before launch, a visitor
-  // with none would land on a sign-in they cannot pass.
-  const approvalsHref = !prelaunch && settings.appUrl ? `${settings.appUrl}/approvals` : null;
+  const approvals = approvalsHref({ prelaunch, appUrl: settings.appUrl });
 
   return (
     <>
@@ -148,7 +146,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                   <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
                 ))}
               </ol>
-              <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} toFixes={(connect.fixes?.length ?? 0) > 0} approvalsHref={approvalsHref} />
+              <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} toFixes={(connect.fixes?.length ?? 0) > 0} approvalsHref={approvals} />
               {lead?.kind === 'command' ? (
                 <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
                   <p className="text-body font-semibold">Adding Builtiz another way? Here is Builtiz's address.</p>
@@ -249,10 +247,11 @@ function AccountLine({ account }: { account: { words: string; email: boolean } }
 
 /**
  * A place to open as the assistant names it: a white chip with the card's shadow and no line, so it shows on the grey
- * canvas (`secondary` is the canvas's own grey) and still reads as a label to find, not a button to press.
+ * canvas (`secondary` is the canvas's own grey) and still reads as a label to find, not a button to press. At 15 px, so
+ * it is not small beside the 17 px sentence it finishes.
  */
 function Label({ children }: { children: string }) {
-  return <span className="inline-flex items-center rounded-md bg-card px-2 py-0.5 text-body leading-5 font-medium shadow-card">{children}</span>;
+  return <span className="inline-flex items-center rounded-md bg-card px-2 py-0.5 text-lead leading-6 font-medium shadow-card">{children}</span>;
 }
 
 /**
@@ -263,14 +262,18 @@ function Label({ children }: { children: string }) {
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
+  // Its caption says it shows another message than the one to send above it; the sentence before it already says the
+  // assistant words its answer its own way.
   // From 1280 px a wide chat (Claude's) draws at its own half size, so its words are not drawn smaller than ChatGPT's;
   // a tall one, or one narrower than 34rem at half size, keeps 34rem.
   const wide = image.width > image.height ? Math.max(544, Math.round(image.width / 2)) : 544;
   return (
-    // 34rem: large enough to read ChatGPT's text at 1280; it loads as it nears the screen, below the steps.
-    <figure className="m-0 mt-5 w-full max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
+    // 34rem: large enough to read ChatGPT's text at 1280; it loads as it nears the screen, below the steps. On a phone it
+    // leaves "Try it"'s indent (3.5rem, which lines up with step numbers "Try it" has none of), so it is drawn the
+    // width of the page's column, as it was in the opening.
+    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-none sm:ml-0 sm:w-full sm:max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
       <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
-      <figcaption className="mt-3 text-xs text-muted-foreground">{`Our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. ${name} words its answer differently each time.`}</figcaption>
+      <figcaption className="mt-3 text-xs text-muted-foreground">{`Another message, from our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself.`}</figcaption>
     </figure>
   );
 }
@@ -449,7 +452,8 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
  */
 function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: TryIt; id: string; name: string; chat?: AssistantScreen; toFixes: boolean; approvalsHref: string | null }) {
   return (
-    // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width.
+    // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width; only the chat picture leaves it
+    // on a phone.
     <div className="border-t border-input-edge/30 pt-6 pl-14">
       <h3 className="text-title font-semibold">Try it</h3>
       <p className={`mt-2 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
@@ -466,7 +470,17 @@ function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: T
         )}
         {' in Builtiz.'}
       </p>
-      {chat ? <ChatPicture id={id} name={name} chat={chat} /> : null}
+      {chat ? (
+        <>
+          {/* In the steps' own words and eye, so the picture reads as an example of what comes back, not a match to
+              check: it shows another message than the one above (its caption says so). */}
+          <p className={`mt-4 flex items-start gap-2 ${STEP}`}>
+            <Eye aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-secondary" />
+            <span className="font-semibold">You should see something like this:</span>
+          </p>
+          <ChatPicture id={id} name={name} chat={chat} />
+        </>
+      ) : null}
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}

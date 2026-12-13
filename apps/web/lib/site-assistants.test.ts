@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -564,7 +564,7 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
 
   it('says the plans and the team once, under "What Claude needs", not also in Questions (Register 13 Dec, 4)', () => {
     expect(page.faq.map((item) => item.q).join(' ')).not.toMatch(/plan|team/i);
-    expect(page.limits[2]).toContain('Each person then connects their own Builtiz account.');
+    expect(page.limits[2]).toContain('Each person then signs in with their own Builtiz account.');
   });
 });
 
@@ -767,6 +767,31 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
     for (const assistant of ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(ASSISTANT_PAGES[assistant.id]!.connect!.steps.length);
   });
 
+  it('lists on the home page the assistants shown today, each with its heading, and none on a copy with no whole address (Register 13 Dec, 3)', () => {
+    expect(assistantRows('', day('2026-12-12'))).toEqual([]);
+    expect(assistantRows('/mcp', day('2026-12-12'))).toEqual([]);
+    const rows = assistantRows('https://app.builtiz.com/mcp', day('2026-12-12'));
+    expect(rows.map((row) => row.id)).toEqual(['claude', 'claude-code', 'codex', 'chatgpt']);
+    for (const row of rows) {
+      const assistant = ASSISTANTS.find((one) => one.id === row.id)!;
+      expect(row).toEqual({ id: assistant.id, name: assistant.name, href: assistantHref(assistant), title: assistantConnectTitle(assistant) });
+    }
+    // Past every test's 90 days, nothing is shown, so the section is not drawn.
+    expect(assistantRows('https://app.builtiz.com/mcp', day('2027-06-01'))).toEqual([]);
+  });
+
+  it('draws every assistant it shows in the steps you copy and see, so a command is never drawn on the light box', () => {
+    // docs/assistant-recipe.md sets `lastTested` and `connect` in the same walk; the tested sentences carry no kind, and
+    // a command among them (`gemini mcp add …`) would be drawn as an address.
+    for (const assistant of ASSISTANTS.filter((one) => one.lastTested !== null)) expect(ASSISTANT_PAGES[assistant.id]!.connect, assistant.id).toBeDefined();
+  });
+
+  it('links "Approvals" in Try it only once anyone can make an account', () => {
+    expect(approvalsHref({ prelaunch: true, appUrl: 'https://app.builtiz.com' })).toBeNull();
+    expect(approvalsHref({ prelaunch: false, appUrl: 'https://app.builtiz.com' })).toBe('https://app.builtiz.com/approvals');
+    expect(approvalsHref({ prelaunch: false, appUrl: null })).toBeNull();
+  });
+
   it('says no sentence of "What {name} needs" again in Questions, on every page walked in the steps you copy and see (Register 13 Dec, 4)', () => {
     // A sentence ends at ".", "?" or "!" before a space and a capital, so "2.1.346" stays whole.
     const sentences = (text: string) => text.split(/(?<=[.?!])\s+(?=["A-Z])/);
@@ -774,6 +799,8 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
       const page = ASSISTANT_PAGES[assistant.id]!;
       const answers = page.faq.map((item) => item.a).join(' ');
       for (const sentence of page.limits.flatMap(sentences)) expect(answers, `${assistant.id}: ${sentence}`).not.toContain(sentence);
+      // "What {name} can do" answers whether it posts or schedules by itself (docs/site-guide.md, "AI assistant", 7).
+      expect(page.faq.map((item) => item.q).join(' '), assistant.id).not.toMatch(/on its own|without asking|without me/i);
     }
   });
 

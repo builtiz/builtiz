@@ -190,6 +190,14 @@ export function accountLine({ prelaunch, emailList }: { prelaunch: boolean; emai
   return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.closed}`, email: emailList };
 }
 
+/**
+ * Where "Approvals" in "Try it" links: the app's Approvals, only once anyone can make an account. Before launch a
+ * visitor with none would land on a sign-in they cannot pass, so it stays a plain word.
+ */
+export function approvalsHref({ prelaunch, appUrl }: { prelaunch: boolean; appUrl: string | null | undefined }): string | null {
+  return !prelaunch && appUrl ? `${appUrl}/approvals` : null;
+}
+
 /** What a page offers to copy under its lead: the command to run, Builtiz's address, or nothing. */
 export type LeadCopy = { kind: 'command' | 'address'; text: string } | null;
 
@@ -316,9 +324,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'We tested Builtiz in Claude on the web, on the Ultra plan. There, Claude drafted and scheduled posts. We did not test other plans.',
       // Claude's help page, read 12 Dec 2026. Cowork and the phone apps are cut: not walked, and the page no longer says it.
       'Claude\'s help page says every plan can add a custom connector, and that the free plan can add only one.',
-      // Said once, here, not also in Questions (Register 13 Dec, 4). Each person's own account is Builtiz's: an Allow
-      // belongs to one account.
-      'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then connects their own Builtiz account.',
+      // Said once, here, not also in Questions (Register 13 Dec, 4). The second sentence is Builtiz's own fact, not the
+      // help page's: an Allow belongs to one Builtiz account.
+      'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then signs in with their own Builtiz account.',
     ],
     prompts: [
       'Save a draft in Builtiz about the release notes I pasted, for Bluesky and LinkedIn.',
@@ -416,13 +424,13 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // without it, Claude Code's help (2.1.346) says it removes Builtiz from whichever place has it.
     disconnect: 'In your terminal, run `claude mcp logout builtiz` to sign Claude Code out of Builtiz. To remove it too, run `claude mcp remove builtiz`.',
     faq: [
-      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`. No "Can it
+      // schedule without me?": "What Claude Code can do" and "Try it" answer it (docs/site-guide.md, section 7).
       // 12 Dec 2026: from an empty folder, a draft showed "From Claude Code" in Approvals.
       { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. In our test, a draft saved from another project showed "From Claude Code" in Approvals.' },
       // 12 Dec 2026: once added, claude mcp list showed only "builtiz" in any folder, no longer "claude.ai Builtiz".
       { q: 'I connected Builtiz in Claude on the web too. Which one does Claude Code use?', a: 'The Builtiz you add in step 1. In our test, Claude Code then stopped using the one from Claude on the web.' },
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
-      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the chat. Claude Code may also ask before it uses a Builtiz tool. You can unschedule the post in Builtiz.' },
     ],
   },
   codex: {

@@ -49,17 +49,20 @@ export function CopyText({ text, what, kind, inCard = false }: { text: string; w
   return (
     <div className={`${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
       {kind === 'message' ? (
-        <p className={`min-w-0 flex-1 rounded-lg px-3.5 py-2.5 text-title leading-7 ${box}`}>{text}</p>
+        <p className={`min-w-0 flex-1 rounded-lg px-3.5 py-2 text-title leading-7 ${box}`}>{text}</p>
       ) : (
         <pre
           tabIndex={lines ? 0 : undefined}
-          className={`min-w-0 flex-1 rounded-lg px-3.5 py-3 font-mono text-body leading-6 ${box} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
+          className={`min-w-0 flex-1 rounded-lg px-3.5 py-2.5 font-mono text-body leading-6 ${box} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
         >
           <code>{commandWords(text)}</code>
         </pre>
       )}
-      {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. */}
-      <Button type="button" variant="outline" className="h-11 shrink-0 self-start" onClick={() => void copy()}>
+      {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. Its hover is
+          `accent`, as `outline`'s own `muted` is the page's grey too and the button vanished under the pointer. One width
+          from 640 px, so the box beside it does not move or rewrap when "Copy" turns to "Copied" or "Not copied". A
+          one-line box is 44 px tall, as the button is. */}
+      <Button type="button" variant="outline" className="h-11 shrink-0 self-start hover:bg-accent sm:w-28" onClick={() => void copy()}>
         {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
         {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}
         <span className="sr-only">{` ${what}`}</span>
