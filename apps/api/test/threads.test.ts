@@ -264,18 +264,42 @@ describe('posting to Threads', () => {
     // Not back to Scheduled as if unsent: Checking, so nothing a person presses can send it again.
     expect(await publishPost(deps, postId)).toBe('unconfirmed');
     // The person chooses the same account again, then moves it to drafts and schedules again.
-    await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: id });
-    await person.agent.post(`/api/posts/${postId}/cancel`).send({});
+    // Each is refused, and no second post row is written.
+    const picked = await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: id });
+    const moved = await person.agent.post(`/api/posts/${postId}/cancel`).send({});
     const draft = (await person.agent.get(`/api/drafts/${made.id}`)).body;
     const again = await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id });
-    for (const post of (again.body.posts ?? []) as Array<{ id: string }>) {
-      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, post.id));
-      await publishPost(deps, post.id);
-    }
+    expect([picked.status, moved.status]).toEqual([409, 409]);
+    // Schedule again answers the post that is already there, in Checking: nothing new.
+    expect(again.status).toBe(200);
+    expect(again.body.posts).toEqual([expect.objectContaining({ id: postId, state: 'checking' })]);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, made.id));
+    expect(rows.map((row) => ({ id: row.id, status: row.status }))).toEqual([{ id: postId, status: 'unconfirmed' }]);
     // The check finds the one post Threads has.
     expect(await checkPost(deps, postId)).toBe('posted');
     expect(stand.postsOf(MAYA, { text: 'stored, then a limit' })).toBe(1);
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'posted' });
+  });
+
+  it('a limit whose container cannot be read is checked, not sent again: once Threads says nothing was published, the post is Failed and the person schedules it again (audit, 13 Dec)', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'a limit, read limited too');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    // The limit covers the publish and, from then on, the read of the container.
+    stand.next('limited_reads_too');
+    try {
+      expect(await publishPost(deps, postId)).toBe('unconfirmed');
+      // While Threads still limits the read, the check has no answer: tried again, never failed on a guess.
+      await expect(checkPost(deps, postId)).rejects.toThrow();
+      expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'unconfirmed' });
+    } finally {
+      stand.statusLimited = false;
+    }
+    // The known cost of never guessing "unsent": it does not go out by itself an hour later.
+    expect(await checkPost(deps, postId)).toBe('failed');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    expect(stand.postsOf(MAYA, { text: 'a limit, read limited too' })).toBe(0);
   });
 
   it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {

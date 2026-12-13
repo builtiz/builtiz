@@ -624,6 +624,15 @@ describe('the Threads connector, against a stand-in Threads', () => {
     } finally {
       stand.statusDown = false;
     }
+    // The read is answered with a limit too: still not Threads saying "not published", so unclear.
+    const both = await prepare('a limit, and the read limited too');
+    stand.next('limited');
+    stand.statusLimited = true;
+    try {
+      expect(await connector.publish(ctx, both.prepared, both.postKey!)).toMatchObject({ kind: 'unknown' });
+    } finally {
+      stand.statusLimited = false;
+    }
   });
 
   it('a refused publish whose container cannot be read again is unclear, never failed', async () => {

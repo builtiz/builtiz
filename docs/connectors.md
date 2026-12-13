@@ -115,7 +115,7 @@ What each answer means (`classifyThreadsAnswer`; Threads documents almost none o
 | 190 | The sign-in is refused: needs reconnecting. Subcode 463 (ran out): renewed once and sent again |
 | 10, 200–299 | A permission is missing: needs reconnecting |
 | 368 | The profile is blocked from posting: on hold, `account_cannot_post` |
-| 429, 4, 17, 32, 613 | Limited: waits an hour. At the publish, the container is read again, as for a refusal: a limit only when it reads as not published; published or unreadable is unclear, so the post goes to Checking and never back to Scheduled as unsent (audit, 13 Dec) |
+| 429, 4, 17, 32, 613 | Limited: waits an hour. At the publish, the container is read again, as for a refusal: a limit only when it reads as not published; published or unreadable is unclear, so the post goes to Checking and never back to Scheduled as unsent (audit, 13 Dec). Known cost: a post that was only limited, whose container could not be read just then, is Failed once Threads says nothing was published, and the person schedules it again; it does not go out by itself an hour later. Not closed: a post Threads would store only after that read said "not published", and a post moved to another account and back (its key is cleared) |
 | 9007 | The container is not ready: not sent, the next try uses it |
 | 5xx, 1, 2, `is_transient` | At the container: not sent. At the publish: unclear, checked by the container |
 | `THREADS_API__LINK_LIMIT_EXCEEDED`, any other 4xx | Refused. At the publish, the container is read again: refused when it reads clearly as not published, or is gone; published or unreadable is unclear, never failed |

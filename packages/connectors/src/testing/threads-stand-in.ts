@@ -26,6 +26,8 @@ export type ThreadsPublishStep =
   | 'expired'
   /** Code 4: too many calls, or the 250 posts of the last 24 hours. */
   | 'limited'
+  /** Code 4, and from now on a container's status read answers a limit too (`statusLimited`), until a test turns it off. */
+  | 'limited_reads_too'
   /** Published, and still answered with code 4. Not seen from real Threads; the engine's rules assume it can happen. */
   | 'stored_limited'
   /** Code 100: refused for a reason Builtiz does not name. */
@@ -91,6 +93,8 @@ export interface ThreadsStandIn {
   nextRefresh: { status: number; code: number } | undefined;
   /** A container's status read answers a server error. */
   statusDown: boolean;
+  /** A container's status read answers a limit (code 4), as the publish may at the same moment. */
+  statusLimited: boolean;
   /** `debug_token` answers 200 with an error inside, and no facts. */
   invalidDebug: boolean;
   addPerson(id: string, username: string, name: string, options?: { private?: boolean }): ThreadsPerson;
@@ -169,6 +173,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     noGrantEnd: false,
     nextRefresh: undefined,
     statusDown: false,
+    statusLimited: false,
     invalidDebug: false,
     autoAllow: true,
     addPerson(id, username, name, extra = {}) {
@@ -267,7 +272,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
       // Controls, for a test or a person trying the demo from another process.
       if (url.pathname === '/control/next' && req.method === 'POST') {
         const step = url.searchParams.get('step') as ThreadsPublishStep | null;
-        if (!step || !['ok', 'lost_reply', 'error_unsent', 'revoked', 'expired', 'limited', 'refused', 'takedown'].includes(step)) return send(res, 400, { message: 'unknown step' });
+        if (!step || !['ok', 'lost_reply', 'error_unsent', 'revoked', 'expired', 'limited', 'stored_limited', 'refused', 'takedown'].includes(step)) return send(res, 400, { message: 'unknown step' });
         stand.next(step);
         return send(res, 200, { next: step });
       }
@@ -396,7 +401,8 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         if (step === 'expired') return graphError(res, 400, 190, 'Error validating access token: Session has expired.', { error_subcode: 463 });
         if (!token.scopes.includes('threads_content_publish')) return graphError(res, 403, 10, 'Application does not have permission for this action');
         if (step === 'takedown') return graphError(res, 400, 368, 'The action attempted has been deemed abusive or is otherwise disallowed');
-        if (step === 'limited') return graphError(res, 400, 4, 'Application request limit reached');
+        if (step === 'limited_reads_too') stand.statusLimited = true;
+        if (step === 'limited' || step === 'limited_reads_too') return graphError(res, 400, 4, 'Application request limit reached');
         if (step === 'refused') return graphError(res, 400, 100, 'Invalid parameter');
         if (step === 'error_unsent') return graphError(res, 500, 2, 'An unexpected error has occurred. Please retry your request later.', { is_transient: true });
         const container = stand.containers.get(param('creation_id') ?? '');
@@ -462,6 +468,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         if (container && container.userId === token.userId) {
           stand.statusReads += 1;
           if (stand.statusDown) return graphError(res, 500, 2, 'Service temporarily unavailable', { is_transient: true });
+          if (stand.statusLimited) return graphError(res, 400, 4, 'Application request limit reached');
           const status = statusOf(container);
           return send(res, 200, { id: container.id, status, ...(status === 'ERROR' ? { error_message: container.errorMessage ?? 'UNKNOWN' } : {}) });
         }
