@@ -388,6 +388,27 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
 }
 
 /**
+ * Accounts with a post held for the plan and still ahead of its time, a batch a sweep, going round all of them by id
+ * (`after`: where the last batch ended; answered as undefined once the round is done). The worker's sweep settles
+ * each (`settlePlanPosts`), so a place freed where no settle followed at once (a post that failed, a settle that kept
+ * yielding, a process that stopped) sends the next held post back to waiting. Going round, never "the soonest
+ * first": many accounts whose holds stay (Free, with X posts ahead) would otherwise keep the same first batch for
+ * good. Read through `posts_status_publish_at_idx`.
+ */
+export async function accountsWithPlanHoldAhead(db: Reader, billing: Pick<Billing, 'mode' | 'accounts'>, { limit = 50, after }: { limit?: number; after?: string | undefined } = {}): Promise<{ accounts: string[]; after: string | undefined }> {
+  if (billing.accounts && billing.accounts.length === 0) return { accounts: [], after: undefined };
+  const rows = await db
+    .select({ accountId: posts.accountId })
+    .from(posts)
+    .where(and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`, billing.accounts ? inArray(posts.accountId, [...billing.accounts]) : undefined, after ? sql`${posts.accountId} > ${after}` : undefined))
+    .groupBy(posts.accountId)
+    .orderBy(posts.accountId)
+    .limit(limit);
+  const accounts = rows.map((row) => row.accountId);
+  return { accounts, after: accounts.length === limit ? accounts.at(-1) : undefined };
+}
+
+/**
  * Accounts past a failed payment's 7 days that still have X posts waiting ahead (not yet held): the worker's sweep
  * settles each (`settlePlanPosts`), so they are held ahead of their time. Not a window of time: a worker that was down
  * when the 7 days ended catches up at its next sweep, and an account already settled is not listed again. On the

@@ -19,6 +19,7 @@ import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
 import { UndoLinksController } from './undo-links.controller.js';
+import { settleAfterChange } from './billing/billing-job.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -89,7 +90,12 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     signIn: deps.signIn,
     config: deps.signInConfig,
     http: deps.networks.base.http,
-    posting: { queue: deps.queue, mailer: deps.mailer, check: placeChecker(deps.networks) },
+    posting: {
+      queue: deps.queue,
+      mailer: deps.mailer,
+      check: placeChecker(deps.networks),
+      changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
+    },
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const paddleRoute = paddleWebhook(deps.billingWebhook);

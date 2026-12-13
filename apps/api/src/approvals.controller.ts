@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req
 import { APPROVE_MANY_MAX, type Approvals, type CanceledMany, type ScheduledMany } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
+import { settleAfterChange } from './billing/billing-job.js';
 import { currentAccount } from './account.js';
 import { cancelMany, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
 import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
@@ -21,7 +22,7 @@ export class ApprovalsController {
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
-    @Inject(NETWORKS) networks: Networks,
+    @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
   }
@@ -71,6 +72,9 @@ export class ApprovalsController {
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > APPROVE_MANY_MAX * 5 || !ids.every((id) => typeof id === 'string' && UUID.test(id))) {
       throw new BadRequestException(`Builtiz couldn't read which posts to move back. Nothing was changed. Send \`ids\` as a list of at most ${APPROVE_MANY_MAX * 5} post ids.`);
     }
-    return cancelMany(this.db, currentAccount(request), (ids as string[]).map((id) => id.toLowerCase()));
+    const answer = await cancelMany(this.db, currentAccount(request), (ids as string[]).map((id) => id.toLowerCase()));
+    // Places freed in a plan month send the next posts held for the plan back to waiting.
+    if (answer.canceled.length > 0) await settleAfterChange({ db: this.db, queue: this.queue, billing: this.networks.billing }, currentAccount(request));
+    return answer;
   }
 }

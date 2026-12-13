@@ -18,7 +18,7 @@ import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { ALREADY_ON_EVERY_ACCOUNT, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { ALREADY_ON_EVERY_ACCOUNT, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 import { theSession } from './session-store';
 import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
@@ -344,6 +344,9 @@ export async function takeAccountOff(
       void undoMoveToDrafts(deps, post.id).then((undone) => {
         if (!undone.ok) return failureToast(undone.message);
         nowScheduled(undone.value, owner);
+        // Back, but past what the plan covers: said, since nothing else would tell the person it will not post.
+        const forPlan = planHoldSentence(undone.value, null, Date.now());
+        if (forPlan) say(forPlan, { tone: 'done' });
         screen.setPosts([...screen.posts().filter((one) => one.id !== undone.value.id), undone.value]);
         screen.choose();
         focusPost(post.id);
@@ -513,6 +516,9 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
         if (!stillTheirs(owner)) return;
         for (const post of restored) nowScheduled(post, owner);
         if (problem) failureToast(problem);
+        // Back, but past what the plan covers: said, since nothing else would tell the person it will not post.
+        const forPlan = restored.map((post) => planHoldSentence(post, null, Date.now())).find((words) => words !== null);
+        if (forPlan) say(forPlan, { tone: 'done' });
         if (restored[0]) focusPost(restored[0].id);
       });
     },

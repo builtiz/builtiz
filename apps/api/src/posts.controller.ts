@@ -20,6 +20,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
+import { settleAfterChange } from './billing/billing-job.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
@@ -126,6 +127,24 @@ export class PostsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+  }
+
+  /** The change is saved: the plan covers the month's earliest posts again (`settleAfterChange`). Never fails the request. */
+  private freed(request: object): Promise<void> {
+    return settleAfterChange({ db: this.db, queue: this.queue, billing: this.networks.billing }, currentAccount(request));
+  }
+
+  /**
+   * The changed post as it stands after `freed`: the settle may have left this very post waiting for the plan, or
+   * sent it back to waiting, and the answer says which, with the day its plan month ends.
+   */
+  private async settled(request: object, post: ApiPost): Promise<ApiPost> {
+    await this.freed(request);
+    if (!this.networks.billing) return post;
+    const account = currentAccount(request);
+    const now = (await readPost(this.db, account, post.id)) ?? post;
+    const [shown] = await withPlanUntil(this.db, this.networks.billing, account, [now]);
+    return shown ?? now;
   }
 
   /** `tooLate`, with a post held for a plan said by the person's plan in force (billing on). */
@@ -270,7 +289,7 @@ export class PostsController {
     if (socialAccountId && input.publishAt === undefined) {
       if (!UUID.test(id)) throw postNotFound();
       const moved = await changeSocialAccount(this.db, this.queue, currentAccount(request), id, socialAccountId, this.check);
-      if (moved.kind === 'done') return moved.post;
+      if (moved.kind === 'done') return this.settled(request, moved.post);
       if (moved.kind === 'not_found') throw postNotFound();
       if (moved.kind === 'refused') throw new BadRequestException(refusalSentence(moved, nothing));
       throw await this.late(request, moved.post);
@@ -280,7 +299,7 @@ export class PostsController {
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     if (!UUID.test(id)) throw postNotFound();
     const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
@@ -295,7 +314,8 @@ export class PostsController {
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
     const result = await updateText(this.db, currentAccount(request), id, revision, this.check);
-    if (result.kind === 'done') return result.post;
+    // New words may drop a link, which frees a place among the plan's X posts with links.
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
@@ -313,7 +333,10 @@ export class PostsController {
   async cancelDraft(@Req() request: object, @Param('id') id: string): Promise<MovedToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase());
-    if (result.kind === 'done') return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept };
+    if (result.kind === 'done') {
+      await this.freed(request);
+      return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept };
+    }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.notYet) {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
@@ -330,7 +353,10 @@ export class PostsController {
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
     const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
-    if (result.kind === 'done') return { updated: result.updated, kept: result.kept };
+    if (result.kind === 'done') {
+      await this.freed(request);
+      return { updated: result.updated, kept: result.kept };
+    }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
@@ -345,7 +371,10 @@ export class PostsController {
   async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string }> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancel(this.db, currentAccount(request), id);
-    if (result.kind === 'done') return { draftId: result.draftId };
+    if (result.kind === 'done') {
+      await this.freed(request);
+      return { draftId: result.draftId };
+    }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'not_yet') {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
@@ -375,7 +404,7 @@ export class PostsController {
   async restore(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await restore(this.db, this.queue, currentAccount(request), id, this.check);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);
     throw new ConflictException("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");

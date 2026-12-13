@@ -50,6 +50,8 @@ export interface PostingDeps {
   check?: CheckPlace;
   /** Where a mail failure is written. It never stops the post's wait. */
   log?: (message: string) => void;
+  /** After a change to the account's waiting posts has committed: the plan's settle (`settleAfterChange`). Never throws. */
+  changed?: (accountId: string) => Promise<void>;
 }
 
 export interface ToolAnswer {
@@ -376,10 +378,16 @@ async function refuseAccounts(db: Database | TxDatabase, assistant: LiveAssistan
  * same conditional update the claim races against. Only a post on a social account this assistant may post to.
  */
 export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: { id: string }): Promise<ToolAnswer> {
-  const { db, appUrl } = deps;
   const id = args.id.toLowerCase();
   if (!assistant.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
   const gone = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
+  const answer = await unscheduleInOne(deps, assistant, args, id, gone);
+  // The place it freed in a plan month: the next post held for the plan goes back to waiting.
+  if (!answer.refused) await deps.changed?.(assistant.accountId);
+  return answer;
+}
+
+async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssistant, args: { id: string }, id: string, gone: string): Promise<ToolAnswer> {
   return inTransaction(db, async ({ db: tx }) => {
     const [live] = await tx
       .select({ canPost: assistants.canPost })
@@ -483,7 +491,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * by a conditional update (so two presses at once make one Undo), then each of its posts is moved back to drafts by
  * the same conditional update as Move to drafts, so the claim and the Undo never both win.
  */
-export async function undoByLink(db: Database, id: string, token: string): Promise<UndoLinkAnswer> {
+export async function undoByLink(db: Database, id: string, token: string, changed?: (accountId: string) => Promise<void>): Promise<UndoLinkAnswer> {
+  let account: string | undefined;
+  const answer = await undoInOne(db, id, token, (accountId) => void (account = accountId));
+  // Places it freed in a plan month: the next posts held for the plan go back to waiting.
+  if (account && answer.moved > 0) await changed?.(account);
+  return answer;
+}
+
+async function undoInOne(db: Database, id: string, token: string, of: (accountId: string) => void): Promise<UndoLinkAnswer> {
   const none: UndoLinkAnswer = { outcome: 'unknown', moved: 0, kept: 0, checking: 0 };
   if (!UUID.test(id) || token.length < 20 || token.length > 100) return none;
   const tokenHash = hashToken(token);
@@ -498,6 +514,7 @@ export async function undoByLink(db: Database, id: string, token: string): Promi
       if (!row) return none;
       return { outcome: row.usedAt ? 'used' : 'ended', moved: 0, kept: 0, checking: 0 };
     }
+    of(used.accountId);
     let moved = 0;
     let kept = 0;
     let checking = 0;

@@ -806,6 +806,57 @@ function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId
   });
 }
 
+/** Accounts whose settle after a change yielded each time and has a later try waiting, so no second one is started. */
+const settlingLater = new Set<string>();
+
+/**
+ * One rule after every change a person or an assistant makes to a post (decided 13 Dec 2026): the plan covers a
+ * month's earliest posts. The account's posts are settled at once (`settlePlanPosts`), so a place freed by Move to
+ * drafts or a new time sends the next held post back to waiting, and a post put back by Undo, or moved behind the
+ * others, in a full month leaves the last in line waiting for the plan, which may be that post. Schedule still
+ * refuses a new post past the plan; Undo and Change time never do (their check skips the plan's counts), since this
+ * decides.
+ *
+ * Called after the change has committed, never inside its transaction (the settle takes the plan's lock first, the
+ * change a post's row first). It never fails the request. A post's row busy each time (the settle yields, never
+ * waits) leaves the settle to a few later tries in this process; past those, or if the process stops first, a post
+ * left waiting past the plan is held by its claim (`planHold`), and a hold with a place free is released by the
+ * worker's sweep (`accountsWithPlanHoldAhead`). An account billing does not count costs nothing.
+ */
+export async function settleAfterChange(
+  deps: { db: Database; queue: Pick<Queue, 'schedulePublish'>; billing: Billing | undefined },
+  accountId: string,
+  later: { tries: number; everyMs: number } = { tries: 5, everyMs: 2_000 },
+): Promise<void> {
+  const { billing } = deps;
+  if (!billing || (billing.accounts && !billing.accounts.includes(accountId))) return;
+  const settle = () => settlePlanPosts({ db: deps.db, queue: deps.queue, billing }, accountId);
+  const yielded = (error: unknown) => error instanceof ProviderError && error.kind === 'retry';
+  try {
+    await overAMoment({}, settle);
+  } catch (error) {
+    if (!yielded(error)) return void reportError(error, { where: 'api', route: 'billing' });
+    if (settlingLater.has(accountId)) return;
+    settlingLater.add(accountId);
+    let left = later.tries;
+    const again = () => {
+      const timer = setTimeout(() => {
+        settle().then(
+          () => settlingLater.delete(accountId),
+          (failure: unknown) => {
+            if (yielded(failure) && (left -= 1) > 0) return again();
+            settlingLater.delete(accountId);
+            if (!yielded(failure)) reportError(failure, { where: 'api', route: 'billing' });
+          },
+        );
+      }, later.everyMs);
+      // Never a reason for the process to stay up.
+      timer.unref();
+    };
+    again();
+  }
+}
+
 async function holdAhead(tx: TxDatabase, ids: string[]): Promise<string[]> {
   if (ids.length === 0) return [];
   const held = await tx

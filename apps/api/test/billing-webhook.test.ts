@@ -2,12 +2,12 @@ import { createAnalytics, fakeTransport, useAnalytics, type Analytics, type Fake
 import { PLANS } from '@builtiz/contracts';
 import { accounts, authUsers, billingEvents, drafts, inTransaction, memberships, posts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fillPlanMonths, reconcilePlans, settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory, type PlanCheckMemory } from '../src/billing/billing-job.js';
 import { loadBillingProvider, paddleProvider, readPaddle, readPaddleEnvelope, readSubscription } from '../src/billing/paddle.js';
-import { billingFor, graceEndedWithPostsWaiting, lockPlan, readBilling } from '../src/billing/plans.js';
+import { accountsWithPlanHoldAhead, billingFor, graceEndedWithPostsWaiting, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { ProviderError, type BillingProvider } from '../src/billing/provider.js';
 import { deleteAccount, planNotEnded } from '../src/delete-account.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -510,6 +510,170 @@ describe('the webhook and its job', () => {
     expect(states.map((one) => one.id).sort()).toEqual([waiting[2], waiting[3]].sort());
     // Again: nothing more changes.
     expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 0 });
+  });
+
+  // ---- One rule after every change: the plan covers the month's earliest posts (13 Dec 2026) ------------------------
+
+  /**
+   * A person on Builder (150 X posts a plan month) with 148 gone and three waiting next month: the third is held for
+   * the plan. The account's months are counted from a fixed first of a month (a listed account with no subscription
+   * counts them from its sign-up), and every post sits on the 2nd and 3rd of next month: no hour or day this runs at
+   * puts a month's edge among them.
+   */
+  async function oneHeld() {
+    const maya = await api.person();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${maya.accountId}=builder` });
+    deps.billing = networks.billing!;
+    const now = new Date();
+    await handle.db.update(accounts).set({ createdAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1)) }).where(eq(accounts.id, maya.accountId));
+    const [x] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'x', networkAccountId: `x-${maya.accountId}`, handle: 'maya' }).returning();
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2, 12));
+    const write = async (minutes: number, status: 'scheduled' | 'posted') => {
+      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+      const [p] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: `post ${minutes}`, publishAt: new Date(month.getTime() + minutes * 60_000), socialAccountId: x!.id, network: 'x', status }).returning();
+      return p!;
+    };
+    for (let i = 0; i < 148; i += 1) await write(1000 + i, 'posted');
+    const waiting = [await write(1, 'scheduled'), await write(2, 'scheduled'), await write(3, 'scheduled')];
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 1 });
+    const read = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+    /** The three waiting posts' states, in the order of their first times. */
+    const states = async () => Promise.all(waiting.map(async (post) => { const row = await read(post.id); return row.status === 'on_hold' ? `held:${row.problem}` : row.status; }));
+    expect(await states()).toEqual(['scheduled', 'scheduled', 'held:needs_plan']);
+    return { maya, month, waiting, held: waiting[2]!, read, states };
+  }
+  const HELD = 'held:needs_plan';
+
+  it('Move to drafts frees a place in the plan month: the post held for the plan goes back to waiting at once; another account is untouched', async () => {
+    const { maya, waiting, states } = await oneHeld();
+    // Noor is on the same plan, with a hold her own plan does not cover (her X account's posts fill her month).
+    const noor = await oneHeld();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${maya.accountId}=builder,${noor.maya.accountId}=builder` });
+    deps.billing = networks.billing!;
+    await maya.agent.post(`/api/posts/${waiting[0]!.id}/cancel`).expect(200);
+    expect(await states()).toEqual(['canceled', 'scheduled', 'scheduled']);
+    expect(await noor.states()).toEqual(['scheduled', 'scheduled', HELD]);
+  });
+
+  it('Undo of Move to drafts never refuses for a full month: the post is back, and the plan covers the earliest posts again', async () => {
+    const { maya, waiting, states } = await oneHeld();
+    await maya.agent.post(`/api/posts/${waiting[0]!.id}/cancel`).expect(200);
+    expect(await states()).toEqual(['canceled', 'scheduled', 'scheduled']);
+    const back = await maya.agent.post(`/api/posts/${waiting[0]!.id}/restore`).expect(200);
+    expect(back.body).toMatchObject({ id: waiting[0]!.id, state: 'scheduled' });
+    expect(await states()).toEqual(['scheduled', 'scheduled', HELD]);
+    // A month exactly full with no hold (the held post itself moved to drafts): its Undo brings it back held, and the
+    // answer says so, with the day its plan month ends.
+    await maya.agent.post(`/api/posts/${waiting[2]!.id}/cancel`).expect(200);
+    expect(await states()).toEqual(['scheduled', 'scheduled', 'canceled']);
+    const last = await maya.agent.post(`/api/posts/${waiting[2]!.id}/restore`).expect(200);
+    expect(last.body).toMatchObject({ id: waiting[2]!.id, state: 'on_hold', problem: 'needs_plan', planUntil: expect.any(String) });
+    expect(await states()).toEqual(['scheduled', 'scheduled', HELD]);
+  });
+
+  it('Change time into another plan month frees a place, and its Undo takes it back; Move to drafts for the whole post and for many do the same', async () => {
+    const first = await oneHeld();
+    const [from, later] = [first.waiting[0]!.publishAt, new Date(first.month.getTime() + 45 * 86_400_000)];
+    await first.maya.agent.patch(`/api/posts/${first.waiting[0]!.id}`).send({ publishAt: later.toISOString() }).expect(200);
+    expect(await first.states()).toEqual(['scheduled', 'scheduled', 'scheduled']);
+    // The toast's Undo: back to the time it had, only if still at the new one.
+    await first.maya.agent.patch(`/api/posts/${first.waiting[0]!.id}`).send({ publishAt: from.toISOString(), ifPublishAt: later.toISOString() }).expect(200);
+    expect(await first.states()).toEqual(['scheduled', 'scheduled', HELD]);
+    const second = await oneHeld();
+    await second.maya.agent.post(`/api/drafts/${second.waiting[1]!.draftId}/cancel`).expect(200);
+    expect(await second.states()).toEqual(['scheduled', 'canceled', 'scheduled']);
+    const third = await oneHeld();
+    await third.maya.agent.post('/api/posts/cancel-many').send({ ids: [third.waiting[0]!.id] }).expect(200);
+    expect(await third.states()).toEqual(['canceled', 'scheduled', 'scheduled']);
+  });
+
+  it('a post moved behind the others in a full month becomes the one that waits, and says so; its Undo moves it back though it is held, and a post held for the plan can be given a new time', async () => {
+    const { maya, month, waiting, states } = await oneHeld();
+    // A new time inside the same plan month, still before the others, changes nothing.
+    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(month.getTime() + 30_000).toISOString() }).expect(200);
+    expect(await states()).toEqual(['scheduled', 'scheduled', HELD]);
+    // Behind the others: it is the last in line now.
+    const [from, behind] = [waiting[1]!.publishAt, new Date(month.getTime() + 30 * 60_000)];
+    const moved = await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ publishAt: behind.toISOString() }).expect(200);
+    expect(moved.body).toMatchObject({ id: waiting[1]!.id, state: 'on_hold', problem: 'needs_plan', publishAt: behind.toISOString(), planUntil: expect.any(String) });
+    expect(await states()).toEqual(['scheduled', HELD, 'scheduled']);
+    // Undo, on a post that is held now: moved back, and the rule holds the last again.
+    const undone = await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ publishAt: from.toISOString(), ifPublishAt: behind.toISOString() }).expect(200);
+    expect(undone.body).toMatchObject({ state: 'scheduled', publishAt: from.toISOString() });
+    expect(await states()).toEqual(['scheduled', 'scheduled', HELD]);
+    // The held post given a time in a month with room: it waits there, with one job at that time.
+    const roomy = new Date(month.getTime() + 45 * 86_400_000);
+    const out = await maya.agent.patch(`/api/posts/${waiting[2]!.id}`).send({ publishAt: roomy.toISOString() }).expect(200);
+    expect(out.body).toMatchObject({ state: 'scheduled', publishAt: roomy.toISOString() });
+    // Only a hold for the plan moves: one waiting for a reconnect is still refused.
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_reconnecting' }).where(eq(posts.id, waiting[0]!.id));
+    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: roomy.toISOString() }).expect(409);
+  });
+
+  it("a post's row held by another change does not fail the person's request, and the settle is made as soon as the row is free", async () => {
+    const { maya, waiting, held, states } = await oneHeld();
+    let answered = false;
+    await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select({ id: posts.id }).from(posts).where(eq(posts.id, held.id)).for('update');
+      await maya.agent.post(`/api/posts/${waiting[0]!.id}/cancel`).expect(200);
+      answered = true;
+      expect(await states()).toEqual(['canceled', 'scheduled', HELD]);
+    });
+    expect(answered).toBe(true);
+    // Tried again in the background, with nothing else asking for it.
+    await vi.waitFor(async () => expect(await states()).toEqual(['canceled', 'scheduled', 'scheduled']), { timeout: 15_000, interval: 200 });
+  }, 30_000);
+
+  it('a post left waiting past the plan because the settle could not run is held at its claim: nothing is sent past the plan', async () => {
+    const { maya, waiting, held, states } = await oneHeld();
+    await maya.agent.post(`/api/posts/${held.id}/cancel`).expect(200);
+    // Undo while another change holds a waiting post's row for longer than the settle tries: all three wait.
+    await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select({ id: posts.id }).from(posts).where(eq(posts.id, waiting[0]!.id)).for('update');
+      await maya.agent.post(`/api/posts/${held.id}/restore`).expect(200);
+      expect(await states()).toEqual(['scheduled', 'scheduled', 'scheduled']);
+      // The two before it went meanwhile: the plan's 150 are used.
+      await tx.update(posts).set({ status: 'posted' }).where(inArray(posts.id, [waiting[0]!.id, waiting[1]!.id]));
+    });
+    const [due] = await handle.db.select().from(posts).where(eq(posts.id, held.id));
+    expect(await handle.db.transaction((tx) => planHold(deps.billing)!(tx as never, due!))).toBe('needs_plan');
+  }, 30_000);
+
+  it('two changes at once on one account, and a change against the sweep, end in the rule: no place twice, no hold with a place free', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const { maya, waiting, states } = await oneHeld();
+      // Two Move to drafts at once.
+      await Promise.all([maya.agent.post(`/api/posts/${waiting[0]!.id}/cancel`).expect(200), maya.agent.post(`/api/posts/${waiting[1]!.id}/cancel`).expect(200)]);
+      await vi.waitFor(async () => expect(await states()).toEqual(['canceled', 'canceled', 'scheduled']), { timeout: 15_000, interval: 200 });
+      // Both Undos at once: one of the three must wait, and it is the last.
+      await Promise.all([maya.agent.post(`/api/posts/${waiting[0]!.id}/restore`).expect(200), maya.agent.post(`/api/posts/${waiting[1]!.id}/restore`).expect(200)]);
+      await vi.waitFor(async () => expect(await states()).toEqual(['scheduled', 'scheduled', HELD]), { timeout: 15_000, interval: 200 });
+      // A change against the sweep's settle of the same account.
+      await Promise.all([maya.agent.post(`/api/posts/${waiting[1]!.id}/cancel`).expect(200), settlePlanPosts(deps, maya.accountId).catch((error: unknown) => { if (!(error instanceof ProviderError && error.kind === 'retry')) throw error; })]);
+      await vi.waitFor(async () => expect(await states()).toEqual(['scheduled', 'canceled', 'scheduled']), { timeout: 15_000, interval: 200 });
+    }
+  }, 120_000);
+
+  it("the sweep's list of accounts with a hold ahead goes round all of them, a batch a sweep, only this world's listed accounts, never a hold whose time passed", async () => {
+    const people = [await api.person(), await api.person(), await api.person(), await api.person()];
+    const [maya, noor, omar, pia] = people as [TestPerson, TestPerson, TestPerson, TestPerson];
+    listed(maya, noor, omar);
+    for (const person of people) {
+      const post = await (await xPostAhead(person))();
+      await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_plan' }).where(eq(posts.id, post.id));
+    }
+    const inOrder = [maya, noor, omar].map((person) => person.accountId).sort();
+    // Two a sweep: the third comes in the next one, then round again. None waits behind the same first two for good.
+    const first = await accountsWithPlanHoldAhead(handle.db, deps.billing, { limit: 2 });
+    expect(first).toEqual({ accounts: inOrder.slice(0, 2), after: inOrder[1] });
+    const second = await accountsWithPlanHoldAhead(handle.db, deps.billing, { limit: 2, after: first.after });
+    expect(second).toEqual({ accounts: [inOrder[2]], after: undefined });
+    expect((await accountsWithPlanHoldAhead(handle.db, deps.billing, { limit: 2, after: second.after })).accounts).toEqual(inOrder.slice(0, 2));
+    // A hold whose time passed waits for the person: not listed.
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 minute'` }).where(eq(posts.accountId, noor.accountId));
+    expect((await accountsWithPlanHoldAhead(handle.db, deps.billing)).accounts).toEqual(inOrder.filter((id) => id !== noor.accountId));
+    // Live counts everyone.
+    expect((await accountsWithPlanHoldAhead(handle.db, billingFor('live'))).accounts).toEqual([maya, omar, pia].map((person) => person.accountId).sort());
   });
 
   it("deleting the person's account keeps the event's record, without the account", async () => {
