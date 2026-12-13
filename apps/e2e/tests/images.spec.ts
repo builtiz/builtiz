@@ -169,3 +169,24 @@ test.describe('images on a post', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 });
+
+test.describe('images on a phone', () => {
+  // A finger, not a mouse: the × has a larger press area there, and it must never reach the tile's middle.
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  test("a tap on a tile's middle opens the image from the foot of the screen, and never removes it", async ({ page }) => {
+    await page.goto('/drafts/new');
+    await page.locator('input[type="file"]').setInputFiles([RED]);
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const box = (await tiles(page).first().boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByRole('dialog', { name: 'Image 1 of 1' })).toBeVisible();
+    await expect(page.getByText('Image 1 removed.')).toHaveCount(0);
+    // Closed again, the image is still on the post (the open panel hides the strip from a screen reader).
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(tiles(page)).toHaveCount(1);
+  });
+});
+
