@@ -545,6 +545,12 @@ export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): b
   return post?.state === 'scheduled' && (post.problem === 'limited' || post.problem === 'held_by_builtiz');
 }
 
+/** Where a person sees their own posts on a network; an address made from the @name only when there is one. */
+function ownPostsHref(network: Post['network'], handle: string): string | undefined {
+  const pattern = RULES[network].ownPosts;
+  return pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
+}
+
 /**
  * The sentence, button and link a post's own pane shows for its state. The state's badge sits beside it, so the
  * sentence does not repeat "On hold".
@@ -579,11 +585,21 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     // post may have gone out before the copy was made current, and then pick a time.
     if (post.problem === 'posting_paused') {
       const fact = 'Builtiz paused posting after it went back to a copy of its data';
-      return pausedAhead(post, when?.now)
-        ? { ...none, words: `${fact}. You may have changed this post since. If it is still right, post it as planned.`, asPlanned: 'Post as planned' }
-        : { ...none, words: `${fact}, and this post's time passed. Look for it on ${name}. If it is not there, pick a time and schedule it again.` };
+      // The post may be on its network either way (posted by hand since the copy was made, or sent before Builtiz
+      // went back to it), so the line never says "Nothing was posted", and links to where the person can look.
+      const ownPosts = ownPostsHref(post.network, account.handle);
+      const link = ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null;
+      if (pausedAhead(post, when?.now)) {
+        return { ...none, link, words: `${fact}. You may have changed or posted this post since. If it is still right and not on ${name} yet, post it as planned.`, asPlanned: 'Post as planned' };
+      }
+      const look = `${fact}, and this post's time passed. Look for it on ${name}. If it is not there,`;
+      if (account.state === 'connected') return { ...none, link, words: `${look} pick a time and schedule it again.` };
+      // Schedule does nothing until the account can post, so the line names that step and offers it.
+      return account.state === 'disconnected'
+        ? { ...none, link, words: `${look} connect ${name} again, then pick a time and schedule it again.`, action: { label: 'Connect again', accountId: account.id } }
+        : { ...none, link, words: `${look} reconnect ${name}, then pick a time and schedule it again.`, action: { label: 'Reconnect', accountId: account.id } };
     }
-    if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post, so it was not posted. Pick a time and schedule it again.' };
+    if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.' };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {
       return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
@@ -602,7 +618,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       const wait = when && when.now < from ? ` You can schedule it again from ${timeWords(from, when.zone)}.` : ' Pick a time and schedule it again.';
       return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
     }
-    if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not reach ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
+    if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
@@ -612,10 +628,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` } : none;
   }
   if (unclear(post)) {
-    const handle = account?.handle ?? '';
-    const pattern = RULES[post.network].ownPosts;
-    // An address made from the @name only when there is one.
-    const ownPosts = pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
+    const ownPosts = ownPostsHref(post.network, account?.handle ?? '');
     return {
       ...none,
       words: ownPosts

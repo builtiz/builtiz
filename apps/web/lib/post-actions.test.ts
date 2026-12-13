@@ -22,6 +22,7 @@ const restorePost = vi.fn();
 const changePostTime = vi.fn();
 const readPost = vi.fn();
 const settlePost = vi.fn();
+const postAsPlanned = vi.fn();
 const cancelDraft = vi.fn();
 const updateDraftPosts = vi.fn();
 const readDraft = vi.fn();
@@ -47,6 +48,7 @@ vi.mock('./posts-api', async (importOriginal) => ({
   changePostTime: (...args: unknown[]) => changePostTime(...args),
   readPost: (...args: unknown[]) => readPost(...args),
   settlePost: (...args: unknown[]) => settlePost(...args),
+  postAsPlanned: (...args: unknown[]) => postAsPlanned(...args),
   cancelDraft: (...args: unknown[]) => cancelDraft(...args),
   updateDraftPosts: (...args: unknown[]) => updateDraftPosts(...args),
 }));
@@ -130,7 +132,7 @@ beforeEach(() => {
   m.signedIn = 'owner';
   m.openPosts = [];
   m.order = [];
-  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, cancelDraft, updateDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
+  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, postAsPlanned, cancelDraft, updateDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
   flushOpenDraft.mockImplementation(async () => {
     m.order.push('flush');
   });
@@ -353,6 +355,51 @@ describe('the answer to "Did it reach its network?"', () => {
     expect(failureToast).toHaveBeenLastCalledWith('This post was already marked. Nothing was changed.');
     expect(say).not.toHaveBeenCalled();
     expect(setOpenDraftPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('"Post as planned" on a post Builtiz paused', () => {
+  const paused = () => postOf({ state: 'on_hold' as Post['state'], problem: 'posting_paused' as Post['problem'] });
+
+  it('scheduled again, it says so and shows the post as it is now', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockResolvedValue({ ...post, state: 'scheduled', problem: null });
+    expect(await postAsPlannedShown(post, 'owner')).toBe(true);
+    expect(postAsPlanned).toHaveBeenCalledWith(post.id, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ state: 'scheduled' }));
+    expect(say).toHaveBeenCalledWith('Scheduled as planned.', { tone: 'worked' });
+  });
+
+  it('on an account that is not connected, it says the post waits for the reconnect, and promises nothing after its time', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockResolvedValue({ ...post, problem: 'needs_reconnecting' });
+    await postAsPlannedShown(post, 'owner');
+    expect(say).toHaveBeenLastCalledWith('This post is on hold until you reconnect Bluesky. It posts at its time only if you reconnect before then.', { tone: 'worked' });
+    postAsPlanned.mockResolvedValue({ ...post, problem: 'disconnected' });
+    await postAsPlannedShown(post, 'owner');
+    expect(say).toHaveBeenLastCalledWith('This post is on hold until you connect Bluesky again. It posts at its time only if you connect before then.', { tone: 'worked' });
+  });
+
+  it('refused (its time passed while the pane was open), it says why and shows the post as it is now, so the button goes', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockRejectedValueOnce(new ApiRefusal(409, "This post's time has passed. Nothing was scheduled. Pick a time and schedule it again."));
+    readPost.mockResolvedValue({ ...post, lastError: 'read again' });
+    expect(await postAsPlannedShown(post, 'owner')).toBe(false);
+    expect(failureToast).toHaveBeenLastCalledWith("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
+    expect(readPost).toHaveBeenCalledWith(post.id, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ id: post.id }));
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('not saved and not readable (offline), it says nothing was changed', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    postAsPlanned.mockRejectedValueOnce(new Error('offline'));
+    readPost.mockRejectedValueOnce(new Error('offline'));
+    expect(await postAsPlannedShown(paused(), 'owner')).toBe(false);
+    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't schedule this post. Nothing was changed. Try again in 1 minute.");
   });
 });
 

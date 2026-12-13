@@ -33,6 +33,11 @@ const LIST_PAGE = 100;
 const LIST_PAGES_MAX = 5;
 /** How far the clock that made a post's key may have run behind the clock that set its time. */
 const KEY_CLOCK_SLACK_MS = 5 * 60_000;
+/**
+ * How far a record's own time (the worker's clock at the send) may fall before the post's time (the database's clock).
+ * Short on purpose: wider, the same words the person posted by hand a few minutes earlier would be taken for this post.
+ */
+const MADE_CLOCK_SLACK_MS = 10_000;
 /** An app password as Bluesky makes them: four groups of four. A main password never has this shape. */
 const APP_PASSWORD = /^[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}$/;
 
@@ -307,6 +312,9 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         url.searchParams.set('limit', String(LIST_PAGE));
         if (cursor) url.searchParams.set('cursor', cursor);
         const answer = await ctx.http.request({ method: 'GET', url: url.toString(), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 2_000_000 });
+        // A refused request (the account is gone from this server: deleted, deactivated or moved): asking again
+        // would get the same answer every hour, so the person is asked. Any other failure is tried again.
+        if (answer.status === 400) return 'cannot_check';
         if (answer.status !== 200) throw new Error(`read ${detail(answer)}`);
         const { records, cursor: next } = body(answer) as { records?: unknown; cursor?: unknown };
         if (!Array.isArray(records)) throw new Error('read answered no list of records');
@@ -317,7 +325,7 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
           last = rkey;
           if (rkey < floor) return 'absent';
           const made = typeof one.value?.createdAt === 'string' ? Date.parse(one.value.createdAt) : NaN;
-          if (one.value?.text === text && Number.isFinite(made) && made >= sentAfter.getTime()) return found(ctx.account, rkey);
+          if (one.value?.text === text && Number.isFinite(made) && made >= sentAfter.getTime() - MADE_CLOCK_SLACK_MS) return found(ctx.account, rkey);
         }
         // The end of the account's records.
         if (records.length === 0 || typeof next !== 'string' || !next) return 'absent';

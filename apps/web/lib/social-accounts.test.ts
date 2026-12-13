@@ -552,7 +552,7 @@ describe('a post Builtiz paused after it went back to a copy of its data', () =>
     expect(needsYou(ahead, now)).toBe(true);
     expect(heldPastItsTime(ahead, now)).toBe(false);
     expect(postLine(ahead, when)).toEqual({
-      words: 'Builtiz paused posting after it went back to a copy of its data. You may have changed this post since. If it is still right, post it as planned.',
+      words: 'Builtiz paused posting after it went back to a copy of its data. You may have changed or posted this post since. If it is still right and not on Bluesky yet, post it as planned.',
       action: null,
       link: null,
       asPlanned: 'Post as planned',
@@ -566,7 +566,21 @@ describe('a post Builtiz paused after it went back to a copy of its data', () =>
     const line = postLine(passed, when);
     expect(line.words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, pick a time and schedule it again.");
     expect(line.asPlanned).toBeUndefined();
+    // Where the network has a page of the person's own posts, the line links to it.
+    const onX = post({ ...passed, network: 'x', socialAccount: { id: 'x1', network: 'x', handle: 'maya', name: '', state: 'connected' } });
+    expect(postLine(onX, when).link).toEqual({ label: 'Your posts on X', href: 'https://x.com/maya' });
+    expect(postLine(post({ ...onX, publishAt: ahead.publishAt }), when).link).toEqual({ label: 'Your posts on X', href: 'https://x.com/maya' });
     expect(rowNote(passed)).toBe('Builtiz paused posting');
+  });
+
+  it('once its time has passed on an account that is not connected, the line names the reconnect and offers it', () => {
+    const away = post({ ...passed, socialAccount: { ...passed.socialAccount!, state: 'needs_reconnecting' } });
+    const line = postLine(away, when);
+    expect(line.words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, reconnect Bluesky, then pick a time and schedule it again.");
+    expect(line.action).toEqual({ label: 'Reconnect', accountId: away.socialAccount!.id });
+    const gone = post({ ...passed, socialAccount: { ...passed.socialAccount!, state: 'disconnected' } });
+    expect(postLine(gone, when).words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, connect Bluesky again, then pick a time and schedule it again.");
+    expect(postLine(gone, when).action).toEqual({ label: 'Connect again', accountId: gone.socialAccount!.id });
   });
 
   it('says the same whatever its social account needs: the pause comes first', () => {
@@ -581,12 +595,12 @@ describe('a post Builtiz was more than 24 hours late with', () => {
     const late = post({ state: 'on_hold', problem: 'too_late', publishAt: '2026-12-11T09:00:00Z' });
     expect(needsYou(late)).toBe(true);
     expect(heldPastItsTime(late)).toBe(true);
-    expect(postLine(late).words).toBe('Builtiz was more than 24 hours late with this post, so it was not posted. Pick a time and schedule it again.');
+    expect(postLine(late).words).toBe('Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.');
     expect(rowNote(late)).toBe('Its time passed. Nothing was posted.');
   });
 
   it('failed after a day of tries, it names the network', () => {
     const failed = post({ network: 'mastodon', state: 'failed', problem: 'network_unreachable', socialAccount: { id: 'm', network: 'mastodon', handle: 'maya@one.example', name: '', state: 'connected' } });
-    expect(postLine(failed).words).toBe('Builtiz could not reach Mastodon for 24 hours. Nothing was posted. Pick a time and schedule it again.');
+    expect(postLine(failed).words).toBe('Builtiz could not post this on Mastodon for 24 hours. Nothing was posted. Pick a time and schedule it again.');
   });
 });

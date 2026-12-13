@@ -143,10 +143,12 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
   const asPlanned = () => {
     if (settling) return;
     setSettling(true);
-    // The button goes once pressed: the keyboard stays on this row, which then says Scheduled.
-    void postAsPlannedShown(post, owner).finally(() => {
+    // Once it worked the button goes: the keyboard stays on this row, which then says Scheduled, or on the rows'
+    // one line when the rows fold into it. Refused, the keyboard stays where it is, on the button or what replaced it.
+    const section = rowRef.current?.closest('section');
+    void postAsPlannedShown(post, owner).then((worked) => {
       setSettling(false);
-      requestAnimationFrame(() => rowRef.current?.focus());
+      if (worked) requestAnimationFrame(() => (rowRef.current?.isConnected ? rowRef.current : section?.querySelector<HTMLElement>('[data-rows-line]'))?.focus());
     });
   };
   const { line, next } = row;
@@ -190,7 +192,7 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
           ) : null}
           {next?.kind === 'as_planned' ? (
             <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={asPlanned}>
-              {next.label}
+              {settling ? 'Scheduling…' : next.label}
               {whose}
             </Button>
           ) : null}

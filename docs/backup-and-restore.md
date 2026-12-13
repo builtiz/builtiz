@@ -44,15 +44,15 @@ Run once Supabase has made its first daily backup (the day after the project is 
 
 ## A real restore
 
-1. **Stop posting.** Set `PUBLISHING_PAUSED=true` on the worker (`apps/api/src/publisher.ts`).
+1. **Stop the worker,** and set `PUBLISHING_PAUSED=true` on it for when it starts again (`apps/api/src/publisher.ts`). Stopped, not only paused: a paused worker still sweeps and checks, and would read the restored copy before step 5 settles it.
 2. **Save what the backup lacks.** If the damaged database still answers, export `deleted_accounts` rows newer than the backup.
 3. **Restore.** Either in place (**Database**, **Backups**, pick a backup, **Restore**; the project is unreachable while it runs) or to a new project, then point `DATABASE_URL` and `DIRECT_DATABASE_URL` on the API and the worker at it.
 4. **Re-apply deletions.** Add the rows saved in step 2 to `deleted_accounts`, then run `node apps/api/dist/delete-account-command.js --again --confirm` (`docs/account-deletion.md`). It deletes again every logged account the backup brought back.
-5. **Settle posts**, before the worker starts. On the worker's host (it needs `SMTP_URL`, `MAIL_FROM` and `APP_URL`, and refuses without them):
+5. **Settle posts**, before the worker starts. With the worker's settings, from a one-off run on its host (it needs `SMTP_URL`, `MAIL_FROM` and `APP_URL`, and refuses without them; with `--confirm` it also refuses while a worker reported in the last 2 minutes):
    - `node apps/api/dist/restore-settle-command.js --backup-at <the backup's time, with its zone>` prints what it would do, by network, and changes nothing.
-   - The same with `--confirm` does it: every post that was due, being sent or being checked goes to be checked on its network; every post due in the next 24 hours goes on hold as "Builtiz paused posting"; each affected person is emailed the backup's time. Later posts keep their times.
-   - It prints counts only. Running it again is safe. If it says an email was not sent, run it with `--email` in place of `--confirm`.
-6. **Start the worker** with publishing still paused. The checks run while paused: a post found on its network becomes Posted, one a network cannot vouch for asks the person, and one not found waits on hold for the person. Check `/api/status`. Then turn the pause off. Nothing goes out in a burst: a post that missed its time gets a new moment from the sweeper, one per social account every 30 minutes, and one more than 24 hours late is not posted (`docs/architecture.md`, "How a post goes out").
+   - The same with `--confirm` does it: every post that was due, being sent or being checked goes to be checked on its network; every post due in the next 24 hours goes on hold as "Builtiz paused posting"; later posts keep their times; each person with any of these is emailed the copy's time.
+   - It prints counts only. Running it again is safe: once settled, a second `--confirm` changes nothing and emails nobody. If it says an email was not sent, run it with `--email` in place of `--confirm`; that emails everyone again, those already told too.
+6. **Start the worker** with publishing still paused. The checks run while paused: a post found on its network becomes Posted, one a network cannot vouch for asks the person, and one not found waits on hold for the person. Check `/api/status` (`posts.waitingForALaterTry` is the backlog). Then turn the pause off. Nothing goes out in a burst: a post that missed its time gets a new moment from the sweeper, one per social account every 30 minutes, and one more than 24 hours late is not posted (`docs/architecture.md`, "How a post goes out").
 7. **Record it** in `docs/PROGRESS.md`, with what was lost.
 
 ## Open gaps

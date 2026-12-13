@@ -278,7 +278,8 @@ export async function saveConnection(
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold));
+      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so.
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, replaced: replaced?.secrets };
   });
@@ -759,7 +760,7 @@ export interface ListedAccount {
 export async function list(db: Database | TxDatabase, accountId: string): Promise<{ accounts: ListedAccount[]; onTestNetwork: number }> {
   // Written with the tables' names: inside a one-table read, Drizzle leaves the table off a column, and `id` would then be the post's.
   // A post held for a plan is not about this account: not counted among the account's posts on hold.
-  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem <> 'needs_plan'))`;
+  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem not in ('needs_plan', 'posting_paused')))`;
   const rows = await db
     .select({ row: socialAccounts, onHold })
     .from(socialAccounts)

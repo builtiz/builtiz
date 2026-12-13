@@ -1,5 +1,6 @@
 'use client';
 
+import { RULES } from '@builtiz/connectors/rules';
 import { POST_NOW_SECONDS, UNDO_SECONDS, type DraftVersions, type Post, type PostSummary } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
@@ -314,16 +315,28 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
 
 /**
  * "Post as planned" on a post Builtiz paused: it is scheduled again at its own time, and the pane and the lists show
- * it at once. For the account the press was made for only.
+ * it at once. On an account that is not connected the post stays on hold for the account, and the words promise
+ * nothing past its time. A refusal (its time passed while the pane was open) shows the post as it is now, so the
+ * button never stays on a post it cannot send. For the account the press was made for only. True when it worked.
  */
-export async function postAsPlannedShown(post: Post, owner: string | null): Promise<void> {
-  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string) => postAsPlanned(id, owner) });
+export async function postAsPlannedShown(post: Post, owner: string | null): Promise<boolean> {
+  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string) => postAsPlanned(id, owner), read: (id: string) => readPost(id, owner) });
   try {
     const now = await api.asPlanned(post.id);
     changed(now, owner);
-    say(now.state === 'scheduled' ? 'Scheduled as planned.' : 'Saved. It posts once its social account is reconnected.', { tone: 'worked' });
+    const name = RULES[now.network].name;
+    if (now.state === 'scheduled') say('Scheduled as planned.', { tone: 'worked' });
+    else if (now.socialAccount?.state === 'disconnected' || now.problem === 'disconnected') say(`This post is on hold until you connect ${name} again. It posts at its time only if you connect before then.`, { tone: 'worked' });
+    else say(`This post is on hold until you reconnect ${name}. It posts at its time only if you reconnect before then.`, { tone: 'worked' });
+    return true;
   } catch (problem) {
     failureToast(sentenceOf(problem, "Builtiz couldn't schedule this post. Nothing was changed. Try again in 1 minute."));
+    try {
+      changed(await api.read(post.id), owner);
+    } catch {
+      // Not read: the row stays as it was, and the next press asks again.
+    }
+    return false;
   }
 }
 

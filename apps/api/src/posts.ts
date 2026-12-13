@@ -609,14 +609,14 @@ export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_fo
  * "Post as planned": the person's yes for a post Builtiz paused after a restore from a backup (restore-settle.ts). The
  * post is scheduled again at its own time, with its job, in one transaction; only while that time is still ahead,
  * since Builtiz never posts at a moment the person did not choose (then they pick a new time). A post whose social
- * account is not connected stays on hold for that reason, and goes at the reconnect. Only a post still paused changes:
- * a second press, or two at once, find it scheduled and queue nothing more.
+ * account is not connected stays on hold for that reason, and goes at the reconnect if that comes before its time.
+ * Only a post still paused changes: a second press, or two at once, find it done and queue nothing more.
  */
 export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string): Promise<PostAsPlannedResult> {
   return inTransaction(db, async ({ db: tx, executor }): Promise<PostAsPlannedResult> => {
     // The social account first, shared, then the post: the order a reconnect takes them in (social-accounts.ts).
     const [place] = await tx
-      .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem })
+      .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem, restoredAt: posts.restoredAt })
       .from(posts)
       .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(ownPost(accountId, id))
@@ -634,6 +634,8 @@ export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePu
     if (row) return { kind: 'done', post };
     // Pressed twice: the first press did it.
     if (post.state === 'scheduled') return { kind: 'done', post };
+    // Pressed twice on an account that is not connected: the first press left it on hold for the account.
+    if (waits && place?.restoredAt && post.state === 'on_hold' && post.problem === waitsFor && Date.parse(post.publishAt) > Date.now()) return { kind: 'done', post };
     if (post.state === 'on_hold' && post.problem === 'posting_paused') return { kind: 'time_passed', post };
     return { kind: 'not_paused', post };
   });

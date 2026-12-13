@@ -230,6 +230,8 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           }
           // As the published server code does: newest key first, 100 at most, and the cursor is the last key returned.
           const did = url.searchParams.get('repo') ?? '';
+          // An account this server does not hold: refused, as the real server refuses it.
+          if (!byDid(did)) return send(res, 400, { error: 'InvalidRequest', message: `Could not find repo: ${did}` });
           const limit = Math.min(Number(url.searchParams.get('limit') ?? 50), 100);
           const cursor = url.searchParams.get('cursor');
           const all = stand.records.filter((r) => r.did === did && (cursor === null || r.rkey < cursor)).sort((a, b) => (a.rkey < b.rkey ? 1 : -1));

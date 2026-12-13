@@ -72,8 +72,9 @@ export const TOO_LATE_HOURS = 24;
  * What the claim takes: a post still `scheduled`, due by the database clock and past its `not_before` time. On a
  * social account, also only at its moment (Register 13 Dec 2026, 18): within `LATE_MINUTES` of the later of its time
  * and its `not_before`, and never more than `TOO_LATE_HOURS` after its time. A post that missed its moment is given a
- * new one by the sweeper, 30 minutes behind the last on its social account, so a backlog never goes out in a burst:
- * the jobs queued when the posts were scheduled all find nothing to claim. A post on the test network, which posts
+ * new one by the sweeper, 30 minutes behind the last on its social account, so a backlog of late posts never goes out
+ * in a burst: the jobs queued when the posts were scheduled all find nothing to claim. (Posts a network made wait
+ * until one time it named, such as LinkedIn's next day, still share that moment, as before.) A post on the test network, which posts
  * nowhere, goes whenever it is due.
  */
 const claimable = (postId: string) =>
@@ -254,7 +255,9 @@ async function record(
           .update(posts)
           // The words the network holds, when an earlier try posted words the person changed afterwards.
           .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, ...(more.text !== undefined ? { text: more.text } : {}) })
-          .where(and(eq(posts.id, postId), inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[])))
+          // Also a post the restore's check held as not found while this send was still at the network (the settle
+          // step closed its try): the network's own answer wins, so the person is never asked to post it again.
+          .where(and(eq(posts.id, postId), or(inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[]), and(eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused')))))
           .returning({ postedAt: posts.postedAt });
         if (posted?.postedAt) report = () => reportPosted(deps.db, claimed.post, posted.postedAt!, claimed.attemptId);
         return 'posted';

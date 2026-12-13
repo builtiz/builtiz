@@ -77,6 +77,17 @@ describe("Bluesky's read by words", () => {
     expect(await find('Shipped today')).toBe('cannot_check');
   });
 
+  it('finds a post whose own time is a few seconds before the post\'s time (two clocks), by a key up to 5 minutes older', async () => {
+    const at = new Date(due.getTime() - 5_000);
+    const rkey = record('Shipped today', at, tidFloor(due.getTime() - 4 * 60_000));
+    expect(await find('Shipped today')).toMatchObject({ url: `https://bsky.app/profile/${did}/post/${rkey}` });
+  });
+
+  it('cannot say for an account the server no longer holds: the person is asked, and no read is tried for ever', async () => {
+    const gone = { ...ctx, account: { ...ctx.account, networkAccountId: 'did:plc:goneaway' } } as CallContext;
+    expect(await connector.findPostByWords!(gone, { text: 'Shipped today', sentAfter: due })).toBe('cannot_check');
+  });
+
   it('a read that fails throws, so the check is tried again', async () => {
     stand.failReads(1);
     await expect(find('Shipped today')).rejects.toThrow(/read answered 503/);

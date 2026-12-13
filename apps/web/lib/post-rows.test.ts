@@ -64,12 +64,12 @@ describe('the post pane, one row per account', () => {
     expect(rows.map((one) => one.next?.kind ?? null)).toEqual([null, 'try_again']);
   });
 
-  it('offers "Post as planned" on a post Builtiz paused while its time is ahead, and Try again once it passed', () => {
+  it('offers "Post as planned" on a post Builtiz paused while its time is ahead, and never Post now once it passed: it may be on its network', () => {
     const when = { zone: 'UTC', now: NOW };
     const ahead = postRows([post(SKY, { state: 'on_hold', problem: 'posting_paused' })], when);
     expect(ahead[0]?.next).toEqual({ kind: 'as_planned', label: 'Post as planned' });
     const passed = postRows([post(SKY, { state: 'on_hold', problem: 'posting_paused', publishAt: new Date(NOW - 60_000).toISOString() })], when);
-    expect(passed[0]?.next?.kind).toBe('try_again');
+    expect(passed[0]?.next).toBeNull();
   });
 
   it('offers the two answers when only the person can tell', () => {

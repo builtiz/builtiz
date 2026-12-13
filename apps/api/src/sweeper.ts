@@ -8,6 +8,8 @@ import { LATE_MINUTES, TOO_LATE_HOURS, type LateTold, type PublisherDeps } from 
 const STUCK_MINUTES = 10;
 const RECHECK_MINUTES = 60;
 const LATE_BATCH = 500;
+/** A "not sent" try this recent means Builtiz was still trying: the back-off is hourly at most, and a missed moment is given again within the hour. */
+const STILL_TRYING_HOURS = 3;
 /** Late posts on one social account go this far apart (Register 13 Dec 2026, 18). */
 export const LATE_SPACING_MINUTES = 30;
 
@@ -83,13 +85,18 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
   const unconfirmed = unconfirmedRows.length;
 
   // More than 24 hours late on a social account: never posted (the claim refuses it too). A post whose last try
-  // ended "not sent" is failed: its network could not be reached for a day. Any other waits on hold, and the person is
-  // asked: never tried, or made to wait by its network or by Builtiz. Whatever `not_before` says: no later try helps.
-  const stopped = await inTransaction(deps.db, async ({ executor }) => {
+  // ended "not sent", made after the time it has now and within the last `STILL_TRYING_HOURS`, is failed: Builtiz
+  // was still trying and could not post it. Any other waits on hold, and the person is asked: never tried, tried
+  // only long ago or before a new time (Builtiz was the late one), or made to wait by its network or by Builtiz.
+  // Whatever `not_before` says: no later try helps. Not while Builtiz paused posting: on a restored copy such a post
+  // may be on its network, and the settle step (restore-settle.ts) reads it there before anyone is told anything.
+  type Stopped = { id: string; account_id: string; network: string; status: 'failed' | 'on_hold'; at: Date };
+  const stopped = deps.paused?.() ? [] : await inTransaction(deps.db, async ({ executor }) => {
     const { rows } = await executor.executeSql(
       `with late as (
          select p.id,
-           (select a.outcome from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last
+           (select case when a.claimed_at >= p.publish_at and a.claimed_at > now() - make_interval(hours => $3) then a.outcome end
+            from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last
          from posts p
          where p.status = 'scheduled' and p.social_account_id is not null
            and p.publish_at <= now() - make_interval(hours => $1)
@@ -103,9 +110,9 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
        from late
        where posts.id = late.id and posts.status = 'scheduled'
        returning posts.id, posts.account_id, posts.network, posts.status, now() as at`,
-      [TOO_LATE_HOURS, LATE_BATCH],
+      [TOO_LATE_HOURS, LATE_BATCH, STILL_TRYING_HOURS],
     );
-    return rows as Array<{ id: string; account_id: string; network: string; status: 'failed' | 'on_hold'; at: Date }>;
+    return rows as Stopped[];
   });
   const late = new Map<string, LateTold>();
   for (const r of stopped) {
@@ -117,8 +124,6 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     else told.tooLate += 1;
     late.set(r.account_id, told);
   }
-  // Told once the change has committed, one account at a time; a failure to tell never undoes or stops the sweep.
-  for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
   const tooLate = stopped.filter((r) => r.status === 'on_hold').length;
   const unreachable = stopped.length - tooLate;
 
@@ -143,7 +148,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
                greatest(now(), (
                  select max(o.not_before) + make_interval(mins => $4) from posts o
                  where o.social_account_id = n.social_account_id and o.not_before > now() - make_interval(mins => $4)
-                   and o.status <> 'canceled' and o.id not in (select id from need))) as at
+                   and o.status in ('scheduled', 'publishing', 'unconfirmed', 'posted') and o.id not in (select id from need))) as at
              from need n group by n.social_account_id),
            slot as (
              select n.id, f.at + make_interval(mins => $4 * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
@@ -187,6 +192,10 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);
     return rows.length;
   });
+
+  // Told last, once every step has committed, one account at a time: a slow mail server holds up no post, and a
+  // failure to tell never undoes the sweep.
+  for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
 
   return { released, unconfirmed, requeued, spaced, tooLate, unreachable, checks };
 }
