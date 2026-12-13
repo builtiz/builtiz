@@ -40,7 +40,9 @@ Clicks in this design for the most common jobs:
 
 ### The tools line
 
-One quiet line under the strip, on the words' left edge, at most three buttons: "Add image or video" (an icon and its words; the icon alone on a phone), and, reserved for after launch, "Write with AI". Nothing else is added for now (see question 4 on emoji). The line exists from slice 1 with one button, so AI later adds a button, not a layout.
+One quiet line under the strip, on the words' left edge, at most three buttons: "Add image or video" (an icon and its words; the icon alone on a phone), "Emoji" (an icon, named for screen readers), and, reserved for after launch, "Write with AI". The line exists from slice 1 with two buttons, so AI later adds a button, not a layout.
+
+"Emoji" opens a small picker by the button (Register 13 Dec, 48): search by name, the skin tone remembered, arrow keys to move, Enter to choose, Escape to close. The emoji goes in at the cursor of the words on screen, and the cursor stays in the words. An emoji counts toward each network's limit as that network counts it, so the count line moves at once. The picker is built with `frimousse` (MIT, no styles of its own, so it takes Builtiz's tokens), and its code loads on the first press, not with the composer. On a phone the button is not shown: the keyboard has emoji.
 
 ### The count line, with media
 
@@ -192,7 +194,7 @@ Names, chosen by the naming rules: "title" stays the draft's name, so YouTube's 
 Slice 1 (images, with Bluesky) builds the parts every later network sits on, and nothing a network of its own brings:
 
 - The media strip, Add tile, drop and paste, upload states, reorder by pointer and keyboard, remove with Undo.
-- The tools line with one button.
+- The tools line with two buttons: "Add image or video" and "Emoji", with the emoji picker.
 - The image sheet with description, ‹ ›, Enter to the next, "Move earlier" and "Move later".
 - Network tabs that appear when a network needs something, with the shared words shown and not editable there; the ticks for a network that takes fewer; `draft_media_networks` and `draft_media_choices` (`chosen`, `none`).
 - The count line with media (Telegram's 1,024, "posts the first 4").

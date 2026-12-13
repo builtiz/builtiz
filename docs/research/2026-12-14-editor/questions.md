@@ -1,6 +1,6 @@
 # The editor: questions for the founder
 
-As of 13 Dec 2026. One batch, asked once. Each answer becomes its own Register row before image slice 1 builds on it. The design is `design.md`; facts and sources are `facts.md`. Names of tables and fields are decided in the design, not asked here.
+As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A** (Register 13 Dec, 45 to 49); each answer is marked under its question. One batch, asked once. The design is `design.md`; facts and sources are `facts.md`. Names of tables and fields are decided in the design, not asked here.
 
 ## 1. Where does a network's own setup go (YouTube's video title, who can see a TikTok)?
 
@@ -16,6 +16,8 @@ As of 13 Dec 2026. One batch, asked once. Each answer becomes its own Register r
 
 **Recommendation: A.** It adds no new kind of place, and the left-out list's fix opens the tab on the field. What would change it: you want one screen that shows every network's setup at once; then B. **Confidence: 80%.**
 
+**Answer, 13 Dec: A** (Register 13 Dec, 45).
+
 ## 2. How much of this design does image slice 1 build?
 
 **Why you:** it is time against the launch window, and the slice 1 plan called its window full.
@@ -29,6 +31,8 @@ As of 13 Dec 2026. One batch, asked once. Each answer becomes its own Register r
 | C. Slice 1 as first planned, this design from the video slice on | No change now | The composer is reworked later, which the 13 Dec decision set out to avoid | A rework later |
 
 **Recommendation: A.** It is what "design once, build inside slice 1" asked for, and the parallel network sessions of slice 2 then touch no shared screen. What would change it: slice 1 already runs late when its screen work starts; then B. **Confidence: 70%.**
+
+**Answer, 13 Dec: A**, all of it in slice 1 (Register 13 Dec, 46).
 
 ## 3. Images without a description: ask, remind, or require?
 
@@ -44,6 +48,8 @@ As of 13 Dec 2026. One batch, asked once. Each answer becomes its own Register r
 
 **Recommendation: A.** What would change it: you want Builtiz to stand for accessible posts as a promise on the site; then B, with a setting to turn it off. **Confidence: 70%.**
 
+**Answer, 13 Dec: A** (Register 13 Dec, 47).
+
 ## 4. An emoji button in the editor?
 
 **Why you:** a new dependency needs your yes (`CLAUDE.md`, "Stack").
@@ -58,6 +64,8 @@ As of 13 Dec 2026. One batch, asked once. Each answer becomes its own Register r
 
 **Recommendation: A.** Builders write on computers that already have a picker, and the tools line can take a button later without a redesign. What would change it: you see people in your own use or at launch asking for it; then B. **Confidence: 65%.**
 
+**Answer, 13 Dec: B**, against the recommendation: an emoji button with `frimousse`, built in slice 1 (Register 13 Dec, 48). The founder's reason became a rule (Register 13 Dec, 50; `docs/slice-recipe.md`): a small thing people expect is built while the feature is built, so nobody comes back for it.
+
 ## 5. Where does AI drafting live after launch?
 
 **Why you:** it is the feature after Results, and its place is reserved now so it needs no redesign.
@@ -71,6 +79,8 @@ As of 13 Dec 2026. One batch, asked once. Each answer becomes its own Register r
 | C. A floating chat panel | Familiar from chat apps | A second way to talk to Builtiz beside the AI assistants people already connect; covers the words |
 
 **Recommendation: A, with B as its first action** (the AI side opens with "Draft from a link, changelog or commit"). What would change it: you want AI only through the connected assistants; then no in-app place at all. **Confidence: 70%.**
+
+**Answer, 13 Dec: A, with B as its first action** (Register 13 Dec, 49).
 
 ## Decided in the design, not asked
 
