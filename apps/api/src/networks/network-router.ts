@@ -311,13 +311,23 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       }
       const extras = AbortSignal.timeout(networks.prepareMs ?? PREPARE_MS);
       // The extras get 30 seconds; an upload of an image runs on the job's own clock, never on theirs.
-      const result = await connector.prepare(ctx, images.length > 0 ? { text: post.text, media: images } : { text: post.text }, signal ? AbortSignal.any([signal, extras]) : extras, postKey, signal);
+      const content = images.length > 0 ? { text: post.text, media: images } : { text: post.text };
+      let result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, signal);
+      // The pass ended between the renewal check and an upload. Nothing was posted (preparing never posts), so it is
+      // renewed once, under the row lock, and the post prepared again with it; a second refusal is the account's.
+      if ('kind' in result && result.kind === 'auth' && result.expired) {
+        const renewed = await signIn(account, secrets);
+        unprepared.secrets = renewed;
+        ctx.secrets = renewed;
+        result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, signal);
+      }
       if ('kind' in result) throw await refusedEarly(account, result);
+      const prepared = result;
       // What the network called each new upload is saved before the create, as the post's key is: a retry within
       // the time the network keeps an upload uses it again and uploads nothing twice.
-      if (result.uploads?.length && connector.rules.images?.keptSeconds) {
+      if (prepared.uploads?.length && connector.rules.images?.keptSeconds) {
         try {
-          await saveUploads(db, post.id, result.uploads);
+          await saveUploads(db, post.id, prepared.uploads);
         } catch (error) {
           throw new SendError('not_sent', `the uploads could not be saved: ${text(error)}`);
         }
@@ -328,24 +338,24 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         // No `publishWaitSeconds` in its rules: no time to wait, so the post is not sent and is tried again later.
         if (!connector.waitUntilReady) return;
         const waited = AbortSignal.timeout(Math.min(connector.rules.publishWaitSeconds ?? 0, PUBLISH_WAIT_MAX_SECONDS) * 1000);
-        const answer = await connector.waitUntilReady(ctx, result.prepared, key, signal ? AbortSignal.any([signal, waited]) : waited);
+        const answer = await connector.waitUntilReady(ctx, prepared.prepared, key, signal ? AbortSignal.any([signal, waited]) : waited);
         if (answer) throw await refusedEarly(account, answer);
       };
       // The network named the post itself (Threads' container): that name is its key from now on, saved before
       // the create, so a lost reply is checked by it. Only this try's own key is replaced: the check above found
       // no earlier send under the key saved before.
-      if (result.postKey && result.postKey !== postKey) {
+      if (prepared.postKey && prepared.postKey !== postKey) {
         const [saved] = await db
           .update(posts)
-          .set({ postKey: result.postKey })
+          .set({ postKey: prepared.postKey })
           .where(and(eq(posts.id, post.id), eq(posts.postKey, postKey), eq(posts.status, 'publishing')))
           .returning({ postKey: posts.postKey });
         if (!saved) throw new SendError('not_sent', 'the post changed while it was being prepared');
-        await ready(result.postKey);
-        return { ...unprepared, postKey: result.postKey, prepared: result.prepared } satisfies Ready;
+        await ready(prepared.postKey);
+        return { ...unprepared, postKey: prepared.postKey, prepared: prepared.prepared } satisfies Ready;
       }
       await ready(postKey);
-      return { ...unprepared, prepared: result.prepared } satisfies Ready;
+      return { ...unprepared, prepared: prepared.prepared } satisfies Ready;
     },
 
     async publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string; text?: string }> {

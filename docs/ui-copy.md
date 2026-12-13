@@ -344,6 +344,7 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | In a list or on the Calendar | Builtiz paused posting |
 | More than 24 hours late | Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again. |
 | Not posted after 24 hours of tries | Builtiz could not post this on {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. (No "could not reach": a try fails for more reasons than a network that is down.) |
+| An image changed, is gone or cannot be made small enough | An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again. |
 | Pressed after its time | This post's time has passed. Nothing was scheduled. Pick a time and schedule it again. |
 | Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. |
 | Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |

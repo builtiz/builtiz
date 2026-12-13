@@ -603,4 +603,9 @@ describe('a post Builtiz was more than 24 hours late with', () => {
     const failed = post({ network: 'mastodon', state: 'failed', problem: 'network_unreachable', socialAccount: { id: 'm', network: 'mastodon', handle: 'maya@one.example', name: '', state: 'connected' } });
     expect(postLine(failed).words).toBe('Builtiz could not post this on Mastodon for 24 hours. Nothing was posted. Pick a time and schedule it again.');
   });
+
+  it('failed for an image that changed or is gone, it says so and what to do', () => {
+    const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_changed', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe('An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.');
+  });
 });

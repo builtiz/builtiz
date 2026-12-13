@@ -39,7 +39,7 @@ Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. E
 
 ### Images
 
-The upload API for images is built; no network posts one yet and the composer has no image control. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker. Without them a copy runs as before, with images turned off.
+Images are built for the API and for Bluesky; the composer has no image control yet. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker. Without them a copy runs as before, with images turned off.
 
 ### Social accounts
 
