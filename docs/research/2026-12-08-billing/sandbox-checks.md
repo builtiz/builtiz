@@ -15,7 +15,7 @@ As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the c
 
 ## Check 1: a retried delivery's signing time (audit item 9)
 
-**Why:** Builtiz refuses a signature whose `ts` is more than 300 seconds from now (`SIGNATURE_TOLERANCE_SECONDS`, `apps/api/src/billing/paddle-signature.ts`). If a retry keeps its first `ts`, every live retry after 5 minutes is refused, and an event that failed once is lost. The sweep's read of Paddle then repairs a stored plan within a day and reports `BILLING_EVENT_MISSED`, but not everything: a first event (no row yet to read) and a refund or chargeback event are not repaired by it.
+**Why:** Builtiz refused a signature whose `ts` was more than 300 seconds from now (60 since this answer) (`SIGNATURE_TOLERANCE_SECONDS`, `apps/api/src/billing/paddle-signature.ts`). If a retry keeps its first `ts`, every live retry after 5 minutes is refused, and an event that failed once is lost. The sweep's read of Paddle then repairs a stored plan within a day and reports `BILLING_EVENT_MISSED`, but not everything: a first event (no row yet to read) and a refund or chargeback event are not repaired by it.
 
 **How:** a refused delivery's log line says how long before it came it was signed: `[billing] webhook refused: signature mismatch (signed 45 s before it came)`.
 
@@ -36,7 +36,7 @@ As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the c
 
 The two retries came about 43 seconds apart, each with a signing time of its own. So a retry is never refused for its age, whatever the window, and the case in "Why" above (every live retry after 5 minutes refused) does not happen.
 
-What it means for the code: nothing must change. The 300-second window can be narrowed toward Paddle's own 5 seconds, which only shortens the time a captured delivery could be sent again (replays are already applied once by event id); it must keep room for the API's and Paddle's clocks to differ. Not checked: live (the sandbox makes 3 attempts in about two minutes, live up to 60 over about two days; that live signs each anew is taken from the sandbox, not seen).
+What it means for the code: nothing had to change. The window is narrowed from 300 seconds to 60, which shortens the time a captured delivery could be sent again (replays are already applied once by event id) and keeps room for the API's and Paddle's clocks to differ; a delivery refused for its age comes again signed anew, so a clock that differs costs a retry, never the event. Not checked: live (the sandbox makes 3 attempts in about two minutes, live up to 60 over about two days; that live signs each anew is taken from the sandbox, not seen).
 
 How it was run: the destination was made and deleted and the customer made and archived through Paddle's API; nothing of the check is left in the sandbox. Paddle refuses a second destination at the same address, so the temporary one had a query string on the end, which the API ignores.
 
