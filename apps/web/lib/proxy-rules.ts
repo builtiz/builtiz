@@ -316,6 +316,20 @@ export function clientAddress(forwardedFor: string | null, trustedHops: number):
   return seen && /^[0-9a-fA-F.:]{3,45}$/.test(seen) ? seen : undefined;
 }
 
+/**
+ * Whether to say so in the log when the web app starts (instrumentation.ts). With `PROXY_SECRET` set the API is reached
+ * only through this proxy, so the only caller address it ever gets is the one passed on here. With `TRUSTED_PROXY_HOPS`
+ * at 0, unset or not a whole number, none is passed on, and the API counts every sign-in guess against the web app's
+ * own address: one shared allowance, so a few wrong guesses by anyone lock everyone out for a while (audit, 13 Dec).
+ * A warning and not a refusal to start: a copy with nothing in front of the web app has no address it can believe,
+ * and still works.
+ */
+export function callersCountedTogether(env: { PROXY_SECRET?: string | undefined; TRUSTED_PROXY_HOPS?: string | undefined }): boolean {
+  if (!env.PROXY_SECRET) return false;
+  const hops = Number(env.TRUSTED_PROXY_HOPS ?? 0);
+  return !(Number.isInteger(hops) && hops >= 1);
+}
+
 /** Only JSON answers are passed back to the browser, so nothing the API or its libraries answer can run as a page on this site. */
 export function isJson(contentType: string | null): boolean {
   return /^application\/json\b/i.test(contentType ?? '');
