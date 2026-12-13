@@ -71,7 +71,7 @@ export async function saveDraftMedia(tx: TxDatabase, accountId: string, draftId:
     for (const [network, choice] of Object.entries(choices) as Array<[SocialNetwork, MediaChoice | null]>) {
       // The ticks go with their choice (the table's own rule), so each choice is written fresh.
       await tx.delete(draftMediaChoices).where(and(eq(draftMediaChoices.draftId, draftId), eq(draftMediaChoices.network, network)));
-      if (choice === null) continue;
+      if (choice === null || choice.mode === 'first') continue;
       await tx.insert(draftMediaChoices).values({ draftId, network, mode: choice.mode });
       if (choice.mode !== 'chosen') continue;
       const ticked = [...new Set(choice.mediaIds)];

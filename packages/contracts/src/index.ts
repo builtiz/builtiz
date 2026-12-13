@@ -47,8 +47,11 @@ export interface AttachedMedia {
   bytes: number;
 }
 
-/** `chosen`: only these images, in the draft's order. `none`: the words alone. */
-export type MediaChoice = { mode: 'chosen'; mediaIds: string[] } | { mode: 'none' };
+/**
+ * `chosen`: only these images, in the draft's order. `none`: the words alone. `first`: the first images the network
+ * takes, which is what a network with no choice does; it can be sent to clear a choice, and is never answered.
+ */
+export type MediaChoice = { mode: 'chosen'; mediaIds: string[] } | { mode: 'none' } | { mode: 'first' };
 export type MediaChoices = Partial<Record<SocialNetwork, MediaChoice>>;
 
 export const MEDIA_KINDS = ['image', 'video'] as const;
@@ -96,7 +99,7 @@ function isMediaChoices(value: unknown): value is MediaChoices {
   return (
     isRecord(value) &&
     Object.entries(value).every(
-      ([network, choice]) => isOneOf(SOCIAL_NETWORKS, network) && isRecord(choice) && (choice.mode === 'none' || (choice.mode === 'chosen' && Array.isArray(choice.mediaIds) && choice.mediaIds.every(isText))),
+      ([network, choice]) => isOneOf(SOCIAL_NETWORKS, network) && isRecord(choice) && (choice.mode === 'none' || choice.mode === 'first' || (choice.mode === 'chosen' && Array.isArray(choice.mediaIds) && choice.mediaIds.every(isText))),
     )
   );
 }

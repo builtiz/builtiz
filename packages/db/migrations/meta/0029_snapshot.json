@@ -1,5 +1,5 @@
 {
-  "id": "caa3956c-ffa8-4721-9988-aa4f67b7c304",
+  "id": "971d024c-0c88-4e00-b589-ee3f69b0e65d",
   "prevId": "ac243dd2-5625-4a0d-ab8b-6cbf73a09d69",
   "version": "7",
   "dialect": "postgresql",
@@ -2694,7 +2694,7 @@
         },
         "draft_media_choices_mode_check": {
           "name": "draft_media_choices_mode_check",
-          "value": "\"draft_media_choices\".\"mode\" in ('chosen', 'none')"
+          "value": "\"draft_media_choices\".\"mode\" in ('first', 'chosen', 'none')"
         }
       },
       "isRLSEnabled": true

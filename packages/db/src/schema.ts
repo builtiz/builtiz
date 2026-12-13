@@ -703,7 +703,8 @@ export const draftMedia = pgTable(
 ).enableRLS();
 
 /** How one network takes a draft's files when it is not the default. Later: `images`, `video`. */
-export const MEDIA_CHOICE_MODES = ['chosen', 'none'] as const;
+/** `first`: the first images the network takes, which is also what no row means; `chosen`: the ticked ones; `none`: the words alone. */
+export const MEDIA_CHOICE_MODES = ['first', 'chosen', 'none'] as const;
 export type MediaChoiceMode = (typeof MEDIA_CHOICE_MODES)[number];
 
 /**

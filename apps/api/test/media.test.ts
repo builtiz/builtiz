@@ -422,6 +422,11 @@ describe('images on a draft', () => {
     expect(fewer.mediaChoices).toEqual({ bluesky: { mode: 'chosen', mediaIds: [c.id] } });
     const one = (await save(fewer, { media: [{ id: b.id, description: '' }] }).expect(200)).body as contracts.Draft;
     expect(one.mediaChoices).toEqual({});
+    // `first` is what no choice means: sending it clears the network's choice.
+    const none = (await save(one, { mediaChoices: { bluesky: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
+    expect(none.mediaChoices).toEqual({ bluesky: { mode: 'none' } });
+    const cleared = (await save(none, { mediaChoices: { bluesky: { mode: 'first' } } }).expect(200)).body as contracts.Draft;
+    expect(cleared.mediaChoices).toEqual({});
   });
 
   it('refuses a choice it cannot read or that names an image not on the draft', async () => {

@@ -88,6 +88,8 @@ function parseMediaChoices(value: unknown): MediaChoiceChange | undefined {
     if (typeof choice !== 'object' || Array.isArray(choice)) throw unread();
     const { mode, mediaIds } = choice as Record<string, unknown>;
     if (mode === 'none') choices[network as SocialNetwork] = { mode: 'none' };
+    // `first` is what a network with no choice does: the choice is removed, and the draft answers none for it.
+    else if (mode === 'first') choices[network as SocialNetwork] = null;
     else if (mode === 'chosen') {
       if (!Array.isArray(mediaIds) || mediaIds.length > DRAFT_MEDIA_MAX || !mediaIds.every((id) => typeof id === 'string' && UUID.test(id))) throw unread();
       if (mediaIds.length === 0) throw new BadRequestException('Choose at least one image, or post the words alone. Nothing was saved.');

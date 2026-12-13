@@ -15,7 +15,7 @@ CREATE TABLE "draft_media_choices" (
 	"mode" text NOT NULL,
 	CONSTRAINT "draft_media_choices_draft_id_network_pk" PRIMARY KEY("draft_id","network"),
 	CONSTRAINT "draft_media_choices_network_check" CHECK ("draft_media_choices"."network" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord')),
-	CONSTRAINT "draft_media_choices_mode_check" CHECK ("draft_media_choices"."mode" in ('chosen', 'none'))
+	CONSTRAINT "draft_media_choices_mode_check" CHECK ("draft_media_choices"."mode" in ('first', 'chosen', 'none'))
 );
 --> statement-breakpoint
 ALTER TABLE "draft_media_choices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
