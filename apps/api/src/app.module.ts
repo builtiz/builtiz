@@ -103,15 +103,18 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     if (!response.headersSent) response.status(status).json({ message });
   };
   app.use((request: Request, response: Response, next: NextFunction) => {
-    // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
-    // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
-    // Behind the proxy, a call with no address named is counted by the connection's address as well.
-    // Behind the proxy with no address named, the connection's address is the proxy's own, the same for every caller:
-    // marked, so the count of calls by address (request-limit.ts) leaves such a call out and one caller cannot use up
-    // everyone's allowance. The mark is the API's own: one a caller sent is removed.
-    if (secrets.length > 0 && !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[ADDRESS_UNNAMED_HEADER] = '1';
+    // Only a call that carries the proxy's secret is trusted to name the caller's address. Any other (no proxy in
+    // front, or a route the proxy's secret does not guard, such as the status check) gets the connection's own: a
+    // header a caller sent is overwritten, so the limits cannot be dodged, or turned on someone else, by making
+    // addresses up.
+    const throughProxy = secrets.length > 0 && hasProxySecret(secrets, request.headers);
+    const named = throughProxy && Boolean(request.headers[CLIENT_ADDRESS_HEADER]);
+    // Through the proxy with no address named, the connection's address is the proxy's own, the same for every
+    // caller: marked, so the count of calls by address (request-limit.ts) leaves such a call out and one caller
+    // cannot use up everyone's allowance. The mark is the API's own: one a caller sent is removed.
+    if (throughProxy && !named) request.headers[ADDRESS_UNNAMED_HEADER] = '1';
     else delete request.headers[ADDRESS_UNNAMED_HEADER];
-    if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
+    if (!named) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     // The payment provider calls the API's own address with no proxy secret and no person: its signature, over the
     // raw body, is checked by the route itself (billing/webhook.ts). Before the body reader, which would rewrite it.
     if (request.path === PADDLE_WEBHOOK_PATH) return paddleRoute(request, response);

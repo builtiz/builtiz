@@ -198,6 +198,37 @@ describe('Calls a minute to the API', () => {
     // Another caller's address is another count, and the unnamed calls still pass.
     await through().set('x-builtiz-client-ip', '203.0.113.8').expect(200);
     await through().expect(200);
+    // Without the proxy's secret nobody names an address or goes uncounted: the status check, which needs no secret,
+    // is counted by the connection's own address, whatever header the caller sends. So a made-up address can neither
+    // dodge the limit nor get the person at that address refused.
+    const direct = () => request(api!.app.getHttpServer()).get('/api/status');
+    expect((await direct().set('x-builtiz-client-ip', '203.0.113.9')).status).not.toBe(429);
+    expect((await direct().set('x-builtiz-client-ip', '203.0.113.10')).status).not.toBe(429);
+    await direct().set('x-builtiz-client-ip', '203.0.113.11').expect(429);
+    await direct().expect(429);
+    await through().set('x-builtiz-client-ip', '203.0.113.9').expect(200);
+    await api.close();
+    api = undefined;
+  });
+
+  it('a count that cannot be made answers 503 with a sentence: the API\'s routes, connect tries and the Mastodon tool', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 100, address: 100 } });
+    const ada = await api.person();
+    const plain = await testApp(handle, queue, { keepCounts: true });
+    const bea = await plain.person();
+    await handle.db.execute(sql`alter table call_limits rename to call_limits_away`);
+    try {
+      const refused = await ada.agent.get('/api/drafts').expect(503);
+      expect(refused.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+      const connect = await bea.agent.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: 'abcd-abcd-abcd-abcd' }).expect(503);
+      expect(connect.body.message).toBe('Builtiz could not answer right now. Nothing was connected. Try again in 1 minute.');
+      const lookup = await plain.browser().post('/api/tools/mastodon-limit').send({ server: 'mastodon.social' }).expect(503);
+      expect(lookup.body.message).toBe('Builtiz could not answer right now. Nothing was saved. Try again in 1 minute.');
+    } finally {
+      await handle.db.execute(sql`alter table call_limits_away rename to call_limits`);
+    }
+    await ada.agent.get('/api/drafts').expect(200);
+    await plain.close();
     await api.close();
     api = undefined;
   });
