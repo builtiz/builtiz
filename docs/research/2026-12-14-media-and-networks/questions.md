@@ -1,6 +1,6 @@
 # Images, video and the new networks: questions for the founder (one batch)
 
-As of 13 Dec 2026. Five questions, asked once. Already decided and not asked again: images, then video, then Instagram, TikTok and YouTube, each where its platform allows it, with the launch first (Register 13 Dec, 9). Table and column names are Claude's (`plan.md`). The account steps that need the founder's hands are part of the plan (slice 0), not a question. Facts and sources are in the six facts sheets beside this file; a Fable review of the plan and these questions ran on 13 Dec and its findings are applied.
+As of 13 Dec 2026. Five questions, asked once. Already decided and not asked again: images, then video, then Instagram, TikTok and YouTube, each where its platform allows it, with the launch first (Register 13 Dec, 9; since 13 Dec, 44 all of it before launch). Table and column names are Claude's (`plan.md`). The account steps that need the founder's hands are part of the plan (slice 0), not a question. Facts and sources are in the six facts sheets beside this file; a Fable review of the plan and these questions ran on 13 Dec and its findings are applied.
 
 ## 1. A verified business for Meta
 
@@ -47,6 +47,8 @@ The options, their costs and a recommendation are in the ops records, since they
 ## 4. After launch: where do video and the new networks go?
 
 **Answered 13 Dec: D** (Register 13 Dec, 11).
+
+**Amended 13 Dec by the founder** (Register 13 Dec, 44): video, YouTube, TikTok and Instagram are built before launch too, not after, each for his own accounts first; Results comes after video, then AI drafting. The launch dates stay; a slice not solid by 29 Jan ships right after launch behind its switch. The options below are kept as they were asked; the new order, days and risks are in `plan.md`.
 
 **Why it needs you:** it moves Results and AI drafting, which you placed right after launch (Register 2 Dec).
 
