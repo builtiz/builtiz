@@ -1311,11 +1311,13 @@ describe('plans through the API and the worker', () => {
     const x = await connectedX(maya);
     const post = await dueOnX(maya, x.id, 'racing the end of the plan');
     const client = await handle.pool.connect();
+    let claim: Promise<string> | undefined;
     try {
       await client.query('begin');
       await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
       // The claim reads the plan while it is still Builder, then waits for the plan's lock.
-      const claim = publishPost(deps, post.id);
+      expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'builder' });
+      claim = publishPost(deps, post.id);
       await waitingOnPlanLock();
       // The end lands meanwhile (a refund, a chargeback, a cancel at once): the account is on Free, which has no X.
       await client.query("update subscriptions set status = 'canceled', stopped_at = now() where account_id = $1", [maya.accountId]);
@@ -1325,6 +1327,7 @@ describe('plans through the API and the worker', () => {
       // A failed step leaves the transaction open with the plan's lock: end it, so nothing later waits on it.
       await client.query('rollback').catch(() => undefined);
       client.release();
+      await claim?.catch(() => undefined);
     }
     expect((await handle.db.select().from(posts).where(eq(posts.id, post.id)))[0]).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
     expect(stand.posts.filter((one) => one.text === 'racing the end of the plan')).toHaveLength(0);
@@ -1333,44 +1336,95 @@ describe('plans through the API and the worker', () => {
     expect(stand.posts.filter((one) => one.text === 'racing the end of the plan')).toHaveLength(0);
   });
 
-  it('a reconnect racing the end of a plan that had come back: whichever lands first, the post is never sent past the plan', async () => {
-    for (let round = 0; round < 3; round += 1) {
-      const maya = await api.person();
-      await onPlans([[maya, 'builder']]);
-      const x = await connectedX(maya);
-      const text = `held, then the plan came back and ended ${round}`;
-      // Held for the plan ahead of its time, on an account that then needs reconnecting.
-      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
-      const [post] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text, publishAt: new Date(Date.now() + 2 * 3_600_000), socialAccountId: x.id, network: 'x', status: 'on_hold', problem: 'needs_plan' }).returning();
-      await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, x.id));
-      const read = async () => (await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0]!;
-      // The plan is back: the hold now waits for the reconnect, not for the plan.
-      expect(await releasePlanHolds(handle.db, queue, maya.accountId)).toBe(0);
-      expect(await read()).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
-      // The plan ends again (Free: no X) just as the person reconnects X: the end's settle and the reconnect at once.
-      const started = expectStatus(await maya.agent.post('/api/social-accounts/x/start').send({ socialAccountId: x.id }), 200);
-      const page = await fetch(started.body.address, { redirect: 'manual' });
-      const back = new URL(page.headers.get('location')!);
-      await onPlans([[maya, 'free']]);
-      const [landing] = await Promise.all([
-        maya.agent.get(`${back.pathname}${back.search}`),
-        settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, maya.accountId).catch((error: unknown) => {
-          // The settle yields to the reconnect holding the post's row: the claim is then the guard.
-          if (!(error instanceof ProviderError && error.kind === 'retry')) throw error;
-        }),
-      ]);
-      expect(new URL(expectStatus(landing, 303).headers.location!).searchParams.get('connected')).toBe(x.id);
-      // Scheduled by the reconnect (it shows so until its time), or already held again by the settle: never anything else.
-      const after = await read();
-      expect([`${after.status}:${after.problem}`]).toEqual([after.status === 'scheduled' ? 'scheduled:null' : 'on_hold:needs_plan']);
-      // At its time the claim asks the plan: held, and nothing reaches X.
+  /** A post held for the plan on an X account that needs reconnecting, on a paid plan that is back: it waits for the reconnect. */
+  async function heldThenPlanBack(text: string) {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    await subscribe(maya, { startsAt, endsAt: addMonths(startsAt, 1) });
+    const x = await connectedX(maya);
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [post] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text, publishAt: new Date(Date.now() + 2 * 3_600_000), socialAccountId: x.id, network: 'x', status: 'on_hold', problem: 'needs_plan' }).returning();
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, x.id));
+    const read = async () => { const row = (await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0]!; return `${row.status}:${row.problem}`; };
+    expect(await releasePlanHolds(handle.db, queue, maya.accountId)).toBe(0);
+    expect(await read()).toBe('on_hold:needs_reconnecting');
+    // The person's way back from X, ready to land: the request that reconnects the account.
+    const started = expectStatus(await maya.agent.post('/api/social-accounts/x/start').send({ socialAccountId: x.id }), 200);
+    const page = await fetch(started.body.address, { redirect: 'manual' });
+    const back = new URL(page.headers.get('location')!);
+    const land = () => maya.agent.get(`${back.pathname}${back.search}`).then((response) => response);
+    const end = (client: { query: (text: string, values: unknown[]) => Promise<unknown> }) => client.query("update subscriptions set status = 'canceled', stopped_at = now() where account_id = $1", [maya.accountId]);
+    const claimNow = async () => {
       await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, post!.id));
-      const claimed = await publishPost(deps, post!.id);
-      expect(['on_hold', 'skipped']).toContain(claimed);
-      expect(await read()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
-      expect(stand.posts.filter((one) => one.text === text)).toHaveLength(0);
+      return publishPost(deps, post!.id);
+    };
+    const settle = () => settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, maya.accountId);
+    return { maya, x, post: post!, read, land, end, claimNow, settle, sent: () => stand.posts.filter((one) => one.text === text).length };
+  }
+
+  /** Waits until a backend of this database waits on a row another transaction holds. */
+  async function waitingOnARow() {
+    for (let tries = 0; tries < 200; tries += 1) {
+      const result = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_locks where locktype in ('transactionid', 'tuple') and not granted and pid in (select pid from pg_stat_activity where datname = current_database())");
+      if (result.rows[0]!.waiting > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
-  }, 60_000);
+    throw new Error('Nothing waited on a row.');
+  }
+
+  it('a reconnect that read the plan as paid, then the plan ends and is settled, then the reconnect schedules the post: the claim holds it, and nothing is sent', async () => {
+    const { x, read, land, end, claimNow, settle, sent } = await heldThenPlanBack('reconnect read the plan as paid');
+    const client = await handle.pool.connect();
+    let landing: ReturnType<typeof land> | undefined;
+    try {
+      // The reconnect has read the plan (paid) and waits for the social account's row, held here.
+      await client.query('begin');
+      await client.query('select 1 from social_accounts where id = $1 for update', [x.id]);
+      landing = land();
+      await waitingOnARow();
+      // The plan ends meanwhile, and its settle runs: the post waits for a reconnect, not for the plan, so nothing changes.
+      await end(handle.pool);
+      expect(await settle()).toEqual({ released: 0, held: 0 });
+      expect(await read()).toBe('on_hold:needs_reconnecting');
+      await client.query('commit');
+      expectStatus(await landing, 303);
+    } finally {
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+      await landing?.catch(() => undefined);
+    }
+    // Scheduled by the reconnect, on Free (it shows so until its time); the claim asks the plan and holds it.
+    expect(await read()).toBe('scheduled:null');
+    expect(await claimNow()).toBe('on_hold');
+    expect(await read()).toBe('on_hold:needs_plan');
+    expect(sent()).toBe(0);
+  });
+
+  it("a reconnect that lands while the ended plan's settle waits for the plan's lock: the settle then holds the post the reconnect scheduled, ahead of its time", async () => {
+    const { maya, read, land, end, claimNow, settle, sent } = await heldThenPlanBack('reconnect before the settle');
+    await end(handle.pool);
+    const client = await handle.pool.connect();
+    let settling: ReturnType<typeof settle> | undefined;
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      settling = settle();
+      await waitingOnPlanLock();
+      // The reconnect takes no plan lock: it lands and schedules the post while the settle waits.
+      expectStatus(await land(), 303);
+      expect(await read()).toBe('scheduled:null');
+      await client.query('commit');
+      expect(await settling).toEqual({ released: 0, held: 1 });
+    } finally {
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+      await settling?.catch(() => undefined);
+    }
+    expect(await read()).toBe('on_hold:needs_plan');
+    expect(await claimNow()).toBe('skipped');
+    expect(sent()).toBe(0);
+  });
 
   it('a connect racing a smaller plan counts by the new plan: the limits are read again under its lock', async () => {
     const maya = await api.person();
