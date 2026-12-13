@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import type { ErrorEvent } from '@sentry/nestjs';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -110,12 +110,24 @@ describe('error reports', () => {
     sentry.envelopes.length = 0;
     reportBillingAlarm('BILLING_KEY_REFUSED');
     reportBillingAlarm('BILLING_SECOND_SUBSCRIPTION');
-    const events = expectClean(await sentry.waitFor(2));
+    // The one alarm raised by the API (the webhook's route) says so.
+    reportBillingAlarm('BILLING_EVENT_UNREADABLE', 'api');
+    const events = expectClean(await sentry.waitFor(3));
     expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
       ['BillingAlarm', 'code BILLING_KEY_REFUSED', { where: 'worker', route: 'billing-key' }],
       ['BillingAlarm', 'code BILLING_SECOND_SUBSCRIPTION', { where: 'worker', route: 'billing-second' }],
+      ['BillingAlarm', 'code BILLING_EVENT_UNREADABLE', { where: 'api', route: 'billing-unreadable' }],
     ]);
     for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
+  });
+
+  it('sends the same billing alarm twice in a row twice: the second may be another person, and Sentry would drop it as a repeat', async () => {
+    sentry.envelopes.length = 0;
+    for (let i = 0; i < 2; i += 1) reportBillingAlarm('BILLING_SET_ASIDE');
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => event.exception!.values!.at(-1)!.value)).toEqual(['code BILLING_SET_ASIDE', 'code BILLING_SET_ASIDE']);
+    // What told Sentry's SDK the two apart is not sent: they still group as one issue there.
+    for (const event of events) expect(event).not.toHaveProperty('fingerprint');
   });
 
   it('does not report a refusal', async () => {
@@ -294,6 +306,14 @@ describe('error reports', () => {
     await sentry.waitFor(11);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual([...Array<string>(10).fill('GET /api/burst'), 'GET /api/other']);
+    // An alarm sent each time keeps the same limit.
+    sentry.envelopes.length = 0;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (let i = 0; i < 14; i += 1) reportBillingAlarm('BILLING_PLAN_NOT_READ');
+    errors.mockRestore();
+    await sentry.waitFor(10);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual(Array<string>(10).fill('billing-not-read'));
   });
 
   it('adds no header to the calls Builtiz makes to a network, and the post goes out once', async () => {

@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -350,6 +350,23 @@ describe("the caller's address", () => {
     expect(clientAddress(null, 1)).toBeUndefined();
     expect(clientAddress('not an address; drop table', 1)).toBeUndefined();
     expect(clientAddress('203.0.113.9', Number.NaN)).toBeUndefined();
+  });
+});
+
+describe('the warning at start', () => {
+  it('says so when the API is behind this proxy and no caller address can be passed on (audit, 13 Dec)', () => {
+    // Every sign-in guess would then count as one caller, so a few wrong guesses lock everyone out.
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40) })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '0' })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: 'one' })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1.5' })).toBe(true);
+  });
+
+  it('says nothing when a proxy in front is counted, or when the API is not behind this proxy (a copy on one machine)', () => {
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1' })).toBe(false);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '2' })).toBe(false);
+    expect(callersCountedTogether({})).toBe(false);
+    expect(callersCountedTogether({ PROXY_SECRET: '', TRUSTED_PROXY_HOPS: '0' })).toBe(false);
   });
 });
 

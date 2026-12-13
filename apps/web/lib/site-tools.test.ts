@@ -14,13 +14,13 @@ function api(status: number, body: unknown) {
 
 describe('the Mastodon lookup', () => {
   it('sends what was typed in the body, never in the address, and shows what the server said', async () => {
-    const { send, sent } = api(200, { server: 'hachyderm.io', maxCharacters: 2263, stated: true });
-    expect(await lookUpMastodon('  @ada@hachyderm.io ', send)).toEqual({ kind: 'found', limit: { server: 'hachyderm.io', maxCharacters: 2263, stated: true } });
+    const { send, sent } = api(200, { server: 'hachyderm.example', maxCharacters: 2263, stated: true });
+    expect(await lookUpMastodon('  @ada@hachyderm.example ', send)).toEqual({ kind: 'found', limit: { server: 'hachyderm.example', maxCharacters: 2263, stated: true } });
     expect(sent).toHaveLength(1);
     expect(sent[0]!.url).toBe(MASTODON_LOOKUP_PATH);
     expect(sent[0]!.url).not.toContain('hachyderm');
     expect(sent[0]!.init?.method).toBe('POST');
-    expect(JSON.parse(String(sent[0]!.init?.body))).toEqual({ server: '@ada@hachyderm.io' });
+    expect(JSON.parse(String(sent[0]!.init?.body))).toEqual({ server: '@ada@hachyderm.example' });
   });
 
   it('asks nothing for an empty field, and says so', async () => {
@@ -51,15 +51,15 @@ describe('the Mastodon lookup', () => {
   it('keeps a shared lookup after the #, and reads back only a server name it can use', () => {
     expect(hashOf('infosec.exchange')).toBe('#server=infosec.exchange');
     expect(serverInHash(hashOf('infosec.exchange'))).toBe('infosec.exchange');
-    expect(serverInHash(hashOf('@ada@hachyderm.io'))).toBe('@ada@hachyderm.io');
+    expect(serverInHash(hashOf('@ada@hachyderm.example'))).toBe('@ada@hachyderm.example');
     for (const hash of ['', '#', '#server=', '#server=%E0%A4%A', '#other=x', `#server=${'a'.repeat(401)}`, '#server=a&b=c']) expect(serverInHash(hash), hash).toBeNull();
   });
 
   it('fills the page in with the listed server that has the longest limit, and says dates in words', () => {
     const servers = [
-      { server: 'mastodon.social', maxCharacters: 500, readAt: '2026-12-09T08:00:00.000Z' },
+      { server: 'social.example', maxCharacters: 500, readAt: '2026-12-09T08:00:00.000Z' },
       { server: 'infosec.exchange', maxCharacters: 11000, readAt: '2026-12-09T08:00:00.000Z' },
-      { server: 'hachyderm.io', maxCharacters: 2263, readAt: '2026-12-09T08:00:00.000Z' },
+      { server: 'hachyderm.example', maxCharacters: 2263, readAt: '2026-12-09T08:00:00.000Z' },
     ];
     expect(exampleOf(servers)?.server).toBe('infosec.exchange');
     expect(exampleOf([])).toBeNull();
@@ -81,7 +81,7 @@ describe('checking a post against the limit', () => {
   it('counts the way Mastodon does: each link as 23, a mention as its @name', () => {
     const link = `See https://example.com/${'x'.repeat(200)}`;
     expect(postCheck(link, techhub)).toEqual({ words: '27 of 3,072 characters. It fits on techhub.social.', over: false });
-    expect(postCheck('Thanks @ada@hachyderm.io', techhub)?.words).toBe('11 of 3,072 characters. It fits on techhub.social.');
+    expect(postCheck('Thanks @ada@hachyderm.example', techhub)?.words).toBe('11 of 3,072 characters. It fits on techhub.social.');
   });
 
   it('says how much to cut when the post is over, at exactly the limit and one past it', () => {
@@ -93,7 +93,7 @@ describe('checking a post against the limit', () => {
 
 describe("the page's list of servers", () => {
   it('reads the list from the API with the proxy secret, and draws none when there is no API', async () => {
-    const listed = { servers: [{ server: 'hachyderm.io', maxCharacters: 2263, readAt: '2026-12-09T08:00:00.000Z' }] };
+    const listed = { servers: [{ server: 'hachyderm.example', maxCharacters: 2263, readAt: '2026-12-09T08:00:00.000Z' }] };
     const { send, sent } = api(200, listed);
     expect(await readListedServers({ API_URL: 'http://api.test', SITE_HOST: 'builtiz.com', PROXY_SECRET: 'secret' }, send)).toEqual(listed.servers);
     expect(sent[0]!.url).toBe(`http://api.test${LISTED_SERVERS_PATH}`);

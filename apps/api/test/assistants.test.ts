@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { assistants, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, memberships, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, inArray, isNull, sql } from 'drizzle-orm';
+import { eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
@@ -85,6 +85,32 @@ async function startSignIn(person: TestPerson, clientId: string, challenge: stri
 }
 
 /** Allows the assistant on the permission screen and exchanges the code, as the assistant's server does. */
+/** An app the person already allowed signs in again (a second computer): its code comes without the Allow screen. Not collected here. */
+async function codeWithoutAsking(person: TestPerson, clientId: string, state = 'xyz'): Promise<{ verifier: string; code: string }> {
+  const { verifier, challenge } = pkce();
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state, scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+  const answer = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+  const back = new URL(answer.headers.location as string);
+  expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
+  return { verifier, code: back.searchParams.get('code')! };
+}
+
+/** When a key says it was made (`iat`, whole seconds from the API's clock). */
+const madeAt = (accessToken: string) => (JSON.parse(Buffer.from(accessToken.split('.')[1]!, 'base64url').toString('utf8')) as { iat: number }).iat;
+
+/**
+ * As if every Disconnect so far happened 5 seconds before this key was made: the latest key the check still refuses
+ * (the clock slack). A key from the next second on is after the Disconnect. The tests run within one second, so the
+ * time is set and the next key is made a second later.
+ */
+async function disconnectedJustBefore(accessToken: string): Promise<void> {
+  await handle.db.update(assistants).set({ disconnectedAt: sql`to_timestamp(${madeAt(accessToken) - 5})` }).where(isNotNull(assistants.disconnectedAt));
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+}
+
+const collect = (clientId: string, one: { verifier: string; code: string }) =>
+  server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: one.code, redirect_uri: REDIRECT, code_verifier: one.verifier, client_id: clientId, resource: TEST_MCP_URL });
+
 async function connect(person: TestPerson, options: { name?: string; canPost?: boolean; socialAccountIds?: string[]; clientId?: string } = {}) {
   const clientId = options.clientId ?? (await register(options.name));
   const { verifier, challenge } = pkce();
@@ -968,10 +994,87 @@ describe('Disconnect', () => {
     expect(waiting!.connectedAt).toBeNull();
     expect((await ada.agent.get('/api/assistants').expect(200)).body).toEqual([]);
     // Its app collects the new code: connected, and the new key works.
+    await disconnectedJustBefore(first.accessToken);
     const code = new URL(allowed.body.url as string).searchParams.get('code')!;
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
     await callMcp(tokens.body.access_token as string).expect(200);
     expect((await handle.db.select().from(assistants)).filter((a) => a.disconnectedAt === null)).toHaveLength(1);
+  });
+
+  it('a key from before a disconnect never works again, also once the same app is allowed again and has its new key (audit, 13 Dec)', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    await disconnectedJustBefore(first.accessToken);
+    // The same app, allowed again, collects its new key; the old key is still within its 15 minutes.
+    const again = await connect(ada, { clientId: first.clientId });
+    await callMcp(again.accessToken).expect(200);
+    await callMcp(first.accessToken).expect(401);
+    // A second computer's key on the new connection, made after the Disconnect, still works when the app is allowed once more.
+    const second = await collect(first.clientId, await codeWithoutAsking(ada, first.clientId)).expect(200);
+    await callMcp(again.accessToken).expect(200);
+    await callMcp(second.body.access_token as string).expect(200);
+  });
+
+  it('a key from before a password change never works again once the same app is allowed again (audit, 13 Dec)', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    await ada.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'another long password' }).expect(200);
+    await disconnectedJustBefore(first.accessToken);
+    const again = await connect(ada, { clientId: first.clientId });
+    await callMcp(again.accessToken).expect(200);
+    await callMcp(first.accessToken).expect(401);
+  });
+
+  it('a key made in the seconds after a Disconnect is refused too, and one made later is not (review, 13 Dec)', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    // The app, allowed again at once, has a key from the Disconnect's own second: it could be one renewed just before.
+    const soon = await connect(ada, { clientId: first.clientId });
+    await callMcp(soon.accessToken).expect(401);
+    // The same key, had the Disconnect been 6 seconds before it: past the slack, so it is a key of the new Allow.
+    await handle.db.update(assistants).set({ disconnectedAt: sql`to_timestamp(${madeAt(soon.accessToken) - 6})` }).where(isNotNull(assistants.disconnectedAt));
+    await callMcp(soon.accessToken).expect(200);
+  });
+
+  it('a sign-in code its app has not collected ends with the Disconnect, and with a password change (audit, 13 Dec)', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    const beforeDisconnect = await codeWithoutAsking(ada, first.clientId);
+    // Another app's pending code is not this Disconnect's to end.
+    const otherClient = (await connect(ada, { name: 'Codex' })).clientId;
+    const other = await codeWithoutAsking(ada, otherClient);
+    const [row] = await handle.db.select().from(assistants).where(eq(assistants.clientId, first.clientId));
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    await collect(first.clientId, beforeDisconnect).expect(400);
+    await collect(otherClient, other).expect(200);
+    // Allowed again, a code pending, then the password changes.
+    await connect(ada, { clientId: first.clientId });
+    const beforePassword = await codeWithoutAsking(ada, first.clientId);
+    // And a code of an app that has no assistant here (its row was never kept): the password change ends that too.
+    await handle.db.delete(assistants).where(eq(assistants.clientId, otherClient));
+    const noRow = await codeWithoutAsking(ada, otherClient);
+    await disconnectEveryAssistant(handle.db, ada.userId);
+    await collect(first.clientId, beforePassword).expect(400);
+    await collect(otherClient, noRow).expect(400);
+  });
+
+  it('a pending sign-in code that does not read as JSON to the database never stops anyone\'s Disconnect (review, 13 Dec)', async () => {
+    const ada = await api.person();
+    const grace = await api.person();
+    const first = await connect(ada);
+    const hers = await connect(grace, { clientId: first.clientId });
+    // Grace's app signs in again with a NUL in its `state`: kept as "\u0000", which Postgres will not read as jsonb.
+    const odd = await codeWithoutAsking(grace, first.clientId, 'a\u0000b');
+    const [row] = await handle.db.select().from(assistants).where(eq(assistants.userId, ada.userId));
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    await callMcp(first.accessToken).expect(401);
+    // Another person's code for the same app is not Ada's Disconnect's to end.
+    await collect(first.clientId, odd).expect(200);
+    await callMcp(hers.accessToken).expect(200);
   });
 
   it('marks an assistant whose app only renews its key, so a key that works is never hidden (code review, 9 Dec)', async () => {

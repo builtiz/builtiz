@@ -13,7 +13,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  */
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 
-export type SignatureCheck = { ok: true } | { ok: false; why: 'missing' | 'shape' | 'old' | 'mismatch' };
+/**
+ * `signedSecondsAgo`: how long before it came a refused delivery was signed (negative: signed ahead of this clock).
+ * Only a time, so the log may say it: on the sandbox it shows whether a retry keeps its first signing time.
+ */
+export type SignatureCheck = { ok: true } | { ok: false; why: 'missing' | 'shape' } | { ok: false; why: 'old' | 'mismatch'; signedSecondsAgo: number };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -38,7 +42,8 @@ export function verifyPaddleSignature(rawBody: Buffer, header: string | string[]
     // Any other key is a later scheme of Paddle's: left alone, as its SDK does.
   }
   if (ts === undefined || !/^[0-9]{1,12}$/.test(ts) || signatures.length === 0 || signatures.length > 4) return { ok: false, why: 'shape' };
-  if (Math.abs(nowMs / 1000 - Number(ts)) > SIGNATURE_TOLERANCE_SECONDS) return { ok: false, why: 'old' };
+  const signedSecondsAgo = Math.floor(nowMs / 1000) - Number(ts);
+  if (Math.abs(nowMs / 1000 - Number(ts)) > SIGNATURE_TOLERANCE_SECONDS) return { ok: false, why: 'old', signedSecondsAgo };
   for (const secret of secrets) {
     const expected = createHmac('sha256', secret).update(`${ts}:`, 'utf8').update(rawBody).digest();
     for (const given of signatures) {
@@ -47,7 +52,7 @@ export function verifyPaddleSignature(rawBody: Buffer, header: string | string[]
       if (bytes.length === expected.length && timingSafeEqual(bytes, expected)) return { ok: true };
     }
   }
-  return { ok: false, why: 'mismatch' };
+  return { ok: false, why: 'mismatch', signedSecondsAgo };
 }
 
 /** A header as Paddle signs, for the stand-in and the tests. */
