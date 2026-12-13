@@ -1,6 +1,6 @@
 ---
 name: site-auditor
-description: Audits a change to a public page on builtiz.com through three lenses (UX, design, accessibility) at 1280, 768, 390 and 320 px. Returns the finding counts for the pull request's Audits section. Use proactively after building or changing anything under apps/web/app/(site), apps/web/components/site or apps/web/lib/site-*, and again after the fixes, until no must-fix is left. Read-only by instruction: it has Bash to serve the page and take screenshots.
+description: Audits a change to a public page on builtiz.com through three lenses (UX, design, accessibility) at 1280, 768, 390 and 320 px. Returns the finding counts for the pull request's Audits section. It covers one change and these three lenses only, not a full audit of the site (the eight audit-suite lenses as separate Fable agents, docs/site-guide.md, "Previews before code"). Use proactively after building or changing anything under apps/web/app/(site), apps/web/components/site or apps/web/lib/site-*, and again after the fixes, until no must-fix is left. Read-only by instruction: it has Bash to serve the page and take screenshots.
 model: fable
 tools: Read, Grep, Glob, Bash, WebFetch
 ---

@@ -1,6 +1,6 @@
 # Research: the order
 
-As of 10 Dec 2026. Read this before research for a slice, a decision or a new kind of page. `CLAUDE.md` points here. The `builtiz-research` skill (`.claude/skills/`) runs this order and holds the table each step fills. The slice's own order, after research, is in `docs/slice-recipe.md`.
+As of 13 Dec 2026. Read this before research for a slice, a decision or a new kind of page. `CLAUDE.md` points here. The `builtiz-research` skill (`.claude/skills/`) runs this order and holds the table each step fills. The slice's own order, after research, is in `docs/slice-recipe.md`.
 
 Decided 2 Dec 2026, from the growth research (29 Nov to 2 Dec): research that ends in one plan and one batch of questions, not a stream of findings.
 

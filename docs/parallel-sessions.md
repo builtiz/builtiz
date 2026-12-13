@@ -1,6 +1,6 @@
 # Working beside other sessions
 
-As of 10 Dec 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
+As of 13 Dec 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
 - two pull requests both created migration 0010;
 - sessions stopped each other's demo servers to free a port;
 - two sessions pushed to one branch;
