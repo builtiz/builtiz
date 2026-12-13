@@ -1064,6 +1064,11 @@ describe('Disconnect', () => {
     await callMcp(again.accessToken).expect(200);
     await callMcp(first.accessToken).expect(401);
     await callMcp(again.accessToken).expect(200);
+    // The edge of the slack, on a connected row: a key 5 seconds older than its Allow passes, 6 seconds does not.
+    await handle.db.update(assistants).set({ createdAt: sql`to_timestamp(${madeAt(again.accessToken) + 5})` }).where(eq(assistants.clientId, first.clientId));
+    await callMcp(again.accessToken).expect(200);
+    await handle.db.update(assistants).set({ createdAt: sql`to_timestamp(${madeAt(again.accessToken) + 6})` }).where(eq(assistants.clientId, first.clientId));
+    await callMcp(again.accessToken).expect(401);
   });
 
   it('a renewal that was in flight at the Disconnect gives the app nothing once it is allowed again (review, 13 Dec)', async () => {
@@ -1075,14 +1080,21 @@ describe('Disconnect', () => {
     // after, so one refresh token of the old connection is left live.
     const renew = () => server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: first.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL });
     await handle.db.update(authOauthRefreshTokens).set({ revoked: null }).where(eq(authOauthRefreshTokens.clientId, first.clientId));
-    // With no assistant, what it renews is refused at every call.
+    // While no assistant is connected, a renewal gives no key at all: one made in the seconds before the next Allow
+    // would pass for that Allow's own.
+    const refused = await renew().expect(400);
+    expect(refused.body.access_token).toBeUndefined();
+    // Another app's token is not this Allow's to end.
+    const other = await connect(ada, { name: 'Codex' });
     await disconnectedJustBefore(first.accessToken);
     const again = await connect(ada, { clientId: first.clientId });
     await callMcp(again.accessToken).expect(200);
-    // The new connection's own renewal works: the Allow revoked only what was there before it.
-    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: again.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
-    // The left-over token of the old connection did not come back to life with the new Allow.
+    // The Allow deleted every refresh token the app held before it, live or revoked: only the new connection's is left.
+    expect(await handle.db.select({ id: authOauthRefreshTokens.id }).from(authOauthRefreshTokens).where(eq(authOauthRefreshTokens.clientId, first.clientId))).toHaveLength(1);
+    // An old token sent again finds nothing. It is not read as a stolen one, which would end the new connection's too.
     await renew().expect(400);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: again.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: other.refreshToken!, client_id: other.clientId, resource: TEST_MCP_URL }).expect(200);
   });
 
   it('a sign-in code its app has not collected ends with the Disconnect, and with a password change (audit, 13 Dec)', async () => {
