@@ -213,29 +213,108 @@ export function approvalsBesideLead(connect: AssistantPage['connect'], hasApprov
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   claude: {
-    lead: 'Ask Claude, in the chat, to draft a post about what you shipped. You approve it in Builtiz.',
+    // "Save a draft in Builtiz", not "draft a post": on claude.ai, "Draft a post" got the words in the chat (12 Dec).
+    lead: 'Ask Claude, in the chat, to save a draft in Builtiz about what you shipped. You approve it there.',
+    // Walked on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra plan (Register 12 Dec, 9): every label as
+    // claude.ai and Builtiz showed it that day. The founder filled claude.ai's form and pressed "Reconnect". On 13 Dec
+    // 2026 (UTC) he opened the form again with "OAuth" and cancelled it: "…" at the right of "Other options" opens a box
+    // with a "Sign in when needed" tick box, so step 1 names that click.
+    connect: {
+      steps: [
+        {
+          kind: 'path',
+          title: 'Add Builtiz in Claude',
+          where: "In Claude's left sidebar, open",
+          path: ['Plugins', 'Add', 'Add custom connector'],
+          // The fields as the form shows them after "Continue". Left as it is: "Name" (Builtiz, the name Builtiz gives)
+          // and the "OAuth client" row that "OAuth" brings, already on Claude's own.
+          fields: [
+            { label: 'Server URL', value: ADDRESS, copy: true },
+            { label: 'Sign-in method', value: 'OAuth', copy: false },
+            { label: 'Other options', value: 'Sign in when needed', copy: false },
+          ],
+          // No picture of the form (Register 12 Dec, 6 (2)): one line says the click, "…" then the tick box.
+          // "OAuth" brings claude.ai's amber warning and "Add anyway"; with "Sign in when needed" on, both went.
+          line: 'Paste the address and press "Continue". Under "Sign-in method", choose "OAuth". Claude then warns that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The warning goes, and the button says "Add". Leave the rest as it is, and press "Add".',
+          // "Authorization" there said "Sign-in required" before and after both Allows, so the line does not quote it.
+          see: 'Builtiz\'s page in Claude, with "Added".',
+        },
+        {
+          kind: 'press',
+          title: 'Sign in from a chat',
+          // Nothing signs in at Add: the first question that needs an account fails, and claude.ai shows this card
+          // above the message box, under Claude's answer.
+          line: 'Open a new chat and ask Claude to list your social accounts in Builtiz. Claude can\'t list them yet, and shows a card above the message box, "Authorization required". Press "Reconnect" on it.',
+          // Seen at the second "Reconnect"; a person who is signed out signs in first (the sign-in keeps the request, #124).
+          see: 'Builtiz\'s screen, "Allow Claude to use Builtiz?". If you\'re signed out, sign in to Builtiz first.',
+        },
+        {
+          kind: 'allow',
+          title: 'Allow in Builtiz',
+          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
+          line: 'Choose what Claude may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          // The card went, and Claude did not ask again by itself; asked again, it listed the 8 accounts.
+          see: 'Back in Claude, the card is gone. Ask Claude again, and it lists your social accounts.',
+        },
+      ],
+      // On Builtiz's own account, 12 Dec 2026: two drafts saved, nothing scheduled, then deleted. Cropped to the chat:
+      // no sidebar, header or message box, and not Claude's last paragraph, which named another Bluesky account.
+      chat: {
+        alt: 'A chat in Claude. The message: "Save 2 drafts in Builtiz, one for Builtiz\'s Bluesky and one for its X. Each says that Builtiz now posts to Telegram channels and Discord channels too." Claude answers under "Used Builtiz". It says it saved both drafts in Builtiz, that nothing is scheduled and that neither has a time yet. It links each draft, one for Bluesky and one for X. Last, it quotes the words both drafts share, which end with "Write once, schedule everywhere you build in public."',
+        takenOn: '2026-12-12',
+      },
+      tryIt: {
+        line: 'To check that it works, open a new chat in Claude. Then send this.',
+        // Claude saved this draft on 12 Dec 2026, 20 minutes after Allow, with no new sign-in.
+        prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
+        // Seen with "Permission mode" on "Manual", where the founder pressed "Allow once"; on "Auto", every other chat
+        // that day, no box showed. What "Always allow" changes was not tested, so the line does not name it.
+        asks: 'If Claude\'s "Permission mode" is "Manual", Claude first shows a box, "Claude wants to use Write a draft from Builtiz". Press "Allow once".',
+      },
+      // In the order of the steps, then the rest. Each is from the walk of 12 Dec 2026 unless it says otherwise.
+      fixes: [
+        { happens: 'In "Add custom connector", the button says "Add anyway".', todo: 'Claude shows this while "Sign in when needed" is off, with a warning that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The button then says "Add".' },
+        // Under "No sign-in", the form's own choice ("Detected"), "Other options" held only "+ Add extra header"; with
+        // "OAuth", "…" showed at the row's right (12 and 13 Dec).
+        { happens: 'In "Other options", there is no "…".', todo: 'Choose "OAuth" under "Sign-in method" first. In our test, "…" showed with "OAuth", not with "No sign-in".' },
+        // Not walked: Builtiz added with "No sign-in", the form's own choice. claude.ai's warning says tools that need an
+        // account need "Sign in when needed", so the fix is the add of step 1, and it claims no result.
+        { happens: 'Claude can\'t list your social accounts, and shows no card.', todo: 'Remove Builtiz in Plugins, and add it again as step 1 says, with "OAuth" and "Sign in when needed".' },
+        // Claude's own sentence, written by the model, in one run: key the fix on what it says, not its exact words.
+        { happens: 'The first time you ask, Claude says its sign-in to Builtiz has expired.', todo: 'In our test, Claude said this before anyone had signed in, so nothing had expired. Press "Reconnect" on the card "Authorization required", press Allow in Builtiz, then ask again.' },
+        // 9 Dec 2026: after the first "Reconnect", a page said "Couldn't connect"; the second worked. Not seen since.
+        { happens: 'After "Reconnect", a page says "Couldn\'t connect".', todo: 'Return to the chat and press "Reconnect" again. In an earlier test, the second press opened Builtiz.' },
+        // The recipe's "Draft a post for …" got two drafts as chat text, and Claude asked whether to save them.
+        { happens: 'Claude writes the post in the chat, not in Builtiz.', todo: 'Ask Claude to save it in Builtiz, for example by starting with "Save a draft in Builtiz". In our test, a message that said "Draft a post" made Claude write the words in the chat. Claude then asked whether to save them.' },
+        // "Drafts only" at Allow: schedule_post was refused with Builtiz's words, and Claude saved the time on the draft.
+        // Then scheduling allowed in Settings, and asked again: claude.ai's card.
+        { happens: 'Claude drafts but does not schedule.', todo: 'In our test, this happened when we chose "Drafts only" for Claude. In Builtiz, open Settings, then AI assistants, and change what Claude may do. Then ask Claude to schedule again. In our test, Claude then showed "Allow additional access to continue". Press "Reconnect" on that card, then Allow in Builtiz.' },
+        // "Reconnect" opened Allow on what Settings held. Claude's own words pointed to its connector settings.
+        { happens: 'Claude shows a card, "Allow additional access to continue".', todo: 'Press "Reconnect" on the card, press Allow in Builtiz, and ask Claude again. In our test, Claude then scheduled. It also said to reconnect in its connector settings, but the card was enough.' },
+      ],
+    },
     limits: [
-      'Claude adds a custom connector on every plan. The free plan allows one.',
-      'On a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then presses "Connect" in Customize.',
-      'Claude works with Builtiz in the chat and in Cowork. Once added, a connector also works in its phone apps.',
+      // Tested on the Ultra plan, 12 Dec 2026: the page names only that plan (Register 9 Dec, 15).
+      'We tested Builtiz in Claude on the web, on the Ultra plan. There, Claude drafted and scheduled posts. We did not test other plans.',
+      // Claude's help page, read 12 Dec 2026. Cowork and the phone apps are cut: not walked, and the page no longer says it.
+      'Claude\'s help page says every plan can add a custom connector, and that the free plan can add only one.',
+      'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once in Organization settings.',
     ],
     prompts: [
-      'Draft a post about the release notes I pasted, for Bluesky and LinkedIn.',
+      'Save a draft in Builtiz about the release notes I pasted, for Bluesky and LinkedIn.',
       'Look at my drafts in Builtiz and tell me which one is too long for X.',
-      'Write 3 short posts about this week\'s fix, and save them as drafts.',
+      'Write 3 short posts about this week\'s fix, and save them as drafts in Builtiz.',
     ],
-    disconnect: 'In Claude, open Customize, then "Connectors", and remove Builtiz.',
+    // "…", "Refresh tools list", "Disconnect" and "Remove" as claude.ai's Plugins page showed them on 12 Dec 2026.
+    disconnect: 'In Claude, open Plugins, press "…" beside Builtiz, then "Remove".',
     faq: [
-      { q: 'Does Claude need a paid plan for this?', a: 'No. The free plan can add one custom connector, and Builtiz can be that one.' },
-      { q: 'Can my whole team use it?', a: 'Yes, on a Team or Enterprise plan. An owner adds Builtiz once, and each person connects their own Builtiz account.' },
+      // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`.
+      { q: 'Which Claude plan do I need?', a: 'We tested Builtiz on the Ultra plan. Claude\'s help page says every plan can add a custom connector, and that the free plan can add only one. We did not test other plans.' },
+      { q: 'Can my whole team use it?', a: 'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once. Each person then connects their own Builtiz account. We did not test this.' },
       { q: 'Does Claude see my other drafts?', a: 'It can read your drafts and posts in Builtiz while it is connected, to work with them. It never reads your feed or your messages on a network.' },
       { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude", where you approve them.' },
-      // Tested 9 Dec 2026: the first "Reconnect" showed "Couldn't connect" on claude.ai's side; the second worked.
-      { q: 'Claude says "Couldn\'t connect". What now?', a: 'Return to the chat and press "Reconnect" again. In our test, the second press opened Builtiz.' },
-      // Tested 9 Dec 2026: a tool that needs more than the person allowed gets claude.ai's in-chat card, and a second
-      // Allow fixes it. Since the API fix of Register 9 Dec, 21 it no longer shows at the first schedule (re-checked
-      // 10 Dec); it can still show when a person chose Drafts only and asks Claude to schedule, which was not tested.
-      { q: 'Claude says "Allow additional access to continue". What now?', a: 'Press "Reconnect" in that message. In Builtiz, choose what Claude may do and press Allow. Then ask Claude to try again.' },
+      // 12 Dec 2026, "Permission mode" on "Manual": the box's amber note.
+      { q: 'Why does Claude say "Anthropic hasn\'t reviewed this connector"?', a: 'Anthropic makes Claude. In our test, Claude showed this note in its own box, with "Permission mode" on "Manual". You add Builtiz yourself, by its address, as a custom connector. Builtiz tells Claude to show you the words and wait for your yes. You can unschedule any post in Builtiz before it posts.' },
     ],
   },
   'claude-code': {

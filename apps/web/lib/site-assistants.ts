@@ -48,37 +48,41 @@ export const TEST_GOOD_DAYS = 90;
 
 /**
  * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
- * its maker's documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's on 12 Dec). Claude, Claude Code, Codex
- * and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted copy (Register 9 Dec, 15 and 21), ChatGPT again
- * on 10 Dec, Codex on 11 Dec and Claude Code on 12 Dec, and their steps follow those tests. The other six are UNTESTED.
+ * its maker's documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's and Claude's on 12 Dec). Claude, Claude
+ * Code, Codex and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted copy (Register 9 Dec, 15 and 21),
+ * ChatGPT again on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, and their steps follow those tests. The
+ * other six are UNTESTED.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'claude',
     name: 'Claude',
-    // Tested 9 Dec 2026 on claude.ai. Its Add dialog picks "No sign-in" ("Detected"), because Builtiz's free tools
-    // answer without an account; "Sign in when needed" turns an account tool's 401 into the "Authorization required"
-    // card. On 9 Dec the first "Reconnect" showed "Couldn't connect" on claude.ai's side and the second worked; on the
-    // 10 Dec re-check the first worked, so the step keeps it as an "if".
-    // Re-checked 10 Dec 2026 on claude.ai, after the API fix of Register 9 Dec, 21 (#124), with these words: one Allow
-    // scheduled, with no "Allow additional access" card and no confirm box of claude.ai's own; one Settings row and one
-    // "connected" email; still signed in 15 minutes later. So the steps leave that card out (it keeps a question, for
-    // a Drafts only choice).
-    // The sign-in choice is in the first step, because Settings shows only that one unfolded; without it Claude never
-    // offers sign-in. "OAuth" under "Sign-in method" was not run past claude.ai's warning that Builtiz didn't ask for
-    // sign-in, so the words name "Sign in when needed", which works end to end.
-    lastTested: '2026-12-09',
+    // Tested 9 and 10 Dec 2026 on claude.ai. Walked again on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra
+    // plan (Register 12 Dec, 9): connectors are now added from "Plugins", then "Add" and "Add custom connector";
+    // after "Continue" the form shows "Server URL", the name Builtiz gives, and "Sign-in method" on "No sign-in"
+    // ("Detected"), because Builtiz's free tools answer without an account. Under "No sign-in" there is no "Sign in when
+    // needed" any more. "OAuth" brings claude.ai's warning that Builtiz didn't ask for sign-in and an "Add anyway"
+    // button; with "Sign in when needed" turned on in "Other options", the warning goes and the button says "Add". The
+    // click that turns it on was seen on 13 Dec (UTC), when the founder opened the form again and cancelled it: "…" at
+    // the right of "Other options" opens a "Sign in when needed" tick box. claude.ai's warning says tools that need an
+    // account need it.
+    // Nothing signs in at Add: the first account question fails, and claude.ai shows the card "Authorization required"
+    // with "Reconnect", which opens Builtiz's Allow; Claude does not ask again by itself. It then drafted, scheduled and
+    // unscheduled at once. After "Drafts only" at Allow and scheduling allowed in Settings, claude.ai showed "Allow
+    // additional access to continue", and "Reconnect" on it with a second Allow let it schedule. Still signed in 20
+    // minutes after Allow, so it renews Builtiz's 15-minute key itself. The sign-in choice is in the first step, because
+    // Settings shows only that one unfolded.
+    lastTested: '2026-12-12',
     step: {
       words:
-        'In Claude, open Customize, then "Connectors". Press "+ Add", then "Add custom connector", and paste this address. Keep "No sign-in" under "Sign-in method", turn on "Sign in when needed" in "Other options", and press "Add".',
+        'In Claude, open Plugins, press "Add", then "Add custom connector", and paste this address. Press "Continue". Under "Sign-in method", choose "OAuth". In "Other options", press "…", tick "Sign in when needed", and press "Add".',
       copy: ADDRESS,
     },
     steps: [
-      { words: 'Claude says "Connected to Builtiz", but you are not signed in yet. Start a new chat and ask Claude to list your social accounts in Builtiz.', copy: null },
-      { words: 'Claude shows "Authorization required". Press "Reconnect", even if this is your first sign-in. If a page says "Couldn\'t connect", return to the chat and press "Reconnect" again.', copy: null },
-      { words: 'Builtiz opens. Sign in, choose what Claude may do, and press Allow.', copy: null },
+      { words: 'Open a new chat and ask Claude to list your social accounts in Builtiz. Claude shows a card, "Authorization required". Press "Reconnect" on it.', copy: null },
+      { words: 'Builtiz opens. If you\'re signed out, sign in first. Choose what Claude may do, and press Allow. Then ask Claude again.', copy: null },
     ],
-    source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-08' },
+    source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-12' },
   },
   {
     id: 'claude-code',

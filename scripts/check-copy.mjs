@@ -149,7 +149,7 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = ['Connectors', 'Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.'];
+const SETTINGS_STEP_LABELS = ['Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
