@@ -90,3 +90,32 @@ test('everyday pushes and adds pass without a question', () => {
     assert.deepEqual(decide(command), { decision: 'through' }, command);
   }
 });
+
+test('a gh api call that can write asks first, in every spelling', () => {
+  for (const command of [
+    'gh api repos/builtiz/builtiz/issues -f title=x',
+    'gh api repos/builtiz/builtiz/issues "-fbody=x"',
+    'gh api repos/builtiz/builtiz/issues -F count=1',
+    'gh api repos/builtiz/builtiz/pulls/1/merge -X PUT',
+    'gh api repos/builtiz/builtiz/pulls/1/merge -iXPUT',
+    'gh api repos/builtiz/builtiz/issues --input body.json',
+    'gh api repos/builtiz/builtiz/issues --raw-field=body=x',
+    'gh api --method DELETE repos/builtiz/builtiz/git/refs/heads/claude/x',
+  ]) {
+    const { decision, reason } = decide(command);
+    assert.equal(decision, 'ask', command);
+    assert.match(reason, /gh api/, command);
+  }
+});
+
+test('gh api reads pass without a question', () => {
+  for (const command of [
+    "gh api 'repos/builtiz/builtiz/pulls?state=open&per_page=100' --jq '.[] | \"#\\(.number) -f\"'",
+    'gh api repos/builtiz/builtiz/pulls/1/files --paginate -q .[].filename',
+    "gh api repos/builtiz/builtiz/pulls/1 -H 'Accept: application/vnd.github.diff'",
+    'gh api repos/builtiz/builtiz/pulls/1 -i',
+    'gh api repos/builtiz/builtiz/contents/README.md -qfoo',
+  ]) {
+    assert.deepEqual(decide(command), { decision: 'through' }, command);
+  }
+});

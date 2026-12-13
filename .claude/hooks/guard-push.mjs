@@ -6,7 +6,8 @@
 //   3. Work already in a merged or closed pull request takes no more pushes: late work goes on a fresh branch.
 // It also asks the person first (a permission prompt, even where .claude/settings.json allows the command) before a
 // push that forces, deletes or prunes a branch on GitHub, and before a `git add` that forces in files .gitignore keeps
-// out, such as .env. The rules in settings.json match text, so they miss these inside bundled flags (`-uf`).
+// out, such as .env, and before a `gh api` call with a method or fields, which can change or delete things on GitHub.
+// The rules in settings.json match text, so they miss these inside bundled or quoted flags (`-uf`, `"-fbody=x"`).
 // It judges only what it can read. When git or gh cannot answer (no repository, no network), or a name is only known
 // when the shell runs (`"$BRANCH"`), it lets the push through. A push inside `sh -c "…"` or a script is not seen.
 import { execFileSync } from 'node:child_process';
@@ -23,6 +24,21 @@ const asks = [];
 
 /** Whether a word is a bundle of short options (`-uf`) that holds the letter. */
 const shortHas = (arg, letter) => /^-[A-Za-z0-9]+$/.test(arg) && arg.includes(letter);
+
+/** Whether `gh api` words set a method or fields. Of its short flags only -i takes no value, so a bundle is read up to
+ * the first flag that takes one (`-iXPUT` sets a method; `-qfoo` is a query). */
+function ghApiWrites(args) {
+  for (const arg of args) {
+    if (arg === '--') return false;
+    if (/^--(method|field|raw-field|input)(=|$)/.test(arg)) return true;
+    const short = /^-([A-Za-z]+)/.exec(arg);
+    for (const letter of short ? short[1] : '') {
+      if ('fFX'.includes(letter)) return true;
+      if (letter !== 'i') break;
+    }
+  }
+  return false;
+}
 
 /** A destination as git reads it on GitHub: `refs/heads/dev` and `heads/dev` both name dev. */
 const branchName = (ref) => ref.replace(/^refs\//, '').replace(/^heads\//, '');
@@ -251,6 +267,9 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
   }
   const words = all.slice(k);
   if (words[0] === 'cd') dir = moveTo(dir, words[1]);
+  if (words[0] === 'gh' && words[1] === 'api' && ghApiWrites(words.slice(2))) {
+    asks.push('`gh api` with a method or fields can change or delete things on GitHub.');
+  }
   if (words[0] !== 'git') continue;
 
   let gitDir = dir;

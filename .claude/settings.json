@@ -195,6 +195,7 @@
       "Bash(gh api * --method*)",
       "Bash(gh api * -f*)",
       "Bash(gh api * -F*)",
+      "Bash(gh api * -i*)",
       "Bash(gh api * --field*)",
       "Bash(gh api * --raw-field*)",
       "Bash(gh api * --input*)",
@@ -272,6 +273,10 @@
       "Bash(gh * -F*.config/gh/*)",
       "Bash(git diff *.env)",
       "Bash(git diff *.env *)",
+      "Bash(git diff *.env.local*)",
+      "Bash(git diff *.env.development*)",
+      "Bash(git diff *.env.production*)",
+      "Bash(git diff *.env.test*)",
       "Bash(git diff *.envrc*)",
       "Bash(git diff *.pem*)",
       "Bash(git diff *.p8*)",
@@ -313,7 +318,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "input=$(cat); case \"$input\" in *push*|*add*) printf '%s' \"$input\" | node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-push.mjs\" ;; esac",
+            "command": "input=$(cat); case \"$input\" in *push*|*add*|*'gh api'*) printf '%s' \"$input\" | node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-push.mjs\" ;; esac",
             "timeout": 30
           }
         ]
