@@ -178,7 +178,7 @@ describe('the webhook and its job', () => {
     await failing.close();
   });
 
-  it("says in the log how long before it came a refused delivery was signed, so a retry's signing time can be read on the sandbox", async () => {
+  it('says in the log how long before it came a refused delivery was signed: a time only', async () => {
     const lines: string[] = [];
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
@@ -194,12 +194,71 @@ describe('the webhook and its job', () => {
       // sends a refused delivery again, signed anew, so one that was slow on its way costs a retry.
       const late = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: now - 90 });
       expect((await deliver(late.body, late.signature)).status).toBe(400);
-      expect(lines.at(-1)).toMatch(/^\[billing\] webhook refused: signature old \(signed 9\d s before it came\)$/);
+      expect(lines.at(-1)).toMatch(/^\[billing\] webhook refused: signature old \(signed (9\d|1[01]\d) s before it came\)$/);
       expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
       expect((await deliver(old.body, undefined)).status).toBe(400);
       expect(lines.at(-1)).toBe('[billing] webhook refused: signature missing');
     } finally {
       log.mockRestore();
+    }
+  });
+
+  it("reports a clock that differs (BILLING_WEBHOOK_CLOCK): two deliveries Paddle signed, refused only for their age within an hour, once an hour; never one a stranger could make", async () => {
+    // The API's clock is given, so the hour is this test's to move.
+    let clock = Date.parse('2026-12-13T22:07:19Z');
+    const said: BillingAlarmCode[] = [];
+    const answers: unknown[] = [];
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => void lines.push(String(line)));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const clocked = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), billingWebhook: { db: handle.db, queue, provider, secrets: [stand.secret], now: () => clock, alarm: (code) => (said.push(code), answers.shift()) } });
+    try {
+      const sub = standInSubscription(PRICES.builderMonth, null);
+      const send = (secret: string, secondsAgo: number) => {
+        const { body, signature } = webhook(secret, 'subscription.created', sub, { tsSeconds: Math.floor(clock / 1000) - secondsAgo });
+        return request(clocked.app.getHttpServer()).post('/api/billing/webhook/paddle').set('content-type', 'application/json').set('paddle-signature', signature).send(body);
+      };
+      // Not Paddle's: a stranger can write any time into the header, so an old time under a wrong signature is a
+      // mismatch, however many come.
+      for (let n = 0; n < 3; n += 1) expect((await send('pdl_ntfset_not_the_secret', 90)).status).toBe(400);
+      expect(said).toEqual([]);
+      // Paddle's own, 90 seconds old: one alone may have been slow on its way.
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      expect(said).toEqual([]);
+      // Its retry, 43 seconds on, signed anew and as far off: the clocks differ.
+      clock += 43_000;
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      expect(said).toEqual(['BILLING_WEBHOOK_CLOCK']);
+      expect(lines.at(-1)).toBe("[billing] the API's clock and Paddle's differ: 2 deliveries Paddle signed were refused for their age in the last hour, the latest signed 90 s before it came");
+      // Once an hour, whatever comes.
+      clock += 43_000;
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      clock += 58 * 60_000;
+      expect((await send(stand.secret, -75)).status).toBe(400);
+      expect(said).toEqual(['BILLING_WEBHOOK_CLOCK']);
+      // An hour after it was said, and still two within the hour (a clock running ahead counts the same): said again.
+      clock += 2 * 60_000;
+      expect((await send(stand.secret, -75)).status).toBe(400);
+      expect(said).toEqual(['BILLING_WEBHOOK_CLOCK', 'BILLING_WEBHOOK_CLOCK']);
+      expect(lines.at(-1)).toContain('the latest signed -75 s before it came');
+      // Two more than an hour apart are two slow deliveries, not a clock.
+      clock += 3 * 3_600_000;
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      clock += 61 * 60_000;
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      expect(said).toHaveLength(2);
+      // An alarm the reports dropped (their limit) is said again by the next refusal.
+      answers.push('dropped');
+      clock += 60_000;
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      clock += 60_000;
+      expect((await send(stand.secret, 90)).status).toBe(400);
+      expect(said).toHaveLength(4);
+      expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+      await clocked.close();
     }
   });
 

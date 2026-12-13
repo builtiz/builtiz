@@ -61,7 +61,7 @@ Order of work: checkout, then sign-ups open, then launch. Launch dates (Register
 
 Waiting:
 
-- **Paddle's sandbox checks** (`docs/research/2026-12-08-billing/sandbox-checks.md`, from the audit of 13 Dec): a retried webhook is signed anew (answered 13 Dec, in the sandbox: a retry is never refused for its age, and the signature window is 60 seconds now, from 300). Still open: what a refunded first payment and a refunded proration charge look like. They wait for one subscription bought in the sandbox; no code follows until their answers are written there.
+- **Paddle's sandbox checks** (`docs/research/2026-12-08-billing/sandbox-checks.md`, from the audit of 13 Dec): a retried webhook is signed anew (answered 13 Dec, in the sandbox: a retry is never refused for its age, and the signature window is 60 seconds now, from 300, with an alarm when the API's clock and Paddle's differ). Still open: what a refunded first payment and a refunded proration charge look like. They wait for one subscription bought in the sandbox; no code follows until their answers are written there.
 - **Threads** waits on Meta's App Review. Its `threads-live-check -- --renew` check can run now, then one small pull request with its answers in `docs/connectors.md` (card 44.891). Known limit: a post Threads published under words changed afterwards shows as posted with the new words after 10 minutes.
 
 Alongside, when due:

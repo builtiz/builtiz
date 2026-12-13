@@ -40,7 +40,16 @@ describe("Paddle's webhook signature", () => {
     expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 60), [secret], now)).toEqual({ ok: true });
     expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 59), [secret], now)).toEqual({ ok: true });
     expect(verifyPaddleSignature(body, signPaddle(body, secret, ts + 59), [secret], now)).toEqual({ ok: true });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts + 60), [secret], now)).toEqual({ ok: true });
     expect(verifyPaddleSignature(body, signPaddle(body, secret, ts + 61), [secret], now)).toEqual({ ok: false, why: 'old', signedSecondsAgo: -61 });
+    // Whole seconds, as the log says them: 60 is taken whatever the part of a second the clock is at.
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 60), [secret], now + 999)).toEqual({ ok: true });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 61), [secret], now + 1)).toEqual({ ok: false, why: 'old', signedSecondsAgo: 61 });
+  });
+
+  it("calls a signature old only when it is Paddle's: an old time under a wrong signature is a mismatch, since anyone can write a time", () => {
+    expect(verifyPaddleSignature(body, signPaddle(body, 'not-the-secret', ts - 3600), [secret], now)).toEqual({ ok: false, why: 'mismatch', signedSecondsAgo: 3600 });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - 3600), [secret], now)).toEqual({ ok: false, why: 'old', signedSecondsAgo: 3600 });
   });
 
   it('refuses a missing header, a header sent twice, and every shape that is not ts and h1', () => {
