@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import type { CSSProperties, ReactNode } from 'react';
-import Image from 'next/image';
+import Image, { getImageProps, type StaticImageData } from 'next/image';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
 import { notFound } from 'next/navigation';
@@ -8,7 +8,7 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { accountLine, approvalsHref, ASSISTANT_CAN, closedLine, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -19,7 +19,8 @@ import { checkedWords } from '@/lib/site-networks';
 import { assistantSeo, metadataOf } from '@/lib/site-seo';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
 import captureList from '@/lib/site-captures.json';
-import { ALLOW_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
+import { ALLOW_PICTURES, APPROVALS_PHONE_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
+import { TEXT_LINK, TextLink } from '@/components/site/text-link';
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
@@ -69,7 +70,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const faq = faqWith(page.faq, address);
   const lead = leadCopy(connect, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
-  const account = accountLine({ prelaunch, emailList: prelaunch && emailListOpen() });
+  const account = accountLine({ prelaunch });
+  const closed = closedLine({ prelaunch, emailList: prelaunch && emailListOpen() });
   const approvals = approvalsHref({ prelaunch, appUrl: settings.appUrl });
 
   return (
@@ -97,6 +99,19 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             </div>
             <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
             <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
+            {/* Before launch, that the steps need an account no one can make yet, before step 1, with no date (Register
+                13 Dec, 5); gone once sign-ups open. As the pricing page says it. */}
+            {closed ? (
+              <p className={`mt-3 max-w-[36rem] ${LEAD}`}>
+                <strong className="font-semibold text-foreground">{closed.words}</strong>
+                {closed.email ? (
+                  <>
+                    {' '}
+                    <TextLink href={`/#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.
+                  </>
+                ) : null}
+              </p>
+            ) : null}
             {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10
                 Dec, 10 (1)). A terminal assistant's first command instead, and its address after "Try it" (12 Dec, 7):
                 what a person copies first there is what they run, and a second Copy box above the steps crowds a phone. */}
@@ -121,7 +136,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           {picture ? (
             <figure className="m-0 w-full max-w-[42.5rem] lg:w-1/2 lg:shrink-0">
               {/* The page's first picture, in the first screen from 1024 px, so it loads first. */}
-              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
+              <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} />
               <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
             </figure>
           ) : null}
@@ -137,10 +152,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               {connect.fixes?.length ? (
                 <p className={`mt-3 ${LEAD}`}>
                   {'If a step looks different, '}
-                  <a href="#different" className="underline underline-offset-4">
-                    see what to do
-                  </a>
-                  .
+                  <TextLink href="#different">see what to do</TextLink>.
                 </p>
               ) : null}
               <ol role="list" className="mt-6 flex flex-col">
@@ -186,7 +198,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
         {connect?.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
-        <Block id="limits" title={`What ${assistant.name} needs`} lines={page.limits} first={<AccountLine account={account} />} />
+        <Block id="limits" title={`What ${assistant.name} needs`} lines={[account, ...page.limits]} />
         <Block id="disconnect" title="How to disconnect" lines={[DISCONNECT_IN_BUILTIZ, page.disconnect]} />
 
         <section aria-labelledby="questions" className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
@@ -211,14 +223,13 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   );
 }
 
-function Block({ id, title, lines, first }: { id: string; title: string; lines: readonly string[]; first?: ReactNode }) {
+function Block({ id, title, lines }: { id: string; title: string; lines: readonly string[] }) {
   return (
     <section aria-labelledby={id} className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
       <h2 id={id} className={H2}>
         {title}
       </h2>
       <ul className="mt-6 flex flex-col gap-3">
-        {first ? <li className={BULLET}>{first}</li> : null}
         {lines.map((line) => (
           <li key={line} className={BULLET}>
             {wordsWithCode(line)}
@@ -226,24 +237,6 @@ function Block({ id, title, lines, first }: { id: string; title: string; lines: 
         ))}
       </ul>
     </section>
-  );
-}
-
-/** Builtiz's own need, before the assistant's: an account, in the site's phase (`accountLine`). */
-function AccountLine({ account }: { account: { words: string; email: boolean } }) {
-  return (
-    <>
-      {account.words}
-      {account.email ? (
-        <>
-          {' '}
-          <Link href={`/#${EARLY_ACCESS_ID}`} className="underline underline-offset-4">
-            Leave your email
-          </Link>{' '}
-          {ACCOUNT_WORDS.email}
-        </>
-      ) : null}
-    </>
   );
 }
 
@@ -261,6 +254,46 @@ function Label({ children }: { children: string }) {
  * (Register 13 Dec, 2). Its text is too small to read on a phone, so its alt says what it shows. The page does not build
  * without the picture.
  */
+/**
+ * Approvals, as the page's first picture: the wide capture from 640 px, and under it the capture taken at a phone's width
+ * (`approvals-{id}-phone`), so its words are not drawn at half size on a phone (the 13 Dec site audit measured 53% at
+ * 390 px). One `<picture>`, so a browser downloads only the one it shows, and still first (`fetchPriority`).
+ */
+function ApprovalsPicture({ id, wide, alt }: { id: string; wide: StaticImageData; alt: string }) {
+  const phone = APPROVALS_PHONE_PICTURES[id];
+  const half = (image: StaticImageData) => ({ width: Math.round(image.width / 2), height: Math.round(image.height / 2) });
+  const { props } = getImageProps({ src: phone ?? wide, alt, ...half(phone ?? wide), unoptimized: true, loading: 'eager', fetchPriority: 'high' });
+  return (
+    <picture>
+      {phone ? <source media="(min-width: 640px)" srcSet={wide.src} {...half(wide)} /> : null}
+      <img {...props} alt={alt} className="h-auto w-full rounded-panel shadow-lift" />
+    </picture>
+  );
+}
+
+/**
+ * A picture taken by hand in a walk, which cannot be retaken at a phone's width (Register 12 Dec, 6): a tap opens it at
+ * its full size, as a plain link to the image. Out of the tab order: the caption's link goes to the same place.
+ */
+function FullSize({ image, children }: { image: StaticImageData; children: ReactNode }) {
+  return (
+    <a href={image.src} tabIndex={-1} className="block cursor-zoom-in">
+      {children}
+    </a>
+  );
+}
+
+function FullSizeLink({ image }: { image: StaticImageData }) {
+  return (
+    <>
+      <a href={image.src} className={TEXT_LINK}>
+        See it full size
+      </a>
+      .
+    </>
+  );
+}
+
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
@@ -274,8 +307,13 @@ function ChatPicture({ id, name, chat }: { id: string; name: string; chat: Assis
     // leaves "Try it"'s indent (3.5rem, which lines up with step numbers "Try it" has none of), so it is drawn the
     // width of the page's column, as it was in the opening.
     <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-none sm:ml-0 sm:w-full sm:max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
-      <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
-      <figcaption className="mt-3 text-xs text-muted-foreground">{`Another message, from our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself.`}</figcaption>
+      <FullSize image={image}>
+        <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
+      </FullSize>
+      <figcaption className="mt-3 text-xs text-muted-foreground">
+        {`Another message, from our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. `}
+        <FullSizeLink image={image} />
+      </figcaption>
     </figure>
   );
 }
@@ -389,8 +427,13 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
   return (
     <figure className="m-0 mt-5 w-full max-w-[30rem]">
-      <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
-      <figcaption className="mt-2 text-xs text-muted-foreground">{`${possessive(name)} form on ${checkedWords(picture.takenOn)}, with the fields to fill marked.`}</figcaption>
+      <FullSize image={image}>
+        <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
+      </FullSize>
+      <figcaption className="mt-2 text-xs text-muted-foreground">
+        {`${possessive(name)} form on ${checkedWords(picture.takenOn)}, with the fields to fill marked. `}
+        <FullSizeLink image={image} />
+      </figcaption>
     </figure>
   );
 }
@@ -464,9 +507,7 @@ function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: T
       <p className={`mt-4 ${STEP}`}>
         {`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in `}
         {approvalsHref ? (
-          <a href={approvalsHref} className="underline underline-offset-4">
-            Approvals
-          </a>
+          <TextLink href={approvalsHref}>Approvals</TextLink>
         ) : (
           'Approvals'
         )}
@@ -486,10 +527,7 @@ function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: T
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}
-        <a href={toFixes ? '#different' : '#questions'} className="underline underline-offset-4">
-          {toFixes ? 'see what to do' : 'see Questions'}
-        </a>
-        .
+        <TextLink href={toFixes ? '#different' : '#questions'}>{toFixes ? 'see what to do' : 'see Questions'}</TextLink>.
       </p>
     </div>
   );

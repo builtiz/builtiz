@@ -9,6 +9,10 @@ import approvalsChatgpt from '@/site-pictures/assistants/approvals-chatgpt.webp'
 import approvalsDevinDesktop from '@/site-pictures/assistants/approvals-devin-desktop.webp';
 import approvalsGeminiCli from '@/site-pictures/assistants/approvals-gemini-cli.webp';
 import approvalsZed from '@/site-pictures/assistants/approvals-zed.webp';
+import approvalsClaudePhone from '@/site-pictures/assistants/approvals-claude-phone.webp';
+import approvalsClaudeCodePhone from '@/site-pictures/assistants/approvals-claude-code-phone.webp';
+import approvalsCodexPhone from '@/site-pictures/assistants/approvals-codex-phone.webp';
+import approvalsChatgptPhone from '@/site-pictures/assistants/approvals-chatgpt-phone.webp';
 import allowChatgpt from '@/site-pictures/assistants/allow-chatgpt.webp';
 import allowClaude from '@/site-pictures/assistants/allow-claude.webp';
 import allowClaudeCode from '@/site-pictures/assistants/allow-claude-code.webp';
@@ -38,6 +42,17 @@ export const ASSISTANT_PICTURES: Record<string, StaticImageData> = {
   'devin-desktop': approvalsDevinDesktop,
   'gemini-cli': approvalsGeminiCli,
   'zed': approvalsZed,
+};
+
+/**
+ * The same Approvals at a phone's width (`approvals-{id}-phone`, taken at 390 px), drawn under 640 px so its words can be
+ * read (the 13 Dec site audit). For each page whose steps are in the form you copy and see; the others keep the wide one.
+ */
+export const APPROVALS_PHONE_PICTURES: Record<string, StaticImageData> = {
+  'claude': approvalsClaudePhone,
+  'claude-code': approvalsClaudeCodePhone,
+  'codex': approvalsCodexPhone,
+  'chatgpt': approvalsChatgptPhone,
 };
 
 /**

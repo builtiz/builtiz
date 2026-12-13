@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, closedLine, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -362,6 +362,20 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       // The picture is imported and keyed by the assistant's id, so the page finds it (the page also stops the build without it).
       expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
       expect(pictures.slice(pictures.indexOf('ALLOW_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+    }
+  });
+
+  it('gives each page with these steps a phone capture of Approvals, so its words can be read at 390 px (the 13 Dec site audit)', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    const withSteps = ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect);
+    for (const assistant of withSteps) {
+      const capture = (captureList.captures as { id: string; assistant?: string; phone?: boolean; alt: string; file: string }[]).find((one) => one.id === `approvals-${assistant.id}-phone`);
+      expect(capture?.assistant, assistant.id).toBe(assistant.name);
+      expect(capture?.phone, assistant.id).toBe(true);
+      expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
+      expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
+      expect(pictures.slice(pictures.indexOf('APPROVALS_PHONE_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
     }
   });
 
@@ -804,11 +818,18 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
     }
   });
 
-  it('names a Builtiz account in the site\'s phase: not open yet before launch, with the email form while its list is open', () => {
-    expect(accountLine({ prelaunch: true, emailList: true })).toEqual({ words: 'You need a Builtiz account. Builtiz is not open to new accounts yet.', email: true });
-    expect(accountLine({ prelaunch: true, emailList: false })).toEqual({ words: 'You need a Builtiz account. Builtiz is not open to new accounts yet.', email: false });
+  it('names a Builtiz account under What it needs: the need alone before launch, every plan once open', () => {
+    // Before launch, "not open yet" is said once, above the steps (closedLine), not again here (Register 13 Dec, 4 and 5).
+    expect(accountLine({ prelaunch: true })).toBe('You need a Builtiz account.');
     // Open: every plan has the assistant connection, Free too (apps/web/PRODUCT.md), and no "not open" line.
-    expect(accountLine({ prelaunch: false, emailList: true })).toEqual({ words: 'You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.', email: false });
-    expect(accountLine({ prelaunch: false, emailList: false }).words).not.toContain(ACCOUNT_WORDS.closed);
+    expect(accountLine({ prelaunch: false })).toBe('You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.');
+  });
+
+  it('says Builtiz is not open yet above the steps before launch, with no date, and nothing once open (Register 13 Dec, 5)', () => {
+    expect(closedLine({ prelaunch: true, emailList: true })).toEqual({ words: 'Builtiz is not open to new accounts yet.', email: true });
+    expect(closedLine({ prelaunch: true, emailList: false })).toEqual({ words: 'Builtiz is not open to new accounts yet.', email: false });
+    expect(closedLine({ prelaunch: false, emailList: true })).toBeNull();
+    // No launch date on the page: the founder, 13 Dec, "I am fine with communicating message but not date".
+    expect(closedLine({ prelaunch: true, emailList: true })!.words).not.toMatch(/\d|January|February|March|soon|week/i);
   });
 });

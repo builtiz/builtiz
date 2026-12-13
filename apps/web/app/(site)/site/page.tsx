@@ -1,6 +1,5 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
-import { ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { NetworkIcon } from '@/components/network-mark';
@@ -25,6 +24,8 @@ import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 import captureList from '@/lib/site-captures.json';
 import { numbersFont } from '@/components/site/numbers-font';
+import { TextLink } from '@/components/site/text-link';
+import { SiteRow, SiteRows } from '@/components/site/site-row';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
@@ -109,20 +110,11 @@ export default function SiteHome() {
               ))}
             </div>
             {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
-            <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+            <SiteRows>
               {pages.map((page) => (
-                <li key={page.slug}>
-                  <Link href={page.href} className="group flex min-h-14 items-center gap-4 py-4">
-                    <NetworkIcon network={page.slug} className="size-5 shrink-0" />
-                    <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                      <span className="text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
-                      <span className="text-body text-ink-secondary">{page.title}</span>
-                    </span>
-                    <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
-                  </Link>
-                </li>
+                <SiteRow key={page.slug} size="home" href={page.href} mark={<NetworkIcon network={page.slug} className="size-5 shrink-0" />} name={page.name} detail={page.title} />
               ))}
-            </ul>
+            </SiteRows>
           </div>
         </section>
       ) : null}
@@ -141,20 +133,11 @@ export default function SiteHome() {
                 </Link>
               </p>
             </div>
-            <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+            <SiteRows>
               {assistants.map((assistant) => (
-                <li key={assistant.id}>
-                  <Link href={assistant.href} className="group flex min-h-14 items-center gap-4 py-4">
-                    <AssistantLogo id={assistant.id} size="home" />
-                    <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                      <span className="text-step font-bold underline-offset-4 group-hover:underline">{assistant.name}</span>
-                      <span className="text-body text-ink-secondary">{assistant.title}</span>
-                    </span>
-                    <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
-                  </Link>
-                </li>
+                <SiteRow key={assistant.id} size="home" href={assistant.href} mark={<AssistantLogo id={assistant.id} size="home" />} name={assistant.name} detail={assistant.title} />
               ))}
-            </ul>
+            </SiteRows>
           </div>
         </section>
       ) : null}
@@ -237,9 +220,7 @@ export default function SiteHome() {
             <Question q="Is the demo saved anywhere?">No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.</Question>
             <Question q="What does Builtiz cost?">
               {pricingAnswer()}{' '}
-              <Link href={PRICING_HREF} className="font-medium text-link underline underline-offset-2 hover:text-foreground">
-                See the plans
-              </Link>
+              <TextLink href={PRICING_HREF}>See the plans</TextLink>
               .
             </Question>
           </Questions>

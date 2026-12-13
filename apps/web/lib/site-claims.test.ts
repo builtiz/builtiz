@@ -1,6 +1,6 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { emailListOpen, FEATURES, PRIVACY_HREF, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
+import { emailListOpen, FEATURES, PRIVACY_HREF, PRODUCT_LINES, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -130,5 +130,15 @@ describe('LOAD_TEST, the numbers the home page quotes', () => {
     expect(LOAD_TEST.line).toContain(LOAD_TEST_CAVEATS.machine);
     expect(LOAD_TEST.line).toContain(LOAD_TEST_CAVEATS.account);
     expect(LOAD_TEST.line.indexOf(LOAD_TEST_CAVEATS.account)).toBeLessThan(LOAD_TEST.line.indexOf(String(LOAD_TEST.posts)));
+  });
+});
+
+describe('the home page promise', () => {
+  // Register 13 Dec, 6: the home page shows AI assistants beside this answer, so it names them; the promise stays.
+  it('keeps "never without your yes" and names the AI assistant you allowed among the ways a post is scheduled', () => {
+    expect(PRODUCT_LINES.promises[0]).toBe('Builtiz never posts without your yes.');
+    expect(PRODUCT_LINES.asks).toMatch(/^No\. /);
+    expect(PRODUCT_LINES.asks).toContain('an AI assistant you allowed');
+    expect(PRODUCT_LINES.asks).toContain('You can unschedule anything before it posts.');
   });
 });

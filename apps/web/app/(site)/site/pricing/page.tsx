@@ -11,6 +11,7 @@ import { readSiteSettings } from '@/lib/site-host';
 import { periodAnnouncement, periodNote, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, xLimitLines, yearlyLabel } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-seo';
 import { jsonLd, pricingStructuredData } from '@/lib/site-structured-data';
+import { TEXT_LINK } from '@/components/site/text-link';
 
 /**
  * Pricing (builtiz.com/pricing, docs/site-guide.md "Pricing"): the plans in one table, then why X is counted apart,
@@ -26,7 +27,7 @@ const siteHost = readSiteSettings(process.env).siteHost;
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
 const LEAD = 'text-title leading-7 text-ink-secondary';
-const LINK = 'font-medium text-link underline underline-offset-2 hover:text-foreground';
+const LINK = TEXT_LINK;
 const SMALL = 'text-body text-ink-secondary';
 
 export default function PricingPage() {

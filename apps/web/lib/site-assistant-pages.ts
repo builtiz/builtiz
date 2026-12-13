@@ -174,20 +174,26 @@ export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assista
 export const ACCOUNT_WORDS = {
   need: 'You need a Builtiz account.',
   closed: PRICING_WORDS.launchLine,
-  /** Drawn after "Leave your email", which links to the form on the home page, as on the pricing page. */
-  email: PRICING_WORDS.noticeEmail,
   open: 'You can connect an AI assistant on every Builtiz plan, Free too.',
 } as const;
 
 /**
  * Builtiz's own need, first under "What {name} needs" on every assistant page (Fable's review of #138): the steps sign
- * in to Builtiz, so a person needs an account there. Said in the site's phase (`SIGNUPS`, docs/ui-copy.md "Public
- * pages"): before launch, that Builtiz is not open to new accounts yet, with the way to the email form while the list
- * is open; once open, that every plan has the assistant connection (apps/web/PRODUCT.md, the free plan's row).
+ * in to Builtiz, so a person needs an account there. Before launch that alone: "not open yet" is said once, above the
+ * steps (`closedLine`, Register 13 Dec, 5). Once open, that every plan has the assistant connection
+ * (apps/web/PRODUCT.md, the free plan's row).
  */
-export function accountLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } {
-  if (!prelaunch) return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`, email: false };
-  return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.closed}`, email: emailList };
+export function accountLine({ prelaunch }: { prelaunch: boolean }): string {
+  return prelaunch ? ACCOUNT_WORDS.need : `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`;
+}
+
+/**
+ * The line under an assistant page's lead, before step 1, while new accounts are closed (Register 13 Dec, 5, which
+ * reverses 12 Dec, 8): that Builtiz is not open yet, then "Leave your email" to the home page's form while its list is
+ * open. No launch date (the founder, 13 Dec). Nothing once sign-ups open.
+ */
+export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } | null {
+  return prelaunch ? { words: ACCOUNT_WORDS.closed, email: emailList } : null;
 }
 
 /**
