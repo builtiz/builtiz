@@ -111,7 +111,12 @@ export function createStorage(config: StorageConfig) {
     /** The bytes under a key, or `null`. More than `maxBytes` is never read into memory: it throws. */
     async get(key: string, maxBytes: number): Promise<{ object: StoredObject; body: Buffer } | null> {
       const answer = await call(address(key));
-      if (answer.status === 404) return null;
+      if (answer.status === 404) {
+        // Only "no such key" means the file is gone. A missing bucket (a wrong STORAGE_BUCKET) answers 404 too, and
+        // must never read as every file being gone: it is a failure, tried again.
+        if (/NoSuchBucket/.test(await answer.text().catch(() => ''))) throw new StorageFailure(404, 'get (no such bucket)');
+        return null;
+      }
       if (!answer.ok) throw new StorageFailure(answer.status, 'get');
       const object = described(answer);
       if (object.bytes > maxBytes) {
@@ -132,7 +137,10 @@ export function createStorage(config: StorageConfig) {
     async put(key: string, body: Buffer, contentType: string): Promise<string> {
       const answer = await call(address(key), { method: 'PUT', body: new Uint8Array(body), headers: { 'content-type': contentType } });
       if (!answer.ok) throw new StorageFailure(answer.status, 'put');
-      return unquote(answer.headers.get('etag'));
+      const etag = unquote(answer.headers.get('etag'));
+      // Without its mark a stored file could never be compared again when a post sends it.
+      if (!etag) throw new StorageFailure(answer.status, 'put (no etag answered)');
+      return etag;
     },
 
     /** Removes a key. Removing what is not there is fine: a delete can run twice. */

@@ -2,8 +2,8 @@ import type { ContentMedia, ImageRules } from '@builtiz/connectors';
 import { media, postMedia, type Database } from '@builtiz/db';
 import { asc, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { IMAGE_MAX_BYTES, IMAGE_MAX_PIXELS } from './convert.js';
-import type { Storage } from './storage.js';
+import { IMAGE_MAX_BYTES, IMAGE_MAX_PIXELS, oneAtATime } from './convert.js';
+import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
  * A post's images on their way to a network (docs/architecture.md, "Images"). Everything here runs while the post is
@@ -55,16 +55,7 @@ export interface FittedImage {
 export async function fitImage(image: FittedImage, maxBytes: number): Promise<FittedImage | null> {
   if (image.bytes.length <= maxBytes) return image;
   if (image.contentType === 'image/gif') return null;
-  return oneAtATime(() => shrink(image, maxBytes));
-}
-
-// One picture is opened at a time in a worker, however many posts it sends at once: an opened 4,096 px picture takes
-// tens of megabytes, and the worker has 512 MB for everything.
-let line: Promise<unknown> = Promise.resolve();
-function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
-  const turn = line.then(work, work);
-  line = turn.catch(() => undefined);
-  return turn;
+  return shrink(image, maxBytes);
 }
 
 async function shrink(image: FittedImage, maxBytes: number): Promise<FittedImage | null> {
@@ -89,7 +80,7 @@ async function shrink(image: FittedImage, maxBytes: number): Promise<FittedImage
  * Throws `ImagesRefused` when a file changed, is gone or cannot fit; any other error is a read that failed, and
  * the post is tried again.
  */
-export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules, signal?: AbortSignal): Promise<ContentMedia[]> {
+export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules, expected: number, signal?: AbortSignal): Promise<ContentMedia[]> {
   const kept = rules.keptSeconds ?? 0;
   const rows = await db
     .select({
@@ -109,6 +100,8 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
     .innerJoin(media, eq(media.id, postMedia.mediaId))
     .where(eq(postMedia.postId, postId))
     .orderBy(asc(postMedia.position));
+  // Fewer rows than the post was counted with (a file's row is gone): never a post with some of its images.
+  if (rows.length !== expected) throw new ImagesRefused('image_changed', `the post has ${expected} images and ${rows.length} could be read`);
   if (rows.length > rules.max) throw new ImagesRefused('refused', `the post has ${rows.length} images and the network takes ${rules.max}`);
   const images: ContentMedia[] = [];
   for (const row of rows) {
@@ -118,12 +111,29 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
       images.push({ ...about, networkMediaId: row.networkMediaId });
       continue;
     }
-    // Out of time (the job's, or the images' own): a read that did not finish, so the post is tried again.
-    if (signal?.aborted) throw new Error('out of time before every image was read');
-    const stored = await storage.get(row.storageKey, IMAGE_MAX_BYTES);
-    if (!stored) throw new ImagesRefused('image_changed', `image ${row.id} is gone from storage`);
-    if (stored.object.etag !== row.etag || stored.body.length !== Number(row.bytes)) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);
-    const fitted = await fitImage({ bytes: stored.body, contentType: row.contentType, width: row.width, height: row.height }, rules.maxBytes);
+    const { storageKey, etag, contentType, width, height } = row;
+    const bytes = Number(row.bytes);
+    // One file is read and fitted at a time in a worker, so what waits in memory is the fitted pictures only.
+    const fitted = await oneAtATime(async () => {
+      // Out of time (the job's, or the images' own) while waiting its turn: nothing was read, and the post is tried again.
+      if (signal?.aborted) throw new Error('out of time before every image was read');
+      let stored: Awaited<ReturnType<Storage['get']>>;
+      try {
+        stored = await storage.get(storageKey, IMAGE_MAX_BYTES);
+      } catch (error) {
+        // Larger than anything Builtiz stores: not the file that was checked.
+        if (error instanceof ObjectTooLarge) throw new ImagesRefused('image_changed', `image ${row.id} is larger than any stored file`);
+        throw error;
+      }
+      if (!stored) throw new ImagesRefused('image_changed', `image ${row.id} is gone from storage`);
+      if (stored.object.etag !== etag || stored.body.length !== bytes) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);
+      try {
+        return await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes);
+      } catch (error) {
+        // The checked file cannot be opened: trying again would fail the same way.
+        throw new ImagesRefused('image_changed', `image ${row.id} cannot be opened: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      }
+    });
     if (!fitted) throw new ImagesRefused('image_changed', `image ${row.id} cannot be made to fit ${rules.maxBytes} bytes`);
     images.push({ ...about, ...fitted });
   }

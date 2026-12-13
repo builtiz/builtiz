@@ -169,6 +169,25 @@ describe('a post with images', () => {
     expect(fake.creates).toBe(1);
   });
 
+  it('a wrong bucket name is not "the file is gone": nothing is sent, and the post is tried again', async () => {
+    const wrong = createStorage({ endpoint: stand.url, bucket: 'no-such-bucket', accessKeyId: stand.accessKeyId, secretAccessKey: stand.secretAccessKey, region: 'auto' });
+    const row = await connected('exact', { images: TAKES }, { storage: wrong });
+    const post = await postWith(row, 1);
+    expect(await publishPost(deps, post.id)).toBe('not_sent');
+    expect(await read(post.id)).toMatchObject({ status: 'scheduled' });
+    expect(fake.prepares).toBe(0);
+  });
+
+  it('a checked file that cannot be opened fails the post, since trying again would not help', async () => {
+    const row = await connected('exact', { images: { ...TAKES, maxBytes: 500 } });
+    const post = await seedPost(handle, { text: 'broken', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'bluesky' });
+    const file = await stored(row.accountId, Buffer.alloc(2000, 7));
+    await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file.id, position: 0, description: '' });
+    expect(await publishPost(deps, post.id)).toBe('failed');
+    expect(await read(post.id)).toMatchObject({ problem: 'image_changed' });
+    expect(fake.prepares).toBe(0);
+  });
+
   it('with no image storage set up, nothing is sent', async () => {
     const row = await connected('exact', { images: TAKES }, { storage: null });
     const post = await postWith(row, 1);

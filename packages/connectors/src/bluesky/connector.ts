@@ -357,10 +357,14 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
           last = rkey;
           if (rkey < floor) return 'absent';
           const made = typeof one.value?.createdAt === 'string' ? Date.parse(one.value.createdAt) : NaN;
-          // The same words with another number of images are not this post (the person posted them by hand).
           const embed = one.value?.embed;
           const held = embed?.$type === 'app.bsky.embed.images' && Array.isArray(embed.images) ? embed.images.length : 0;
-          if (one.value?.text === text && held === (imageCount ?? 0) && Number.isFinite(made) && made >= sentAfter.getTime() - MADE_CLOCK_SLACK_MS) return found(ctx.account, rkey);
+          if (one.value?.text === text && Number.isFinite(made) && made >= sentAfter.getTime() - MADE_CLOCK_SLACK_MS) {
+            // The copy this read stands on may be older than the person's last change to the post's images, so
+            // another count is not proof the post is not ours: the person is asked, never told it is missing.
+            if (held !== (imageCount ?? 0)) return 'cannot_check';
+            return found(ctx.account, rkey);
+          }
         }
         // The end of the account's records.
         if (records.length === 0 || typeof next !== 'string' || !next) return 'absent';

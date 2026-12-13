@@ -321,7 +321,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (imageCount > 0 && connector.rules.images) {
         if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
         try {
-          images = await imagesToSend(db, networks.storage, post.id, connector.rules.images, uploadSignal);
+          images = await imagesToSend(db, networks.storage, post.id, connector.rules.images, imageCount, uploadSignal);
         } catch (error) {
           if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
           throw new SendError('not_sent', `an image could not be read: ${text(error)}`);

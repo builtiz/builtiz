@@ -3,7 +3,7 @@ import { IMAGE_UPLOAD_MAX_BYTES, type Media, type MediaProblem, type MediaUpload
 import { inTransaction, media, storageDeletions, type Database, type MediaRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
-import { convertImage, type StoredContentType } from './convert.js';
+import { convertImage, IMAGE_MAX_BYTES, oneAtATime, type StoredContentType } from './convert.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
@@ -144,8 +144,12 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
     throw error;
   }
   if (!upload) return refuse(db, storage, id, 'upload_missing');
-  const converted = await convertImage(upload.body);
+  const body = upload.body;
+  const converted = await oneAtATime(() => convertImage(body));
   if (!converted.ok) return refuse(db, storage, id, converted.refusal);
+  // What is stored must be readable again when a post sends it: a picture that grew past the most Builtiz reads
+  // (a see-through one, kept as a PNG) is refused now, not found unreadable at its post's time.
+  if (converted.bytes.length > IMAGE_MAX_BYTES) return refuse(db, storage, id, 'too_large');
 
   const storageKey = `images/${randomUUID()}.${EXTENSION[converted.contentType]}`;
   // Written down as "to delete" before it exists: if this run dies after storing it, the sweep removes it.

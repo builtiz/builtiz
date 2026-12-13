@@ -29,6 +29,16 @@ sharp.cache(false);
 
 const JPEG_QUALITY = 88;
 
+// One picture is open at a time in a process, whatever asks: the check of a new upload, or a post's image being read
+// and made to fit while up to 10 posts go out at once. An opened picture takes tens of megabytes (up to 200 for the
+// largest upload), and the worker has 512 MB for everything.
+let line: Promise<unknown> = Promise.resolve();
+export function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const turn = line.then(work, work);
+  line = turn.catch(() => undefined);
+  return turn;
+}
+
 /**
  * Reads the type from the file's own bytes, never from a name or a header. Refuses what is not an image Builtiz
  * takes (JPEG, PNG, GIF, WebP, AVIF, HEIC), what is too large, and a file that cannot be read to its end.

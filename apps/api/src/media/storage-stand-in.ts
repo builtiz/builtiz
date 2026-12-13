@@ -98,6 +98,8 @@ export async function startStorageStandIn(options: { port?: number; allowedOrigi
       const [, name, ...rest] = url.pathname.split('/');
       const key = rest.join('/');
       if (!name || !key) return answer(400, {}, xml('InvalidRequest'));
+      // A bucket storage does not have, as S3 and R2 answer one: 404 too, under another code than a missing file.
+      if (name === 'no-such-bucket') return answer(404, { 'content-type': 'application/xml' }, xml('NoSuchBucket'));
       const files = bucket(name);
       const found = files.get(key);
       if (request.method === 'PUT') {
