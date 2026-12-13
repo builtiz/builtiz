@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
@@ -7,9 +8,11 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsBesideLead, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
+import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { readSiteSettings } from '@/lib/site-host';
 import { possessive } from '@/lib/possessive';
 import { checkedWords } from '@/lib/site-networks';
@@ -50,6 +53,7 @@ const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
 const LEAD = 'text-title leading-7 text-ink-secondary';
 /** A step reads in ink: `LEAD` with `text-foreground` added drew grey, as the stylesheet puts the grey later. */
 const STEP = 'text-title leading-7 text-foreground';
+const BULLET = `relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`;
 
 export default async function AssistantPage({ params }: { params: Promise<{ assistant: string }> }) {
   const assistant = shown((await params).assistant);
@@ -63,53 +67,71 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
   const count = connect ? connect.steps.length : steps.length;
   const faq = faqWith(page.faq, address);
+  const lead = leadCopy(connect, address);
+  const besideLead = approvalsBesideLead(page.connect, Boolean(picture));
+  const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
+  const account = accountLine({ prelaunch, emailList: prelaunch && emailListOpen() });
+  const approvals = picture ? (
+    <figure className={`m-0 w-full max-w-[42.5rem] ${besideLead ? 'lg:w-1/2 lg:shrink-0' : 'lg:min-w-0 lg:flex-1'}`}>
+      {/* In the first screen from 1024 px, so it does not wait; the chat, where there is one, goes first. */}
+      <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
+      <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
+    </figure>
+  ) : null;
 
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantPageStructuredData(siteOrigin(siteHost), assistant)) }} /> : null}
       {/* A long file path in a step (~/.config/devin/mcp_config.json) breaks rather than widens the page on a phone. */}
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
-        <header className="max-w-[44rem]">
-          <p className="text-body font-semibold text-ink-secondary">
-            <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
-              AI assistants
-            </Link>
-          </p>
-          {/* Its maker's logo above the name, as its row on /assistants shows it (Register 10 Dec, 7). */}
-          <div className="mt-3">
-            <AssistantLogo id={assistant.id} size="page" />
-          </div>
-          <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
-          <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
-          {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10 Dec, 10). */}
-          {connect ? (
-            <div className="mt-5 max-w-[36rem]">
-              <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
-              <CopyText text={address} what="Builtiz's address" />
+        {/* The words first, then the picture beside them: a screen reader and the keyboard meet the lead before it. */}
+        <div className={besideLead ? 'flex flex-col gap-10 lg:flex-row lg:items-start' : undefined}>
+          <header className={besideLead ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
+            <p className="text-body font-semibold text-ink-secondary">
+              <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
+                AI assistants
+              </Link>
+            </p>
+            {/* Its maker's logo above the name, as its row on /assistants shows it (Register 10 Dec, 7). */}
+            <div className="mt-3">
+              <AssistantLogo id={assistant.id} size="page" />
             </div>
-          ) : null}
-          <p className="mt-3 text-body text-muted-foreground">
-            {`Last tested in ${assistant.name} on `}
-            <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-            {`. What ${assistant.name} needs comes from ${possessive(assistant.name)} help page, read on `}
-            <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
-          </p>
-        </header>
+            <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
+            <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
+            {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10
+                Dec, 10 (1)). A terminal assistant's first command instead, and its address after "Try it" (12 Dec, 7):
+                what a person copies first there is what they run, and a second Copy box above the steps crowds a phone. */}
+            {lead?.kind === 'command' ? (
+              <div className="mt-5 max-w-[36rem]">
+                <p className="text-body font-semibold">{`Step 1 of ${count}: run this in your terminal.`}</p>
+                <CopyText text={lead.text} what="the command that adds Builtiz" />
+              </div>
+            ) : lead ? (
+              <div className="mt-5 max-w-[36rem]">
+                <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
+                <CopyText text={lead.text} what="Builtiz's address" />
+              </div>
+            ) : null}
+            <p className="mt-3 max-w-[36rem] text-body text-muted-foreground">
+              {`Last tested in ${assistant.name} on `}
+              <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
+              {`. What ${assistant.name} itself needs comes from ${possessive(assistant.name)} help page, read on `}
+              <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
+            </p>
+          </header>
+          {besideLead ? approvals : null}
+        </div>
 
         {/*
           A real chat first, then Approvals, where its draft waits: the outcome before the steps (Register 10 Dec, 10).
           Side by side from 1024 px, so the steps stay near the top; stacked below that.
         */}
-        <div className="mt-10 flex flex-col gap-10 lg:flex-row lg:items-start">
-          {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
-          {picture ? (
-            <figure className="m-0 w-full max-w-[42.5rem] lg:min-w-0 lg:flex-1">
-              {/* Both pictures are in the first screen from 1024 px, so neither waits; the chat, where there is one, goes first. */}
-              <Image src={picture} alt={pictureAlt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized loading="eager" fetchPriority={connect?.chat ? 'auto' : 'high'} className="h-auto w-full rounded-panel shadow-lift" />
-              <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
-            </figure>
-          ) : null}
-        </div>
+        {besideLead ? null : (
+          <div className="mt-10 flex flex-col gap-10 lg:flex-row lg:items-start">
+            {connect?.chat ? <ChatPicture id={assistant.id} name={assistant.name} chat={connect.chat} /> : null}
+            {approvals}
+          </div>
+        )}
 
         <section aria-labelledby="connect" className="mt-12 max-w-[48rem]">
           <h2 id="connect" className={H2}>
@@ -133,6 +155,12 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                 ))}
               </ol>
               <TryItPart tryIt={connect.tryIt} name={assistant.name} toFixes={(connect.fixes?.length ?? 0) > 0} />
+              {lead?.kind === 'command' ? (
+                <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
+                  <p className="text-body font-semibold">Adding Builtiz another way? Here is Builtiz's address.</p>
+                  <CopyText text={address} what="Builtiz's address" />
+                </div>
+              ) : null}
             </>
           ) : (
           /* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */
@@ -160,7 +188,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
         <Block id="prompts" title="Things to ask" lines={page.prompts} />
-        <Block id="limits" title={`What ${assistant.name} needs`} lines={page.limits} />
+        <Block id="limits" title={`What ${assistant.name} needs`} lines={page.limits} first={<AccountLine account={account} />} />
         <Block id="disconnect" title="How to disconnect" lines={[DISCONNECT_IN_BUILTIZ, page.disconnect]} />
 
         <section aria-labelledby="questions" className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
@@ -185,20 +213,39 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   );
 }
 
-function Block({ id, title, lines }: { id: string; title: string; lines: readonly string[] }) {
+function Block({ id, title, lines, first }: { id: string; title: string; lines: readonly string[]; first?: ReactNode }) {
   return (
     <section aria-labelledby={id} className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
       <h2 id={id} className={H2}>
         {title}
       </h2>
       <ul className="mt-6 flex flex-col gap-3">
+        {first ? <li className={BULLET}>{first}</li> : null}
         {lines.map((line) => (
-          <li key={line} className={`relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`}>
+          <li key={line} className={BULLET}>
             {wordsWithCode(line)}
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Builtiz's own need, before the assistant's: an account, in the site's phase (`accountLine`). */
+function AccountLine({ account }: { account: { words: string; email: boolean } }) {
+  return (
+    <>
+      {account.words}
+      {account.email ? (
+        <>
+          {' '}
+          <Link href={`/#${EARLY_ACCESS_ID}`} className="underline underline-offset-4">
+            Leave your email
+          </Link>{' '}
+          {ACCOUNT_WORDS.email}
+        </>
+      ) : null}
+    </>
   );
 }
 

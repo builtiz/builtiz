@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, faqWith, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, ASSISTANT_CAN, ASSISTANT_PAGES, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, approvalsBesideLead, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
@@ -207,7 +207,7 @@ describe('what every assistant needs before it can be shown', () => {
     // Builtiz tells every assistant to wait for the yes in the chat, but cannot see the chat (the terms; PRODUCT.md).
     // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
     const guarantees = [/Builtiz asks/i, /as well as Builtiz/i, /\bonly after\b/i, /Builtiz (schedules|posts|never posts)/i, /Nothing is posted until/i, /^No\. (It|An assistant) (schedules|posts|drafts|saves)/];
-    const shared = [...ASSISTANT_CAN, ASSISTANTS_WORDS.lead, ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
+    const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
     const texts: [string, string][] = shared.map((text) => ['shared', text]);
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id]!;
@@ -630,5 +630,44 @@ describe('commands inside sentences (written between backticks, drawn in monospa
       const raw = [page.lead, ...(page.connect?.steps ?? []).flatMap((step) => [step.title, ...(step.kind === 'path' ? [step.where, ...step.path, ...step.fields.flatMap((field) => [field.label, field.value])] : [])])];
       for (const words of raw) expect(words, `${assistant.id}: ${words}`).not.toContain('`');
     }
+  });
+});
+
+describe('what every assistant page offers first, and what it needs (Fable\'s review of #138, Register 12 Dec, 7)', () => {
+  const address = 'https://app.builtiz.com/mcp';
+  const filled = (id: string) => (ASSISTANT_PAGES[id]!.connect ? connectWith(ASSISTANT_PAGES[id]!.connect!, address) : undefined);
+
+  it('offers a terminal assistant\'s first command under the lead, with the address filled in, the same as step 1\'s', () => {
+    expect(leadCopy(filled('codex'), address)).toEqual({ kind: 'command', text: `codex mcp add builtiz --url ${address}` });
+    expect(leadCopy(filled('claude-code'), address)).toEqual({ kind: 'command', text: `claude mcp add --transport http --scope user builtiz ${address}` });
+    const codexFirst = filled('codex')!.steps[0]!;
+    expect(codexFirst.kind === 'command' && codexFirst.command).toBe(leadCopy(filled('codex'), address)!.text);
+  });
+
+  it('keeps the address under the lead where the first step is not a command, and offers nothing for the tested sentences', () => {
+    // ChatGPT's first step is its form, where the address is what you paste (Register 10 Dec, 10 (1)).
+    expect(leadCopy(filled('chatgpt'), address)).toEqual({ kind: 'address', text: address });
+    // Claude, and every page not yet walked in the steps you copy and see, keep their sentences and offer nothing.
+    expect(leadCopy(filled('claude'), address)).toBeNull();
+    for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(leadCopy(filled(assistant.id), address), assistant.id).toBeNull();
+  });
+
+  it('puts Approvals beside the lead only on a page with no chat picture', () => {
+    // Codex and Claude have no chat picture: Approvals would sit alone in a row (Fable's review of #138).
+    expect(approvalsBesideLead(filled('codex'), true)).toBe(true);
+    expect(approvalsBesideLead(filled('claude'), true)).toBe(true);
+    // Claude Code and ChatGPT show a real chat, which Approvals sits beside instead.
+    expect(approvalsBesideLead(filled('claude-code'), true)).toBe(false);
+    expect(approvalsBesideLead(filled('chatgpt'), true)).toBe(false);
+    // No Approvals picture, nothing beside the lead.
+    expect(approvalsBesideLead(filled('codex'), false)).toBe(false);
+  });
+
+  it('names a Builtiz account in the site\'s phase: not open yet before launch, with the email form while its list is open', () => {
+    expect(accountLine({ prelaunch: true, emailList: true })).toEqual({ words: 'You need a Builtiz account. Builtiz is not open to new accounts yet.', email: true });
+    expect(accountLine({ prelaunch: true, emailList: false })).toEqual({ words: 'You need a Builtiz account. Builtiz is not open to new accounts yet.', email: false });
+    // Open: every plan has the assistant connection, Free too (apps/web/PRODUCT.md), and no "not open" line.
+    expect(accountLine({ prelaunch: false, emailList: true })).toEqual({ words: 'You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.', email: false });
+    expect(accountLine({ prelaunch: false, emailList: false }).words).not.toContain(ACCOUNT_WORDS.closed);
   });
 });

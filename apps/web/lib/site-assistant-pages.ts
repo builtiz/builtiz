@@ -7,6 +7,7 @@
  */
 
 import { ADDRESS, withAddress } from './assistant-step';
+import { PRICING_WORDS } from './site-pricing';
 
 /**
  * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
@@ -162,6 +163,53 @@ export const ASSISTANT_CAN = [
 
 /** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */
 export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Press "…" beside the assistant, then Disconnect. That assistant can no longer read or write anything in Builtiz.';
+
+/**
+ * The account line's words, in the phase they are true in. Before launch they are the pricing page's own, so the two
+ * pages never say it differently.
+ */
+export const ACCOUNT_WORDS = {
+  need: 'You need a Builtiz account.',
+  closed: PRICING_WORDS.launchLine,
+  /** Drawn after "Leave your email", which links to the form on the home page, as on the pricing page. */
+  email: PRICING_WORDS.noticeEmail,
+  open: 'You can connect an AI assistant on every Builtiz plan, Free too.',
+} as const;
+
+/**
+ * Builtiz's own need, first under "What {name} needs" on every assistant page (Fable's review of #138): the steps sign
+ * in to Builtiz, so a person needs an account there. Said in the site's phase (`SIGNUPS`, docs/ui-copy.md "Public
+ * pages"): before launch, that Builtiz is not open to new accounts yet, with the way to the email form while the list
+ * is open; once open, that every plan has the assistant connection (apps/web/PRODUCT.md, the free plan's row).
+ */
+export function accountLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } {
+  if (!prelaunch) return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`, email: false };
+  return { words: `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.closed}`, email: emailList };
+}
+
+/** What a page offers to copy under its lead: the command to run, Builtiz's address, or nothing. */
+export type LeadCopy = { kind: 'command' | 'address'; text: string } | null;
+
+/**
+ * What a page offers to copy under its lead. Builtiz's address, for someone who has added an MCP server before
+ * (Register 10 Dec, 10 (1)); but where the first step is a command to run in a terminal, that command (Register 12 Dec,
+ * 7): a person there runs a command, and the address alone is nothing they can paste; the address then follows "Try
+ * it". Read from the steps with the address filled in (`connectWith`), so it is the same command as step 1's. A page
+ * still in its tested sentences offers nothing here.
+ */
+export function leadCopy(connect: AssistantPage['connect'], address: string): LeadCopy {
+  if (!connect) return null;
+  const first = connect.steps[0];
+  return first?.kind === 'command' ? { kind: 'command', text: first.command } : { kind: 'address', text: address };
+}
+
+/**
+ * Whether Approvals stands beside the lead from 1024 px (Register 12 Dec, 7): on a page with no chat picture, where
+ * the chat would have stood beside it, so it never sits alone in a row of its own.
+ */
+export function approvalsBesideLead(connect: AssistantPage['connect'], hasApprovals: boolean): boolean {
+  return hasApprovals && !connect?.chat;
+}
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   claude: {
