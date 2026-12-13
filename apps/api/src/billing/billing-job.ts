@@ -417,6 +417,8 @@ export interface PlanCheckMemory {
   failing: Map<string, number>;
   /** The key was refused at the last read: reported once, and again only after a read worked in between. */
   keyRefused: boolean;
+  /** Rows to read again in an hour though not overdue: their refunds were not read, or one is under an hour old. */
+  soon?: Set<string>;
   /** The same three for the read of a plan's refunds and chargebacks (`lostRefund`); made on first use. */
   refunds?: { failing: Map<string, number>; said: Set<string>; keyRefused: boolean };
 }
@@ -488,6 +490,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   for (const id of seen.failing.keys()) if (!running.has(id)) seen.failing.delete(id);
   for (const id of seen.refunds?.failing.keys() ?? []) if (!running.has(id)) seen.refunds!.failing.delete(id);
   for (const id of seen.refunds?.said ?? []) if (!running.has(id)) seen.refunds!.said.delete(id);
+  for (const id of seen.soon ?? []) if (!running.has(id)) seen.soon!.delete(id);
   const tally = { read: 0, applied: 0, failed: 0, unsettled: 0 };
   // Accounts an earlier sweep wrote but could not settle: first, whatever their row says now.
   for (const accountId of [...seen.unsettled]) {
@@ -500,7 +503,8 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
     );
   }
   const at = Date.now();
-  const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
+  const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue || seen.soon?.has(row.id) ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
+  let refundsOff = false;
   for (const row of due) {
     // Always one read a sweep, so the first plan in line is never starved.
     if (tally.read > 0 && Date.now() - at > budgetMs) break;
@@ -530,12 +534,16 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
         }),
       );
       // Then the plan's refunds and chargebacks, a step of its own: its failure never undoes or holds back the
-      // repair above. `again`: the plan is read again the next sweep, or in an hour.
-      const refunds = state.status === 'canceled' ? 'done' : await lostRefund(deps, seen, row, state, now, at + budgetMs, tally);
-      if (refunds === 'stop') break;
-      if (refunds === 'again') continue;
-      seen.checked.set(row.id, refunds === 'soon' && !row.overdue ? at - RECHECK_MS + RECHECK_OVERDUE_MS : at);
-      continue;
+      // repair above, of this plan or of the plans behind it. `stop` (the provider unreachable or limiting): no more
+      // refunds are asked for in this sweep, and the plans' own states still are. `soon`, and a plan whose refunds
+      // were not asked for: read again in an hour, overdue or not (`seen.soon`). `unwritten`: ended at the provider
+      // and not yet here, so read again the next sweep.
+      const refunds = state.status === 'canceled' ? 'done' : refundsOff ? 'soon' : await lostRefund(deps, seen, row, state, now, at + budgetMs, tally);
+      if (refunds === 'stop') refundsOff = true;
+      if (refunds === 'unwritten') continue;
+      seen.checked.set(row.id, at);
+      if (refunds === 'done') seen.soon?.delete(row.id);
+      else (seen.soon ??= new Set()).add(row.id);
     } catch (error) {
       if (asked) {
         // Past the read, the state may be written and its settle not done (a post being changed each time, or a
@@ -593,7 +601,8 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
  *
  * Its failures are its own and are said as `BILLING_REFUNDS_NOT_READ`: a refused key (the key needs the permission
  * to read adjustments) once until a read works; a payment or a cancel the provider refuses for good, once a plan;
- * busy or down, after 6 hours. `again`: read again the next sweep. `stop`: no more reads this sweep.
+ * busy or down, after 6 hours. `soon`: read again in an hour. `stop`: the same, and no more refunds are asked for
+ * in this sweep. `unwritten`: ended at the provider, the write or its settle still owed; read again the next sweep.
  */
 async function lostRefund(
   deps: BillingDeps,
@@ -603,7 +612,7 @@ async function lostRefund(
   now: number,
   until: number,
   tally: { applied: number; failed: number; unsettled: number },
-): Promise<'done' | 'soon' | 'again' | 'stop'> {
+): Promise<'done' | 'soon' | 'stop' | 'unwritten'> {
   const { provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
   const memory = (seen.refunds ??= { failing: new Map(), said: new Set(), keyRefused: false });
@@ -620,7 +629,7 @@ async function lostRefund(
       }
       if (one.action === 'refund' && !one.transactionId) continue;
       // The sweep's time for reads is spent (a plan with many refunded payments, each answered slowly): next sweep.
-      if (Date.now() > until) return 'again';
+      if (Date.now() > until) return 'soon';
       ended = await endedBy(once, { kind: 'adjustment', action: one.action, status: one.status, type: one.type, transactionId: one.transactionId }, row.providerSubscriptionId, state);
       if (ended) break;
     }
@@ -631,7 +640,7 @@ async function lostRefund(
     tally.failed += 1;
     if (!(error instanceof ProviderError)) {
       reportError(error, { where: 'worker', route: 'billing' });
-      return 'again';
+      return 'soon';
     }
     if (error.status === 401 || error.status === 403) {
       if (!memory.keyRefused) memory.keyRefused = !dropped(alarm('BILLING_REFUNDS_NOT_READ'));
@@ -641,10 +650,10 @@ async function lostRefund(
       const since = memory.failing.get(row.id) ?? Date.now();
       memory.failing.set(row.id, since);
       if (Date.now() - since >= FAILING_ALARM_MS && !memory.said.has(row.id) && !dropped(alarm('BILLING_REFUNDS_NOT_READ'))) memory.said.add(row.id);
-      return error.status === undefined || error.status === 429 ? 'stop' : 'again';
+      return error.status === undefined || error.status === 429 ? 'stop' : 'soon';
     }
     console.error(`[billing] subscription ${row.providerSubscriptionId}: its refunds could not be read from Paddle, or its cancel was refused: ${error.message}`);
-    if (!memory.said.has(row.id) && dropped(alarm('BILLING_REFUNDS_NOT_READ'))) return 'again';
+    if (!memory.said.has(row.id) && dropped(alarm('BILLING_REFUNDS_NOT_READ'))) return 'soon';
     memory.said.add(row.id);
     return 'done';
   }
@@ -654,7 +663,7 @@ async function lostRefund(
   alarm('BILLING_REFUND_MISSED');
   const price = last.priceId ? provider.priceOf(last.priceId) : null;
   // The same id as the event's job gives it, so a late event counts nothing twice.
-  if (deps.billing.mode === 'live' && price) reportRevenue(deps.db, { accountId: row.accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${last.id}` });
+  if (deps.billing.mode === 'live' && price) afterCommit(() => reportRevenue(deps.db, { accountId: row.accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${last.id}` }));
   try {
     await overAMoment(deps, () => applyState(deps, last, null, 0, () => void (tally.applied += 1)));
   } catch (error) {
@@ -662,7 +671,7 @@ async function lostRefund(
     tally.unsettled += 1;
     seen.unsettled.add(row.accountId);
     if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
-    return 'again';
+    return 'unwritten';
   }
   return 'done';
 }

@@ -1830,6 +1830,8 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
     expect(await status()).toBe('active');
     expect(await reconcilePlans(deps, seen)).toMatchObject({ read: 0 });
+    // Marked, so it holds whether the plan is overdue or not after this read.
+    expect(seen.soon?.has(row.id)).toBe(true);
     seen.checked.set(row.id, seen.checked.get(row.id)! - 61 * 60_000);
     chargeback.updated_at = new Date(Date.now() - 61 * 60_000).toISOString();
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
@@ -1926,8 +1928,63 @@ describe('the webhook and its job', () => {
     const stillRunning: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async (id) => provider.subscription(id) } };
     const seen = fresh();
     expect(await reconcilePlans(stillRunning, seen)).toEqual({ read: 2, applied: 0, failed: 2, unsettled: 0 });
-    expect(seen.checked.size).toBe(0);
     expect(await one.status()).toBe('active');
+    // Asked again in an hour, never every sweep: a plan whose refunds keep failing cannot starve the plans behind it.
+    expect(await reconcilePlans(stillRunning, seen)).toMatchObject({ read: 0 });
+  });
+
+  it("Paddle unreachable or limiting for the refunds ends the refunds' reads of that sweep only: every plan's own state is still read and written", async () => {
+    const [maya, noor] = [await api.person(), await api.person()];
+    listed(maya, noor);
+    const rows = [];
+    for (const person of [maya, noor]) {
+      const sub = standInSubscription(PRICES.builderMonth, person.accountId, { updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+      stand.subscriptions.set(sub.id, sub);
+      rows.push({ sub, row: await stored(person, sub, { providerUpdatedAt: new Date(Date.now() - 86_400_000) }) });
+    }
+    for (const status of [undefined, 429]) {
+      await handle.db.update(subscriptions).set({ providerUpdatedAt: new Date(Date.now() - 86_400_000) });
+      let asked = 0;
+      const unreachable: BillingDeps = { ...deps, provider: { ...provider, adjustments: async () => { asked += 1; throw new ProviderError('retry', 'paddle GET unreachable: TimeoutError', status); } } };
+      expect(await reconcilePlans(unreachable, fresh())).toEqual({ read: 2, applied: 2, failed: 1, unsettled: 0 });
+      // Asked once: the second plan's refunds wait for a later sweep, its own state does not.
+      expect(asked).toBe(1);
+      for (const { sub, row } of rows) expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]!.providerUpdatedAt).toEqual(new Date(sub.updated_at));
+    }
+  });
+
+  it("the sweep's time for reads spent before a listed refund is judged leaves it for an hour later; a write that fails after the cancel at Paddle is finished by the next sweep, and the refund is said once", async () => {
+    const { sub, post, status, cancels } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
+    const seen = fresh();
+    expect(await reconcilePlans(deps, seen, { budgetMs: -1 })).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    expect(cancels()).toBe(0);
+    expect(await reconcilePlans(deps, seen)).toMatchObject({ read: 0 });
+    // From the cancel at Paddle on, the settle after the write fails for a reason of its own.
+    let broken = false;
+    const failing: BillingDeps = {
+      ...deps,
+      provider: { ...provider, cancelNow: async (id) => { broken = true; return provider.cancelNow(id); } },
+      billing: { ...deps.billing, planOf: async (db, accountId) => {
+        if (broken) throw new Error('the plan could not be read');
+        return deps.billing.planOf(db, accountId);
+      } },
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      seen.checked.clear();
+      expect(await reconcilePlans(failing, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 1 });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
+    expect(await status()).toBe('canceled');
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+    broken = false;
+    await reconcilePlans(failing, seen);
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect(cancels()).toBe(1);
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
   });
 
   it("Paddle not answering for the adjustments leaves the plan to the next sweep; a refused key is said once; a cancel Paddle refuses is said once and asked again in an hour", async () => {
@@ -1937,7 +1994,20 @@ describe('the webhook and its job', () => {
     // The subscription is read, the adjustments are not (500): not counted as checked.
     const down: BillingDeps = { ...deps, provider: { ...provider, adjustments: async () => { throw new ProviderError('retry', 'paddle GET 500 internal_error', 500); } } };
     expect(await reconcilePlans(down, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
-    expect(seen.checked.has(row.id)).toBe(false);
+    // The plan itself was read: its refunds are asked for again in an hour, not every sweep.
+    expect(await reconcilePlans(down, seen)).toMatchObject({ read: 0 });
+    seen.checked.set(row.id, seen.checked.get(row.id)! - 61 * 60_000);
+    expect(await reconcilePlans(down, seen)).toMatchObject({ read: 1, failed: 1 });
+    expect(alarms).toEqual([]);
+    // Failing for 6 hours: said once.
+    seen.refunds!.failing.set(row.id, Date.now() - 6 * 3_600_000 - 60_000);
+    for (let sweep = 0; sweep < 2; sweep += 1) {
+      seen.checked.clear();
+      await reconcilePlans(down, seen);
+    }
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
+    alarms.length = 0;
+    seen.checked.clear();
     const refusedKey: BillingDeps = { ...deps, provider: { ...provider, adjustments: async () => { throw new ProviderError('retry', 'paddle GET 403 forbidden', 403); } } };
     await reconcilePlans(refusedKey, seen);
     seen.checked.clear();
