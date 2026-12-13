@@ -51,8 +51,8 @@ describe('which picture address may be shown', () => {
 
 describe('which post address may be shown as "View on …"', () => {
   it('shows a whole https address, and nothing else', () => {
-    expect(usableLink('https://mastodon.social/@maya/1')).toBe('https://mastodon.social/@maya/1');
-    for (const address of ['javascript:alert(1)', 'http://mastodon.social/@maya/1', 'https://me:pw@mastodon.social/1', '/calendar', '', null, undefined]) {
+    expect(usableLink('https://social.example/@maya/1')).toBe('https://social.example/@maya/1');
+    for (const address of ['javascript:alert(1)', 'http://social.example/@maya/1', 'https://me:pw@social.example/1', '/calendar', '', null, undefined]) {
       expect(usableLink(address), String(address)).toBeNull();
     }
   });

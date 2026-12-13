@@ -11,8 +11,9 @@ coverage/
 # The words the name check blocks, one per line (docs/public-repo.md). Never committed.
 .check-names.local
 
-# Claude Code: personal settings and session worktrees stay local
+# Claude Code: personal settings, private links and session worktrees stay local
 .claude/settings.local.json
+CLAUDE.local.md
 .claude/worktrees/
 
 # Browser captures and review shots, working material only
