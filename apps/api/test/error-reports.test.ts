@@ -6,6 +6,7 @@ import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
+import { billingFor, liveNeedsErrorReports } from '../src/billing/plans.js';
 import { EmailCapReached } from '../src/sign-in/mailer.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -321,8 +322,11 @@ describe('error reports', () => {
     // An alarm sent each time keeps the same limit.
     sentry.envelopes.length = 0;
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    for (let i = 0; i < 14; i += 1) reportBillingAlarm('BILLING_PLAN_NOT_READ');
+    // The caller is told which were not sent, so one that is said once per plan can be said again.
+    const answers: unknown[] = [];
+    for (let i = 0; i < 14; i += 1) answers.push(reportBillingAlarm('BILLING_PLAN_NOT_READ'));
     errors.mockRestore();
+    expect(answers).toEqual([...Array<undefined>(10).fill(undefined), ...Array<string>(4).fill('dropped')]);
     await sentry.waitFor(10);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual(Array<string>(10).fill('billing-not-read'));
@@ -459,6 +463,14 @@ describe('the allowlist', () => {
     await closeErrorReports();
     await startErrorReports({ SENTRY_DSN: 'not-a-dsn' }, 'worker');
     expect(errorReportsOn()).toBe(false);
+    // Except with live billing, whose alarms reach a person only through reports: the API and the worker refuse to
+    // start (`readBilling` only sees that the setting is not empty). The sandbox and billing off start as before.
+    expect(() => liveNeedsErrorReports(billingFor('live'), errorReportsOn())).toThrow('BILLING=live needs error reports, and they did not start: check SENTRY_DSN.');
+    expect(() => liveNeedsErrorReports(billingFor('sandbox'), errorReportsOn())).not.toThrow();
+    expect(() => liveNeedsErrorReports(undefined, errorReportsOn())).not.toThrow();
+    expect(() => liveNeedsErrorReports(billingFor('live'), true)).not.toThrow();
+    // Reports that are off are not "dropped": nothing is to be said again.
+    expect(reportBillingAlarm('BILLING_SET_ASIDE')).toBeUndefined();
   });
 
   it('stays off, and says so, when Sentry itself fails to start: reports never stop the start', async () => {
@@ -481,6 +493,25 @@ describe('the allowlist', () => {
       '[errors] Sentry could not start (Error), so no errors are reported. The worker carries on.',
       '[errors] Sentry could not start (TypeError), so no errors are reported. The api carries on.',
     ]);
+  });
+
+  it("answers 'dropped', and says so, when Sentry refuses the report itself: a caller that says a thing once says it again", async () => {
+    await closeErrorReports();
+    const real = await import('@sentry/nestjs');
+    const refusing = { ...real, captureException: () => { throw new TypeError(CANARY); } } as typeof real;
+    await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'worker', async () => refusing);
+    expect(errorReportsOn()).toBe(true);
+    const lines: string[] = [];
+    const error = console.error;
+    console.error = (line: string) => void lines.push(line);
+    try {
+      expect(reportBillingAlarm('BILLING_PLAN_NOT_READ')).toBe('dropped');
+    } finally {
+      console.error = error;
+      await closeErrorReports();
+    }
+    expect(lines.join('\n')).not.toContain(CANARY);
+    expect(lines.filter((line) => line.includes('not sent to Sentry'))).toHaveLength(1);
   });
 
   it('is off without SENTRY_DSN', async () => {

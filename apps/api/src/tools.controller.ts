@@ -96,7 +96,7 @@ export class ToolsController {
     this.refreshStarted = now;
     this.refreshing = refreshListedServers(this.db, this.networks.base.http)
       .then(() => undefined)
-      .catch((error: unknown) => reportError(error, { where: 'api', route: 'GET /api/tools/mastodon-limits' }))
+      .catch((error: unknown) => void reportError(error, { where: 'api', route: 'GET /api/tools/mastodon-limits' }))
       .finally(() => {
         this.refreshing = undefined;
       });

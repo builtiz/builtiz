@@ -19,7 +19,7 @@ import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-pos
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
-import { graceEndedWithPostsWaiting, planHold } from './billing/plans.js';
+import { graceEndedWithPostsWaiting, liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { reconcilePlans, reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
@@ -67,6 +67,8 @@ async function main(): Promise<void> {
   // network: in memory, or the out-of-process one the load test runs when FAKE_NETWORK_URL is set.
   const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
   const networks = await loadNetworks();
+  // Live billing's alarms reach a person only through error reports: no start without them.
+  liveNeedsErrorReports(networks.billing, errorReportsOn());
   // With mail settings and the web app's address, the owner is emailed once when a social account needs
   // reconnecting. Without them the app alone says so.
   const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
