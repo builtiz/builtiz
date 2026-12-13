@@ -259,7 +259,7 @@ export function ScheduleBar({
   ) : isNext ? (
     roomFrom !== null ? roomFromWords(roomFrom, zone, now) : NEXT_IS_OPEN
   ) : nextOpen !== null ? (
-    <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone)}</QuietLink>
+    <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone, now)}</QuietLink>
   ) : null;
 
   return (

@@ -70,8 +70,12 @@ export function dayLine(at: number | null, zone: string, now: number): string {
 /** The second line, when the fields show the next open time already. */
 export const NEXT_IS_OPEN = 'Your next posting time with no post';
 
-/** The second line, a link that moves the fields to the next open time: "Next open time: Wed, 1:05 PM". */
-export function nextOpenWords(at: number, zone: string): string {
+/**
+ * The second line, a link that moves the fields to the next open time: "Next open time: Wed, 1:05 PM". A time a week
+ * or more away (past a full plan month) is said with its date, since a weekday alone would be read as this week.
+ */
+export function nextOpenWords(at: number, zone: string, now = at): string {
+  if (daysBetween(toLocal(now, zone).date, toLocal(at, zone).date) >= 7) return `Next open time: ${whenWords(at, zone, now)}`;
   const day = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short' }).format(at);
   return `Next open time: ${day}, ${timeWords(at, zone)}`;
 }

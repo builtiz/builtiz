@@ -360,6 +360,12 @@ describe('the open time and a full plan month', () => {
     expect(openTimeWithRoom(dec.until, [dec], LA, [])).toBe(dec.until);
   });
 
+  it('names the date of an open time a week or more away, since a weekday alone would be read as this week', () => {
+    const now = at('2026-12-13T20:00:00Z');
+    expect(nextOpenWords(at('2026-12-17T01:00:00Z'), LA, now)).toBe('Next open time: Wed, 5:00 PM');
+    expect(nextOpenWords(at('2027-01-14T01:00:00Z'), LA, now)).toBe('Next open time: Wed, Jan 13, 2027, 5:00 PM');
+  });
+
   it('says why the open time is a month away', () => {
     expect(roomFromWords(dec.until, LA, at('2026-12-01T17:00:00Z'))).toBe('Your plan has no posts left until Mon, Dec 14, 9:30 AM. This is the first open time after that.');
   });
