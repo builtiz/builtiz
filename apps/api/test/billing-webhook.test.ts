@@ -540,6 +540,9 @@ describe('the webhook and its job', () => {
     // Deletion has a legal deadline: the line names every setting billing needs, for the plan's world.
     const said = planNotEnded(off as Extract<typeof off, { kind: 'plan_not_ended' }>);
     for (const name of ['BILLING=sandbox', 'X_POST_CAPS=on', 'PADDLE_API_KEY', 'PADDLE_WEBHOOK_SECRETS', 'PADDLE_PRICE_BUILDER_MONTH', 'PADDLE_PRICE_BUILDER_YEAR', 'PADDLE_PRICE_PRO_MONTH', 'PADDLE_PRICE_PRO_YEAR', 'Nothing was deleted']) expect(said).toContain(name);
+    // A live plan's line names what live alone needs.
+    expect(planNotEnded({ ...(off as Extract<typeof off, { kind: 'plan_not_ended' }>), world: 'live' })).toContain('SENTRY_DSN');
+    expect(said).not.toContain('SENTRY_DSN');
     expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(1);
     const deleted = await deleteAccount(handle.db, networks, maya.email, { confirm: true, billing: provider });
     expect(deleted.kind).toBe('deleted');
@@ -1497,6 +1500,11 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 2, applied: 0, failed: 1, unsettled: 0 });
     expect(alarms).toEqual([]);
     expect(seen.failing.has(rows[0]!.id)).toBe(true);
+    // A minute under 6 hours: not yet.
+    seen.failing.set(rows[0]!.id, Date.now() - 6 * 3_600_000 + 60_000);
+    stand.next.push(500);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual([]);
     // Still failing 6 hours on: reported, once.
     seen.failing.set(rows[0]!.id, Date.now() - 6 * 3_600_000 - 60_000);
     stand.next.push(500);
@@ -1518,6 +1526,65 @@ describe('the webhook and its job', () => {
     const unreachable: BillingDeps = { ...deps, provider: { ...provider, subscription: async () => { asked += 1; throw new ProviderError('retry', 'paddle GET unreachable: TimeoutError'); } } };
     expect(await reconcilePlans(unreachable, fresh())).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     expect(asked).toBe(1);
+  });
+
+  it("the alarm and the count come from the sweep's own write: a state an event's job wrote first is neither, and a write that fails is neither", async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    const row = await stored(maya, sub);
+    // The late event's job writes the state after the sweep's read of Paddle and before the sweep's write.
+    const raced: BillingDeps = { ...deps, provider: { ...provider, subscription: async (id) => {
+      const state = await provider.subscription(id);
+      await handle.db.update(subscriptions).set({ status: 'canceled', providerUpdatedAt: state.updatedAt }).where(eq(subscriptions.id, row.id));
+      return state;
+    } } };
+    expect(await reconcilePlans(raced, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    expect(alarms).toEqual([]);
+  });
+
+  it('a settle that fails for a reason of its own after the write still reports the lost event, and the account is settled the next sweep', async () => {
+    const { post } = await lostCancel();
+    const seen = fresh();
+    let broken = true;
+    const failing: BillingDeps = { ...deps, billing: { ...deps.billing, planOf: async (db, accountId) => {
+      if (broken) throw new Error('the plan could not be read');
+      return deps.billing.planOf(db, accountId);
+    } } };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await reconcilePlans(failing, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 1 });
+      expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+      // Still owed a sweep later: counted again, so the worker's log line keeps saying it.
+      expect(await reconcilePlans(failing, seen)).toMatchObject({ unsettled: 1 });
+      broken = false;
+      expect(await reconcilePlans(failing, seen)).toMatchObject({ unsettled: 0 });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(seen.unsettled.size).toBe(0);
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+  });
+
+  it("the sweep's reads stop once they have taken their time, so slow answers cannot hold the sweep past its own", async () => {
+    const people = [await api.person(), await api.person(), await api.person()];
+    listed(...people);
+    for (const person of people) {
+      const sub = standInSubscription(PRICES.builderMonth, person.accountId);
+      stand.subscriptions.set(sub.id, sub);
+      await stored(person, sub, { providerUpdatedAt: new Date(sub.updated_at) });
+    }
+    const slow: BillingDeps = { ...deps, provider: { ...provider, subscription: async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return provider.subscription(id);
+    } } };
+    const seen = fresh();
+    // Each read takes longer than the time given: one read a sweep, never none, and the rest in later sweeps.
+    for (const left of [1, 1, 1, 0]) expect((await reconcilePlans(slow, seen, { budgetMs: 10 })).read).toBe(left);
+    // With time enough, all in one sweep.
+    expect((await reconcilePlans(slow, fresh())).read).toBe(3);
   });
 
   it('a refused key is reported once by the sweep, not every 5 minutes, and again after it worked in between', async () => {

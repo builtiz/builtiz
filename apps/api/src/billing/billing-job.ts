@@ -218,7 +218,14 @@ type Written = { outcome: Exclude<Outcome, 'ignored'>; accountId: string | null 
  * (stress case 5). A price Builtiz does not sell: a new subscription grants nothing, and a known one keeps its stored
  * plan while its status and dates follow the provider (a price taken out of the settings never keeps a plan paid).
  */
-async function applyState(deps: BillingDeps, state: ProviderSubscription, from: EventSource | null, depth = 0): Promise<Written> {
+async function applyState(
+  deps: BillingDeps,
+  state: ProviderSubscription,
+  from: EventSource | null,
+  depth = 0,
+  /** Told once this call's own write of `state` has committed, before the settle: never for a state already stored. */
+  onWrite?: () => void,
+): Promise<Written> {
   const { db, provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
   if (depth > 3) throw new ProviderError('retry', 'subscriptions kept changing while being written');
@@ -344,7 +351,7 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
     if (!otherState || otherState.status === 'canceled') {
       if (otherState) await applyState(deps, otherState, null, depth + 1);
       else await db.update(subscriptions).set({ status: 'canceled', stoppedAt: sql`coalesce(${subscriptions.stoppedAt}, date_trunc('milliseconds', now()))`, updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
-      return applyState(deps, state, from, depth + 1);
+      return applyState(deps, state, from, depth + 1, onWrite);
     }
     // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
     // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
@@ -358,6 +365,7 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
     // The write has committed: its revenue event goes now, before the settle, so a settle that fails (and is tried
     // again, finding the same state written) does not lose it. A crash in between does.
     const report = change;
+    if (report) onWrite?.();
     if (deps.billing.mode === 'live' && report) afterCommit(() => reportRevenue(db, report));
     await settlePlanPosts(deps, written.accountId);
   }
@@ -368,7 +376,7 @@ async function applyState(deps: BillingDeps, state: ProviderSubscription, from: 
 export interface PlanCheckMemory {
   /** The subscription's row id, and when it was last read (this process's clock, in milliseconds). */
   checked: Map<string, number>;
-  /** Rows the provider did not have or refused, reported once each per process. */
+  /** Rows the provider did not have, refused, or kept failing to show for hours: reported once each per process. */
   unread: Set<string>;
   /**
    * Accounts whose plan was written while their posts could not be settled (a post being changed each time): settled
@@ -403,6 +411,8 @@ const RECHECK_OVERDUE_MS = 3_600_000;
 const MISSED_AFTER_MS = 3_600_000;
 /** A plan the provider could not be asked for, sweep after sweep, for this long is reported. */
 const FAILING_ALARM_MS = 6 * 3_600_000;
+/** No new read starts once a sweep's reads have taken this long: each may wait 15 seconds, and the sweep's job has 240. */
+const READS_BUDGET_MS = 150_000;
 
 /**
  * The worker's sweep reads stored plans from the provider again, so a webhook that never arrived (the provider gave
@@ -413,15 +423,15 @@ const FAILING_ALARM_MS = 6 * 3_600_000;
  * An overdue one is read once an hour, and first: `active` or `past_due` with its period over a day past (a renewal
  * or an end that never came), or with its scheduled cancel's date an hour past (its own event has had its time). At
  * most `limit` reads a sweep, so a restart (the memory is this process's) or many plans never flood the provider, and
- * the reads end at the first one the provider does not answer or limits, so a provider that hangs cannot hold the
- * sweep past its time. The state read goes through the job's own write (`applyState`): only a newer one is written,
+ * the reads end at the first one the provider does not answer or limits, and no read starts once the sweep's reads
+ * have taken 150 seconds, so a provider that hangs or answers slowly cannot hold the sweep past its time. The state read goes through the job's own write (`applyState`): only a newer one is written,
  * and the account's posts are settled.
  *
  * Not found by it: a subscription that has no row here (a lost first event; on live only a recorded checkout can
  * name its account, pull request 4, whose read after checkout covers it), and a refund or chargeback whose event was
  * lost (only that event's job ends the plan at the provider, which still shows it running).
  */
-export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, { limit = 20 }: { limit?: number } = {}): Promise<{ read: number; applied: number; failed: number; unsettled: number }> {
+export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, { limit = 20, budgetMs = READS_BUDGET_MS }: { limit?: number; budgetMs?: number } = {}): Promise<{ read: number; applied: number; failed: number; unsettled: number }> {
   const { db, provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
   // Never null (an empty date compares to null, and nulls would sort first).
@@ -443,19 +453,22 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   for (const id of seen.checked.keys()) if (!running.has(id)) seen.checked.delete(id);
   for (const id of seen.unread) if (!running.has(id)) seen.unread.delete(id);
   for (const id of seen.failing.keys()) if (!running.has(id)) seen.failing.delete(id);
+  const tally = { read: 0, applied: 0, failed: 0, unsettled: 0 };
   // Accounts an earlier sweep wrote but could not settle: first, whatever their row says now.
   for (const accountId of [...seen.unsettled]) {
     await settlePlanPosts(deps, accountId).then(
       () => seen.unsettled.delete(accountId),
       (error: unknown) => {
+        tally.unsettled += 1;
         if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
       },
     );
   }
   const at = Date.now();
   const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
-  const tally = { read: 0, applied: 0, failed: 0, unsettled: 0 };
   for (const row of due) {
+    // Always one read a sweep, so the first plan in line is never starved.
+    if (tally.read > 0 && Date.now() - at > budgetMs) break;
     tally.read += 1;
     let asked = false;
     try {
@@ -464,18 +477,21 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       seen.keyRefused = false;
       seen.failing.delete(row.id);
       seen.unread.delete(row.id);
-      // Against the row as it is now, not as the sweep listed it: an event's job may have written it meanwhile.
-      const [stored] = await db.select({ providerUpdatedAt: subscriptions.providerUpdatedAt, now: sql<Date>`now()` }).from(subscriptions).where(eq(subscriptions.id, row.id));
-      if (stored && state.updatedAt.getTime() > stored.providerUpdatedAt.getTime()) {
-        tally.applied += 1;
-        console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
-        // Said before the write and its settle, so a settle that fails does not lose it. A state minutes old may
-        // have its own event still on its way: only an old one says a webhook was lost. A scheduled cancel is read
-        // an hour after its date, when the provider's state is about an hour old too: the date is what says it.
-        if (row.endDue || new Date(stored.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
-      }
+      const [clock] = await db.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
       // Written if newer; the same state settles the account's posts again, which changes nothing once settled.
-      await overAMoment(() => applyState(deps, state, null));
+      // The count and the alarm come from the write itself (a conditional one), never from a read before it: a
+      // state an event's job wrote meanwhile is neither. Said once the write commits and before its settle, so a
+      // settle that fails does not lose it; a second try finds the state stored and says nothing again.
+      await overAMoment(() =>
+        applyState(deps, state, null, 0, () => {
+          tally.applied += 1;
+          console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
+          // A state minutes old may have its own event still on its way: only an old one says a webhook was lost.
+          // A scheduled cancel is read an hour after its date, when the provider's state is about an hour old
+          // too: the date is what says it.
+          if (row.endDue || new Date(clock!.now).getTime() - state.updatedAt.getTime() > MISSED_AFTER_MS) alarm('BILLING_EVENT_MISSED');
+        }),
+      );
       seen.checked.set(row.id, at);
     } catch (error) {
       if (asked) {

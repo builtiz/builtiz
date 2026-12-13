@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import type { ErrorEvent } from '@sentry/nestjs';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -306,6 +306,14 @@ describe('error reports', () => {
     await sentry.waitFor(11);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual([...Array<string>(10).fill('GET /api/burst'), 'GET /api/other']);
+    // An alarm sent each time keeps the same limit.
+    sentry.envelopes.length = 0;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (let i = 0; i < 14; i += 1) reportBillingAlarm('BILLING_PLAN_NOT_READ');
+    errors.mockRestore();
+    await sentry.waitFor(10);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual(Array<string>(10).fill('billing-not-read'));
   });
 
   it('adds no header to the calls Builtiz makes to a network, and the post goes out once', async () => {
