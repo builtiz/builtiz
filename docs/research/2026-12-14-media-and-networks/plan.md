@@ -22,13 +22,13 @@ The current order (PROGRESS "Next"; Launch Task Board): checkout, the assistant 
 | 0 | Platform paperwork (founder's hands) and two small changes | Now | His time: Google's step and TikTok's sign-up | Question 1 for Meta |
 | 1 | Image base | After Show HN (Launch 12) | 5 to 7 (converting, the public read path and the per-network choice all land here) | Questions 2 and 5; connected pieces approved |
 | 2 | Images on each live network, 3 sessions in parallel | After slice 1 merges | 5 calendar days (7 network days) | Slice 1 |
-| 3 | Video base | After launch (question 4) | 5 | Question 2 |
+| 3 | Video base | After launch, after Results (13 Dec, 11) | 5 | Question 2 |
 | 4 | Video on each live network | After slice 3 | 4 calendar days | Slice 3 |
 | 5 | YouTube | After slice 3 | 4 | Google's sign-in check |
 | 6 | TikTok | After slice 3 | 6 | TikTok app review, then the audit to go public |
-| 7 | Instagram | Once a business is verified, or for the founder's own accounts first (question 4, D) | 4 | Business Verification, then App Review, to open to others |
+| 7 | Instagram | After TikTok, before AI drafting, for the founder's own accounts (13 Dec, 11) | 4 | Business Verification, then App Review, to open to others |
 
-Images (slices 1 and 2, about 10 to 14 days with live checks) fit Launch 12's 11 to 14 days only just, and change nothing before launch. **Risk:** if slice 1 runs to 7 days or more, the window is full; then session C (Telegram, Discord, Threads) moves after the paid launch rather than the launch moving, and the founder is told the day it is known. Video and the three networks add about 23 days after launch; where they sit beside Results and AI drafting is question 4.
+Images (slices 1 and 2, about 10 to 14 days with live checks) fit Launch 12's 11 to 14 days only just, and change nothing before launch. **Risk:** if slice 1 runs to 7 days or more, the window is full; then session C (Telegram, Discord, Threads) moves after the paid launch rather than the launch moving, and the founder is told the day it is known. Video and the three networks add about 23 days after launch; they sit after Results and before AI drafting, and each works for the founder's own accounts as soon as it is built (Register 13 Dec, 11). Threads for his own account comes with session C, after the exactly-once audit's Threads fix.
 
 ## Slice 0: now
 

@@ -40,6 +40,8 @@ The options, their costs and a recommendation are in the ops records, since they
 
 ## 4. After launch: where do video and the new networks go?
 
+**Answered 13 Dec: D** (Register 13 Dec, 11).
+
 **Why it needs you:** it moves Results and AI drafting, which you placed right after launch (Register 2 Dec).
 
 **Found:** images fit Launch 12 as planned. Own accounts need no review: Meta's overview says "If your app only serves your Instagram professional account or an account you manage, Standard Access is all your app needs" (no App Review, no Business Verification; the account must be Business or Creator); YouTube uploads from an unverified project can be public since 2 Nov 2026; TikTok allows 5 posters a day, private accounts and private posts until its audit (whether its inbox "Upload" mode is also kept private is not confirmed). Video and the three networks add about 23 days of building (`plan.md`). The gates differ: YouTube needs Google's sign-in check for the upload permission (uploads are no longer kept private, since 2 Nov 2026; Google gives "up to 10 days" to "several months"); TikTok needs its app review ("a few days to two weeks") and then its audit (no time stated; posts private until then); Instagram needs a verified business, then App Review. The waits can run while other work is built. Video before launch is not offered: you kept the launch first, and video's 9 days would push it past the window images already fill (Register 10 Dec, 14).
