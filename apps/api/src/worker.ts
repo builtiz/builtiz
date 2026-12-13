@@ -86,6 +86,9 @@ async function main(): Promise<void> {
     if (owner) networks.onHeld = (held, detail) => emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
+  // Read before the first post is taken: a post with images reads its files from here.
+  const storage = storageFromEnv();
+  networks.storage = storage;
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
   // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
@@ -105,7 +108,6 @@ async function main(): Promise<void> {
     console.log(`[worker] check ${postId}: ${result}`);
   });
   // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.
-  const storage = storageFromEnv();
   if (storage) {
     await queue.startMediaWorker(async ({ mediaId }) => {
       await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);

@@ -34,6 +34,11 @@ export interface ImageRules {
   textMaxWithImages?: number;
   /** An animated GIF: `no` not taken, `alone` only as the post's one image (X), `any` like a photo. */
   gif: 'no' | 'alone' | 'any';
+  /**
+   * How long the network keeps an upload that no post uses yet, in seconds, as its documentation states it, less a
+   * margin. A retry within it uses the saved upload again. Left out: the network states none, so every try uploads again.
+   */
+  keptSeconds?: number;
 }
 
 export interface NetworkRules {

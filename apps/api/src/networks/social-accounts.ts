@@ -1,4 +1,5 @@
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
+import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
@@ -52,6 +53,8 @@ export interface Networks {
   prepareMs?: number;
   /** Plans and their limits (BILLING, `billing/plans.ts`). Undefined: billing is off, and nothing counts a plan. */
   billing?: Billing | undefined;
+  /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */
+  storage?: Storage | null | undefined;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;

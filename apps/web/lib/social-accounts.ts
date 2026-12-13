@@ -619,6 +619,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
     }
     if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
+    if (post.problem === 'image_changed') return { ...none, words: 'An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.' };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
