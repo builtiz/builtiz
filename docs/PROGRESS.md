@@ -64,6 +64,7 @@ Waiting:
 
 Alongside, when due:
 
+- Billing alarms, from the independent review of #148 (the pull request after it, 13 Dec): live billing does not start when error reports did not (a `SENTRY_DSN` Sentry cannot read); a once-per-plan alarm the 10-a-minute limit kept back is said again the next sweep.
 - Plans, open from the 13 Dec trace of plan holds: a post held for a plan stays held after the person frees a place in the month (Move to drafts, a new time), though the plan now covers it; a decision, then a change in `posts.ts`. Two race tests in the publishing engine's lane are not written yet (a plan ending against a claim; a reconnect after a plan came back and ended): both are safe by reading.
 - Mastodon base changes, one pull request (card 44.883): a `scopes` column on `server_apps`; register again when a server answers `invalid_client`; `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
 - Assistant connection, open from its reviews: the description names userinfo, introspection and end-session, which answer 404 (the library cannot leave them out); All and None for many social accounts on the permission screen; a dotted scheme reads like a host on the permission screen; a sign-in link the library refuses (an unknown app) lands a signed-in person on Write without saying why (checked 9 Dec).

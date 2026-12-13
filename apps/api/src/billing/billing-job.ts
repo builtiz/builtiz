@@ -30,6 +30,8 @@ export interface BillingDeps {
    * a new subscription is bound to no account (`unmatched`, and reported), never by the unsigned `custom_data` alone.
    */
   checkoutAccountOf?: (subscriptionId: string) => Promise<string | null>;
+  /** The wait before a settle that yielded is tried again (`overAMoment`). Only tests pass one: a barrier, not time. */
+  pause?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -49,7 +51,8 @@ export const BILLING_ALARMS = {
   BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
 } as const;
 export type BillingAlarmCode = keyof typeof BILLING_ALARMS;
-export type Alarm = (code: BillingAlarmCode) => void;
+/** Answers `dropped` when the alarm was not sent (the reports' per-minute limit): what is said once is then said again. */
+export type Alarm = (code: BillingAlarmCode) => unknown;
 
 /** Each alarm under its own route, so a burst of one (a revoked key on every event) never hides the others. */
 const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
@@ -73,13 +76,18 @@ export class BillingAlarm extends Error {
 }
 
 /**
- * Logs the alarm and reports it to Sentry (with `SENTRY_DSN`). Each one is sent (`each`): the same alarm twice in a
- * row may be two people, and Sentry's SDK would drop the second as a repeat, however much later it came.
+ * Logs the alarm and reports it to Sentry (with `SENTRY_DSN`). A repeat is sent too (`each`): the same alarm twice in
+ * a row may be two people, and Sentry's SDK would drop the second as a repeat, however much later it came. The limit
+ * of 10 a minute per alarm code still holds: past it the alarm is only in the log, and the answer is `dropped`, so the
+ * sweep's once-per-plan alarms are said again the next sweep. An alarm of an event's job that is dropped is not said
+ * again (its line and the count of the dropped are in the log).
  */
-export const reportBillingAlarm = (code: keyof typeof BILLING_ALARMS, where: 'worker' | 'api' = 'worker'): void => {
+export const reportBillingAlarm = (code: keyof typeof BILLING_ALARMS, where: 'worker' | 'api' = 'worker'): 'dropped' | undefined => {
   console.error(`[billing] ${BILLING_ALARMS[code]} (${code})`);
-  reportError(new BillingAlarm(code), { where, route: ALARM_ROUTE[code], each: true });
+  return reportError(new BillingAlarm(code), { where, route: ALARM_ROUTE[code], each: true });
 };
+
+const dropped = (answer: unknown): boolean => answer === 'dropped';
 
 type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
 
@@ -393,13 +401,14 @@ export interface PlanCheckMemory {
  * A settle yields to a change holding a post's row (`settlePlanPosts`), which is held for a moment: tried again at
  * once, a few times, before the work is left to a later run. Only a "try again" is tried again.
  */
-async function overAMoment<T>(work: () => Promise<T>, tries = 3, pauseMs = 250): Promise<T> {
+async function overAMoment<T>(deps: Pick<BillingDeps, 'pause'>, work: () => Promise<T>, tries = 3, pauseMs = 250): Promise<T> {
+  const pause = deps.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await work();
     } catch (error) {
       if (!(error instanceof ProviderError && error.kind === 'retry') || attempt >= tries) throw error;
-      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+      await pause(pauseMs);
     }
   }
 }
@@ -482,7 +491,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       // The count and the alarm come from the write itself (a conditional one), never from a read before it: a
       // state an event's job wrote meanwhile is neither. Said once the write commits and before its settle, so a
       // settle that fails does not lose it; a second try finds the state stored and says nothing again.
-      await overAMoment(() =>
+      await overAMoment(deps, () =>
         applyState(deps, state, null, 0, () => {
           tally.applied += 1;
           console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
@@ -512,18 +521,14 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       if (error.status === 401 || error.status === 403) {
         // The key refused: every other read would be refused too. Reported once, until a read works again; the
         // next sweep asks again.
-        if (!seen.keyRefused) alarm('BILLING_KEY_REFUSED');
-        seen.keyRefused = true;
+        if (!seen.keyRefused) seen.keyRefused = !dropped(alarm('BILLING_KEY_REFUSED'));
         break;
       }
       if (error.kind === 'retry') {
         // Busy or down: read again the next sweep, and reported once it has lasted hours for this plan.
         const since = seen.failing.get(row.id) ?? at;
         seen.failing.set(row.id, since);
-        if (at - since >= FAILING_ALARM_MS && !seen.unread.has(row.id)) {
-          seen.unread.add(row.id);
-          alarm('BILLING_PLAN_NOT_READ');
-        }
+        if (at - since >= FAILING_ALARM_MS && !seen.unread.has(row.id) && !dropped(alarm('BILLING_PLAN_NOT_READ'))) seen.unread.add(row.id);
         // Not reachable at all (each such read waits 15 seconds), or limiting: no more reads in this sweep.
         if (error.status === undefined || error.status === 429) break;
         continue;
@@ -531,8 +536,9 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       // The provider does not have it, or refused: the plan is kept as stored, asked again in an hour or a day, and
       // reported once per plan (a key of another Paddle account answers this for every plan).
       console.error(`[billing] subscription ${row.providerSubscriptionId} could not be read from Paddle: ${error.message}`);
+      // An alarm the limit kept back is not remembered: the plan is asked for, and said, again the next sweep.
+      if (!seen.unread.has(row.id) && dropped(alarm('BILLING_PLAN_NOT_READ'))) continue;
       seen.checked.set(row.id, at);
-      if (!seen.unread.has(row.id)) alarm('BILLING_PLAN_NOT_READ');
       seen.unread.add(row.id);
     }
   }
@@ -585,7 +591,7 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
     const given = state.updatedAt.getTime();
     if (given > stored) {
       tally.applied += 1;
-      if (confirm) await overAMoment(() => applyState(deps, state, null));
+      if (confirm) await overAMoment(deps, () => applyState(deps, state, null));
       continue;
     }
     const same = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.getTime() ?? null);
@@ -617,7 +623,7 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
   }
   for (const accountId of toSettle) {
     // Tried again at once when a post is being changed: a second run would find the columns filled and skip the settle.
-    await overAMoment(() => settlePlanPosts(deps, accountId));
+    await overAMoment(deps, () => settlePlanPosts(deps, accountId));
     tally.settled += 1;
   }
   return tally;
@@ -828,9 +834,9 @@ export async function sweepBillingEvents(
   const newStuck = stuck.filter((id) => !seen.stuck.has(id)).length;
   const newAbandoned = abandoned.filter((id) => !seen.abandoned.has(id)).length;
   // Only the events still stuck are remembered: one applied meanwhile is forgotten.
-  seen.stuck = new Set(stuck);
-  seen.abandoned = new Set(abandoned);
-  if (newStuck > 0) alarm('BILLING_EVENT_STUCK');
-  if (newAbandoned > 0) alarm('BILLING_EVENT_ABANDONED');
+  // An alarm the limit kept back is not remembered: its events are new again the next sweep.
+  const [wasStuck, wasAbandoned] = [seen.stuck, seen.abandoned];
+  seen.stuck = new Set(newStuck > 0 && dropped(alarm('BILLING_EVENT_STUCK')) ? stuck.filter((id) => wasStuck.has(id)) : stuck);
+  seen.abandoned = new Set(newAbandoned > 0 && dropped(alarm('BILLING_EVENT_ABANDONED')) ? abandoned.filter((id) => wasAbandoned.has(id)) : abandoned);
   return { requeued: again.length, stuck: newStuck, abandoned: newAbandoned };
 }
