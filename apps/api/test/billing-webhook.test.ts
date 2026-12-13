@@ -1534,14 +1534,105 @@ describe('the webhook and its job', () => {
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'canceled', current_billing_period: null, updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
     stand.subscriptions.set(sub.id, sub);
     const row = await stored(maya, sub);
-    // The late event's job writes the state after the sweep's read of Paddle and before the sweep's write.
-    const raced: BillingDeps = { ...deps, provider: { ...provider, subscription: async (id) => {
-      const state = await provider.subscription(id);
-      await handle.db.update(subscriptions).set({ status: 'canceled', providerUpdatedAt: state.updatedAt }).where(eq(subscriptions.id, row.id));
-      return state;
-    } } };
-    expect(await reconcilePlans(raced, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    // Each order by itself first. The job wrote first: the sweep writes nothing, counts nothing, reports nothing.
+    const reset = () => handle.db.update(subscriptions).set({ status: 'active', providerUpdatedAt: new Date(Date.now() - 86_400_000) }).where(eq(subscriptions.id, row.id));
+    await reset();
+    alarms.length = 0;
+    expect(await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id)).toBe('applied');
+    expect(await reconcilePlans(deps, fresh())).toMatchObject({ read: 0, applied: 0, failed: 0, unsettled: 0 });
     expect(alarms).toEqual([]);
+    // The sweep wrote first: it counts and reports, once; the late job after it reports nothing more.
+    await reset();
+    expect(await reconcilePlans(deps, fresh())).toMatchObject({ read: 1, applied: 1 });
+    await workBillingEvent(deps, (await recorded('subscription.canceled', sub.id)).id);
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+    // The race itself: the late event's job and the sweep have both read the same state from Paddle before either
+    // writes it. One write wins; the sweep counts and reports only if the write was its own.
+    for (let round = 0; round < 4; round += 1) {
+      await handle.db.update(subscriptions).set({ status: 'active', providerUpdatedAt: new Date(Date.now() - 86_400_000) }).where(eq(subscriptions.id, row.id));
+      alarms.length = 0;
+      let reads = 0;
+      let both!: () => void;
+      const bothRead = new Promise<void>((resolve) => (both = resolve));
+      const raced: BillingDeps = { ...deps, provider: { ...provider, subscription: async (id) => {
+        const state = await provider.subscription(id);
+        if ((reads += 1) === 2) both();
+        await bothRead;
+        return state;
+      } } };
+      const event = await recorded('subscription.canceled', sub.id);
+      const [tally, outcome] = await Promise.all([reconcilePlans(raced, fresh()), workBillingEvent(raced, event.id)]);
+      expect(reads).toBe(2);
+      expect(tally).toMatchObject({ read: 1, failed: 0, unsettled: 0 });
+      // One of the two wrote it. The sweep's count says whether it was the sweep; the job's answer does not say: a
+      // job that reads the row after the sweep's write committed finds the same state stored and answers `applied`
+      // too (an equal state writes nothing), and one that lost the write itself answers `older`.
+      expect([0, 1]).toContain(tally.applied);
+      expect(tally.applied === 1 ? ['applied', 'older'] : ['applied']).toContain(outcome);
+      expect(alarms).toEqual(tally.applied === 1 ? ['BILLING_EVENT_MISSED'] : []);
+      expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'canceled' });
+    }
+    // A write that fails (the plan's row held by another change past the lock's wait) is neither.
+    await handle.db.update(subscriptions).set({ status: 'active', providerUpdatedAt: new Date(Date.now() - 86_400_000) }).where(eq(subscriptions.id, row.id));
+    alarms.length = 0;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await inTransaction(handle.db, async ({ db: tx }) => {
+        await tx.select({ id: subscriptions.id }).from(subscriptions).where(eq(subscriptions.id, row.id)).for('update');
+        expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 1 });
+      });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(alarms).toEqual([]);
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'active' });
+  }, 30_000);
+
+  it('an alarm the per-minute limit did not send is not remembered as said: the sweep says it again', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const gone = standInSubscription(PRICES.builderMonth, maya.accountId);
+    const row = await stored(maya, gone);
+    const answers: Array<'dropped' | undefined> = ['dropped', undefined];
+    const limited: BillingDeps = { ...deps, alarm: (code) => { alarms.push(code); return answers.shift(); } };
+    // Paddle does not have the plan: not sent the first time, so asked and said again the next sweep, then once.
+    const seen = fresh();
+    for (let sweep = 0; sweep < 3; sweep += 1) await reconcilePlans(limited, seen);
+    expect(alarms).toEqual(['BILLING_PLAN_NOT_READ', 'BILLING_PLAN_NOT_READ']);
+    expect(seen.checked.has(row.id)).toBe(true);
+    // A refused key.
+    alarms.length = 0;
+    answers.push('dropped', undefined);
+    const key = fresh();
+    for (let sweep = 0; sweep < 3; sweep += 1) {
+      stand.next.push(401);
+      await reconcilePlans(limited, key);
+    }
+    expect(alarms).toEqual(['BILLING_KEY_REFUSED', 'BILLING_KEY_REFUSED']);
+    // Paddle failing for 6 hours.
+    alarms.length = 0;
+    answers.push('dropped', undefined);
+    const failing = fresh();
+    failing.failing.set(row.id, Date.now() - 6 * 3_600_000 - 60_000);
+    for (let sweep = 0; sweep < 3; sweep += 1) {
+      stand.next.push(500);
+      await reconcilePlans(limited, failing);
+    }
+    expect(alarms).toEqual(['BILLING_PLAN_NOT_READ', 'BILLING_PLAN_NOT_READ']);
+    // A stuck event, and an abandoned one.
+    alarms.length = 0;
+    answers.push('dropped', undefined);
+    const events: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+    const sweepEvents = () => sweepBillingEvents(handle.db, queue, limited.alarm!, events);
+    const event = await recorded('subscription.created', paddleId('sub'));
+    await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '121 minutes'` }).where(eq(billingEvents.id, event.id));
+    for (let sweep = 0; sweep < 3; sweep += 1) await sweepEvents();
+    expect(alarms).toEqual(['BILLING_EVENT_STUCK', 'BILLING_EVENT_STUCK']);
+    alarms.length = 0;
+    answers.push('dropped', undefined);
+    await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '5 days'` }).where(eq(billingEvents.id, event.id));
+    for (let sweep = 0; sweep < 3; sweep += 1) await sweepEvents();
+    expect(alarms).toEqual(['BILLING_EVENT_ABANDONED', 'BILLING_EVENT_ABANDONED']);
   });
 
   it('a settle that fails for a reason of its own after the write still reports the lost event, and the account is settled the next sweep', async () => {
@@ -1655,6 +1746,19 @@ describe('the webhook and its job', () => {
 
   // ---- Settles that yield, traced 13 Dec against the publishing engine (the audit's gap) ---------------------------
 
+  /**
+   * A barrier in place of a wait: `yielded` settles when a settle first yields to a held row (it asks for its pause),
+   * and that pause ends at `release`, once the test has let the row go. No test here depends on how fast it runs.
+   */
+  function heldOnce() {
+    let count = 0;
+    let met!: () => void;
+    let go!: () => void;
+    const yielded = new Promise<void>((resolve) => (met = resolve));
+    const released = new Promise<void>((resolve) => (go = resolve));
+    return { yielded, release: go, pauses: () => count, pause: async () => { count += 1; met(); await released; } };
+  }
+
   /** A cancel Paddle holds that Builtiz never heard of, on a stored active plan, with an X post waiting ahead. */
   async function lostCancel() {
     const maya = await api.person();
@@ -1668,18 +1772,18 @@ describe('the webhook and its job', () => {
 
   it("the sweep's read writes a cancel while a change holds a post's row for a moment: its settle is tried again at once, and the post waits", async () => {
     const { post, postId } = await lostCancel();
+    const held = heldOnce();
     let done: Promise<unknown> | undefined;
     await inTransaction(handle.db, async ({ db: tx }) => {
       await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
-      const started = Date.now();
-      done = reconcilePlans(deps, fresh()).then((tally) => ({ tally, ms: Date.now() - started }));
-      // Long enough for the first settle to meet the held row; the change then commits.
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      done = reconcilePlans({ ...deps, pause: held.pause }, fresh());
+      // The first settle has met the held row and yielded; the change then commits.
+      await held.yielded;
     });
-    const { tally, ms } = (await done) as { tally: unknown; ms: number };
-    expect(tally).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
-    // It did yield once: the second try comes a pause later (250 ms).
-    expect(ms).toBeGreaterThanOrEqual(240);
+    held.release();
+    expect(await done).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
+    // It yielded once, and the second try settled.
+    expect(held.pauses()).toBe(1);
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
   });
 
@@ -1713,16 +1817,16 @@ describe('the webhook and its job', () => {
     await stored(maya, sub, { status: 'canceled', currentPeriodStartsAt: null, currentPeriodEndsAt: null, stoppedAt: at, providerUpdatedAt: at });
     const post = await xPostAhead(maya);
     const postId = (await post()).id;
+    const held = heldOnce();
     let done: Promise<unknown> | undefined;
     await inTransaction(handle.db, async ({ db: tx }) => {
       await tx.select().from(posts).where(eq(posts.id, postId)).for('update');
-      const started = Date.now();
-      done = fillPlanMonths(deps, { confirm: true }).then((tally) => ({ ...tally, ms: Date.now() - started }));
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      done = fillPlanMonths({ ...deps, pause: held.pause }, { confirm: true });
+      await held.yielded;
     });
-    const filled = (await done) as { ms: number };
-    expect(filled).toMatchObject({ filled: 1, settled: 1 });
-    expect(filled.ms).toBeGreaterThanOrEqual(240);
+    held.release();
+    expect(await done).toMatchObject({ filled: 1, settled: 1 });
+    expect(held.pauses()).toBe(1);
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
   });
 
