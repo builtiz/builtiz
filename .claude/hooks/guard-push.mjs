@@ -8,6 +8,8 @@
 // push that forces, deletes or prunes a branch on GitHub, and before a `git add` that forces in files .gitignore keeps
 // out, such as .env, and before a `gh api` call with a method or fields, which can change or delete things on GitHub.
 // The rules in settings.json match text, so they miss these inside bundled or quoted flags (`-uf`, `"-fbody=x"`).
+// It runs on every Bash call (about 30 ms) and reads past wrappers (`timeout`, `caffeinate`, `env`, `nice` …) and full
+// paths (`/usr/bin/git`).
 // It judges only what it can read. When git or gh cannot answer (no repository, no network), or a name is only known
 // when the shell runs (`"$BRANCH"`), it lets the push through. A push inside `sh -c "…"` or a script is not seen.
 import { execFileSync } from 'node:child_process';
@@ -38,6 +40,26 @@ function ghApiWrites(args) {
     }
   }
   return false;
+}
+
+/**
+ * The command a wrapper runs (`timeout 30 git push …`, `caffeinate -i …`, `env X=1 nice -n 5 …`), with the program
+ * named by its last path part, so `/usr/bin/git` reads as `git`.
+ */
+function unwrap(words) {
+  let w = words;
+  const takesValue = { env: ['-u'], timeout: ['-s', '-k'], nice: ['-n'], stdbuf: ['-i', '-o', '-e'], caffeinate: ['-t', '-w'] };
+  for (;;) {
+    const head = (w[0] ?? '').split('/').pop();
+    if (!['env', 'timeout', 'nice', 'stdbuf', 'caffeinate', 'nohup', 'command', 'builtin', 'noglob', 'time', 'exec'].includes(head)) break;
+    let k = 1;
+    while (w[k] !== undefined && (w[k].startsWith('-') || (head === 'env' && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[k])))) {
+      k += takesValue[head]?.includes(w[k]) ? 2 : 1;
+    }
+    if (head === 'timeout') k++;
+    w = w.slice(k);
+  }
+  return w.length ? [w[0].split('/').pop(), ...w.slice(1)] : w;
 }
 
 /** A destination as git reads it on GitHub: `refs/heads/dev` and `heads/dev` both name dev. */
@@ -265,7 +287,7 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
     if (assignment) env[assignment[1]] = assignment[2];
     else if (!KEYWORDS.has(all[k])) break;
   }
-  const words = all.slice(k);
+  const words = unwrap(all.slice(k));
   if (words[0] === 'cd') dir = moveTo(dir, words[1]);
   if (words[0] === 'gh' && words[1] === 'api' && ghApiWrites(words.slice(2))) {
     asks.push('`gh api` with a method or fields can change or delete things on GitHub.');

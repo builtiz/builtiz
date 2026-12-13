@@ -119,3 +119,19 @@ test('gh api reads pass without a question', () => {
     assert.deepEqual(decide(command), { decision: 'through' }, command);
   }
 });
+
+test('a wrapper or a full path in front changes nothing', () => {
+  for (const [command, decision] of [
+    ['timeout 30 gh api repos/builtiz/builtiz/issues "-fx=y"', 'ask'],
+    ['timeout -k 5 30 git push origin claude/x -uf', 'ask'],
+    ['caffeinate -i git push origin -qd claude/x', 'ask'],
+    ['/opt/homebrew/bin/gh api repos/builtiz/builtiz/issues -X POST', 'ask'],
+    ['env GIT_TRACE=0 nice -n 5 git add -f .env', 'ask'],
+    ['nohup stdbuf -o L /usr/bin/git push origin HEAD:dev', 'block'],
+    ['gh "api" repos/builtiz/builtiz/issues -fx=y', 'ask'],
+    ['caffeinate -i pnpm test', 'through'],
+    ['timeout 60 git push -u origin claude/fix-feed', 'through'],
+  ]) {
+    assert.equal(decide(command).decision, decision, command);
+  }
+});
