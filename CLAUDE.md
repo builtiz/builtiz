@@ -43,7 +43,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 ## Code rules
 
-- **Green before push:** `pnpm typecheck`, `pnpm build`, `pnpm test` and `pnpm check:copy` pass locally. CI runs the same and builds the Docker image.
+- **Green before push:** `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy` and `pnpm check:captures` pass locally. CI runs the same, the browser tests and the Docker image; how regressions are caught from there to production is in `docs/testing.md`.
 - **Test first** for publishing, scheduling, auth and billing, and for any rule that protects a person's work. Tests run against real Postgres, never mocks of it.
 - **Exactly once:** a post goes out once or is marked failed, never twice. Publishing claims a post with a conditional status update before calling a network; keep that claim, and add a test for any new path to a network.
 - **Queue behind one module:** only `packages/queue` imports pg-boss. Everything else calls its functions.
@@ -52,7 +52,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **One product, one look:** every screen is built from the shared components and tokens in `docs/design-system.md`. The menu holds places, never a person's content.
 - **One word per idea, in code too.** A thing has one name in the database, the API, the code and the docs; check the names in use before adding one. "Version" means a network's wording as people see it, never an earlier save: the save counter is `revision`, and a draft's words are in `draft_texts`.
 - **Plain words for users:** UI and email text, and API and MCP answers, follow `docs/ui-copy.md`. Never show internal terms, error codes or a network's raw error text.
-- **A slice follows `docs/slice-recipe.md`, in its order:** design for the person, not the slice (everything people expect, fewest clicks); check a screen the way a person uses it and read its words on the screen; run the reviews and the copy pass unasked and judge each finding; show the founder a screen only once its reviews are quiet (a public page's wireframes and previews come earlier, `docs/site-guide.md`); measure speed, never assume it.
+- **A slice follows `docs/slice-recipe.md`, in its order:** design for the person, not the slice (everything people expect, the small extras built now, fewest clicks); check a screen the way a person uses it and read its words on the screen; run the reviews and the copy pass unasked and judge each finding; show the founder a screen only once its reviews are quiet (a public page's wireframes and previews come earlier, `docs/site-guide.md`); measure speed, never assume it.
 - **Postiz** is a source of ideas and behaviour. All code here is written fresh. Never copy its code.
 - **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to the founder to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
 
