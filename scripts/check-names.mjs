@@ -11,7 +11,8 @@
 // texts are skipped: a file named LICENSE, LICENCE, COPYING or NOTICE, with no extension or .txt or .md, at the root or
 // in a `licenses` or `licences` folder. A file such as notice.tsx is scanned.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const LOCAL_FILE = '.check-names.local';
 const LICENCE_NAME = /^(LICEN[CS]E|COPYING|NOTICE)(\.(txt|md))?$/i;
@@ -80,12 +81,15 @@ function main() {
     console.error('check-names: BLOCKED_NAMES is empty in CI; the check cannot run.');
     process.exit(1);
   }
+  // GitHub masks a secret only as its whole value. Ask it to mask each word too, before anything else is printed.
+  if (inCi) for (const name of names) console.log(`::add-mask::${name}`);
   const pattern = patternFor(names);
+  const everywhere = new RegExp(pattern.source, 'gi');
   const found = [];
   const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0');
   for (const file of files) {
     // A file's path can name someone too.
-    if (pattern.test(file)) found.push(`${file} (its path)`);
+    if (pattern.test(file)) found.push(`${file.replace(everywhere, '***')} (its path)`);
     if (isLicenceText(file)) continue;
     let bytes;
     try {
@@ -93,7 +97,7 @@ function main() {
     } catch {
       continue; // listed but not on disk (deleted in the working tree)
     }
-    for (const where of namesIn(bytes, pattern)) found.push(`${file}:${where}`);
+    for (const where of namesIn(bytes, pattern)) found.push(`${file.replace(everywhere, '***')}:${where}`);
   }
   const range = args[0] === '--commits' ? args[1] : undefined;
   if (range) {
@@ -112,4 +116,5 @@ function main() {
   console.log(`check-names: ${files.length} tracked files${range ? ` and the commits ${range}` : ''}, none names the founder.`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// Compared as real paths, so a folder with a space in its name, or a link to this file, still runs the check.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main();

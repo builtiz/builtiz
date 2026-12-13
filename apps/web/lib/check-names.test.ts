@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +23,10 @@ type Options = {
   localFile?: string;
   /** Run as GitHub Actions does. */
   ci?: boolean;
-  /** Run as a pull request from a fork does. */
+  /** Run as a pull request from a fork does (true), or as any other CI run does (false). */
   fork?: boolean;
+  /** The script's path, when it is not the repo's own. */
+  script?: string;
 };
 
 function run(files: Record<string, string | Buffer>, options: Options = {}) {
@@ -47,8 +49,8 @@ function run(files: Record<string, string | Buffer>, options: Options = {}) {
   const names = options.names === undefined ? NAME : options.names;
   if (names !== null) env.BLOCKED_NAMES = names;
   if (options.ci) env.GITHUB_ACTIONS = 'true';
-  if (options.fork) env.PR_FROM_FORK = 'true';
-  const args = [join(repo, 'scripts/check-names.mjs'), ...(options.commitMessage ? ['--commits', 'HEAD~1..HEAD'] : [])];
+  if (options.fork !== undefined) env.PR_FROM_FORK = String(options.fork);
+  const args = [options.script ?? join(repo, 'scripts/check-names.mjs'), ...(options.commitMessage ? ['--commits', 'HEAD~1..HEAD'] : [])];
   const result = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', env });
   return { failed: result.status !== 0, out: `${result.stdout}${result.stderr}` };
 }
@@ -60,14 +62,41 @@ afterEach(() => {
 
 describe('the name check', () => {
   it('passes a repo that names no one', () => {
-    expect(run({ 'docs/a.md': 'The founder decided.\n' }).failed).toBe(false);
+    const result = run({ 'docs/a.md': 'The founder decided.\n' });
+    expect(result.failed).toBe(false);
+    // It says what it read, so a run that did nothing cannot look like a pass.
+    expect(result.out).toContain('3 tracked files, none names the founder.');
   });
 
   it('finds the name in any case, in text and in a path, and says where', () => {
     const result = run({ 'docs/a.md': `one\nasked ${NAME.toUpperCase()} today\n`, [`docs/${NAME.toLowerCase()}-notes.md`]: 'x\n' });
     expect(result.failed).toBe(true);
     expect(result.out).toContain('docs/a.md:2');
-    expect(result.out).toContain('(its path)');
+    // A path that holds the word is shown with the word struck out: a CI log is public, and GitHub masks only the
+    // secret's whole value.
+    expect(result.out).toContain('docs/***-notes.md (its path)');
+    expect(result.out.toLowerCase()).not.toContain(NAME.toLowerCase());
+  });
+
+  it('in CI, asks GitHub to mask each word before it prints anything else', () => {
+    const result = run({ 'docs/a.md': 'The founder decided.\n' }, { names: `${NAME},Vandersnoot`, ci: true });
+    expect(result.out.startsWith(`::add-mask::${NAME}\n::add-mask::Vandersnoot\n`)).toBe(true);
+    expect(run({ 'docs/a.md': 'The founder decided.\n' }).out).not.toContain('::add-mask::');
+  });
+
+  it('runs from a folder with a space in its name, and through a link', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'check names '));
+    try {
+      copyFileSync(join(repo, 'scripts/check-names.mjs'), join(folder, 'check-names.mjs'));
+      symlinkSync(join(folder, 'check-names.mjs'), join(folder, 'link.mjs'));
+      for (const script of ['check-names.mjs', 'link.mjs']) {
+        const result = run({ 'docs/a.md': `by ${NAME}\n` }, { script: join(folder, script) });
+        expect(result.failed, script).toBe(true);
+        expect(result.out).toContain('docs/a.md:1');
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it('skips only third-party licence texts: notice.tsx and a licence-looking code file are read', () => {
@@ -129,7 +158,11 @@ describe('the name check', () => {
     expect(result.failed).toBe(true);
     expect(result.out).toContain('check-names: BLOCKED_NAMES is empty in CI; the check cannot run.');
     // An ignored local file does not stand in for the secret in CI.
-    expect(run({}, { names: null, ci: true, localFile: `${NAME}\n` }).failed).toBe(true);
+    const withFile = run({}, { names: null, ci: true, localFile: `${NAME}\n` });
+    expect(withFile.failed).toBe(true);
+    expect(withFile.out).toContain('BLOCKED_NAMES is empty in CI');
+    // What GitHub passes on a push, and on a pull request from this repo.
+    expect(run({}, { names: '', ci: true, fork: false }).failed).toBe(true);
   });
 
   it('with no words in CI on a pull request from a fork, warns and passes', () => {
