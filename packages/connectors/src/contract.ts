@@ -42,6 +42,16 @@ export const PROBLEMS = [
   'duplicate',
   /** The person's plan does not cover the post (an X post on Free, or past the month's X posts). The engine's, never a connector's: it waits on hold, for the person (held at its time) or for the plan (held ahead of it). */
   'needs_plan',
+  /**
+   * Builtiz restored its data from a backup and can no longer tell whether the person changed this post after it, or
+   * whether it already went out (docs/backup-and-restore.md). The engine's, never a connector's: the post waits on hold
+   * until the person says "Post as planned", gives it a new time or moves it to drafts.
+   */
+  'posting_paused',
+  /** Builtiz was more than 24 hours late with the post, so it was not posted (Register 13 Dec 2026, 18). The engine's: it waits on hold for the person. */
+  'too_late',
+  /** Builtiz could not reach the network for 24 hours of tries, each of which sent nothing. The engine's: the post is failed. */
+  'network_unreachable',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -523,4 +533,12 @@ export interface Connector {
    * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
    */
   findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
+  /**
+   * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
+   * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts
+   * created at or after `sentAfter`. It answers `absent` only when it read every post back to `sentAfter`; when
+   * there are more than it reads, `cannot_check`, and the person is asked. A network without it cannot say. Throws on a
+   * read that failed.
+   */
+  findPostByWords?(ctx: CallContext, lookup: Pick<PostLookup, 'text' | 'sentAfter'>): Promise<Found | 'absent' | 'cannot_check'>;
 }

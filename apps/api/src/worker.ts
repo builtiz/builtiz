@@ -9,6 +9,7 @@ import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
 import { networkRouter, ownerTold } from './networks/network-router.js';
 import { loadNetworks } from './networks/networks.js';
+import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
@@ -72,10 +73,13 @@ async function main(): Promise<void> {
   const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
   // And reminded before a sign-in that only they can renew (LinkedIn's) ends.
   let remind: (() => Promise<number>) | undefined;
+  // And told, once a sweep, when it stopped posts that were more than 24 hours late.
+  let tellLate: PublisherDeps['tellLate'];
   if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
   else if (smtpUrl && mailFrom && appUrl) {
     const mailer = smtpMailer(smtpUrl, mailFrom);
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
+    tellLate = (late) => emailLatePosts(db, mailer, new URL(appUrl).origin, late);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
     // The owner of this copy hears once when Builtiz's own account at a network cannot post (X out of credit).
     const owner = process.env.OWNER_EMAIL?.trim();
@@ -88,7 +92,7 @@ async function main(): Promise<void> {
   // queue's own errors while it shuts down included, on purpose: a stop that fails is worth seeing, and at most 10 a
   // minute from one job leave.
   let stopping = false;
-  const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}) };
+  const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}), ...(tellLate ? { tellLate } : {}) };
   const endedByStop = (error: unknown) => isStopAbort(stopping, error);
 
   await queue.startPublishWorker(async ({ postId }, signal) => {

@@ -1,0 +1,691 @@
+import { connectors as realConnectors } from '@builtiz/connectors';
+import { FakeConnector } from '@builtiz/connectors/testing';
+import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { CHECK_QUEUE, createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { readTokenKeys } from '../src/networks/secrets.js';
+import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { postAsPlanned } from '../src/posts.js';
+import { checkPost, claimPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { emailRestored, restoreEmail, restoredAccounts, settleRestore, WorkerRunning } from '../src/restore-settle.js';
+import { memoryMailer } from '../src/sign-in/mailer.js';
+import { sweep } from '../src/sweeper.js';
+import { forgetEveryone, freshDb, queuedJobs, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+
+/**
+ * The settle step of a restore (docs/backup-and-restore.md; Register 13 Dec 2026, 17). A backup is a moment in the
+ * past: a post the copy shows as waiting may have gone out after it, and anything the person changed after it is gone.
+ * After the settle step no post goes out twice, none goes out that the person may have changed, and none is lost.
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let fake: FakeConnector;
+let routed: Networks;
+let deps: PublisherDeps;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  api = await testApp(handle, queue);
+});
+beforeEach(async () => {
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+  await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
+  // No worker runs beside these tests: a report left by another test file would make the settle step refuse.
+  await handle.pool.query(`delete from job_runs where name in ('worker', 'restore-settle')`);
+});
+afterAll(async () => {
+  await api.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+type Place = { id: string; accountId: string };
+
+/** A connected social account on a made-up network, for an account of its own or the one named. */
+async function connected(connector: FakeConnector, accountId?: string): Promise<Place> {
+  fake = connector;
+  routed = {
+    keys: readTokenKeys(TEST_TOKEN_KEYS),
+    offered: ['bluesky'],
+    connectors: { ...realConnectors(), bluesky: connector },
+    base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() },
+  };
+  deps = { db: handle.db, network: networkRouter(handle.db, routed, new FakeNetwork()), queue };
+  const owner = accountId ?? (await handle.db.insert(accounts).values({}).returning())[0]!.id;
+  const result = await saveConnection(handle.db, queue, routed, owner, 'bluesky', await connector.connect({ handle: `fake${Math.random()}.test` }));
+  if (result.kind !== 'connected') throw new Error(result.kind);
+  return result.row;
+}
+
+/** A post as the copy holds it: scheduled, with no key and no try, due `minutes` from the database's now (negative: in the past). */
+async function copied(place: Place, minutes: number, text = `words ${Math.random()}`): Promise<string> {
+  const post = await seedPost(handle, { text, publishAt: new Date(), accountId: place.accountId, socialAccountId: place.id, network: 'bluesky' });
+  await handle.pool.query(`update posts set publish_at = now() + make_interval(secs => $2) where id = $1`, [post.id, minutes * 60]);
+  return post.id;
+}
+
+const read = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+const HOUR = 3_600_000;
+/** The backup was made 6 hours ago. */
+const backupAt = () => new Date(Date.now() - 6 * HOUR);
+const settle = (confirm = true, at = backupAt()) => settleRestore({ db: handle.db, queue }, { backupAt: at, confirm });
+/** The network holds these words, posted `minutesAgo` minutes ago, under a key the copy never saw. */
+const onNetwork = (text: string, minutesAgo: number) => fake.postedByHand(text, new Date(Date.now() - minutesAgo * 60_000));
+
+describe('posts that were due', () => {
+  it('a post due after the backup and sent: found by its words, Posted, and never sent again', async () => {
+    const place = await connected(new FakeConnector('exact', { wordsRead: true }));
+    const id = await copied(place, -120, 'Shipped after the backup');
+    onNetwork('Shipped after the backup', 119);
+    const result = await settle();
+    expect(result.checking).toEqual({ bluesky: 1 });
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', postKey: null });
+    expect((await read(id)).restoredAt).not.toBeNull();
+    expect(await queuedJobs(handle, CHECK_QUEUE, id)).toHaveLength(1);
+    expect(await checkPost(deps, id)).toBe('posted');
+    expect(await read(id)).toMatchObject({ status: 'posted', url: expect.stringContaining('https://fake.example/') });
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(fake.creates).toBe(0);
+  });
+
+  it('on a network that cannot be asked, the person is asked, and nothing is sent', async () => {
+    const place = await connected(new FakeConnector('none'));
+    const id = await copied(place, -120);
+    await settle();
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(fake.creates).toBe(0);
+  });
+
+  it('a network read by key that has no read by words is never taken to say "not there"', async () => {
+    const place = await connected(new FakeConnector('exact'));
+    const id = await copied(place, -120);
+    await settle();
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+  });
+
+  it('a post the network does not have waits on hold for the person: it is never sent again unasked', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const id = await copied(place, -120);
+    await settle();
+    expect(await checkPost(deps, id)).toBe('on_hold');
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    await sweep(deps);
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(fake.creates).toBe(0);
+  });
+
+  it('a post whose words the person changed after the backup, and that went out with them, is not sent with the old words', async () => {
+    const place = await connected(new FakeConnector('exact', { wordsRead: true }));
+    // The copy holds the words as they were at the backup; the network holds what was posted.
+    const id = await copied(place, -120, 'The words at the backup');
+    onNetwork('The words after an edit', 119);
+    await settle();
+    expect(await checkPost(deps, id)).toBe('on_hold');
+    await sweep(deps);
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(fake.creates).toBe(0);
+    expect(fake.posts).toHaveLength(1);
+  });
+
+  it('a post due before the backup, still waiting in it, and sent after it: found and Posted', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const id = await copied(place, -8 * 60, 'Late at the backup');
+    onNetwork('Late at the backup', 300);
+    await settle();
+    expect(await checkPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(0);
+  });
+
+  it('a post being sent or being checked at the backup is checked, and its open tries are closed', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const preparing = await copied(place, -400);
+    const sending = await copied(place, -400);
+    const checking = await copied(place, -400);
+    const asked = await copied(place, -400);
+    await handle.db.update(posts).set({ status: 'publishing', attempts: 1 }).where(sql`${posts.id} in (${preparing}, ${sending})`);
+    await handle.db.insert(publishAttempts).values({ postId: preparing, phase: 'preparing' });
+    await handle.db.insert(publishAttempts).values({ postId: sending, phase: 'sending', armedAt: new Date(Date.now() - 400 * 60_000) });
+    await handle.db.update(posts).set({ status: 'unconfirmed' }).where(eq(posts.id, checking));
+    await handle.db.update(posts).set({ status: 'unconfirmed', problem: 'unclear' }).where(eq(posts.id, asked));
+    const result = await settle();
+    expect(result.checking).toEqual({ bluesky: 4 });
+    for (const id of [preparing, sending, checking]) {
+      expect((await read(id)).status, id).toBe('unconfirmed');
+      expect(await queuedJobs(handle, CHECK_QUEUE, id), id).toHaveLength(1);
+    }
+    // One the person was already asked about stays theirs: no read is queued.
+    expect(await read(asked)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(await queuedJobs(handle, CHECK_QUEUE, asked)).toHaveLength(0);
+    const tries = await handle.db.select().from(publishAttempts);
+    expect(tries.map((one) => [one.phase, one.outcome])).toEqual([['done', 'unknown'], ['done', 'unknown']]);
+    // A try the settle step closed can no longer arm or be taken back to Scheduled by the sweeper.
+    await sweep(deps);
+    expect((await read(preparing)).status).toBe('unconfirmed');
+    // The one that was being sent, and is not on its network: it waits for the person. Its try was armed before the
+    // restore, so it is not failed with "Nothing was posted".
+    expect(await checkPost(deps, sending)).toBe('on_hold');
+    expect(await read(sending)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+  });
+
+  it('a send still at the network when the check held the post: its "posted" answer is kept, and the person is not asked to post it again', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const id = await copied(place, 0);
+    // A worker that should have been stopped has the post at the network while the settle step and its check run.
+    let held: unknown;
+    const racing: PublisherDeps = {
+      ...deps,
+      network: {
+        ...deps.network,
+        prepare: deps.network.prepare?.bind(deps.network),
+        findPost: deps.network.findPost?.bind(deps.network),
+        publish: async (...args: Parameters<PublisherDeps['network']['publish']>) => {
+          await settle();
+          held = await checkPost(deps, id);
+          return deps.network.publish(...args);
+        },
+      },
+    };
+    await publishPost(racing, id);
+    expect(held).toBe('on_hold');
+    expect(fake.creates).toBe(1);
+    expect(await read(id)).toMatchObject({ status: 'posted', problem: null, url: expect.stringContaining('https://fake.example/') });
+  });
+
+  it('a try armed in the same millisecond as the restore\'s mark was before it: the post is held, not failed', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const id = await copied(place, -120);
+    await settle();
+    // The mark is rounded to the millisecond; the try's time, a fraction later inside it, is from before the restore.
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at, armed_at, finished_at) select id, 'done', 'unknown', restored_at, restored_at + interval '400 microseconds', restored_at from posts where id = $1`, [id]);
+    expect(await checkPost(deps, id)).toBe('on_hold');
+  });
+
+  it('two restored posts with the same words, one on the network: the second is never taken for the first', async () => {
+    const place = await connected(new FakeConnector('exact', { wordsRead: true }));
+    const first = await copied(place, -120, 'Said twice');
+    const second = await copied(place, -110, 'Said twice');
+    onNetwork('Said twice', 100);
+    await settle();
+    expect(await checkPost(deps, first)).toBe('posted');
+    expect(await checkPost(deps, second)).toBe('skipped');
+    expect(await read(second)).toMatchObject({ status: 'unconfirmed', problem: 'unclear', url: null });
+    expect(fake.creates).toBe(0);
+  });
+
+  it('a post the copy holds on hold, whose time fell after the backup, is checked too: its hold may have ended, and the post gone out, since', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const went = await copied(place, -120, 'Reconnected and posted after the backup');
+    const never = await copied(place, -120);
+    const old = await copied(place, -8 * 60);
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_reconnecting' }).where(sql`${posts.id} in (${went}, ${never}, ${old})`);
+    onNetwork('Reconnected and posted after the backup', 119);
+    const result = await settle();
+    expect(result.checking).toEqual({ bluesky: 2 });
+    expect(await checkPost(deps, went)).toBe('posted');
+    expect(await checkPost(deps, never)).toBe('on_hold');
+    expect(await read(never)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    // On hold since before the backup: nothing happened to it after the copy was made that the copy does not show.
+    expect(await read(old)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting', restoredAt: null });
+    expect(fake.creates).toBe(0);
+  });
+
+  it('leaves posts that are posted, failed or moved to drafts as they are', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const ids = { posted: await copied(place, -120), failed: await copied(place, -120), canceled: await copied(place, 60) };
+    for (const [status, id] of Object.entries(ids)) await handle.pool.query(`update posts set status = $2 where id = $1`, [id, status]);
+    const before = await handle.db.select().from(posts).orderBy(posts.id);
+    expect(await settle()).toEqual({ checking: {}, held: {}, later: {}, accounts: [], alreadySettled: false });
+    expect(await handle.db.select().from(posts).orderBy(posts.id)).toEqual(before);
+  });
+
+  it('settles the same after a sweep already ran on the copy', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const preparing = await copied(place, -400);
+    await handle.db.update(posts).set({ status: 'publishing', attempts: 1 }).where(eq(posts.id, preparing));
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, claimed_at) values ($1, 'preparing', now() - interval '400 minutes')`, [preparing]);
+    // The worker was started, paused, before the settle step: its sweeper takes the claim back to Scheduled.
+    await sweep({ ...deps, paused: () => true });
+    expect((await read(preparing)).status).toBe('scheduled');
+    await settle();
+    expect((await read(preparing)).status).toBe('unconfirmed');
+    expect(await checkPost(deps, preparing)).toBe('on_hold');
+    expect(fake.creates).toBe(0);
+  });
+
+  it('a later try of a restored post that the network then does not have fails as any other: the hold is for the restore\'s own check', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const id = await copied(place, 60);
+    await settle();
+    // The person said "Post as planned", its time came, and the reply was lost without the post being stored.
+    await handle.pool.query(`update posts set status = 'scheduled', problem = null, publish_at = now() - interval '1 second' where id = $1`, [id]);
+    fake.next('unknown_unsent');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('failed');
+    expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+  });
+});
+
+describe('posts still ahead', () => {
+  it('a post due within 24 hours waits on hold, one due later keeps its time, and a job that fires sends neither', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const soon = await copied(place, 30);
+    const edge = await copied(place, 24 * 60 - 1);
+    const later = await copied(place, 24 * 60 + 2);
+    const result = await settle();
+    expect(result.held).toEqual({ bluesky: 2 });
+    expect(await read(soon)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await read(edge)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(result.later).toEqual({ bluesky: 1 });
+    // It keeps its time, and is marked only so the email can count it.
+    expect(await read(later)).toMatchObject({ status: 'scheduled', problem: null });
+    expect((await read(later)).restoredAt).not.toBeNull();
+    expect(await queuedJobs(handle, CHECK_QUEUE, later)).toHaveLength(0);
+    // Its time comes (the copy's own job fires): nothing is claimed.
+    await handle.pool.query(`update posts set publish_at = now() - interval '1 second' where id = $1`, [soon]);
+    expect(await claimPost(deps, soon)).toBe('skipped');
+    expect(fake.creates).toBe(0);
+  });
+
+  it('a reconnect of the post\'s own account leaves a post Builtiz paused on hold', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, place.id));
+    const id = await copied(place, 60);
+    await settle();
+    const result = await saveConnection(handle.db, queue, routed, place.accountId, 'bluesky', { account: { networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: '' }, secrets: { pass: 'new' }, signInEndsAt: null });
+    expect(result).toMatchObject({ kind: 'connected', scheduledAgain: 0 });
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
+  });
+
+  it('a post the copy holds on hold for a reconnect or a plan, due within 24 hours, is paused too: neither a reconnect nor a plan sends it without a yes', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, place.id));
+    const reconnect = await copied(place, 60);
+    const plan = await copied(place, 90);
+    const later = await copied(place, 30 * 60);
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_reconnecting' }).where(sql`${posts.id} in (${reconnect}, ${later})`);
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_plan' }).where(eq(posts.id, plan));
+    const result = await settle();
+    expect(result).toMatchObject({ held: { bluesky: 2 }, later: { bluesky: 1 } });
+    const saved = await saveConnection(handle.db, queue, routed, place.accountId, 'bluesky', { account: { networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: '' }, secrets: { pass: 'new' }, signInEndsAt: null });
+    // The one due later is the reconnect's to send, as before the restore; the two due soon wait for the person.
+    expect(saved).toMatchObject({ kind: 'connected', scheduledAgain: 1, stillOnHold: 0 });
+    expect(await read(reconnect)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await read(plan)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, reconnect)).toHaveLength(0);
+  });
+});
+
+describe('the command', () => {
+  it('refuses to settle beside a worker that reported in the last 2 minutes, and changes nothing; a dry run still counts', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const due = await copied(place, -60);
+    await handle.pool.query(`insert into job_runs (name, period_seconds, first_run_at, last_run_at) values ('worker', 60, now(), now()) on conflict (name) do update set last_run_at = now()`);
+    await expect(settle()).rejects.toBeInstanceOf(WorkerRunning);
+    expect(await read(due)).toMatchObject({ status: 'scheduled', restoredAt: null });
+    expect((await settle(false)).checking).toEqual({ bluesky: 1 });
+    // A report that came back with the copy, from before the backup's time, is not a running worker.
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '7 hours' where name = 'worker'`);
+    expect((await settle()).checking).toEqual({ bluesky: 1 });
+  });
+
+  it('a copy with nothing to settle is settled too: a second run does not take posts made since for the copy\'s', async () => {
+    const place = await connected(new FakeConnector('words'));
+    // A dry run leaves no record: the real run after it still settles.
+    expect(await settle(false)).toMatchObject({ alreadySettled: false, accounts: [] });
+    expect(await settle()).toMatchObject({ alreadySettled: false, accounts: [] });
+    const since = await copied(place, 60);
+    const again = await settle();
+    expect(again.alreadySettled).toBe(true);
+    expect(again.settledAt!.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    expect(await read(since)).toMatchObject({ status: 'scheduled', restoredAt: null });
+  });
+
+  it('says when a worker reported after the backup\'s time and has stopped since: it ran on the copy before the settle', async () => {
+    const place = await connected(new FakeConnector('words'));
+    await copied(place, 60);
+    expect((await settle(false)).workerRanAt).toBeUndefined();
+    await handle.pool.query(`insert into job_runs (name, period_seconds, last_run_at) values ('worker', 30, now() - interval '1 hour')`);
+    const result = await settle();
+    expect(result.alreadySettled).toBe(false);
+    expect(result.workerRanAt!.getTime()).toBeLessThan(Date.now() - 59 * 60_000);
+    // A report from before the backup's time came back with the copy: nothing to say.
+    await handle.db.execute(sql`truncate table ${posts} cascade`);
+    await handle.pool.query(`delete from job_runs where name = 'restore-settle'`);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '7 hours' where name = 'worker'`);
+    expect((await settle()).workerRanAt).toBeUndefined();
+  });
+
+  it('a post on the test network, which posts nowhere, is not paused', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const test = await seedPost(handle, { text: 'test network', publishAt: new Date(Date.now() + HOUR), accountId: place.accountId });
+    const result = await settle();
+    expect(result.held).toEqual({});
+    expect(await read(test.id)).toMatchObject({ status: 'scheduled', problem: null });
+  });
+
+  it('a due post on the test network is not sent to be checked, and one caught mid-send there is never paused', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const due = await seedPost(handle, { text: 'test network, due', publishAt: new Date(Date.now() - HOUR), accountId: place.accountId });
+    const sending = await seedPost(handle, { text: 'test network, sending', publishAt: new Date(Date.now() - HOUR), accountId: place.accountId });
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, sending.id));
+    const result = await settle();
+    expect(result.checking).toEqual({ fake: 1 });
+    // Due and never tried: it stays scheduled, with no pause and nothing for the restore email to count.
+    expect(await read(due.id)).toMatchObject({ status: 'scheduled', problem: null });
+    expect(await checkPost(deps, due.id)).toBe('skipped');
+    // Mid-send: its outcome is unknown, so it is read. The test network remembers nothing after a restart, and a
+    // post with no social account has no line or button for a pause: absent fails it, as before a restore.
+    expect(await checkPost(deps, sending.id)).toBe('failed');
+    expect(await read(sending.id)).toMatchObject({ status: 'failed' });
+    expect((await read(sending.id)).problem).not.toBe('posting_paused');
+  });
+
+  it('a dry run counts and writes nothing', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const due = await copied(place, -60);
+    const soon = await copied(place, 60);
+    const result = await settle(false);
+    expect(result).toMatchObject({ checking: { bluesky: 1 }, held: { bluesky: 1 }, accounts: [place.accountId] });
+    expect(await read(due)).toMatchObject({ status: 'scheduled', restoredAt: null });
+    expect(await read(soon)).toMatchObject({ status: 'scheduled', restoredAt: null });
+    expect(await queuedJobs(handle, CHECK_QUEUE, due)).toHaveLength(0);
+  });
+
+  it('run twice, the second run changes nothing: not a post the person released, nor one that turned due, and nobody is named again', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const due = await copied(place, -60);
+    const released = await copied(place, 60);
+    const later = await copied(place, 25 * 60);
+    expect((await settle()).accounts).toEqual([place.accountId]);
+    await handle.db.update(posts).set({ status: 'scheduled', problem: null }).where(eq(posts.id, released));
+    // Three hours pass: the 24 hours are counted from the first run, so a post that was 25 hours ahead then, and is 22
+    // hours ahead now, is not held by the second.
+    await handle.pool.query(`update posts set restored_at = restored_at - interval '3 hours' where restored_at is not null`);
+    await handle.pool.query(`update posts set publish_at = publish_at - interval '3 hours' where id = $1`, [later]);
+    // The API is up again: a post scheduled since the first run is no part of the restore.
+    const fresh = await copied(place, 120);
+    const sending = await copied(place, 0);
+    await claimPost(deps, sending);
+    const before = await handle.db.select().from(posts).orderBy(posts.id);
+    const tries = await handle.db.select().from(publishAttempts);
+    const second = await settle();
+    expect(second).toMatchObject({ checking: {}, held: {}, later: {}, accounts: [], alreadySettled: true });
+    expect(await handle.db.select().from(publishAttempts)).toEqual(tries);
+    expect(await read(fresh)).toMatchObject({ status: 'scheduled', restoredAt: null });
+    expect(await restoredAccounts(handle.db, backupAt())).toEqual([place.accountId]);
+    expect(await handle.db.select().from(posts).orderBy(posts.id)).toEqual(before);
+    expect((await read(later)).status).toBe('scheduled');
+    expect(await queuedJobs(handle, CHECK_QUEUE, due)).toHaveLength(1);
+  });
+
+  it('a mark from an earlier restore, which came back inside the backup, does not exempt a post', async () => {
+    const place = await connected(new FakeConnector('words'));
+    const id = await copied(place, -60);
+    await handle.pool.query(`update posts set restored_at = now() - interval '5 days' where id = $1`, [id]);
+    await settle();
+    expect((await read(id)).status).toBe('unconfirmed');
+    expect(Date.now() - (await read(id)).restoredAt!.getTime()).toBeLessThan(60_000);
+  });
+
+  it('refuses a backup time that is not in the past', async () => {
+    await expect(settle(true, new Date(Date.now() + 60_000))).rejects.toThrow(/in the past/);
+  });
+
+  it('emails each owner of an affected account once, with the backup\'s time in their city', async () => {
+    const person = await api.person();
+    await handle.db.update(accounts).set({ timeZone: 'Asia/Kolkata' }).where(eq(accounts.id, person.accountId));
+    const place = await connected(new FakeConnector('words'), person.accountId);
+    await copied(place, -60);
+    await copied(place, 60);
+    await copied(place, 90);
+    const at = new Date('2026-12-12T21:30:00Z');
+    const result = await settle(true, at);
+    const mailer = memoryMailer();
+    const sent = await emailRestored(handle.db, mailer, 'https://app.example', result.accounts, at);
+    expect(sent).toEqual({ sent: 1, failed: 0 });
+    expect(mailer.sent).toHaveLength(1);
+    expect(mailer.sent[0]).toMatchObject({ to: person.email, subject: 'Builtiz paused 2 of your posts' });
+    // The year is named only once the test runs in another year than the backup's.
+    expect(mailer.sent[0]!.text).toMatch(/Sun, Dec 13(, 2026)?, 3:00 AM \(Kolkata time\)/);
+    expect(mailer.sent[0]!.text).toContain('2 posts due soon are on hold');
+    expect(mailer.sent[0]!.text).toContain('1 post whose time has passed is being checked with its network');
+    expect(mailer.sent[0]!.text.trim().endsWith('https://app.example/?view=scheduled')).toBe(true);
+    // Sent again later (--email), after the person released one post and the check settled another: the same counts.
+    await handle.pool.query(`update posts set status = 'scheduled', problem = null where id = (select id from posts where problem = 'posting_paused' limit 1)`);
+    await handle.pool.query(`update posts set status = 'posted' where status = 'unconfirmed'`);
+    const again = memoryMailer();
+    await emailRestored(handle.db, again, 'https://app.example', await restoredAccounts(handle.db, at), at);
+    expect(again.sent[0]!.text).toBe(mailer.sent[0]!.text);
+  });
+
+  it('an account whose posts are all due later is emailed too: one it unscheduled after the copy was made is scheduled again', async () => {
+    const person = await api.person();
+    const place = await connected(new FakeConnector('words'), person.accountId);
+    await copied(place, 3 * 24 * 60);
+    const result = await settle();
+    expect(result).toMatchObject({ held: {}, checking: {}, later: { bluesky: 1 }, accounts: [person.accountId] });
+    const mailer = memoryMailer();
+    expect(await emailRestored(handle.db, mailer, 'https://app.example', result.accounts, backupAt())).toEqual({ sent: 1, failed: 0 });
+    expect(mailer.sent[0]!.subject).toBe('Builtiz went back to a copy of its data');
+    expect(mailer.sent[0]!.text).toContain('Your scheduled posts keep their times. If you changed or unscheduled one after that time, change it again. Look them over:');
+  });
+
+  it('an account with nobody to tell is counted as not sent, never passed over', async () => {
+    const place = await connected(new FakeConnector('words'));
+    await copied(place, 60);
+    const result = await settle();
+    expect(await emailRestored(handle.db, memoryMailer(), 'https://app.example', result.accounts, backupAt())).toEqual({ sent: 0, failed: 1 });
+  });
+
+  it('a mail service that refuses is counted, never hidden', async () => {
+    const person = await api.person();
+    const place = await connected(new FakeConnector('words'), person.accountId);
+    await copied(place, 60);
+    const result = await settle();
+    const sent = await emailRestored(handle.db, { send: async () => Promise.reject(new Error('refused')) }, 'https://app.example', result.accounts, backupAt());
+    expect(sent).toEqual({ sent: 0, failed: 1 });
+  });
+
+  it('the email says what is gone, what waits and what to do, in whole sentences, for one post and for several', () => {
+    const base = { to: 'maya@example.com', backupAt: new Date('2026-12-12T21:30:00Z'), timeZone: null, link: 'https://app.example/?view=scheduled', now: new Date('2026-12-13T08:00:00Z') };
+    const one = restoreEmail({ ...base, held: 1, checking: 1, later: 2 });
+    expect(one.subject).toBe('Builtiz paused 1 of your posts');
+    expect(one.text).toBe(
+      [
+        'Builtiz had a problem with its data and went back to a copy made Sat, Dec 12, 9:30 PM (universal time). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled.',
+        '1 post due soon is on hold. Builtiz paused posting for it, because you may have changed or posted it since. Open it. If it is still right and not on its network yet, press "Post as planned". If not, move it to drafts.',
+        '1 post whose time has passed is being checked with its network. If it is already there, it shows as posted. If Builtiz cannot find it, it waits for you. Builtiz does not post it again by itself.',
+        'Posts due later keep their times. If you changed or unscheduled one after that time, change it again. Look them over:',
+        'https://app.example/?view=scheduled',
+      ].join('\n\n'),
+    );
+    const many = restoreEmail({ ...base, held: 0, checking: 3 });
+    expect(many.subject).toBe('Builtiz is checking 3 of your posts');
+    expect(many.text).not.toContain('on hold.');
+    expect(many.text).toContain('3 posts whose time has passed are being checked with their networks. Each one that is already there shows as posted. Each one Builtiz cannot find waits for you. Builtiz does not post any of them again by itself.');
+    expect(many.text).toContain('Open Builtiz to see them:');
+    expect(restoreEmail({ ...base, held: 2, checking: 0 }).text).toContain('2 posts due soon are on hold. Builtiz paused posting for them, because you may have changed or posted them since. Open each post.');
+    // Read in January: the copy was made last year, so the year is named.
+    expect(restoreEmail({ ...base, held: 1, checking: 0, now: new Date('2027-01-01T08:00:00Z') }).text).toContain('Sat, Dec 12, 2026, 9:30 PM (universal time)');
+  });
+});
+
+describe('Post as planned', () => {
+  async function held(minutes = 60) {
+    const person = await api.person();
+    const place = await connected(new FakeConnector('words'), person.accountId);
+    const id = await copied(place, minutes);
+    await settle();
+    return { person, place, id };
+  }
+
+  it('sends a paused post at its time, with one job, and a second press changes nothing', async () => {
+    const { person, place, id } = await held();
+    const first = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toMatchObject({ id, state: 'scheduled', problem: null });
+    const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.lane).toBe(place.id);
+    expect(Math.round((jobs[0]!.startAfter.getTime() - Date.now()) / 60_000)).toBe(60);
+    const second = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+    expect(second.status).toBe(200);
+    expect(second.body.state).toBe('scheduled');
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(1);
+    // At its time it goes out once.
+    await handle.pool.query(`update posts set publish_at = now() - interval '1 second' where id = $1`, [id]);
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(1);
+  });
+
+  it('two presses at the same moment queue one job', async () => {
+    const { person, id } = await held();
+    const answers = await Promise.all([person.agent.post(`/api/posts/${id}/post-as-planned`).send({}), person.agent.post(`/api/posts/${id}/post-as-planned`).send({})]);
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(1);
+  });
+
+  it('is refused once the post\'s time has passed: Builtiz never posts at a moment the person did not choose', async () => {
+    const { person, id } = await held();
+    await handle.pool.query(`update posts set publish_at = now() - interval '1 second' where id = $1`, [id]);
+    const answer = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+    expect(answer.status).toBe(409);
+    expect(answer.body.message).toBe("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
+  });
+
+  it('is refused for a post on hold for another reason, for another person, and for no post', async () => {
+    const { person, id } = await held();
+    await handle.db.update(posts).set({ problem: 'needs_plan' }).where(eq(posts.id, id));
+    const other = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+    expect(other.status).toBe(409);
+    expect(other.body.message).toBe('Builtiz no longer pauses this post. Nothing was changed.');
+    await handle.db.update(posts).set({ problem: 'posting_paused' }).where(eq(posts.id, id));
+    const stranger = await api.person();
+    expect((await stranger.agent.post(`/api/posts/${id}/post-as-planned`).send({})).status).toBe(404);
+    expect((await person.agent.post('/api/posts/not-an-id/post-as-planned').send({})).status).toBe(404);
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+  });
+
+  it('a post whose social account needs reconnecting meanwhile stays on hold, for that reason, and goes at the reconnect', async () => {
+    const { person, id, place } = await held();
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, place.id));
+    const answer = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ state: 'on_hold', problem: 'needs_reconnecting' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
+    // A second press says the same, not a refusal.
+    const second = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body).toMatchObject({ state: 'on_hold', problem: 'needs_reconnecting' });
+    // The reconnect sends it at its time, with one job.
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, place.id));
+    const saved = await saveConnection(handle.db, queue, routed, place.accountId, 'bluesky', { account: { networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: '' }, secrets: { pass: 'new' }, signInEndsAt: null });
+    expect(saved).toMatchObject({ kind: 'connected', scheduledAgain: 1 });
+    expect((await read(id)).status).toBe('scheduled');
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(1);
+  });
+
+  it('asks the plan again: a post the plan does not cover is refused and stays paused, never shown as Scheduled', async () => {
+    const { person, id } = await held();
+    const result = await postAsPlanned(handle.db, queue, person.accountId, id, async () => ({ kind: 'left_out', problem: 'needs_plan', until: null }));
+    expect(result.kind).toBe('refused');
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
+    // The plan covers it: scheduled, as without a plan.
+    expect((await postAsPlanned(handle.db, queue, person.accountId, id, async () => ({ kind: 'fits' }))).kind).toBe('done');
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(1);
+  });
+
+  it('"Post as planned" and a reconnect at the same moment: the post is scheduled once, with one job, whichever comes first', async () => {
+    for (let round = 0; round < 6; round += 1) {
+      // A restore is settled once: each round is a restore of its own.
+      await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+      await handle.pool.query(`delete from job_runs where name = 'restore-settle'`);
+      const { person, id, place } = await held();
+      expect((await read(id)).problem).toBe('posting_paused');
+      await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, place.id));
+      const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, place.id));
+      const reconnect = () => saveConnection(handle.db, queue, routed, place.accountId, 'bluesky', { account: { networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: '' }, secrets: { pass: 'new' }, signInEndsAt: null });
+      const press = () => person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+      // Both wait on the social account's row, held here on a second connection, and go when it is let go.
+      const gate = await handle.pool.connect();
+      let answers: [Awaited<ReturnType<typeof press>>, Awaited<ReturnType<typeof reconnect>>];
+      try {
+        await gate.query('begin');
+        await gate.query('select 1 from social_accounts where id = $1 for update', [place.id]);
+        const both = round % 2 === 0 ? [press(), reconnect()] as const : ([reconnect(), press()] as const);
+        const started = Promise.all(both);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await gate.query('commit');
+        const done = await started;
+        answers = (round % 2 === 0 ? [done[0], done[1]] : [done[1], done[0]]) as typeof answers;
+      } finally {
+        gate.release();
+      }
+      expect(answers[0].status, JSON.stringify(answers[0].body)).toBe(200);
+      expect(answers[1].kind).toBe('connected');
+      // Reconnect first: it leaves the paused post, and the press schedules it. Press first: it hands the post to the
+      // reconnect, which schedules it. Never both, never neither.
+      expect(await read(id), `round ${round}`).toMatchObject({ status: 'scheduled', problem: null });
+      expect(await queuedJobs(handle, PUBLISH_QUEUE, id), `round ${round}`).toHaveLength(1);
+    }
+  });
+
+  it('the draft scheduled again, or posted now, from the editor: the paused post is moved aside, one post waits with one job, and a late "Post as planned" sends nothing more', async () => {
+    for (const [passed, body] of [[false, { publishAt: new Date(Date.now() + 2 * HOUR).toISOString() }], [false, { now: true }], [true, { publishAt: new Date(Date.now() + 2 * HOUR).toISOString() }]] as const) {
+      // A restore is settled once: each round is a restore of its own.
+      await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+      await handle.pool.query(`delete from job_runs where name = 'restore-settle'`);
+      await handle.pool.query(`delete from pgboss.job where name = $1`, [PUBLISH_QUEUE]);
+      const { person, id, place } = await held(60);
+      if (passed) await handle.pool.query(`update posts set publish_at = now() - interval '1 hour' where id = $1`, [id]);
+      const { draftId } = await read(id);
+      const draft = await person.agent.get(`/api/drafts/${draftId}`);
+      const answer = await person.agent.post(`/api/drafts/${draftId}/schedule`).send({ revision: draft.body.revision, ...body });
+      expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+      const planned = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
+      expect(planned.status).toBe(404);
+      const rows = await handle.db.select().from(posts).where(eq(posts.socialAccountId, place.id));
+      expect(rows.map((row) => row.status).sort()).toEqual(['canceled', 'scheduled']);
+      expect(rows.find((row) => row.status === 'canceled')!.id).toBe(id);
+      expect((await handle.pool.query(`select count(*)::int as jobs from pgboss.job where name = $1`, [PUBLISH_QUEUE])).rows[0].jobs).toBe(1);
+    }
+  });
+
+  it('moved to drafts and brought back by Undo, a paused post is paused again: Undo is not the yes to send it', async () => {
+    const { person, id } = await held();
+    const { draftId } = await read(id);
+    const moved = await person.agent.post(`/api/drafts/${draftId}/cancel`).send({});
+    expect(moved.status, JSON.stringify(moved.body)).toBeLessThan(300);
+    expect((await read(id)).status).toBe('canceled');
+    const back = await person.agent.post(`/api/posts/${id}/restore`).send({});
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
+    // The yes still works after it.
+    expect((await person.agent.post(`/api/posts/${id}/post-as-planned`).send({})).status).toBe(200);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(1);
+  });
+
+  it('a paused post cannot be edited or moved to another time as a post on hold for a reconnect: the refusal names the pause', async () => {
+    const { person, id } = await held();
+    const answer = await person.agent.patch(`/api/posts/${id}`).send({ publishAt: new Date(Date.now() + 5 * HOUR).toISOString() });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+    expect(answer.body.message).toBe('Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again.');
+    expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+  });
+});

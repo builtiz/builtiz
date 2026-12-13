@@ -243,6 +243,15 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
       if (again) return again;
+      // A post Builtiz paused after a restore (restore-settle.ts) may be on its network already, and the person may
+      // have changed it after the backup: only they settle it, in the app. The app's own Schedule would set it aside
+      // for a new post; an assistant's call never does.
+      const [paused] = await tx
+        .select({ id: posts.id })
+        .from(posts)
+        .where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, draft.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'), inArray(posts.socialAccountId, targets)))
+        .limit(1);
+      if (paused) return { reason: 'Builtiz paused this post after it went back to a copy of its data.', more: `The person can post it as planned or change it in Builtiz: ${draftLink}` };
       // The account's row, then the count: two calls at once take turns here. `no key update` leaves the inserts of
       // other rows that name the account (a draft saved meanwhile) free.
       const [settings] = await tx.select({ assistantPostEmails: accounts.assistantPostEmails }).from(accounts).where(eq(accounts.id, assistant.accountId)).for('no key update');

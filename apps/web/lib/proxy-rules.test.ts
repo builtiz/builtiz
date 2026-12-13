@@ -419,6 +419,7 @@ describe('the LinkedIn sign-in round trip', () => {
   it('passes on the answer to "did it reach the network?"', () => {
     expect(forwarded('POST', `posts/${ID}/settle`)).toBe(`/api/posts/${ID}/settle`);
     expect(forwarded('GET', `posts/${ID}/settle`)).toBe('refused 404');
+    expect(forwarded('POST', `posts/${ID}/post-as-planned`)).toBe(`/api/posts/${ID}/post-as-planned`);
   });
 });
 

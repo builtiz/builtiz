@@ -24,7 +24,7 @@ import { settleAfterChange } from './billing/billing-job.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
+import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, postAsPlanned, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -110,6 +110,8 @@ export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, pl
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
 function tooLate(post: ApiPost, edit = false): ConflictException {
   if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
+  // Paused after a restore: a reconnect does not send it, and it may be on its network, so never "Nothing was posted".
+  if (post.state === 'on_hold' && post.problem === 'posting_paused') return new ConflictException('Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again.');
   if (post.state === 'on_hold') return new ConflictException('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
@@ -396,6 +398,22 @@ export class PostsController {
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     throw new ConflictException('This post no longer needs your answer. Nothing was changed.');
+  }
+
+  /**
+   * "Post as planned": the person's yes for a post Builtiz paused after it restored its data from a backup. The post
+   * goes at its own time. Safe to send twice.
+   */
+  @Post('posts/:id/post-as-planned')
+  @HttpCode(200)
+  async postAsPlanned(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await postAsPlanned(this.db, this.queue, currentAccount(request), id, this.check);
+    if (result.kind === 'done') return result.post;
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was scheduled.'));
+    if (result.kind === 'time_passed') throw new ConflictException("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
+    throw new ConflictException('Builtiz no longer pauses this post. Nothing was changed.');
   }
 
   /** Undo of Move to drafts, shortly after it. */

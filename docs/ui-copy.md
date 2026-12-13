@@ -334,6 +334,25 @@ The MCP tools' titles and descriptions are read by the assistant and shown by so
 
 The promise in the first limit is the founder's 4 Dec decision (the yes typed in the chat counts). "goes out" is a refused word, so it ends "before it posts"; it is said the same on the permission screen, in the terms and in the MCP server's instructions.
 
+### After a restore, and late posts (13 Dec 2026)
+
+Builtiz says "went back to a copy of its data", never "restore" or "backup" on a screen; the email names the copy's time with its city.
+
+| Case | Words |
+|---|---|
+| Paused, time ahead | Builtiz paused posting after it went back to a copy of its data. You may have changed or posted this post since. If it is still right and not on {Bluesky} yet, post it as planned. · Button: Post as planned (while sending: Scheduling…) · After: Scheduled as planned. · After, account not connected: This post is on hold until you reconnect {Bluesky}. It posts at its time only if you reconnect before then. (disconnected: until you connect {Bluesky} again … only if you connect before then.) |
+| Paused, time passed | Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on {Bluesky}. If it is not there, pick a time and schedule it again. · Account not connected: … If it is not there, reconnect {Bluesky}, then pick a time and schedule it again. (disconnected: connect {Bluesky} again, then …) with its Reconnect or Connect again button. The row never offers Post now or Try again, and never says "Nothing was posted": the post may be on its network. (The editor's own bar still schedules or posts the draft: that press moves the paused post aside and makes one new post.) Link where the network has one: Your posts on {X}. |
+| In a list or on the Calendar | Builtiz paused posting |
+| More than 24 hours late | Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again. |
+| Not posted after 24 hours of tries | Builtiz could not post this on {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. (No "could not reach": a try fails for more reasons than a network that is down.) |
+| Pressed after its time | This post's time has passed. Nothing was scheduled. Pick a time and schedule it again. |
+| Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. |
+| Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |
+| A paused post edited or moved by a route | Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again. |
+| An AI assistant schedules or posts a draft whose post is paused | Builtiz paused this post after it went back to a copy of its data. Nothing was scheduled. The person can post it as planned or change it in Builtiz: {link} ("Nothing was posted." for Post now) |
+| Email after a restore | Subject: Builtiz paused {2} of your posts · Builtiz is checking {3} of your posts (none paused) · Builtiz went back to a copy of its data (only later posts). It says "a copy", "due soon" and "whose time has passed", never "backup" or "Nothing is posted twice". The body is in `apps/api/src/restore-settle.ts`. |
+| Email for late posts | Subject: {3} posts were not posted. It names no network and links to Scheduled (Failed when every post failed). The body is in `apps/api/src/late-posts-email.ts`. |
+
 ### Posting from the chat (4 Dec 2026, pull request 3)
 
 Builtiz cannot see the chat, so no answer, email or page says the person agreed; each says what Builtiz did and what is not posted yet.
