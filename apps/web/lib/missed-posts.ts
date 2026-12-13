@@ -35,7 +35,9 @@ type Row = Pick<PostSummary, 'id' | 'draftId' | 'state' | 'publishAt' | 'socialA
 /** The posts that missed their time, in the order of their original times (the id breaks a tie, as the list's order does). */
 export function missedPosts<T extends Row>(posts: readonly T[]): T[] {
   return posts
-    .filter((post) => heldPastItsTime(post))
+    // Not one Builtiz paused after it went back to a copy of its data: it may already be on its network, so the
+    // person looks for each one there before it gets a time, never all at once.
+    .filter((post) => heldPastItsTime(post) && post.problem !== 'posting_paused')
     .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
