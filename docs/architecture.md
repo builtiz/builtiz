@@ -3,7 +3,7 @@
 As of 13 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics (with the dashboards' tiles) · Error reports · Browser tests · Load test
-- **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks) · Plans and limits
+- **The app's features:** Drafts · Schedule and approve · One post to several accounts · Images · Social accounts and networks (with the shared base for more networks) · Plans and limits
 - **Sign-in and safety:** Sign-in · AI assistants (how they sign in, what they may do) · Access (what the web proxy passes on) · Request bodies · Speed
 - **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting (where each service runs)
 - **Known gaps,** at the end, by area, each with the date it was last confirmed. The dated records (`docs/security.md`, `docs/load-test.md`, `docs/backup-and-restore.md`) hold no open item that is not there.
@@ -286,6 +286,22 @@ Rules, each with a test (`apps/api/test/networks-base.test.ts`, `connectors.test
 
 The engine changes the publishing lane in three places, said here as the API's rules ask: the router passes a check by words and a network's own key (`network-router.ts`), allows a wait before publishing, and the publisher records `held_by_builtiz` (a post back to scheduled, like `limited`). The claim is unchanged.
 
+## Images
+
+Built 13 Dec 2026 as the base (tables, upload API, images on a draft and a post). No network posts an image yet, and the composer has no image control yet; image storage is off on the hosted copy until its bucket is turned on.
+
+**Tables.** `media` is one stored file of one account (`kind` `image` or `video`; `content_type`, `bytes`, `width`, `height`, `etag`, `storage_key` are filled once it is checked; `problem` says why one was refused). `draft_media` puts a file on a draft with its `position` and `description` (the image description; at most 4,000 characters). `draft_media_choices` holds a network's own choice for a draft (`mode` `chosen` or `none`), and `draft_media_networks` the files a `chosen` network takes; a network with no choice takes every file. `post_media` is the copy made at approval, with `network_media_id` and `network_media_saved_at` for a file a network already holds. `storage_deletions` lists stored keys to remove. The four draft and post tables are reached through their draft or post, so they carry no `account_id`.
+
+**Upload.** `POST /api/media` (`contentType`, `bytes`) answers a temporary address at the storage for one `PUT`, signed with the content type and the exact size, good for 15 minutes; an account may hold 40 unfinished uploads. `POST /api/media/:id/done` reads the stored object's size (over 25 MB is refused and removed) and queues `media-convert`. The worker's job reads the first bytes, refuses what is not an image, turns HEIC into JPEG, removes location and camera details, and stores the result under a new key; then the row is `ready`. `GET /api/media/:id` answers its state (`uploading`, `checking`, `ready`, `refused`), `GET /api/media/:id/file` the file itself to its signed-in owner only, and `DELETE /api/media/:id` removes one that no draft and no post uses (otherwise 409).
+
+**On a draft.** `PATCH /api/drafts/:id` takes `media` (ids in order, each with a description; at most 10) and `mediaChoices` (per network). Both are saved under the draft's `revision`, in one transaction with the words; a file that is not ready or not the account's refuses the save. The draft's answer carries `media` and `mediaChoices`.
+
+**On a post.** Scheduling, and saving a scheduled post's words, check each network's images against its rules (`images` in the connector's `rules.ts`: how many, their size, the description's length) and copy them to `post_media` in the same transaction; a network whose images are not built refuses with a sentence, never posts without them. A post's answer carries `media`, and `changed` is true when the draft's images differ from the post's.
+
+**Removing files.** Nothing calls the storage inside a transaction. A key to remove is written to `storage_deletions` in the transaction (a deleted file, a deleted account), and the worker's sweep removes those older than 15 minutes, then the row. The sweep also ends uploads unfinished after 24 hours and removes files that no draft or post has used for 30 days.
+
+**Without storage.** With no `STORAGE_` value set, the upload routes answer 503 with a sentence and the rest of the app works as before; with only some set, the API and the worker stop at start-up and name the missing ones.
+
 ## Plans and limits
 
 Built 8 Dec 2026 (the billing slice, pull request 1; plan, names and stress cases in `docs/research/2026-12-08-billing`; the answers of 8 Dec in the Register). `BILLING` is `off` by default (a self-hosted copy, and the hosted copy until the launch gates pass): then nothing here runs, and every count is as before plans. `sandbox` applies plans only to the accounts in `BILLING_ACCOUNTS`; `live` to everyone, and is refused at start-up until checkout exists (`CHECKOUT_READY`, pull request 4): until then no live subscription could be bound to an account. Read once at start-up by `readBilling` (`apps/api/src/billing/plans.ts`), which refuses a value it does not know, a mode other than `off` without `X_POST_CAPS=on`, `live` before checkout, and a plan named for an account under `live`.
@@ -320,6 +336,7 @@ Paddle Billing, behind `BillingProvider` (`billing/provider.ts`), so Dodo Paymen
 |---|---|
 | `publish-post` | `singleton` per lane: the post's social account, or the account for the test network (a unique index, so it holds with two workers; a slow LinkedIn send does not hold back Bluesky); a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless; "not sent" does not use these, it schedules a fresh job with its back-off); 90 s heartbeat refreshed every 15 s, 5-minute hard limit (`expireInSeconds`) through `job.signal` |
 | `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
+| `media-convert` | One at a time per worker; a run that throws runs again up to 4 times with growing waits (15 s to 5 minutes); a run ends after 2 minutes |
 | `sweep` | Every 5 minutes, one at a time |
 
 | Setting | Value | Why |
@@ -866,6 +883,7 @@ All before live billing (`CHECKOUT_READY` is false, so only the sandbox runs). F
 
 ### Data
 
+- **Images are a base only** (13 Dec): no network posts an image yet (the engine does not read `post_media`, so a post scheduled with images on the test network would go out as words only; every real network refuses images at scheduling), the composer has no image control, a post with images and no words is still refused, and stored files have no second copy (the nightly copy kept 7 days is not built).
 - **Both draft tables have row-level security on with no policy,** set by their migration (26 Nov). Only the role that owns the tables and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner; no test covers another role. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit; a clean-up after a set time needs a decision on that time.
 - **The Drafts list checks each draft for a live post as it walks** (26 Nov): with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows. A search reads every draft of the account (`ILIKE`, 30 ms at 10,000); an account with far more needs a trigram index.
 - **`deleted_accounts` lives in the same database it protects** (26 Nov; `docs/backup-and-restore.md`). An in-place restore loses deletions made after the backup unless they are exported first, and losing the database loses them for good. Next: also append each deletion (account ID and time only) to a log outside it, such as the backup storage.

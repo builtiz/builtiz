@@ -24,6 +24,8 @@ import { reconcilePlans, reportBillingAlarm, settlePlanPosts, sweepBillingEvents
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
+import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
+import { storageFromEnv } from './media/storage.js';
 
 /**
  * The always-on publishing worker. Same image as the API, different command.
@@ -102,6 +104,13 @@ async function main(): Promise<void> {
     const result = await reportedJob('check', () => checkPost(deps, postId), endedByStop);
     console.log(`[worker] check ${postId}: ${result}`);
   });
+  // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.
+  const storage = storageFromEnv();
+  if (storage) {
+    await queue.startMediaWorker(async ({ mediaId }) => {
+      await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);
+    });
+  }
   // The payment provider's webhooks (BILLING on): each recorded event's job reads the provider and applies its state.
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
   const billingDeps = paddle && networks.billing ? { db, queue, billing: networks.billing, provider: paddle.provider } : undefined;
@@ -167,6 +176,16 @@ async function main(): Promise<void> {
         if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'billing' });
+      }
+    }
+    // Files: uploads never finished, images nothing has used for 30 days, then the stored files of what was deleted.
+    if (storage) {
+      try {
+        const files = await sweepMedia({ db, storage });
+        const removed = await removeDeletedFiles({ db, storage });
+        if (files.unfinished > 0 || files.unused > 0 || removed > 0) console.log(`[worker] unfinished uploads removed: ${files.unfinished}, unused images deleted: ${files.unused}, stored files removed: ${removed}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'media' });
       }
     }
     const reminded = (await remind?.()) ?? 0;

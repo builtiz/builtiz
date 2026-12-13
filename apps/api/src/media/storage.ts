@@ -149,3 +149,15 @@ export function createStorage(config: StorageConfig) {
     },
   };
 }
+
+/**
+ * Storage as this process's settings name it: `null` with none set (this copy runs text only). Settings that are
+ * half there stop the start, naming what is missing, before anything connects: a copy that looks set up for images
+ * must not find out at the first upload.
+ */
+export function storageFromEnv(env: Record<string, string | undefined> = process.env): Storage | null {
+  const config = readStorageConfig(env);
+  if (config === null) return null;
+  if ('missing' in config) throw new Error(`Image storage is half set up. Set ${config.missing.join(', ')}, or remove every STORAGE_ value to run without images.`);
+  return createStorage(config);
+}

@@ -37,6 +37,10 @@ A new copy lets one person create an account, and then closes sign-ups by itself
 
 Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. Email (`SMTP_URL`, `MAIL_FROM`) and each sign-in network are optional and are set the same way.
 
+### Images
+
+The upload API for images is built; no network posts one yet and the composer has no image control. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker. Without them a copy runs as before, with images turned off.
+
 ### Social accounts
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
