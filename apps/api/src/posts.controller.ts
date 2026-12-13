@@ -422,7 +422,7 @@ export class PostsController {
   async postAsPlanned(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await postAsPlanned(this.db, this.queue, currentAccount(request), id, this.check);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was scheduled.'));
     if (result.kind === 'time_passed') throw new ConflictException("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");

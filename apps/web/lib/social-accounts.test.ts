@@ -410,7 +410,7 @@ describe('what a post says about itself', () => {
     const held = { ...ahead('2026-12-31T23:30:00Z'), planUntil: '2027-01-14T17:30:00.000Z' };
     expect(heldAheadForPlan(held, now)).toBe(true);
     expect(postLine(held, { zone: 'America/Los_Angeles', now })).toEqual({
-      words: 'Free covers 15 posts a month on networks other than X. This LinkedIn post is past them for the month ending Thu, Jan 14, 2027, 9:30 AM, so it will not be posted. Move it to drafts, or choose a plan.',
+      words: 'Free covers 15 posts a month on networks other than X. This LinkedIn post is past them for the month ending Thu, Jan 14, 2027, 9:30 AM, and it posts if a place opens before its time. You can also move it to drafts, or choose a plan.',
       action: null,
       link: null,
     });

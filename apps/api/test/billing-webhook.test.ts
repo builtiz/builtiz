@@ -618,6 +618,23 @@ describe('the webhook and its job', () => {
     expect(await read(waiting[0]!.id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
   });
 
+  it('a post Builtiz paused after a restore is never held, released or made the plan\'s by a settle, and keeps its place', async () => {
+    const { maya, waiting, states } = await oneHeld();
+    // The first waiting post is paused (restore-settle.ts): it still takes its place, so the third stays held.
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'posting_paused' }).where(eq(posts.id, waiting[0]!.id));
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 0 });
+    expect(await states()).toEqual(['held:posting_paused', 'scheduled', HELD]);
+    // A change that frees a place releases the plan's hold only.
+    await maya.agent.post(`/api/posts/${waiting[1]!.id}/cancel`).expect(200);
+    expect(await states()).toEqual(['held:posting_paused', 'canceled', 'scheduled']);
+    // Undo: three for two places again; the paused post is before the others and is left as it is.
+    await maya.agent.post(`/api/posts/${waiting[1]!.id}/restore`).expect(200);
+    expect(await states()).toEqual(['held:posting_paused', 'scheduled', HELD]);
+    // A new time is not taken for a paused post.
+    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(waiting[0]!.publishAt.getTime() + 30_000).toISOString() }).expect(409);
+    expect(await queuedJobs(handle, 'publish-post', waiting[0]!.id)).toEqual([]);
+  });
+
   it('"It\'s not there" for a post whose answer was lost frees its place too', async () => {
     const { maya, waiting, states } = await oneHeld();
     await handle.db.update(posts).set({ status: 'unconfirmed', problem: 'unclear' }).where(eq(posts.id, waiting[0]!.id));

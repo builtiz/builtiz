@@ -572,7 +572,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (heldAheadForPlan(post, when?.now)) {
       const end = planEnd(post, when);
       const month = end ? `the month ending ${end}` : 'its month';
-      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${month}, so it will not be posted. Move it to drafts, or choose a plan.` };
+      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${month}, and it posts if a place opens before its time. You can also move it to drafts, or choose a plan.` };
     }
     // An X post held ahead of its time, in a month the plan has posts in (the API sends the month's end): it comes
     // after the ones the plan covers, and posts if a place opens (a post moved to drafts or to another month, a
