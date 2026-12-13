@@ -2,7 +2,7 @@ import type { DbHandle } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { callLimits } from '../src/call-limit.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, memoryMailer, type Email } from '../src/sign-in/mailer.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, emails, EmailRecipientCapReached, EMAILS_TO_ONE_ADDRESS_PER_HOUR, memoryMailer, recipientKey, type Email } from '../src/sign-in/mailer.js';
 import { freshDb } from './helpers.js';
 
 let handle: DbHandle;
@@ -16,6 +16,9 @@ afterAll(async () => {
   await handle.pool.end();
 });
 
+const SECRET = 'a-secret-for-tests-only-0123456789abcdef';
+const counts = async () => Object.fromEntries((await handle.db.execute<{ key: string; calls: number }>(sql`select key, calls from call_limits`)).rows.map((row) => [row.key, row.calls]));
+
 const email = (n: number): Email => ({ to: `person-${n}@builtiz.test`, subject: 'Confirm your email for Builtiz', text: 'x' });
 
 /** One process's mailer: its own memory, the shared count. */
@@ -23,7 +26,7 @@ function process_(caps = { perHour: 3, perDay: 5 }) {
   const inner = memoryMailer();
   const alarms: EmailCapReached[] = [];
   const lines: string[] = [];
-  const mailer = cappedMailer(inner, callLimits(handle.db), caps, (reached) => alarms.push(reached), (line) => lines.push(line));
+  const mailer = cappedMailer(inner, callLimits(handle.db), caps, (reached) => alarms.push(reached), (line) => lines.push(line), (to) => recipientKey(to, SECRET));
   return { inner, alarms, lines, mailer };
 }
 
@@ -90,6 +93,102 @@ describe('The cap on emails', () => {
   it('a send that fails at the mail service still fails, as before', async () => {
     const failing = { send: () => Promise.reject(new Error('smtp down')) };
     await expect(cappedMailer(failing, callLimits(handle.db), { perHour: 5, perDay: 5 }, () => undefined).send(email(0))).rejects.toThrow('smtp down');
+  });
+
+  it('an email anyone can ask for passes a reached cap: sent, still counted for the day, reported once, never logged as not sent', async () => {
+    const api = process_({ perHour: 2, perDay: 4 });
+    await api.mailer.send(email(0));
+    await api.mailer.send(email(1));
+    await expect(api.mailer.send(email(2))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    // Confirm, reset and "you already have an account" are the emails a person cannot sign in without.
+    await api.mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await api.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
+    await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test/sign-in'));
+    expect(api.inner.sent.map((sent) => sent.to)).toEqual(['person-0@builtiz.test', 'person-1@builtiz.test', 'ada@builtiz.test', 'bea@builtiz.test', 'cy@builtiz.test']);
+    // The day's count has every email that went out (2, then the 3 that passed), so the day's cap of 4 is reached too, and still they pass.
+    expect((await counts())['email-day']).toBe(5);
+    await api.mailer.send(emails.confirm('dee@builtiz.test', 'https://app.builtiz.test/c'));
+    expect(api.inner.sent).toHaveLength(6);
+    // Every other email is still held.
+    await expect(api.mailer.send(email(3))).rejects.toBeInstanceOf(EmailCapReached);
+    expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR', 'EMAIL_CAP_DAY']);
+    expect(api.lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(2);
+    expect(api.lines.filter((line) => line.includes('sent past the cap'))).toHaveLength(4);
+    expect(api.lines.join(' ')).not.toContain('@builtiz.test');
+  });
+
+  it('a sign-in email that passes first still gets the cap reported, once', async () => {
+    const api = process_({ perHour: 1, perDay: 9 });
+    await api.mailer.send(email(0));
+    await api.mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await api.mailer.send(emails.confirm('bea@builtiz.test', 'https://app.builtiz.test/c'));
+    expect(api.inner.sent).toHaveLength(3);
+    expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR']);
+  });
+
+  it('one address gets at most 5 of those emails an hour, whoever asks; the refused ones count nowhere and report nothing', async () => {
+    expect(EMAILS_TO_ONE_ADDRESS_PER_HOUR).toBe(5);
+    const api = process_({ perHour: 50, perDay: 50 });
+    const worker = process_({ perHour: 50, perDay: 50 });
+    // Written another way, it is the same address.
+    await api.mailer.send(emails.resetPassword('Ada@Builtiz.test ', 'https://app.builtiz.test/r'));
+    await worker.mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    for (let n = 0; n < 3; n += 1) await api.mailer.send(emails.alreadyHaveAccount('ada@builtiz.test', 'https://app.builtiz.test/sign-in'));
+    await expect(api.mailer.send(emails.resetPassword('ada@builtiz.test', 'https://app.builtiz.test/r'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    await expect(worker.mailer.send(emails.confirm('ADA@builtiz.test', 'https://app.builtiz.test/c'))).rejects.toMatchObject({ code: 'EMAIL_CAP_RECIPIENT' });
+    expect(api.inner.sent.length + worker.inner.sent.length).toBe(5);
+    // Another address is another count.
+    await api.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
+    // What was not sent is not in the hour's or the day's count, and no report is made: a stranger could send without end.
+    const now = await counts();
+    expect(now['email-hour']).toBe(6);
+    expect(now['email-day']).toBe(6);
+    expect([...api.alarms, ...worker.alarms]).toEqual([]);
+    expect(api.lines).toHaveLength(1);
+    expect(api.lines[0]).toContain('NOT SENT');
+    expect(api.lines[0]).toContain('Reset your Builtiz password');
+    expect([...api.lines, ...worker.lines].join(' ').toLowerCase()).not.toContain('ada@');
+    // The address itself is nowhere in the table: a keyed hash.
+    const keys = Object.keys(now);
+    expect(keys.join(' ').toLowerCase()).not.toContain('ada');
+    expect(keys.filter((key) => /^email-to:[0-9a-f]{64}$/.test(key))).toHaveLength(2);
+    // After the hour the address gets its emails again.
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '59 minutes' where key like 'email-to:%'`);
+    await expect(process_({ perHour: 50, perDay: 50 }).mailer.send(emails.resetPassword('ada@builtiz.test', 'https://app.builtiz.test/r'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key like 'email-to:%'`);
+    const later = process_({ perHour: 50, perDay: 50 });
+    await later.mailer.send(emails.resetPassword('ada@builtiz.test', 'https://app.builtiz.test/r'));
+    expect(later.inner.sent).toHaveLength(1);
+  });
+
+  it('a person\'s own emails are never held by the cap for one address', async () => {
+    const api = process_({ perHour: 50, perDay: 50 });
+    for (let n = 0; n < 8; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
+    for (let n = 0; n < 8; n += 1) await api.mailer.send({ to: 'ada@builtiz.test', subject: 'An AI assistant scheduled a post', text: 'x' });
+    expect(api.inner.sent).toHaveLength(16);
+    expect(Object.keys(await counts()).some((key) => key.startsWith('email-to:'))).toBe(false);
+  });
+
+  it('a count for one address that cannot be made sends the email, and says so in the log', async () => {
+    const inner = memoryMailer();
+    const lines: string[] = [];
+    const broken = { take: () => Promise.reject(new Error('the database did not answer')), refused: () => undefined, remember: () => undefined };
+    await cappedMailer(inner, broken, { perHour: 1, perDay: 1 }, () => undefined, (line) => lines.push(line), (to) => recipientKey(to, SECRET)).send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    expect(inner.sent).toHaveLength(1);
+    expect(lines.join(' ')).toContain('sent uncounted');
+    expect(lines.join(' ')).not.toContain('ada@');
+  });
+
+  it('the hash of an address is deleted when its hour ends, not kept two days like other counts', async () => {
+    await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.confirm('bea@builtiz.test', 'https://app.builtiz.test/c'));
+    const ada = recipientKey('ada@builtiz.test', SECRET);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key = ${ada}`);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '59 minutes' where key = ${recipientKey('bea@builtiz.test', SECRET)}`);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key = 'email-hour'`);
+    // Any count by a process that has not cleaned lately deletes what is old.
+    await callLimits(handle.db).take('anything', 5, 60);
+    await expect.poll(async () => Object.keys(await counts()).sort()).toEqual(['anything', 'email-day', 'email-hour', recipientKey('bea@builtiz.test', SECRET)].sort());
   });
 
   it('reads the caps from the environment, and refuses a value that is not a whole number above 0', () => {

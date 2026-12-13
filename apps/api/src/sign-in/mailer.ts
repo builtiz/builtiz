@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { createTransport } from 'nodemailer';
 import type { CallLimits } from '../call-limit.js';
 
@@ -6,6 +7,12 @@ export interface Email {
   to: string;
   subject: string;
   text: string;
+  /**
+   * An email anyone can make Builtiz send to any address, with no sign-in: confirm, reset, "you already have an
+   * account". Nobody can sign in without them, so they pass a reached cap; a stranger can aim them, so one address
+   * gets only a few an hour (`cappedMailer`).
+   */
+  anyoneCanAsk?: true;
 }
 
 export interface Mailer {
@@ -30,7 +37,20 @@ export interface EmailCaps {
   perHour: number;
   perDay: number;
 }
-export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 200, perDay: 1000 };
+/** Sized to sit under the smallest allowance in use, 100 emails a day (the mail service's free plan), so the cap reports before the service refuses. */
+export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 40, perDay: 90 };
+/** Emails anyone can ask for (`Email.anyoneCanAsk`) that one address gets in an hour, whoever asks. */
+export const EMAILS_TO_ONE_ADDRESS_PER_HOUR = 5;
+const HOUR_SECONDS = 3600;
+
+/**
+ * An email address as that count keeps it: a keyed hash, so the table holds no address, deleted when its hour ends
+ * (`email-to:` in call-limit.ts). `Ada@x.com ` and `ada@x.com` are one address; `ada+1@x.com` is another, as the mail
+ * service sees it.
+ */
+export function recipientKey(to: string, secret: string): string {
+  return `email-to:${createHmac('sha256', secret).update(to.trim().toLowerCase()).digest('hex')}`;
+}
 
 /** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
 export function emailCapsFromEnv(env: Record<string, string | undefined>): EmailCaps {
@@ -54,6 +74,15 @@ export class EmailCapReached extends Error {
   }
 }
 
+/** Thrown for an email that was not sent because its address already got its few this hour. Never reported: a stranger can cause it at will. */
+export class EmailRecipientCapReached extends Error {
+  readonly code = 'EMAIL_CAP_RECIPIENT';
+  constructor() {
+    super(`EMAIL_CAP_REACHED: one address already got ${EMAILS_TO_ONE_ADDRESS_PER_HOUR} sign-in emails this hour`);
+    this.name = 'EmailRecipientCapReached';
+  }
+}
+
 /**
  * A mailer that sends at most `caps.perHour` emails an hour and `caps.perDay` a day, counted in Postgres
  * (call-limit.ts) for every copy of the API and the worker together. A bug or a script that makes Builtiz send
@@ -63,28 +92,61 @@ export class EmailCapReached extends Error {
  * address), `alarm` is told once per window in each process (the error report, so a person hears), and `send` throws
  * `EmailCapReached` like any failed send. A count that cannot be made (the database did not answer) sends the email:
  * a sign-in email is worth more than the cap.
+ *
+ * An email anyone can ask for (`Email.anyoneCanAsk`) is held to two other rules (Register, 13 Dec). It passes a
+ * reached cap: sent, counted for the day, logged and reported like the rest, because a stranger who fills the cap
+ * must not be able to stop everyone signing in. And one address gets `EMAILS_TO_ONE_ADDRESS_PER_HOUR` of them an
+ * hour, counted first under `recipientKey`: the ones over it are logged, count nowhere else and are not reported.
+ * Without `recipientKey` (the worker, which sends none of these) that count is not made.
  */
-export function cappedMailer(inner: Mailer, limits: CallLimits, caps: EmailCaps, alarm: (reached: EmailCapReached) => void, log: (line: string) => void = console.error): Mailer {
+export function cappedMailer(
+  inner: Mailer,
+  limits: CallLimits,
+  caps: EmailCaps,
+  alarm: (reached: EmailCapReached) => void,
+  log: (line: string) => void = console.error,
+  recipientKey?: (to: string) => string,
+): Mailer {
   const windows = [
-    { window: 'hour', key: 'email-hour', cap: caps.perHour, seconds: 3600 },
+    { window: 'hour', key: 'email-hour', cap: caps.perHour, seconds: HOUR_SECONDS },
     { window: 'day', key: 'email-day', cap: caps.perDay, seconds: 86_400 },
   ] as const;
+  const uncounted = (error: unknown) => log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
   return {
     async send(email) {
+      if (email.anyoneCanAsk && recipientKey) {
+        let allowed = true;
+        try {
+          allowed = (await limits.take(recipientKey(email.to), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)).allowed;
+        } catch (error) {
+          uncounted(error);
+        }
+        if (!allowed) {
+          log(`[mail] NOT SENT, one address already got ${EMAILS_TO_ONE_ADDRESS_PER_HOUR} sign-in emails this hour: "${email.subject}"`);
+          throw new EmailRecipientCapReached();
+        }
+      }
+      let past: string | undefined;
       for (const { window, key, cap, seconds } of windows) {
         const told = limits.refused(key) !== undefined;
         let allowed = true;
         try {
           allowed = (await limits.take(key, cap, seconds)).allowed;
         } catch (error) {
-          log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+          uncounted(error);
         }
         if (allowed) continue;
         const reached = new EmailCapReached(window, cap);
-        log(`[mail] NOT SENT, the cap of ${cap} emails a${window === 'hour' ? 'n hour' : ' day'} was reached: "${email.subject}"`);
+        const which = `the cap of ${cap} emails a${window === 'hour' ? 'n hour' : ' day'} was reached`;
         if (!told) alarm(reached);
+        if (email.anyoneCanAsk) {
+          past ??= which;
+          continue;
+        }
+        log(`[mail] NOT SENT, ${which}: "${email.subject}"`);
         throw reached;
       }
+      if (past) log(`[mail] sent past the cap, a person cannot sign in without it; ${past}: "${email.subject}"`);
       await inner.send(email);
     },
   };
@@ -112,11 +174,13 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
 export const emails = {
   confirm: (to: string, link: string): Email => ({
     to,
+    anyoneCanAsk: true,
     subject: 'Confirm your email for Builtiz',
     text: `Open this link to confirm your email and finish creating your Builtiz account:\n\n${link}\n\nThe link works for 24 hours. If you did not create a Builtiz account, you can ignore this email.`,
   }),
   resetPassword: (to: string, link: string): Email => ({
     to,
+    anyoneCanAsk: true,
     subject: 'Reset your Builtiz password',
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
@@ -151,6 +215,7 @@ export const emails = {
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,
+    anyoneCanAsk: true,
     subject: 'You already have a Builtiz account',
     text: `Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.\n\nSign in here:\n\n${signInLink}\n\nIf you forgot your password, choose "Forgot password?" on that screen.`,
   }),

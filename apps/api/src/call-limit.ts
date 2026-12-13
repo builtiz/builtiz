@@ -37,6 +37,8 @@ const REMEMBERED = 100_000;
 /** Rows untouched this long are deleted: far longer than the longest window (a day). */
 const KEPT_DAYS = 2;
 const CLEAN_EVERY_MS = 10 * 60_000;
+/** Counts by email address (sign-in/mailer.ts): a hash of a person's address, deleted when its hour's window ends, not days later. */
+const SOON_DELETED_PREFIX = 'email-to:';
 
 export function callLimits(db: Database): CallLimits {
   /** Key → when its refusal ends, on this process's clock. */
@@ -67,7 +69,10 @@ export function callLimits(db: Database): CallLimits {
   const clean = (): void => {
     if (Date.now() - cleaned < CLEAN_EVERY_MS) return;
     cleaned = Date.now();
-    void Promise.resolve(db.execute(sql`delete from call_limits where window_started_at < now() - make_interval(days => ${KEPT_DAYS})`)).catch((error: unknown) =>
+    void Promise.resolve(
+      db.execute(sql`delete from call_limits where window_started_at < now() - make_interval(days => ${KEPT_DAYS})
+        or (key like ${`${SOON_DELETED_PREFIX}%`} and window_started_at < now() - interval '1 hour')`),
+    ).catch((error: unknown) =>
       console.error(`[limits] old counts were not deleted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`),
     );
   };

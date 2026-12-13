@@ -13,7 +13,7 @@ import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
 import { callLimitsOf } from './call-limit.js';
-import { cappedMailer, emailCapsFromEnv, memoryMailer, smtpMailer } from './sign-in/mailer.js';
+import { cappedMailer, emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
 
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
@@ -36,7 +36,7 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   // At most so many emails an hour and a day, the worker's included; one over is logged and reported, never lost in silence.
   const mailer = signInConfig.mail
-    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }))
+    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to) => recipientKey(to, signInConfig.secret))
     : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.

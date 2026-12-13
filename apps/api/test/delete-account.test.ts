@@ -61,8 +61,8 @@ const TABLES: Record<string, string | null> = {
   auth_rate_limits: null,
   early_access_limits: null,
   // Counts of calls (call-limit.ts): a key holds an account's or an assistant's id (random, and the log of deletions
-  // keeps a deleted account's id anyway), or an HMAC of a caller's address, with a number. No email, no content; a row
-  // is deleted two days after its window began.
+  // keeps a deleted account's id anyway), or an HMAC of a caller's address or of an address a sign-in email went to, with a number.
+  // No email as written, no content; a row is deleted two days after its window began, an email's an hour after.
   call_limits: null,
   // Builtiz's own: when its background jobs ran, its app at each Mastodon server, and servers it holds posts for.
   job_runs: null,
