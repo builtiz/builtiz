@@ -229,3 +229,34 @@ describe('a file a post still needs', () => {
     }
   });
 });
+
+describe('images and no words', () => {
+  it('is a post: scheduled with its images and empty words', async () => {
+    const a = await image();
+    const empty = (await http().post('/api/drafts').send({ text: '' }).expect(201)).body as contracts.Draft;
+    const draft = (await http().patch(`/api/drafts/${empty.id}`).send({ revision: empty.revision, media: [{ id: a, description: 'A chart' }] }).expect(200)).body as contracts.Draft;
+    const [post] = (await scheduleOn(draft, null).expect(201)).body.posts as contracts.Post[];
+    expect(post!.text).toBe('');
+    expect(idsOf(post!)).toEqual([a]);
+  });
+
+  it('is still refused where the network gets none of the images: no words and no images is nothing to post', async () => {
+    const a = await image();
+    const x = await account('x');
+    const empty = (await http().post('/api/drafts').send({ text: '' }).expect(201)).body as contracts.Draft;
+    const none = (await http().patch(`/api/drafts/${empty.id}`).send({ revision: empty.revision, media: [{ id: a, description: '' }], mediaChoices: { x: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
+    expect((await scheduleOn(none, [x]).expect(400)).body.message).toBe('Write something first. Nothing was scheduled.');
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+  });
+
+  it('Update post takes the words away from a post that keeps an image, and refuses when the image goes too', async () => {
+    const a = await image();
+    const draft = await draftWith([a]);
+    const [post] = (await scheduleOn(draft, null).expect(201)).body.posts as contracts.Post[];
+    const wordless = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: '' }).expect(200)).body as contracts.Draft;
+    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ revision: wordless.revision }).expect(200)).body as contracts.Post;
+    expect(updated.text).toBe('');
+    const bare = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: wordless.revision, media: [] }).expect(200)).body as contracts.Draft;
+    expect((await http().post(`/api/posts/${post!.id}/update`).send({ revision: bare.revision }).expect(400)).body.message).toContain('Write something first.');
+  });
+});

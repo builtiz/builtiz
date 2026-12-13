@@ -187,9 +187,11 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
 /**
  * Why words cannot be posted on a network, as a sentence, or undefined when they can. The count is the network's own
  * (packages/connectors, rules); `textMax` is the account's own limit where it has one (a Mastodon server's).
+ * `images`: how many images the post goes out with on that network.
  */
-export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null): string | undefined {
-  if (text.trim() === '') return 'Write something first.';
+export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null, images = 0): string | undefined {
+  // Images and no words is a post; no words and no images is nothing to post.
+  if (text.trim() === '') return images > 0 ? undefined : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text, textMax);
@@ -334,11 +336,11 @@ export async function schedule(
       const words = await wordsOf(tx, draftId);
       const images = await imagesOfDraft(tx, draftId);
       for (const place of due) {
-        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax);
-        if (reason) return { kind: 'refused', reason };
         // The draft's images for this network, by the rules the composer shows: a network that cannot take them
         // is refused in words, never posted with the images quietly left off.
         const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
+        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax, 'images' in pictured ? pictured.images.length : 0);
+        if (reason) return { kind: 'refused', reason };
         if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
       }
       if (input.publishAt !== 'now') {
@@ -748,9 +750,9 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
     const text = (await wordsOf(tx, row.draftId))(network);
-    const reason = refuseText(text, network, row.textMax);
-    if (reason) return { kind: 'refused', reason };
     const pictured = (await imagesOfDraft(tx, row.draftId))(network, text);
+    const reason = refuseText(text, network, row.textMax, 'images' in pictured ? pictured.images.length : 0);
+    if (reason) return { kind: 'refused', reason };
     if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     await copyToPost(tx, accountId, id, pictured.images);
@@ -790,10 +792,10 @@ export async function changeSocialAccount(
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     const place = await readConnected(tx, accountId, socialAccountId);
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
-    const reason = refuseText(row.text, place.network, place.textMax);
-    if (reason) return { kind: 'refused', reason };
     // The post's images, as approved, must fit the new network too.
     const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
+    const reason = refuseText(row.text, place.network, place.textMax, RULES[place.network].images ? pictures.length : 0);
+    if (reason) return { kind: 'refused', reason };
     const unfit = refuseImages(place.network, pictures, row.text);
     if (unfit) return { kind: 'refused', ...unfit };
     // One account per post on a network that asks for it (X): the draft's other live posts count.
@@ -1013,9 +1015,9 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     const networkOf = (row: { network: string }) => (row.network === 'fake' ? 'test' : (row.network as PostNetwork));
     const images = await imagesOfDraft(tx, draftId);
     for (const row of waiting) {
-      const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax);
-      if (reason) return { kind: 'refused', reason };
       const pictured = images(networkOf(row), words(networkOf(row)));
+      const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax, 'images' in pictured ? pictured.images.length : 0);
+      if (reason) return { kind: 'refused', reason };
       if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     }
     for (const row of waiting) {

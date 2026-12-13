@@ -90,6 +90,16 @@ afterAll(async () => {
 });
 
 describe('a post with images on Bluesky', () => {
+  it('goes out with images and no words: the record has empty text and the images', async () => {
+    const one = await stored(await flat(80, 80), 80, 80);
+    const answer = await scheduled('', [{ id: one, description: 'A chart' }]);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(await send(postId(answer))).toBe('posted');
+    expect([bluesky.creates, bluesky.uploads, bluesky.records.length]).toEqual([1, 1, 1]);
+    expect(bluesky.records[0]!.record.text).toBe('');
+    expect(embedOf().images.map((image) => image.alt)).toEqual(['A chart']);
+  });
+
   it('goes out once, each image with its description and its shape, in the draft\'s order', async () => {
     const [wide, tall] = [await stored(await flat(120, 80), 120, 80), await stored(await flat(60, 90), 60, 90)];
     const answer = await scheduled(`Shipped today. ${bluesky.pageUrl}`, [
