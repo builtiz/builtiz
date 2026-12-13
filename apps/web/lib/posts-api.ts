@@ -124,6 +124,8 @@ const isMoved = (value: unknown): value is { draftId: string } =>
 export const cancelPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMoved);
 
 /** The person's answer when Builtiz could not tell whether a post reached its network: it is there, or it is not. */
+/** "Post as planned": the person's yes for a post Builtiz paused; it goes at its own time. */
+export const postAsPlanned = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/post-as-planned`, { method: 'POST', body: {} }, account), isPost);
 export const settlePost = async (id: string, posted: boolean, account?: string | null) => readAs(await send(`posts/${id}/settle`, { method: 'POST', body: { posted } }, account), isPost);
 
 /** Undo of Move to drafts. */

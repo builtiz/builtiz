@@ -69,6 +69,13 @@ export const posts = pgTable(
      * Disconnect (the row stays), so the post still says who scheduled it.
      */
     assistantId: uuid('assistant_id').references((): AnyPgColumn => assistants.id, { onDelete: 'set null' }),
+    /**
+     * When the settle step of a restore from a backup marked this post (`restore-settle`, docs/backup-and-restore.md).
+     * A backup is a moment in the past: what the row says was not sent may have been sent after it. While set, a post
+     * with no key is looked for on its network by its words, and one not found waits for the person; it is never
+     * sent again unasked. Empty on every post no restore touched.
+     */
+    restoredAt: timestamp('restored_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),

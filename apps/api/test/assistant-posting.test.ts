@@ -153,6 +153,22 @@ describe('schedule_post', () => {
     expect(one.body.scheduledBy).toBe('Claude');
   });
 
+  it('a post Builtiz paused after a restore is the person\'s to settle: schedule_post and post_now are refused, and it stays paused', async () => {
+    const { claude, draft } = await ready();
+    await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    // The settle step of a restore paused it (restore-settle.ts).
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'posting_paused', restoredAt: sql`now()` }).where(eq(posts.draftId, draft.id));
+    const [paused] = await livePosts(draft.id);
+    for (const [name, args] of [['schedule_post', { publishAt: inHours(5) }], ['post_now', {}]] as const) {
+      const again = await tool(claude.token, name, { draftId: draft.id, revision: draft.revision, ...args });
+      expect(again.isError, again.text).toBe(true);
+      expect(again.text).toMatch(/^Builtiz paused this post after it went back to a copy of its data\. Nothing was (scheduled|posted)\. The person can post it as planned or change it in Builtiz: /);
+    }
+    const now = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(now).toHaveLength(1);
+    expect(now[0]).toMatchObject({ id: paused!.id, status: 'on_hold', problem: 'posting_paused' });
+  });
+
   it('a post the person schedules says nobody scheduled it', async () => {
     const person = await api.person();
     const social = await socialAccount(person);

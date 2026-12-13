@@ -167,8 +167,8 @@ export default function PrivacyPage() {
           </P>
           <P>
             PostHog counts visitors with a code it makes from your IP address and browser. The code changes each day, so nobody can link one day to the
-            next. PostHog reads your IP address to tell your country and city, then does not keep it. If your browser asks sites not to track you, the
-            pages send PostHog nothing.
+            next. PostHog reads your IP address to make that code, then does not keep it. If your browser asks sites not to track you, the pages
+            send PostHog nothing.
           </P>
 
           <H3>The free tools</H3>
@@ -434,7 +434,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-08"
+      effective="2026-12-13"
       summary={{
         title: 'In short',
         body: (

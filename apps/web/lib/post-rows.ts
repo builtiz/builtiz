@@ -14,7 +14,7 @@ import { wordsFor } from './network-words';
 import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
-export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | null;
+export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'as_planned'; label: string } | null;
 
 export interface AccountRow {
   /** The post's id. */
@@ -79,8 +79,11 @@ const notPosted = (post: Pick<Post, 'state'>) => post.state === 'failed' || post
  * True when a row offers "Try again": a failed post, or one on hold whose account is connected again. Never on a
  * post with no social account (the test network): there is no account to post it on.
  */
-// Not for a duplicate: the same words would be refused again, so the person edits them first.
-const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem'>) => post.socialAccount !== null && ((post.state === 'failed' && post.problem !== 'duplicate') || heldPastItsTime(post));
+// Not for a duplicate: the same words would be refused again, so the person edits them first. Nor for a post Builtiz
+// paused after it went back to a copy of its data: it may be on its network, so the person looks there, then picks a
+// time in the bar below; one press here would post it at once.
+const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem' | 'publishAt'>, now?: number) =>
+  post.socialAccount !== null && post.problem !== 'posting_paused' && ((post.state === 'failed' && post.problem !== 'duplicate') || heldPastItsTime(post, now));
 
 /** One row per live post of the draft, oldest first, as the API answers them. */
 export function postRows(posts: readonly Post[], when?: { zone: string; now: number }): AccountRow[] {
@@ -88,7 +91,8 @@ export function postRows(posts: readonly Post[], when?: { zone: string; now: num
   return posts.map((post) => {
     const line = postLine(post, when);
     let next: RowNext = null;
-    if (offersTryAgain(post)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
+    if (line.asPlanned) next = { kind: 'as_planned', label: line.asPlanned };
+    else if (offersTryAgain(post, when?.now)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
     else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
     const started = next?.kind === 'try_again' ? posts.filter((other) => other.id !== post.id && hasStarted(other)) : [];
     const note = started.length === 0 ? null : accountCount(started) === 1 ? `The ${accountNames(started, posts)} post will not be posted again.` : `The ${accountNames(started, posts)} posts will not be posted again.`;
