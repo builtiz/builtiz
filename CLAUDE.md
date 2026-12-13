@@ -1,6 +1,6 @@
 # Builtiz
 
-Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in private notes. Their links are in `CLAUDE.local.md`, which Claude Code loads beside this file; it is kept out of git and holds private links only.
+Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in private notes. Their links are in `CLAUDE.local.md` at the main checkout's root, which Claude Code loads with this file, in a session worktree too; it is kept out of git and holds private links only.
 
 ## Every session
 

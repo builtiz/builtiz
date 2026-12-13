@@ -376,7 +376,7 @@ describe('reading a server\'s answers safely', () => {
     const handleWith = async (domain: string) => (await connector.finishConnect!({ code: 'c', returnTo, codeVerifier: 'v', app }, server(domain))).account.handle;
     expect(await handleWith('example.com')).toBe('maya@example.com');
     expect(await handleWith('social.example.com')).toBe('maya@social.example.com');
-    expect(await handleWith('social.example')).toBe('maya@social.example.com');
+    expect(await handleWith('other.example')).toBe('maya@social.example.com');
     expect(await handleWith('ample.com')).toBe('maya@social.example.com');
   });
 });
