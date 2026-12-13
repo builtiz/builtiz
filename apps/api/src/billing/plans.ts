@@ -78,6 +78,8 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
     if (plan !== undefined && mode === 'live') throw new Error('BILLING_ACCOUNTS cannot name a plan with BILLING=live: plans come from the payment provider there.');
     listed.set(id, (plan as PlanName | undefined) ?? 'free');
   }
+  // A set-aside event, a lost webhook or a refused key is told to a person only through error reports.
+  if (mode === 'live' && !env.SENTRY_DSN?.trim()) throw new Error('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
   if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
   return billingFor(mode as 'sandbox' | 'live', listed);
 }

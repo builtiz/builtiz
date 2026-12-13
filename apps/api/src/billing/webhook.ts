@@ -3,7 +3,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq } from 'drizzle-orm';
 import { raw, type Request, type Response } from 'express';
 import { reportError } from '../error-reports.js';
-import type { EventDetail } from './billing-job.js';
+import { reportBillingAlarm, type Alarm, type EventDetail } from './billing-job.js';
 import { verifyPaddleSignature } from './paddle-signature.js';
 import type { BillingProvider } from './provider.js';
 
@@ -17,6 +17,8 @@ export interface WebhookDeps {
   /** The webhook destination's secret, and the previous one while it changes. */
   secrets: readonly string[];
   now?: () => number;
+  /** Told when Paddle signed an event Builtiz could not read. Default: the error report, from the API. */
+  alarm?: Alarm;
 }
 
 /**
@@ -26,7 +28,9 @@ export interface WebhookDeps {
  *
  * 1. The raw body is read (at most 100 KB, the API's limit) and its signature checked before anything else: a bad,
  *    old or missing one is answered 400 and recorded nowhere. A signed body that is not an event Builtiz can read is
- *    answered 400 too; both are logged with their reason, never the body.
+ *    answered 400 too; both are logged with their reason, never the body. The signed one is reported as well
+ *    (`BILLING_EVENT_UNREADABLE`), and so is a subscription event whose id is not in Paddle's shape, which is
+ *    recorded and ignored: if Paddle changed a shape, every event would end this way.
  * 2. In one transaction the event is recorded by its id (`billing_events`, `received`) and its job queued. A repeat
  *    of an event already worked changes nothing; a repeat of one still `received` (its job lost) queues it again.
  * 3. Paddle gets 200 at once (it waits 5 seconds); the job asks Paddle for the current state (`billing-job.ts`).
@@ -37,6 +41,7 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
   const answer = (response: Response, status: number, message: string) => {
     if (!response.headersSent) response.status(status).json({ message });
   };
+  const alarm: Alarm = (code) => (deps?.alarm ?? ((which) => reportBillingAlarm(which, 'api')))(code);
   return (request, response) => {
     if (!deps) return answer(response, 404, 'Billing is not turned on for this copy of Builtiz.');
     if (request.method !== 'POST') return answer(response, 405, 'This address takes only POST.');
@@ -51,17 +56,22 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
       const rawBody = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
       const checked = verifyPaddleSignature(rawBody, request.headers['paddle-signature'], deps.secrets, (deps.now ?? Date.now)());
       if (!checked.ok) {
-        console.log(`[billing] webhook refused: signature ${checked.why}`);
+        // With how long before it came it was signed, where a time was read: never the body or the signature.
+        console.log(`[billing] webhook refused: signature ${checked.why}${'signedSecondsAgo' in checked ? ` (signed ${checked.signedSecondsAgo} s before it came)` : ''}`);
         return answer(response, 400, 'The signature does not match.');
       }
       const read = deps.provider.readEnvelope(rawBody);
       if (!read.ok) {
         // Signed, so Paddle sent it: said in the log with its reason, never with the body (it holds a person's data).
         console.log(`[billing] webhook refused: event could not be read (${read.why})`);
+        alarm('BILLING_EVENT_UNREADABLE');
         return answer(response, 400, 'The event could not be read.');
       }
       const { envelope } = read;
       const { event } = envelope;
+      // A subscription event always names its subscription: one that does not, to Builtiz's eyes, is a changed shape.
+      // Not a simulated one: its data is whatever was typed into Paddle's simulator, and its job is quiet too.
+      if (event.kind === 'ignored' && !envelope.simulated && envelope.eventType.startsWith('subscription.')) alarm('BILLING_EVENT_UNREADABLE');
       const shaped: EventDetail =
         event.kind === 'adjustment'
           ? { kind: 'adjustment', action: event.action, status: event.status, type: event.type, transactionId: event.transactionId }
