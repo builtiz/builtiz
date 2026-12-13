@@ -1,6 +1,6 @@
 # Security pass
 
-As of 8 Dec 2026 (open items moved out 27 Nov; the checks below are as of 19 to 22 Nov; the scan exceptions and the error reports' row as of 8 Dec). A pass over what exists today: the code, CI and its logs, dependencies, secrets handling and the Docker image. Small fixes were made in the same pull request; the rest is listed with when it happens. The design it checks against is the v1 architecture's "Sign-in, tokens and security" section (approved 19 Nov).
+As of 13 Dec 2026 (the PR-description workflow joined the CI rows 13 Dec; open items moved out 27 Nov; the checks below are as of 19 to 22 Nov; the scan exceptions and the error reports' row as of 8 Dec). A pass over what exists today: the code, CI and its logs, dependencies, secrets handling and the Docker image. Small fixes were made in the same pull request; the rest is listed with when it happens. The design it checks against is the v1 architecture's "Sign-in, tokens and security" section (approved 19 Nov).
 
 > A dated record. What is true now is in `docs/architecture.md`; what is still open is in its "Known gaps" and on the Task Board.
 

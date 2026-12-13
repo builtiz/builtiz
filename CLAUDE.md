@@ -82,15 +82,13 @@ This repo goes public at launch with its full history. The full rules are in `do
 
 ## What runs without asking
 
-- **`.claude/settings.json` holds the rules** (the founder, 13 Dec): reading, the build loop, git and draft pull requests on the session's own branch, read-only MCP tools, and browsing in Claude in Chrome and the browser pane run without a prompt. Every delete or step that cannot be undone asks the founder each time; `.env` files, `op read` (use `op run`, which keeps a key off the screen) and pushes to `dev` or `main` are refused. A rule the work needs beyond these is an exception request (above).
+- **`.claude/settings.json` holds the rules** (the founder, 13 Dec): reading, the build loop, git and draft pull requests on the session's own branch, read-only MCP tools, and browsing in Claude in Chrome and the browser pane run without a prompt. Deletes that cannot be undone (recursive `rm`, branch, tag, stash and database drops, force pushes, hard resets), merges and production commands ask the founder each time, and a step no rule names goes to the app's own check; `.env` files, `op read` (use `op run`, which keeps a key off the screen) and pushes to `dev` or `main` are refused. A rule the work needs beyond these is an exception request (above).
 - **Browsing keeps its guard rails:** never type a secret (place the cursor; he pastes); take no screenshot and read no page text while a field shows a secret; get his "yes" before any final Save, Create, Merge, Publish, purchase, send or delete on a site.
 
 ## How to talk to the founder
 
-- Start every reply with a TLDR of one to three short lines.
+- Start every reply with a TLDR of one to three short lines; keep the rest short and precise, in plain words with no jargon; code, commands and numbers stay exact.
 - **When a long piece of work ends, or when the founder asks,** close with a summary of three parts, each in at most three short lines: the goal (what he asked for), the outcome (what is done and proven, what is fixed, what is left), and what needs his hands.
-- Keep the rest short and precise, in plain words with no jargon; code, commands and numbers stay exact.
 - Work outside the repo (hosting, DNS, sign-in apps, email, merges) takes the hybrid route (Register, 9 Dec): the coordinator changes settings through each provider's API, from the founder's Mac, with keys read by the 1Password CLI and never printed. Clicks, sign-ups, passwords and approvals stay with the founder, by hand or through Claude in Chrome, with one complete prompt that stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the browser's guard rails ("What runs without asking"). Save the prompt in the session's notes folder too.
-- For every change, say in one line what it means for a user.
+- For every change, say in one line what it means for a user, and never drop a risk or cost that bears on a decision.
 - When a change can be seen, leave it running and give the links: the web app, the API, and the database viewer (`pnpm db:studio`). Use a demo database of its own, never the one tests run on.
-- Never drop a risk or cost that bears on a decision; say it in one line.
