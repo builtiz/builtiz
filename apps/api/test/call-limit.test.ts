@@ -150,7 +150,16 @@ describe('Calls a minute to the API', () => {
     expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
     await stranger.get('/api/sign-in-options').expect(429);
     await stranger.get('/api/healthz').expect(200);
-    const keys = (await rows()).map((row) => row.key);
+    // A made-up sign-in is read, found to be nobody's, and refused by the address like the rest.
+    await stranger.get('/api/drafts').set('cookie', 'better-auth.session_token=made-up').expect(429);
+    // The people signed in behind the same address are not locked out by it: they are counted by account.
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 seconds'`);
+    const ada = await api.person();
+    for (let call = 0; call < 5; call += 1) await stranger.get('/api/drafts');
+    await stranger.get('/api/drafts').expect(429);
+    await ada.agent.get('/api/drafts').expect(200);
+    await ada.agent.post('/api/drafts').send({ title: '', text: 'still works' }).expect(201);
+    const keys = (await rows()).map((row) => row.key).filter((key) => !key.startsWith('account:'));
     expect(keys).toHaveLength(1);
     expect(keys[0]).toMatch(/^api:address:[0-9a-f]{64}$/);
     await api.close();

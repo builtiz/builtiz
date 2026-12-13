@@ -69,10 +69,13 @@ export class SignedInGuard implements CanActivate {
     }
     const response = http.getResponse<HttpResponse>();
     const limit = NEVER_LIMITED.has(request.path) ? undefined : this.limit;
-    // A caller's address already over its limit is refused here, before the sign-in is read from the database.
     const address = limit?.address(request.headers);
-    if (limit && address) limit.refuseKnown(address, response);
-    if (isOpenPath(request.path)) {
+    const open = isOpenPath(request.path);
+    // An address already over its limit is refused here, before anything is read from the database, but only a call
+    // that cannot be a signed-in person's: an open route, or one with no cookie. A call with a cookie has its sign-in
+    // read first, so a flood from an address never locks out the people signed in behind it (an office, a phone network).
+    if (limit && address && (open || request.headers.cookie === undefined)) limit.refuseKnown(address, response);
+    if (open) {
       if (limit && address) await limit.countAddress(address, response);
       return true;
     }

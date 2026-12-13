@@ -40,7 +40,7 @@ export class RequestLimit {
     return `api:${addressKey(typeof address === 'string' ? address : '', this.secret)}`;
   }
 
-  /** Refuses an address already known to be over its limit, before anything is read from the database. */
+  /** Refuses an address already known to be over its limit, before anything is read from the database. Never for a call that may be a signed-in person's (signed-in.guard.ts). */
   refuseKnown(addressKeyOfCaller: string, response: Answer): void {
     const known = this.limits.refused(addressKeyOfCaller);
     if (known) throw tooMany(response, known);
