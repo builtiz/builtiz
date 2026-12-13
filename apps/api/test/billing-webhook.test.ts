@@ -1759,12 +1759,12 @@ describe('the webhook and its job', () => {
     expect(cancels()).toBe(1);
     expect(await planOf(maya)).toMatchObject({ name: 'free' });
     expect(await post()).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
-    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
     // Canceled now: not read again, and nothing is said twice.
     seen.checked.clear();
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0, unsettled: 0 });
     expect(cancels()).toBe(1);
-    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
   });
 
   it("a lost refund ends the plan by the event job's own rule: the running period paid back in full, by one refund or by partials; an older payment's refund, a pending one, a credit and a reversed chargeback do not", async () => {
@@ -1797,7 +1797,16 @@ describe('the webhook and its job', () => {
     current.adjustments.push({ id: paddleId('adj'), action: 'refund', status: 'approved', type: 'partial', transaction_id: current.id, totals: { total: '500' } });
     expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await status()).toBe('canceled');
-    expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+  });
+
+  it('a full refund whose payment Paddle names in no readable way never ends the plan: the period it paid for cannot be checked', async () => {
+    const { sub, status, cancels } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'refund', { transaction_id: 'not an id' }), standInAdjustment(sub.id, 'refund', { transaction_id: '' }));
+    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    expect(await status()).toBe('active');
+    expect(cancels()).toBe(0);
+    expect(alarms).toEqual([]);
   });
 
   it("another subscription's chargeback in the answer (a filter Paddle ignored), or one naming no subscription, never ends this plan", async () => {
@@ -1812,17 +1821,22 @@ describe('the webhook and its job', () => {
   });
 
   it('a chargeback approved under an hour ago is left to its own event; just over an hour, the sweep ends the plan', async () => {
-    const { sub, status } = await running();
+    const { sub, row, status } = await running();
     const chargeback = standInAdjustment(sub.id, 'chargeback', { updated_at: new Date(Date.now() - 59 * 60_000).toISOString() });
     stand.adjustments.push(chargeback);
-    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    // A plan read once a day (its period is ahead) is asked again in an hour, not a day, while one is this young.
+    await handle.db.update(subscriptions).set({ currentPeriodEndsAt: sql`now() + interval '20 days'` }).where(eq(subscriptions.id, row.id));
+    const seen = fresh();
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
     expect(await status()).toBe('active');
+    expect(await reconcilePlans(deps, seen)).toMatchObject({ read: 0 });
+    seen.checked.set(row.id, seen.checked.get(row.id)! - 61 * 60_000);
     chargeback.updated_at = new Date(Date.now() - 61 * 60_000).toISOString();
-    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await status()).toBe('canceled');
   });
 
-  it("the chargeback's late event and the sweep meet on one subscription: it is canceled once, both end well, and nothing is set aside", async () => {
+  it("the chargeback's late event and the sweep meet on one subscription: it ends canceled, both end well, and nothing is set aside", async () => {
     for (let round = 0; round < 3; round += 1) {
       alarms.length = 0;
       stand.adjustments.length = 0;
@@ -1846,9 +1860,74 @@ describe('the webhook and its job', () => {
       expect(await status()).toBe('canceled');
       expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
       // Paddle refuses the second cancel of a canceled subscription: that is read as done, never as a refusal.
-      expect(alarms.filter((code) => code !== 'BILLING_EVENT_MISSED')).toEqual([]);
-      expect(alarms).toEqual(tally.applied === 1 ? ['BILLING_EVENT_MISSED'] : []);
+      // The sweep says what it found, whichever of the two wrote it.
+      expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
     }
+  });
+
+  it("the sweep says the lost refund even when another write of the cancel comes first (Paddle's own cancel event, caused by the sweep's cancel)", async () => {
+    const { sub, row, status } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
+    const first: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async (id) => {
+      const state = await provider.cancelNow(id);
+      await handle.db.update(subscriptions).set({ status: 'canceled', providerUpdatedAt: state.updatedAt }).where(eq(subscriptions.id, row.id));
+      return state;
+    } } };
+    expect(await reconcilePlans(first, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    expect(await status()).toBe('canceled');
+    expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+  });
+
+  it("the refunds' read never gates the plan's own repair: a key without the permission to read adjustments, or a payment Paddle does not have, is said once, and every plan's state is still written", async () => {
+    const [maya, noor] = [await api.person(), await api.person()];
+    listed(maya, noor);
+    // Two stored active plans; Paddle changed both two hours ago and neither event came.
+    const rows = [];
+    for (const person of [maya, noor]) {
+      const sub = standInSubscription(PRICES.builderMonth, person.accountId, { updated_at: new Date(Date.now() - 2 * 3_600_000).toISOString() });
+      stand.subscriptions.set(sub.id, sub);
+      rows.push({ sub, row: await stored(person, sub, { providerUpdatedAt: new Date(Date.now() - 86_400_000) }) });
+    }
+    const statusOf = async (id: string) => (await handle.db.select().from(subscriptions).where(eq(subscriptions.id, id)))[0]!;
+    const noPermission: BillingDeps = { ...deps, provider: { ...provider, adjustments: async () => { throw new ProviderError('retry', 'paddle GET 403 forbidden', 403); } } };
+    const seen = fresh();
+    expect(await reconcilePlans(noPermission, seen)).toEqual({ read: 2, applied: 2, failed: 2, unsettled: 0 });
+    for (const { sub, row } of rows) expect((await statusOf(row.id)).providerUpdatedAt).toEqual(new Date(sub.updated_at));
+    seen.checked.clear();
+    await reconcilePlans(noPermission, seen);
+    // Once for the key, not once a plan or a sweep; the stored states were brought up to date (two hours old: said).
+    expect(alarms).toEqual(['BILLING_EVENT_MISSED', 'BILLING_REFUNDS_NOT_READ', 'BILLING_EVENT_MISSED']);
+    // The reads work again, then are refused again: said again.
+    seen.checked.clear();
+    await reconcilePlans(deps, seen);
+    seen.checked.clear();
+    alarms.length = 0;
+    await reconcilePlans(noPermission, seen);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
+    // A listed refund whose payment Paddle does not have: said once for that plan, asked again in an hour or a day.
+    alarms.length = 0;
+    stand.adjustments.push(standInAdjustment(rows[0]!.sub.id, 'refund'));
+    const again = fresh();
+    expect(await reconcilePlans(deps, again)).toEqual({ read: 2, applied: 0, failed: 1, unsettled: 0 });
+    expect(again.checked.size).toBe(2);
+    again.checked.clear();
+    await reconcilePlans(deps, again);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
+  });
+
+  it("a cancel Paddle answers with a subscription still running leaves the plan to the next sweep and does not end the sweep's reads", async () => {
+    const one = await running();
+    const noor = await api.person();
+    listed(one.maya, noor);
+    const other = standInSubscription(PRICES.builderMonth, noor.accountId);
+    stand.subscriptions.set(other.id, other);
+    await stored(noor, other, { providerUpdatedAt: new Date(other.updated_at) });
+    stand.adjustments.push(standInAdjustment(one.sub.id, 'chargeback'), standInAdjustment(other.id, 'chargeback'));
+    const stillRunning: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async (id) => provider.subscription(id) } };
+    const seen = fresh();
+    expect(await reconcilePlans(stillRunning, seen)).toEqual({ read: 2, applied: 0, failed: 2, unsettled: 0 });
+    expect(seen.checked.size).toBe(0);
+    expect(await one.status()).toBe('active');
   });
 
   it("Paddle not answering for the adjustments leaves the plan to the next sweep; a refused key is said once; a cancel Paddle refuses is said once and asked again in an hour", async () => {
@@ -1861,8 +1940,9 @@ describe('the webhook and its job', () => {
     expect(seen.checked.has(row.id)).toBe(false);
     const refusedKey: BillingDeps = { ...deps, provider: { ...provider, adjustments: async () => { throw new ProviderError('retry', 'paddle GET 403 forbidden', 403); } } };
     await reconcilePlans(refusedKey, seen);
+    seen.checked.clear();
     await reconcilePlans(refusedKey, seen);
-    expect(alarms).toEqual(['BILLING_KEY_REFUSED']);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
     expect(await status()).toBe('active');
     // The cancel itself refused, for good: the plan is kept as stored, a person hears once, and it is asked again in an hour.
     alarms.length = 0;
@@ -1871,7 +1951,7 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     again.checked.set(row.id, Date.now() - 61 * 60_000);
     expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
-    expect(alarms).toEqual(['BILLING_PLAN_NOT_READ']);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
     expect(await status()).toBe('active');
   });
 
@@ -2086,7 +2166,7 @@ describe('the webhook and its job', () => {
       live.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
       alarms.length = 0;
       expect(await reconcilePlans(liveDeps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
-      expect(alarms).toEqual(['BILLING_EVENT_MISSED']);
+      expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
       // Its event, days late.
       const chargeback = { kind: 'adjustment', action: 'chargeback', status: 'approved', type: null, transactionId: null };
       expect(await workBillingEvent(liveDeps, (await recorded('adjustment.created', sub.id, 'live', chargeback)).id)).toBe('applied');
