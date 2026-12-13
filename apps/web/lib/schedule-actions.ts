@@ -163,16 +163,17 @@ type MaybeHeld = Partial<Pick<Post, 'state' | 'network' | 'problem' | 'planUntil
 /**
  * Why a post a change left waiting for the plan waits (the plan covers a month's earliest posts, and after a new
  * time or an Undo this one comes after them), without "On hold" before it. Null for any other post. A reconnect never
- * sends it, so none is named. With no month from the API (a plan with no X) moving another post would not help, and
- * none is promised.
+ * sends it, so none is named. It promises only what is always true: which count held it (posts, or X posts with
+ * links) and whether an earlier post still waits are not known here, so no count is named and no post is said to
+ * free it. With no month from the API (a plan with no X) nothing would free it, and nothing is promised.
  */
-function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): string | null {
+export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): string | null {
   if (post.state !== 'on_hold' || post.problem !== 'needs_plan') return null;
   const name = RULES[post.network ?? 'test'].name;
   if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing will be posted.`;
   // Where the caller has no time zone to say a day in (the Undo of Move to drafts), the month is not named by its end.
   const end = zone ? planEnd(post, { zone, now }) : null;
-  return `Your plan has no ${post.network === 'x' ? 'X posts' : 'posts'} left for ${end ? `the month ending ${end}` : "this post's month"}, and this post comes after the ones it covers. Move an earlier post to drafts and this one posts.`;
+  return `This post comes after the ones your plan covers for ${end ? `the month ending ${end}` : 'its month'}. It posts if a place opens before its time.`;
 }
 
 /** The toast after an Undo that left the post waiting for the plan; null for any other post, which needs no words. */

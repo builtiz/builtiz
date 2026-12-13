@@ -393,6 +393,8 @@ describe('what a post says about itself', () => {
       expect(postLine(x(state))).toEqual({ words: "Your plan had no X posts left at this post's time. Nothing was posted. Move it to drafts.", action: null, link: null });
       // With it: the person's own month, by its end in their zone.
       expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan had no X posts left for the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
+      // Still ahead of its time, in a month the plan has posts in: present tense, and what may still send it.
+      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('This X post comes after the ones your plan covers for the month ending Sun, Feb 14, 9:30 AM. It posts if a place opens before its time. You can also move it to drafts.');
       expect(rowNote(x(state))).toBe('Not covered by your plan');
       expect(needsYou(x(state))).toBe(true);
       // No Try again and no "Give them new times": a new time does not help it.

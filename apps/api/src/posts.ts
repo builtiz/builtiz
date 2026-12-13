@@ -531,8 +531,6 @@ export async function changeTime(
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<TimeChangeResult> => {
     const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
-    // The time it had, under the row's lock: the check decides, from the one plan read under the plan's lock, whether
-    // the new time is in the same plan month and so adds nothing to a plan's count.
     // A waiting post, or one held ahead of its time for the plan: that hold is only the plan's count, which a new
     // time may change (and the toast's Undo must be able to move back a post its move left held).
     const heldForPlan = and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`);

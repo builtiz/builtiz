@@ -99,17 +99,17 @@ describe('the words after an action', () => {
 
   it('say the plan, never a reconnect, for a post a move or an Undo left waiting for the plan', () => {
     const held = { ...post({ network: 'x' }), state: 'on_hold' as const, problem: 'needs_plan' as const, planUntil: '2026-12-14T17:30:00.000Z' };
-    const why = 'Your plan has no X posts left for the month ending Mon, Dec 14, 9:30 AM, and this post comes after the ones it covers. Move an earlier post to drafts and this one posts.';
+    const why = 'This post comes after the ones your plan covers for the month ending Mon, Dec 14, 9:30 AM. It posts if a place opens before its time.';
     expect(scheduledSentence(held, LA, NOW)).toBe(`On hold. ${why}`);
     expect(movedSentence(held, LA, NOW)).toBe(`Moved to Sun, Nov 22, 9:00 AM (Los Angeles time), and on hold. ${why}`);
     expect(planHoldSentence(held, LA, NOW)).toBe(`On hold. ${why}`);
-    // Another network than X: Free counts them together.
-    expect(scheduledSentence({ ...held, network: 'bluesky' }, LA, NOW)).toBe('On hold. Your plan has no posts left for the month ending Mon, Dec 14, 9:30 AM, and this post comes after the ones it covers. Move an earlier post to drafts and this one posts.');
+    // The same on another network than X: no count is named, since which one held it is not known here.
+    expect(scheduledSentence({ ...held, network: 'bluesky' }, LA, NOW)).toBe(`On hold. ${why}`);
     // No month from the API (a plan with no X): no promise that moving a post helps.
     const { planUntil: _none, ...bare } = held;
     expect(scheduledSentence(bare, LA, NOW)).toBe('On hold. Your plan does not cover this X post. Nothing will be posted.');
     // The Undo of Move to drafts has no time zone to say the day in.
-    expect(planHoldSentence(held, null, NOW)).toBe("On hold. Your plan has no X posts left for this post's month, and this post comes after the ones it covers. Move an earlier post to drafts and this one posts.");
+    expect(planHoldSentence(held, null, NOW)).toBe('On hold. This post comes after the ones your plan covers for its month. It posts if a place opens before its time.');
     // Among several posts, it names itself.
     expect(scheduledAllSentence([post({ network: 'bluesky' }), held], LA, NOW)).toBe(`Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time) on Bluesky. The X post is on hold. ${why}`);
     // A post that waits or is held for another reason has no such sentence.

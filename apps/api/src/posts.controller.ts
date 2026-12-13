@@ -21,6 +21,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
 import { settleAfterChange } from './billing/billing-job.js';
+import { reportError } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
@@ -144,9 +145,15 @@ export class PostsController {
     await this.freed(request);
     if (!this.networks.billing) return post;
     const account = currentAccount(request);
-    const now = (await readPost(this.db, account, post.id)) ?? post;
-    const [shown] = await withPlanUntil(this.db, this.networks.billing, account, [now]);
-    return shown ?? now;
+    try {
+      const now = (await readPost(this.db, account, post.id)) ?? post;
+      const [shown] = await withPlanUntil(this.db, this.networks.billing, account, [now]);
+      return shown ?? now;
+    } catch (error) {
+      // The change is saved: a read that failed after it never turns the answer into a failure.
+      reportError(error, { where: 'api', route: 'posts' });
+      return post;
+    }
   }
 
   /** `tooLate`, with a post held for a plan said by the person's plan in force (billing on). */
@@ -213,6 +220,8 @@ export class PostsController {
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
     switch (result.kind) {
       case 'created':
+        // Schedule again at a time in another plan month frees the place the replaced post had.
+        await this.freed(request);
         return { posts: result.posts, leftOut: result.leftOut };
       case 'existing':
         response.status(200);
@@ -395,7 +404,11 @@ export class PostsController {
     const posted = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).posted : undefined;
     if (typeof posted !== 'boolean') throw new BadRequestException('Builtiz needs to know whether the post is there. Nothing was changed. Send `posted` as true or false.');
     const result = await settle(this.db, currentAccount(request), id, posted);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') {
+      // "It's not there" frees the post's place in its plan month.
+      if (!posted) await this.freed(request);
+      return result.post;
+    }
     if (result.kind === 'not_found') throw postNotFound();
     throw new ConflictException('This post no longer needs your answer. Nothing was changed.');
   }

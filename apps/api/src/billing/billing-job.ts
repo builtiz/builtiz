@@ -806,8 +806,11 @@ function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId
   });
 }
 
-/** Accounts whose settle after a change yielded each time and has a later try waiting, so no second one is started. */
-const settlingLater = new Set<string>();
+/**
+ * Accounts whose settle after a change yielded each time and has a later try waiting, so no second one is started.
+ * The value says a further change came meanwhile: the try in flight may have read before it, so one more follows.
+ */
+const settlingLater = new Map<string, { again: boolean }>();
 
 /**
  * One rule after every change a person or an assistant makes to a post (decided 13 Dec 2026): the plan covers a
@@ -819,7 +822,7 @@ const settlingLater = new Set<string>();
  *
  * Called after the change has committed, never inside its transaction (the settle takes the plan's lock first, the
  * change a post's row first). It never fails the request. A post's row busy each time (the settle yields, never
- * waits) leaves the settle to a few later tries in this process; past those, or if the process stops first, a post
+ * waits) leaves the settle to a few later tries in this process (a line in the log says when they ran out); past those, or if the process stops first, a post
  * left waiting past the plan is held by its claim (`planHold`), and a hold with a place free is released by the
  * worker's sweep (`accountsWithPlanHoldAhead`). An account billing does not count costs nothing.
  */
@@ -836,17 +839,26 @@ export async function settleAfterChange(
     await overAMoment({}, settle);
   } catch (error) {
     if (!yielded(error)) return void reportError(error, { where: 'api', route: 'billing' });
-    if (settlingLater.has(accountId)) return;
-    settlingLater.add(accountId);
+    const waiting = settlingLater.get(accountId);
+    // A later try is on its way: it must run after this change too.
+    if (waiting) return void (waiting.again = true);
+    const mine = { again: false };
+    settlingLater.set(accountId, mine);
     let left = later.tries;
     const again = () => {
       const timer = setTimeout(() => {
+        mine.again = false;
         settle().then(
-          () => settlingLater.delete(accountId),
+          () => {
+            // A change that came while this try ran may not be in what it read: once more.
+            if (mine.again) return again();
+            settlingLater.delete(accountId);
+          },
           (failure: unknown) => {
             if (yielded(failure) && (left -= 1) > 0) return again();
             settlingLater.delete(accountId);
-            if (!yielded(failure)) reportError(failure, { where: 'api', route: 'billing' });
+            if (yielded(failure)) console.log(`[billing] the settle after a change kept yielding for one account: left to the claim and the sweep`);
+            else reportError(failure, { where: 'api', route: 'billing' });
           },
         );
       }, later.everyMs);
