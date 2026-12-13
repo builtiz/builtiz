@@ -85,6 +85,15 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
 }
 
 /**
+ * Live billing does not start when error reports did not: `readBilling` sees only that `SENTRY_DSN` is set, and a
+ * value Sentry cannot read leaves reports off (`startErrorReports` carries on, by design), with billing's alarms
+ * going to the log alone. Called by the API and the worker once both are known.
+ */
+export function liveNeedsErrorReports(billing: Pick<Billing, 'mode'> | undefined, reportsOn: boolean): void {
+  if (billing?.mode === 'live' && !reportsOn) throw new Error('BILLING=live needs error reports, and they did not start: check SENTRY_DSN.');
+}
+
+/**
  * The plans of one world, from settings already checked. Start-up goes through `readBilling`; tests reach `live`
  * here while `readBilling` refuses it.
  */
