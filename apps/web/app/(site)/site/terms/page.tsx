@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
 import { PLAN_ENDS } from '@/lib/site-pricing';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, the

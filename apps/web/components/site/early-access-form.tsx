@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
 import { CONTACT_EMAIL, PRIVACY_HREF } from '@/lib/site-claims';
 
 /** The consent sentence as one sentence, its email address and "privacy policy" links. */
@@ -45,6 +45,20 @@ export function EarlyAccessForm({ className }: { className?: string }) {
   // The address saved last: the thanks stays while the field still holds it.
   const savedEmail = useRef<string | null>(null);
   useEffect(() => setReady(true), []);
+
+  // Arriving at the form by its address (`#early-access`) puts the cursor in the field, so a keyboard or screen-reader
+  // visitor can type at once (the 13 Dec site audit: from a page with no form the field was 23 Tabs away). That covers
+  // the bar's button and "Leave your email" from another page (Next has already set the address when this runs, and
+  // leaves the focus alone), a page opened at that address, and a link on the same page, which fires `hashchange`.
+  // `preventScroll`: the browser, or Next, has already brought the form into view.
+  useEffect(() => {
+    const arrive = () => {
+      if (window.location.hash === `#${EARLY_ACCESS_ID}`) field.current?.focus({ preventScroll: true });
+    };
+    arrive();
+    window.addEventListener('hashchange', arrive);
+    return () => window.removeEventListener('hashchange', arrive);
+  }, []);
 
   const line = earlyAccessLine(state);
   const sending = state.kind === 'sending';

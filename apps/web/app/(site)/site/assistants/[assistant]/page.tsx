@@ -8,19 +8,19 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { accountLine, approvalsHref, ASSISTANT_CAN, closedLine, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
-import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
-import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { readSiteSettings } from '@/lib/site-host';
 import { possessive } from '@/lib/possessive';
 import { checkedWords } from '@/lib/site-networks';
-import { assistantSeo, metadataOf } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
 import captureList from '@/lib/site-captures.json';
 import { ALLOW_PICTURES, APPROVALS_PHONE_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
 import { TEXT_LINK, TextLink } from '@/components/site/text-link';
+import { ClosedLine } from '@/components/site/closed-line';
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
@@ -46,7 +46,7 @@ function shown(id: string) {
 
 export async function generateMetadata({ params }: { params: Promise<{ assistant: string }> }): Promise<Metadata> {
   const assistant = shown((await params).assistant);
-  return assistant ? metadataOf(assistantHref(assistant), assistantSeo(assistant.name)) : {};
+  return assistant ? pageMetadata(assistantHref(assistant)) : {};
 }
 
 
@@ -71,7 +71,6 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const lead = leadCopy(connect, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const account = accountLine({ prelaunch });
-  const closed = closedLine({ prelaunch, emailList: prelaunch && emailListOpen() });
   const approvals = approvalsHref({ prelaunch, appUrl: settings.appUrl });
 
   return (
@@ -100,20 +99,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
             <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
             {/* Before launch, that the steps need an account no one can make yet, before step 1, with no date (Register
-                13 Dec, 5); gone once sign-ups open. As the pricing page says it. */}
-            {closed ? (
-              <p className={`mt-3 max-w-[36rem] ${LEAD}`}>
-                <strong className="font-semibold text-foreground">{closed.words}</strong>
-                {closed.email ? (
-                  <>
-                    {' '}
-                    <span className="whitespace-nowrap">
-                      <TextLink href={`/#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.
-                    </span>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
+                13 Dec, 5); gone once sign-ups open. */}
+            <ClosedLine />
             {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10
                 Dec, 10 (1)). A terminal assistant's first command instead, and its address after "Try it" (12 Dec, 7):
                 what a person copies first there is what they run, and a second Copy box above the steps crowds a phone. */}
@@ -250,23 +237,25 @@ function Label({ children }: { children: string }) {
 }
 
 /**
- * Approvals, as the page's first picture: the wide capture from 640 px, and under it the capture taken at a phone's width
- * (`approvals-{id}-phone`), so its words are not drawn at half size on a phone (the 13 Dec site audit measured 53% at
- * 390 px). One `<picture>`, so a browser downloads only the one it shows, and still first (`fetchPriority`).
+ * Approvals, as the page's first picture: the wide capture from 40rem (640 px at the browser's usual font size), and
+ * under it the capture taken at a phone's width (`approvals-{id}-phone`), so its words are not drawn at half size on a
+ * phone (the 13 Dec site audit measured 53% at 390 px). One `<picture>`, so a browser downloads only the one it shows,
+ * and still first (`fetchPriority`). The swap is in rem, as the width cap under it (`max-sm`, 40rem) is: in px the two
+ * disagreed at any other font size (#141's review: the wide picture at 54% at a 20 px font, 640 to 790 px wide).
  */
 function ApprovalsPicture({ id, wide, alt, caption }: { id: string; wide: StaticImageData; alt: string; caption: string }) {
   const phone = APPROVALS_PHONE_PICTURES[id];
   const half = (image: StaticImageData) => ({ width: Math.round(image.width / 2), height: Math.round(image.height / 2) });
   const { props } = getImageProps({ src: phone ?? wide, alt, ...half(phone ?? wide), unoptimized: true, loading: 'eager', fetchPriority: 'high' });
   return (
-    // Under 640 px the figure, caption too, is no wider than the phone capture's own size, so a wide phone does not blow
+    // Under 40rem the figure, caption too, is no wider than the phone capture's own size, so a wide phone does not blow
     // it up and the caption keeps to the picture's width.
     <figure
       style={phone ? ({ '--phone-width': `${half(phone).width}px` } as CSSProperties) : undefined}
       className={`m-0 w-full max-w-[42.5rem] lg:w-[45%] lg:shrink-0 xl:w-1/2 ${phone ? 'max-sm:max-w-(--phone-width)' : ''}`}
     >
       <picture>
-        {phone ? <source media="(min-width: 640px)" srcSet={wide.src} {...half(wide)} /> : null}
+        {phone ? <source media="(min-width: 40rem)" srcSet={wide.src} {...half(wide)} /> : null}
         <img {...props} alt={alt} className="h-auto w-full rounded-panel shadow-lift" />
       </picture>
       <figcaption className="mt-3 text-xs text-muted-foreground">{caption}</figcaption>
@@ -311,14 +300,15 @@ function ChatPicture({ id, name, chat }: { id: string; name: string; chat: Assis
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
   // Its caption says it shows another message than the one to send above it; the sentence before it already says the
   // assistant words its answer its own way.
-  // From 1280 px a wide chat (Claude's) draws at its own half size, so its words are not drawn smaller than ChatGPT's;
-  // a tall one, or one narrower than 34rem at half size, keeps 34rem.
-  const wide = image.width > image.height ? Math.max(544, Math.round(image.width / 2)) : 544;
+  // Never drawn past its own half size (`--chat-own`), at any width (#141's review: Claude Code's at 114% from 640 px).
+  // Under that, 34rem, large enough to read ChatGPT's text at 1280; from 1280 px a wide chat (Claude's) draws at its
+  // own half size, so its words are not drawn smaller than ChatGPT's.
+  const own = Math.round(image.width / 2);
+  const wide = image.width > image.height ? own : Math.min(544, own);
   return (
-    // 34rem: large enough to read ChatGPT's text at 1280; it loads as it nears the screen, below the steps. On a phone it
-    // leaves "Try it"'s indent (3.5rem, which lines up with step numbers "Try it" has none of), so it is drawn the
-    // width of the page's column, as it was in the opening, but never wider than its own size (`--chat-own`).
-    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px`, '--chat-own': `${Math.round(image.width / 2)}px` } as CSSProperties}>
+    // It loads as it nears the screen, below the steps. On a phone it leaves "Try it"'s indent (3.5rem, which lines up
+    // with step numbers "Try it" has none of), so it is drawn the width of the page's column, as it was in the opening.
+    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[min(34rem,var(--chat-own))] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px`, '--chat-own': `${own}px` } as CSSProperties}>
       <FullSize image={image}>
         <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
       </FullSize>

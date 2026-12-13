@@ -1,8 +1,8 @@
 /**
  * The search fields of every public page (docs/site-guide.md, "Search fields"): its title, its description, its one
- * address, and the link-card tags built from them. A page reads its metadata from `pageMetadata`, so a test
- * (site-seo.test.ts) reads every page's words in one place. Imports nothing from the app; the live networks come from
- * lib/site-claims.ts.
+ * address, and the link-card tags built from them. A page reads its metadata from `pageMetadata` (lib/site-map.ts),
+ * which finds its words here through the one list of pages, so a test (site-seo.test.ts) reads every page's words in
+ * one place. Imports nothing from the app; the live networks come from lib/site-claims.ts.
  *
  * The link card's image is the brand kit's link preview (7 Dec 2026), public/brand/link-preview.png, one for every
  * page; the site host serves /brand/ as it is (lib/site-host.ts `isBrandFile`). The X card is the large kind
@@ -10,8 +10,8 @@
  */
 import type { Metadata } from 'next';
 import { liveNetworkNames, networksSentence } from './site-claims';
-import { SITE_PAGES } from './site-pages';
 import { NETWORK_PAGES, stepCount } from './site-networks';
+import { planNames } from './site-pricing';
 
 export const SITE_NAME = 'Builtiz';
 
@@ -20,15 +20,19 @@ function connectSteps(network: keyof typeof NETWORK_PAGES): string {
   return stepCount(NETWORK_PAGES[network]?.steps.length ?? 0);
 }
 
-/** The template every title but the home page's goes through (app/layout.tsx). */
-export const TITLE_TEMPLATE = '%s, Builtiz';
+/**
+ * The template every public page's title goes through, set for the site in app/(site)/layout.tsx, but for a title that
+ * names Builtiz already (`setWhole`). (The app's own screens keep theirs in app/layout.tsx, which the site pictures'
+ * check hashes: scripts/check-captures.mjs.)
+ */
+export const TITLE_TEMPLATE = `%s, ${SITE_NAME}`;
 
 /** Where search results usually cut a title and a description. */
 export const TITLE_MAX = 60;
 export const DESCRIPTION_MAX = 155;
 
 export interface PageSeo {
-  /** The page's own words; the template adds ", Builtiz". The home page's is set whole (`whole`). */
+  /** The page's own words; the template adds ", Builtiz" unless they name Builtiz. The home page's is set whole (`whole`). */
   title: string;
   whole?: boolean;
   description: string;
@@ -58,9 +62,10 @@ export const SITE_SEO = {
     title: 'Refund policy',
     description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
   },
-  // The plans (lib/site-pricing.ts). The description names no number, so a new price cannot leave it wrong.
+  // The plans (lib/site-pricing.ts). The title names the plans, from their list, and neither names a number, so a new
+  // price cannot leave them wrong ("Pricing, Builtiz" alone used 16 of about 60 characters: the 13 Dec site audit).
   '/pricing': {
-    title: 'Pricing',
+    title: `Pricing: ${planNames()} plans`,
     description: 'Builtiz plans and prices: a free plan with no card, and two paid plans that add posting on X. Paid monthly or yearly.',
   },
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
@@ -108,17 +113,16 @@ export const SITE_SEO = {
 export type SitePath = keyof typeof SITE_SEO;
 
 /**
- * The addresses the site has, home first: what the sitemap lists. Every one is drawn today. The network pages come
- * from lib/site-networks.ts, which reads the network rules, and the assistants' from lib/site-assistants.ts, so they
- * are passed in (lib/site-crawl.ts does). A page with search fields but no address here is hidden (`/assistants`).
+ * Whether a title is set whole, past the template: the home page's, and any whose own words name Builtiz ("Delete your
+ * Builtiz data"), so no title says Builtiz twice (the 13 Dec site audit found seven that did).
  */
-export function sitePaths(pages: ReadonlyArray<{ href: string }> = SITE_PAGES, networks: ReadonlyArray<{ href: string }> = [], assistants: ReadonlyArray<{ href: string }> = []): string[] {
-  return ['/', ...networks.map((page) => page.href), ...assistants.map((page) => page.href), ...pages.map((page) => page.href)];
+export function setWhole(seo: PageSeo): boolean {
+  return seo.whole === true || new RegExp(`\\b${SITE_NAME}\\b`).test(seo.title);
 }
 
 /** The title as a search result and a link card show it. */
 export function fullTitle(seo: PageSeo): string {
-  return seo.whole ? seo.title : TITLE_TEMPLATE.replace('%s', seo.title);
+  return setWhole(seo) ? seo.title : TITLE_TEMPLATE.replace('%s', seo.title);
 }
 
 /**
@@ -133,14 +137,6 @@ export const LINK_PREVIEW = {
 } as const;
 
 /**
- * A page's metadata: title, description, its one address on builtiz.com, and the Open Graph and X card tags. The
- * addresses are relative: the site's layout sets `metadataBase` to the site's own host, never the inner `/site`.
- */
-export function pageMetadata(path: SitePath): Metadata {
-  return metadataOf(path, SITE_SEO[path]);
-}
-
-/**
  * The search fields of an assistant's own page, made from its name, so showing an assistant is one line in
  * lib/site-assistants.ts. A test holds every assistant's to the same limits as the pages above.
  */
@@ -151,11 +147,15 @@ export function assistantSeo(name: string): PageSeo {
   };
 }
 
-/** The metadata of any page from its address and search fields. */
+/**
+ * A page's metadata from its address and search fields: title, description, its one address on builtiz.com, and the
+ * Open Graph and X card tags. The addresses are relative: the site's layout sets `metadataBase` to the site's own host,
+ * never the inner `/site`.
+ */
 export function metadataOf(path: string, seo: PageSeo): Metadata {
   const title = fullTitle(seo);
   return {
-    title: seo.whole ? { absolute: seo.title } : seo.title,
+    title: setWhole(seo) ? { absolute: seo.title } : seo.title,
     description: seo.description,
     alternates: { canonical: path },
     openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_US', url: path, title, description: seo.description, images: [LINK_PREVIEW] },

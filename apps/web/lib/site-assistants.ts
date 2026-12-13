@@ -6,7 +6,7 @@
  * not-found, and Settings keeps "Paste this address into your AI assistant".
  *
  * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (days are counted in UTC; a day ahead of it hides
- * the assistant). That one line draws its row, its page, its footer link and sitemap lines and its step in Settings.
+ * the assistant). That one line draws its row, its page, its footer link and sitemap lines (lib/site-map.ts) and its step in Settings.
  * The site's pages and sitemap are redrawn on the first visit more than a day after their last drawing (ISR,
  * `revalidate` in app/(site)/layout.tsx and the sitemap), so a lapsed test is hidden from the visit after that redraw;
  * Settings reads the list on the server for each visit, so it hides there at once.
@@ -45,6 +45,9 @@ export interface Assistant {
 
 /** How long a test stays good: past this, the assistant is hidden again until tested again. */
 export const TEST_GOOD_DAYS = 90;
+
+/** When a test is due again: from this day on `pnpm check:copy` warns, so there are 15 days to test before the page is hidden. */
+export const TEST_DUE_DAYS = 75;
 
 /**
  * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
@@ -239,38 +242,32 @@ export const ASSISTANTS_HREF = '/assistants';
 
 const DAY_MS = 86_400_000;
 
-/** Whether an assistant is shown on `day`: tested within the last 90 days, never in the future. */
-export function isShown(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
-  if (!assistant.lastTested) return false;
+/** Whole days from an assistant's test to `day`, by the calendar in UTC (day 0 is the test day), or null when it is untested. */
+export function testAge(assistant: Pick<Assistant, 'lastTested'>, day: Date): number | null {
+  if (!assistant.lastTested) return null;
   const tested = Date.parse(`${assistant.lastTested}T00:00:00Z`);
   // A day that does not exist (2026-02-31) is refused, not read as another day.
-  if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== assistant.lastTested) return false;
-  // Whole days, by the calendar in UTC.
+  if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== assistant.lastTested) return null;
   const today = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
-  const age = (today - tested) / DAY_MS;
+  return (today - tested) / DAY_MS;
+}
+
+/** Whether an assistant is shown on `day`: tested within the last 90 days, never in the future. */
+export function isShown(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
+  const age = testAge(assistant, day);
   // Day 0 is the test day, so `< 90` keeps it for 90 days: tested 8 Dec, shown through 7 Mar.
-  return age >= 0 && age < TEST_GOOD_DAYS;
+  return age !== null && age >= 0 && age < TEST_GOOD_DAYS;
+}
+
+/** Whether an assistant's test is due again on `day`: 75 days or more since it, shown or already hidden. */
+export function testDue(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
+  const age = testAge(assistant, day);
+  return age !== null && age >= TEST_DUE_DAYS;
 }
 
 /** The assistants shown on `day`. */
 export function shownAssistants(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): Assistant[] {
   return all.filter((one) => isShown(one, day));
-}
-
-/** The addresses of the assistant part of the site: none while no assistant is shown. */
-export function assistantPaths(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string }[] {
-  const shown = shownAssistants(day, all);
-  return shown.length > 0 ? [{ href: ASSISTANTS_HREF }, ...shown.map((one) => ({ href: assistantHref(one) }))] : [];
-}
-
-/**
- * The footer's AI assistants group (Register 10 Dec, 6): "All assistants", then each shown assistant's page by name,
- * in the list's order, so every page is one click from the footer (9 Dec, 7). Empty while none is shown, and a name
- * leaves with its lapsed test, as `assistantPaths` does.
- */
-export function footerAssistantLinks(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string; label: string; id?: string }[] {
-  const shown = shownAssistants(day, all);
-  return shown.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'All assistants' }, ...shown.map((one) => ({ href: assistantHref(one), label: one.name, id: one.id }))] : [];
 }
 
 /** An assistant's own page. */

@@ -3,7 +3,7 @@ import { A, LegalPage, List, P, type LegalSection } from '@/components/site/lega
 import { Button } from '@/components/ui/button';
 import { COUNTING_LINES, HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * How to delete your Builtiz data (builtiz.com/data-deletion): the instructions page Meta asks for in place of a

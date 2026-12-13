@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FEATURES, SITE_PAGES } from './site-claims';
-import { barLinks } from './site-networks';
+import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
   monthsFree,

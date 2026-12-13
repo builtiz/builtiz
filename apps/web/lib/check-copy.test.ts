@@ -21,9 +21,11 @@ function copyOfRepo(files: Record<string, string>): string {
   mkdirSync(join(root, 'apps/web'), { recursive: true });
   copyFileSync(join(repo, 'apps/web/package.json'), join(root, 'apps/web/package.json'));
   symlinkSync(join(repo, 'apps/web/node_modules'), join(root, 'apps/web/node_modules'));
-  // The check also reads the network pages' dates (step 6), so the copy holds that file as the repo has it.
+  // The check also reads the network pages' dates (step 6) and the assistants' test days (step 7), so the copy holds
+  // those files as the repo has them.
   mkdirSync(join(root, 'apps/web/lib'), { recursive: true });
   copyFileSync(join(repo, 'apps/web/lib/site-networks.ts'), join(root, 'apps/web/lib/site-networks.ts'));
+  copyFileSync(join(repo, 'apps/web/lib/site-assistants.ts'), join(root, 'apps/web/lib/site-assistants.ts'));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -31,9 +33,11 @@ function copyOfRepo(files: Record<string, string>): string {
   return root;
 }
 
-function check(files: Record<string, string>): { failed: boolean; errors: string[] } {
-  const run = spawnSync(process.execPath, [join(repo, 'scripts/check-copy.mjs')], { cwd: copyOfRepo(files), encoding: 'utf8' });
-  return { failed: run.status !== 0, errors: run.stdout.split('\n').filter((line) => line.startsWith('error')) };
+function check(files: Record<string, string>, today?: string): { failed: boolean; errors: string[]; warnings: string[] } {
+  const env = { ...process.env, GITHUB_ACTIONS: '', CHECK_COPY_TODAY: today ?? '' };
+  const run = spawnSync(process.execPath, [join(repo, 'scripts/check-copy.mjs')], { cwd: copyOfRepo(files), encoding: 'utf8', env });
+  const lines = run.stdout.split('\n');
+  return { failed: run.status !== 0, errors: lines.filter((line) => line.startsWith('error')), warnings: lines.filter((line) => line.startsWith('warning')) };
 }
 
 const TELEGRAM_SENTENCE = "export const words = 'Your bot can post in that channel now.';\n";
@@ -115,5 +119,41 @@ describe("Discord's words in the copy check", () => {
     expect(ok.errors).toEqual([]);
     const elsewhere = check({ 'apps/web/lib/labels.ts': 'export const tip = \'Open "Integrations", then "Webhooks", in your account settings.\';\n' });
     expect(elsewhere.failed).toBe(true);
+  });
+});
+
+describe('words written in braces and in a question, in the copy check (13 Dec site audit)', () => {
+  it("reads a question's q, a sentence in braces, and both sides of a choice", () => {
+    for (const code of [
+      'export const H = () => <Question q="Which channel is it on?" />;\n',
+      "export const H = () => <p>{'Pick a channel to post in.'}</p>;\n",
+      "export const H = ({ on }: { on: boolean }) => <Question q={on ? 'Which channel is it on?' : 'Is it on?'} />;\n",
+      "export const H = ({ on }: { on: boolean }) => <p>{on && 'Pick a channel to post in.'}</p>;\n",
+    ]) {
+      const result = check({ 'apps/web/components/home-words.tsx': code });
+      expect(result.failed, code).toBe(true);
+      expect(result.errors.join('\n'), code).toMatch(/"channel" is not a word users see/);
+    }
+  });
+
+  it('leaves a value built only from code, which holds no words of its own', () => {
+    const result = check({ 'apps/web/components/home-words.tsx': 'export const H = ({ place }: { place: string }) => <p>{`${place[0].toUpperCase()}${place.slice(1)}`}</p>;\n' });
+    expect(result.errors).toEqual([]);
+  });
+});
+
+describe("the assistants' test days in the copy check (step 7)", () => {
+  it('warns from day 75 after a test, says when the page goes, and keeps warning once it is hidden; it never fails the check', () => {
+    expect(check({}, '2026-12-13').warnings.filter((line) => line.includes('site-assistants'))).toEqual([]);
+    const due = check({}, '2027-03-01');
+    expect(due.failed).toBe(false);
+    expect(due.warnings.join('\n')).toMatch(/site-assistants\.ts:\d+: an assistant's steps were last tested \d+ days ago .* its page is hidden in \d+ days/);
+    expect(check({}, '2027-04-01').warnings.join('\n')).toMatch(/and its page is hidden; test them again/);
+  });
+
+  it('fails when it can read no test day, so its warning never goes quiet by finding nothing', () => {
+    const result = check({ 'apps/web/lib/site-assistants.ts': 'export const TEST_GOOD_DAYS = 90;\n' });
+    expect(result.failed).toBe(true);
+    expect(result.errors.join('\n')).toMatch(/step 7 found no TEST_DUE_DAYS/);
   });
 });

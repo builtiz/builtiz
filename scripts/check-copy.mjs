@@ -297,6 +297,22 @@ if (ts) {
     return null;
   };
 
+  // The attributes whose value a person reads or hears; `q` is a question's words (`Question` on the public pages).
+  const TEXT_ATTRIBUTES = /^(aria-label|title|placeholder|alt|label|q)$/;
+  // The strings an expression in braces shows: itself, either side of `? :`, `??` and `||`, the right side of `&&`, and
+  // inside parentheses. Not a string it compares (`id === 'claude'`), looks up or passes to a function.
+  const shownLiterals = (expression) => {
+    if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression) || ts.isTemplateExpression(expression)) return [expression];
+    if (ts.isParenthesizedExpression(expression)) return shownLiterals(expression.expression);
+    if (ts.isConditionalExpression(expression)) return [...shownLiterals(expression.whenTrue), ...shownLiterals(expression.whenFalse)];
+    if (ts.isBinaryExpression(expression)) {
+      const op = expression.operatorToken.kind;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken) return shownLiterals(expression.right);
+      if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) return [...shownLiterals(expression.left), ...shownLiterals(expression.right)];
+    }
+    return [];
+  };
+
   // 3. Text in components: in the catalogue once it exists, and plain words until then.
   for (const file of JSX_DIRS.flatMap((d) => walk(join(root, d), '.tsx'))) {
     const src = parse(file, ts.ScriptKind.TSX);
@@ -312,11 +328,25 @@ if (ts) {
           else checkText(where(), jsxKey, t);
         }
       }
-      if (ts.isJsxAttribute(n) && /^(aria-label|title|placeholder|alt|label)$/.test(n.name.getText())) {
+      if (ts.isJsxAttribute(n) && TEXT_ATTRIBUTES.test(n.name.getText())) {
         const init = n.initializer;
         if (init && ts.isStringLiteral(init) && /\p{L}{2,}/u.test(init.text)) {
           if (hasCatalogue) fail(where(), `${n.name.getText()}="${init.text.slice(0, 40)}" is written in the component; move it to the catalogue`);
           else checkText(where(), jsxKey, init.text);
+        }
+      }
+      // Words in braces are words too: `{'Not yet.'}`, `{ready ? 'Saved.' : 'Saving…'}`, `{`${name} refused this post.`}`,
+      // as a child or as a text attribute's value (the 13 Dec site audit found the home page's questions here, unread).
+      // Only what the expression shows is read, never a value it compares, looks up or passes to a function.
+      if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent) || (ts.isJsxAttribute(n.parent) && TEXT_ATTRIBUTES.test(n.parent.name.getText())))) {
+        for (const literal of shownLiterals(n.expression)) {
+          // A template made only of values writes no words of its own here (`${place[0].toUpperCase()}${place.slice(1)}`).
+          const own = ts.isTemplateExpression(literal) ? literal.head.text + literal.templateSpans.map((span) => span.literal.text).join('') : literal.text;
+          const text = literalText(literal)?.replace(/\s+/g, ' ').trim();
+          if (!text || !/\p{L}{2,}/u.test(own)) continue;
+          const at = `${relative(root, file)}:${lineOf(src, literal)}`;
+          if (hasCatalogue) fail(at, `text "${text.slice(0, 40)}" is written in the component; move it to the catalogue`);
+          else checkText(at, jsxKey, text);
         }
       }
       ts.forEachChild(n, visit);
@@ -389,10 +419,16 @@ if (ts) {
 
 // 6. A network page promises its labels are read on the network's own pages each month (lib/site-networks.ts,
 // `checkedOn`). Past 31 days, in UTC, it warns: CI shows it on the run, and it fails nothing.
+// `CHECK_COPY_TODAY=YYYY-MM-DD` sets the day for steps 6 and 7, to see their warnings before the day comes.
+const today = (() => {
+  const set = process.env.CHECK_COPY_TODAY;
+  if (set && !/^\d{4}-\d{2}-\d{2}$/.test(set)) throw new Error(`CHECK_COPY_TODAY must be YYYY-MM-DD, not ${set}`);
+  const now = set ? new Date(`${set}T00:00:00Z`) : new Date();
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+})();
 {
   const file = 'apps/web/lib/site-networks.ts';
   const src = readFileSync(join(root, file), 'utf8');
-  const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
   for (const m of src.matchAll(/checkedOn:\s*'(\d{4}-\d{2}-\d{2})'/g)) {
     const age = Math.round((today - Date.parse(`${m[1]}T00:00:00Z`)) / 86_400_000);
     if (age > 31) {
@@ -400,6 +436,26 @@ if (ts) {
       warnings.push(`${file}:${line}: a network's labels were last read ${age} days ago (${m[1]}); read them again on its own pages and update checkedOn`);
       if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::Network labels last read ${m[1]}, ${age} days ago. Read them again and update checkedOn.`);
     }
+  }
+}
+
+// 7. An assistant's page is hidden 90 days after its steps were last tested (lib/site-assistants.ts, `lastTested`;
+// `testDue` is the same rule, tested). From day 75 it warns, which leaves 15 days to test it again. A file it cannot
+// read fails the check, so the warning never goes quiet by finding nothing.
+{
+  const file = 'apps/web/lib/site-assistants.ts';
+  const src = readFileSync(join(root, file), 'utf8');
+  const due = Number(src.match(/export const TEST_DUE_DAYS = (\d+);/)?.[1]);
+  const good = Number(src.match(/export const TEST_GOOD_DAYS = (\d+);/)?.[1]);
+  const tests = [...src.matchAll(/lastTested:\s*'(\d{4}-\d{2}-\d{2})'/g)];
+  if (!due || !good || tests.length === 0) errors.push(`${file}: step 7 found no TEST_DUE_DAYS, TEST_GOOD_DAYS or lastTested day to read; fix the step to read the file as it is now`);
+  else for (const m of tests) {
+    const age = Math.round((today - Date.parse(`${m[1]}T00:00:00Z`)) / 86_400_000);
+    if (age < due) continue;
+    const line = src.slice(0, m.index).split('\n').length;
+    const state = age < good ? `its page is hidden in ${good - age} days` : 'its page is hidden';
+    warnings.push(`${file}:${line}: an assistant's steps were last tested ${age} days ago (${m[1]}), and ${state}; test them again on the real assistant and update lastTested`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::Assistant steps last tested ${m[1]}, ${age} days ago; ${state}. Test them again and update lastTested.`);
   }
 }
 
