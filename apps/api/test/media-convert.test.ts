@@ -74,16 +74,24 @@ describe('convertImage: what Builtiz stores of an uploaded image', () => {
     expect(await convertImage(await flat(20, 20).webp().toBuffer())).toMatchObject({ ok: true, contentType: 'image/jpeg' });
   });
 
-  it('keeps an animated GIF as it is', async () => {
+  it('keeps an animated GIF moving, without the comments and other hidden blocks a GIF can carry', async () => {
     const oneFrame = await flat(10, 20, '#00ff00').gif().toBuffer();
     const twoFrames = await sharp(Buffer.concat([await flat(10, 10, '#ff0000').raw().toBuffer(), await flat(10, 10, '#0000ff').raw().toBuffer()]), { raw: { width: 10, height: 20, channels: 3, pageHeight: 10 } })
       .gif({ loop: 0 })
       .toBuffer();
-    expect((await sharp(twoFrames).metadata()).pages).toBe(2);
-    const stored = await convertImage(twoFrames);
+    // A comment block right after the header and screen descriptor (and the colour table, when there is one), and
+    // words after the file's end mark.
+    const tableBytes = twoFrames[10]! & 0x80 ? 3 * 2 ** ((twoFrames[10]! & 0x07) + 1) : 0;
+    const at = 13 + tableBytes;
+    const secret = Buffer.from('52.3702N 4.8952E at home');
+    const withHidden = Buffer.concat([twoFrames.subarray(0, at), Buffer.from([0x21, 0xfe, secret.length]), secret, Buffer.from([0x00]), twoFrames.subarray(at), Buffer.from('trailing words')]);
+    expect((await sharp(withHidden).metadata()).pages).toBe(2);
+    const stored = await convertImage(withHidden);
     if (!stored.ok) throw new Error(stored.refusal);
-    expect(stored.contentType).toBe('image/gif');
-    expect(stored.bytes.equals(twoFrames)).toBe(true);
+    expect(stored).toMatchObject({ contentType: 'image/gif', width: 10, height: 10 });
+    expect((await sharp(stored.bytes).metadata()).pages).toBe(2);
+    expect(stored.bytes.includes(secret)).toBe(false);
+    expect(stored.bytes.includes(Buffer.from('trailing words'))).toBe(false);
     // One frame is a picture like any other.
     expect(await convertImage(oneFrame)).toMatchObject({ ok: true, contentType: 'image/jpeg' });
   });

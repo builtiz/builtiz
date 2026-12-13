@@ -1,11 +1,11 @@
 import decodeHeic from 'heic-decode';
-import sharp from 'sharp';
+import sharp, { type Metadata, type Sharp } from 'sharp';
 
 /**
  * What Builtiz stores of an image a person uploads (Register 13 Dec, 12, 14, 30 and 32): one file, never the
  * original. A JPEG, or a PNG when the image has see-through parts, turned upright, at most 4,096 px on its longest
  * side, with everything that is not the picture removed (the place it was taken, the camera, the time). An
- * animated GIF is kept as it is: a GIF holds no place data, and drawing it again would only make it larger.
+ * animated GIF stays a GIF, drawn again frame by frame so nothing hidden in the file is kept.
  *
  * Each network's own size cap is applied when the post is prepared, so a network chosen later still gets a file
  * that fits.
@@ -36,7 +36,7 @@ const JPEG_QUALITY = 88;
 export async function convertImage(input: Buffer): Promise<Converted> {
   if (input.length === 0) return { ok: false, refusal: 'not_an_image' };
   if (input.length > IMAGE_MAX_BYTES) return { ok: false, refusal: 'too_large' };
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     meta = await sharp(input, { limitInputPixels: false }).metadata();
   } catch {
@@ -51,15 +51,26 @@ export async function convertImage(input: Buffer): Promise<Converted> {
 
   try {
     if (format === 'gif' && (meta.pages ?? 1) > 1) {
-      // Read every frame once, so a file cut short is refused here and not by a network later.
-      await sharp(input, { animated: true, limitInputPixels: IMAGE_MAX_PIXELS }).stats();
-      return { ok: true, bytes: input, contentType: 'image/gif', width, height };
+      // Drawn again frame by frame: a GIF can carry comments and other hidden blocks, and words after its end.
+      // A file cut short is refused here and not by a network later.
+      const moving = await sharp(input, { animated: true, limitInputPixels: IMAGE_MAX_PIXELS, failOn: 'error' }).gif().toBuffer({ resolveWithObject: true });
+      return { ok: true, bytes: moving.data, contentType: 'image/gif', width: moving.info.width, height: moving.info.pageHeight ?? height };
     }
-    let image: sharp.Sharp;
+    let image: Sharp;
     if (heic) {
-      // sharp's ready-made build has no HEVC decoder, so the pixels come from libheif, already upright.
-      const decoded = await decodeHeic({ buffer: input });
-      image = sharp(Buffer.from(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength), { raw: { width: decoded.width, height: decoded.height, channels: 4 } });
+      // sharp's ready-made build has no HEVC decoder, so the pixels come from libheif, already upright. The size
+      // is asked of libheif itself before any pixel is opened: the two readers may not agree on a crafted file.
+      const pictures = await decodeHeic.all({ buffer: input });
+      try {
+        const first = pictures[0];
+        if (!first) return { ok: false, refusal: 'not_an_image' };
+        if (first.width * first.height > HEIC_MAX_PIXELS) return { ok: false, refusal: 'heic_too_many_pixels' };
+        const decoded = await first.decode();
+        if (decoded.data.byteLength !== decoded.width * decoded.height * 4 || decoded.width * decoded.height > HEIC_MAX_PIXELS) return { ok: false, refusal: 'not_an_image' };
+        image = sharp(Buffer.from(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength), { raw: { width: decoded.width, height: decoded.height, channels: 4 }, limitInputPixels: HEIC_MAX_PIXELS });
+      } finally {
+        pictures.dispose();
+      }
     } else {
       image = sharp(input, { limitInputPixels: IMAGE_MAX_PIXELS, failOn: 'error' }).rotate();
     }
