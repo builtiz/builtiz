@@ -83,13 +83,19 @@ for (const size of sizes) {
       await typesInField(page);
     });
 
-    test('a reload at the form\'s address with the page scrolled back to its top leaves the cursor where it was', async ({ page }) => {
+    test('a reload at the form\'s address puts the cursor in the field only if the field is on screen', async ({ page }) => {
       await page.goto(`${E2E.siteUrl}/#early-access`);
       await expect(page.locator('#early-access-email')).toBeFocused();
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.reload();
       await expect(page.locator('form button[type=submit]')).toBeEnabled();
-      await expect(page.locator('#early-access-email')).not.toBeFocused();
+      // A browser may bring the form back into view on a reload, or keep the top: either way the rule holds, so Space
+      // still scrolls a page whose field is off screen.
+      const state = await page.locator('#early-access-email').evaluate((field) => {
+        const box = field.getBoundingClientRect();
+        return { onScreen: box.bottom > 0 && box.top < window.innerHeight, focused: document.activeElement === field };
+      });
+      expect(state.focused).toBe(state.onScreen);
     });
   });
 }

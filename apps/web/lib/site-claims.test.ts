@@ -170,6 +170,20 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
     expect(home).toContain('HOME_WORDS.demo.a');
   });
 
+  it('keeps the home page\'s headline, titles and questions as written, so a change to them is a choice someone sees', () => {
+    const { headline, subline, weekTitle, onceTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
+    expect({ headline, subline, weekTitle, onceTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
+      headline: 'Write once, shaped for each network.',
+      subline: 'Type a post below. See how each network shows it: what fits, where it folds, and what is too long.',
+      weekTitle: 'See your whole week.',
+      onceTitle: 'It posts once.',
+      promisesTitle: 'What Builtiz will not do',
+      questionsTitle: 'Questions',
+      launchTitle: 'Get an email when Builtiz opens.',
+      questions: ['Can I use Builtiz now?', 'Which networks does Builtiz post on?', 'Will Builtiz post without asking?', 'Is the demo saved anywhere?', 'What does Builtiz cost?'],
+    });
+  });
+
   it('says the demo sends nothing you type, which stays true while the demo calls no address and counts only that it was used', () => {
     expect(HOME_WORDS.demo.a).toBe('No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.');
     for (const file of ['components/site/demo.tsx', 'lib/site-demo.ts']) {
