@@ -191,7 +191,7 @@ export function MediaStrip({
                     {goes ? <Check className="size-3.5" /> : null}
                   </span>
                   {goes ? null : (
-                    <span aria-hidden="true" className="absolute inset-x-0 bottom-0 truncate bg-card/90 px-1 py-0.5 text-center text-xs text-ink-secondary">
+                    <span aria-hidden="true" className="absolute inset-x-0 bottom-0 bg-card/90 px-1 py-0.5 text-center text-xs leading-4 text-ink-secondary">
                       {notOn(network)}
                     </span>
                   )}
@@ -261,13 +261,14 @@ export function MediaStrip({
                   >
                     {place}
                   </span>
+                  {/* The × keeps to its corner (36 px where the pointer is a finger): a press on the tile's middle opens the image, never removes it. */}
                   {editable ? (
                     <button
                       type="button"
                       tabIndex={-1}
                       aria-label={`Remove image ${place}`}
                       onClick={() => onRemove(image.id)}
-                      className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11"
+                      className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-9"
                     >
                       <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card hover:bg-foreground">
                         <X aria-hidden="true" className="size-3" />
@@ -283,7 +284,7 @@ export function MediaStrip({
                       onClick={() => onOpen(image.id)}
                       className={`absolute inset-x-0 bottom-0 truncate rounded-b-[10px] px-1 text-center text-xs leading-5 outline-none pointer-coarse:leading-6 ${described ? 'bg-foreground/80 text-card' : 'border-t border-dashed border-input-edge bg-card/90 text-ink-secondary'}`}
                     >
-                      {described ? 'Description' : '+ Description'}
+                      {phone ? (described ? 'Described' : '+ Describe') : described ? 'Description' : '+ Description'}
                     </button>
                   ) : null}
                 </>
@@ -304,7 +305,7 @@ export function MediaStrip({
                 <Ring part={upload.progress} />
               )}
             </span>
-            <button type="button" tabIndex={-1} aria-label={`Stop adding ${upload.name}`} onClick={() => onDismiss(upload.key)} className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11">
+            <button type="button" tabIndex={-1} aria-label={`Stop adding ${upload.name}`} onClick={() => onDismiss(upload.key)} className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-9">
               <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card hover:bg-foreground">
                 <X aria-hidden="true" className="size-3" />
               </span>
