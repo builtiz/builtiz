@@ -8,6 +8,9 @@ coverage/
 !.env.example
 .DS_Store
 
+# The words the name check blocks, one per line (docs/public-repo.md). Never committed.
+.check-names.local
+
 # Claude Code: personal settings and session worktrees stay local
 .claude/settings.local.json
 .claude/worktrees/
