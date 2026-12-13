@@ -216,9 +216,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // "Save a draft in Builtiz", not "draft a post": on claude.ai, "Draft a post" got the words in the chat (12 Dec).
     lead: 'Ask Claude, in the chat, to save a draft in Builtiz about what you shipped. You approve it there.',
     // Walked on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra plan (Register 12 Dec, 9): every label as
-    // claude.ai and Builtiz showed it that day. The founder filled claude.ai's form and pressed "Reconnect"; the menu that
-    // turns on "Sign in when needed" was not seen, so step 1 says what claude.ai's own warning says, where Claude's help
-    // page puts it, and what then shows.
+    // claude.ai and Builtiz showed it that day. The founder filled claude.ai's form and pressed "Reconnect". On 13 Dec
+    // 2026 (UTC) he opened the form again with "OAuth" and cancelled it: "…" at the right of "Other options" opens a box
+    // with a "Sign in when needed" tick box, so step 1 names that click.
     connect: {
       steps: [
         {
@@ -233,10 +233,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
             { label: 'Sign-in method', value: 'OAuth', copy: false },
             { label: 'Other options', value: 'Sign in when needed', copy: false },
           ],
-          // No picture of the form (Register 12 Dec, 6 (2)): the click that turns it on is in a menu the walk did not
-          // see, which a picture of the filled form would not show either; the line says what shows once it is on.
+          // No picture of the form (Register 12 Dec, 6 (2)): one line says the click, "…" then the tick box.
           // "OAuth" brings claude.ai's amber warning and "Add anyway"; with "Sign in when needed" on, both went.
-          line: 'Paste the address and press "Continue". Under "Sign-in method", choose "OAuth". Claude then warns that Builtiz didn\'t ask for sign-in. In "Other options", turn on "Sign in when needed". Claude\'s help page says it is under "…" there. The warning goes, and the button says "Add". Leave the rest as it is, and press "Add".',
+          line: 'Paste the address and press "Continue". Under "Sign-in method", choose "OAuth". Claude then warns that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The warning goes, and the button says "Add". Leave the rest as it is, and press "Add".',
           // "Authorization" there said "Sign-in required" before and after both Allows, so the line does not quote it.
           see: 'Builtiz\'s page in Claude, with "Added".',
         },
@@ -274,8 +273,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       },
       // In the order of the steps, then the rest. Each is from the walk of 12 Dec 2026 unless it says otherwise.
       fixes: [
-        { happens: 'In "Add custom connector", the button says "Add anyway".', todo: 'Claude shows this while "Sign in when needed" is off, with a warning that Builtiz didn\'t ask for sign-in. Turn on "Sign in when needed" in "Other options". The button then says "Add".' },
-        // Under "No sign-in", the form's own choice ("Detected"), "Other options" held only "+ Add extra header".
+        { happens: 'In "Add custom connector", the button says "Add anyway".', todo: 'Claude shows this while "Sign in when needed" is off, with a warning that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The button then says "Add".' },
+        // Under "No sign-in", the form's own choice ("Detected"), "Other options" held only "+ Add extra header"; with
+        // "OAuth", "…" showed at the row's right (12 and 13 Dec).
         { happens: 'In "Other options", there is no "…".', todo: 'Choose "OAuth" under "Sign-in method" first. In our test, "…" showed with "OAuth", not with "No sign-in".' },
         // Not walked: Builtiz added with "No sign-in", the form's own choice. claude.ai's warning says tools that need an
         // account need "Sign in when needed", so the fix is the add of step 1, and it claims no result.

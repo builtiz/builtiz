@@ -163,12 +163,11 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     // Settings shows only the first step unfolded: without the sign-in choice there, Claude never offers sign-in.
     expect(claude.step.words).toMatch(/^In Claude, open Plugins, press "Add", then "Add custom connector"/);
     expect(claude.step.words).toContain('Under "Sign-in method", choose "OAuth".');
-    expect(claude.step.words).toContain('In "Other options", turn on "Sign in when needed"');
     // Claude's place before 12 Dec, and the sign-in choice it no longer has.
     expect(steps('claude')).not.toMatch(/Customize|"Connectors"|"No sign-in"|Connected to Builtiz/);
     expect(steps('claude')).toContain('Claude shows a card, "Authorization required". Press "Reconnect" on it.');
-    // The menu that turns on "Sign in when needed" was not seen: neither Settings nor the page says to press "…" for it.
-    expect(steps('claude')).not.toContain('…');
+    // The click that turns on "Sign in when needed", seen on 13 Dec: "…" in "Other options", then its tick box.
+    expect(claude.step.words).toContain('In "Other options", press "…", tick "Sign in when needed", and press "Add".');
     // "Couldn't connect" was seen on 9 Dec only: a fix on the page, not a step.
     expect(steps('claude')).not.toContain('"Couldn\'t connect"');
     expect(claude.lastTested).toBe('2026-12-12');
@@ -485,11 +484,10 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`, 'Sign-in method: OAuth', 'Other options: Sign in when needed']);
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([claude.step.copy]);
-    // The menu that turns "Sign in when needed" on was not seen: the line says what claude.ai's warning says, where
-    // Claude's help page puts it, and what then shows. No form picture: it would show the result, not the click.
+    // The click that turns "Sign in when needed" on, seen on 13 Dec: one line says it, so no form picture.
     expect(of('path').line).toContain('Claude then warns that Builtiz didn\'t ask for sign-in.');
-    expect(of('path').line).toContain('In "Other options", turn on "Sign in when needed". Claude\'s help page says it is under "…" there.');
-    expect(of('path').line).not.toMatch(/press "…"/);
+    expect(of('path').line).toContain('In "Other options", press "…" and tick "Sign in when needed".');
+    expect(of('path').line).not.toMatch(/help page/);
     // "Leave the rest" comes last, after the one change in "Other options".
     expect(of('path').line).toMatch(/Leave the rest as it is, and press "Add"\.$/);
     expect(of('path').picture).toBeUndefined();
@@ -505,9 +503,9 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
 
   it('names in its menu path, fields and buttons only the labels Claude\'s tested steps name, so the page and Settings agree', () => {
     const tested = [claude.step.words, ...claude.steps.map((step) => step.words)].join(' ');
-    // Every field but the address, which Settings says as "this address"; "…" is only where the chip then shows.
+    // Every field but the address, which Settings says as "this address"; "…" too, the button that opens the tick box.
     const fields = of('path').fields.filter((field) => !field.copy).flatMap((field) => [field.label, field.value]);
-    const labels = [...of('path').path, ...fields, ...quoted(of('path').line).filter((label) => label !== '…'), ...quoted(of('press').line)];
+    const labels = [...of('path').path, ...fields, ...quoted(of('path').line), ...quoted(of('press').line)];
     for (const label of labels) expect(tested, label).toContain(label);
     // "Add" on its own, not only inside "Add custom connector".
     expect(labels).toContain('Add');
@@ -515,7 +513,7 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
   });
 
   it('answers what went differently in the walks, each with what to do', () => {
-    expect(fix('"Add anyway"').todo).toContain('Turn on "Sign in when needed" in "Other options".');
+    expect(fix('"Add anyway"').todo).toContain('In "Other options", press "…" and tick "Sign in when needed".');
     // Claude's own sentence on a first sign-in, from one run: the fix says it had not expired, and how to sign in.
     expect(fix('has expired').todo).toMatch(/^In our test, Claude said this before anyone had signed in/);
     expect(fix('has expired').todo).toContain('"Reconnect"');

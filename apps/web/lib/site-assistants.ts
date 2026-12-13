@@ -63,8 +63,9 @@ export const ASSISTANTS: readonly Assistant[] = [
     // ("Detected"), because Builtiz's free tools answer without an account. Under "No sign-in" there is no "Sign in when
     // needed" any more. "OAuth" brings claude.ai's warning that Builtiz didn't ask for sign-in and an "Add anyway"
     // button; with "Sign in when needed" turned on in "Other options", the warning goes and the button says "Add". The
-    // menu that turns it on was not seen, only the result, beside "…", so the words follow the warning's; the page adds
-    // where Claude's help page puts it. claude.ai's warning says tools that need an account need "Sign in when needed".
+    // click that turns it on was seen on 13 Dec (UTC), when the founder opened the form again and cancelled it: "…" at
+    // the right of "Other options" opens a "Sign in when needed" tick box. claude.ai's warning says tools that need an
+    // account need it.
     // Nothing signs in at Add: the first account question fails, and claude.ai shows the card "Authorization required"
     // with "Reconnect", which opens Builtiz's Allow; Claude does not ask again by itself. It then drafted, scheduled and
     // unscheduled at once. After "Drafts only" at Allow and scheduling allowed in Settings, claude.ai showed "Allow
@@ -74,7 +75,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-12',
     step: {
       words:
-        'In Claude, open Plugins, press "Add", then "Add custom connector", and paste this address. Press "Continue". Under "Sign-in method", choose "OAuth". In "Other options", turn on "Sign in when needed", and press "Add".',
+        'In Claude, open Plugins, press "Add", then "Add custom connector", and paste this address. Press "Continue". Under "Sign-in method", choose "OAuth". In "Other options", press "…", tick "Sign in when needed", and press "Add".',
       copy: ADDRESS,
     },
     steps: [
