@@ -1,6 +1,6 @@
 # Builtiz
 
-Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in private notes. Their links are in `CLAUDE.local.md` at the main checkout's root, which Claude Code loads with this file, in a session worktree too; it is kept out of git and holds private links only.
+Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon, X, Telegram and Discord live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in private notes. Their links are in `CLAUDE.local.md` at the main checkout's root, which Claude Code loads with this file there and in a session worktree under `.claude/worktrees/` (a worktree anywhere else needs its own copy); it is kept out of git and holds private links only.
 
 ## Every session
 
@@ -65,7 +65,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 ## Public on GitHub
 
-This repo goes public at launch with its full history. The full rules are in `docs/public-repo.md`; these three hold for every commit:
+At launch a fresh public repo opens with this repo's commit history, rewritten once to take the founder's name and the private links out (decided 13 Dec 2026); after that everything written here is public at once. The full rules are in `docs/public-repo.md`; these three hold for every commit:
 
 - **Never on GitHub:** secrets or keys; account, billing or vendor details; legal notes; personal details about the founder; user data; links to private documents.
 - **Commits carry GitHub's noreply address,** never a personal one. A machine's git setting may hold a personal address, so pass the noreply one on each commit and check `git log --format='%ae %ce' origin/dev..HEAD` before every push.
