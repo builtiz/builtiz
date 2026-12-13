@@ -42,7 +42,7 @@ As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A*
 
 | Option | Pros | Cons |
 |---|---|---|
-| **A. Offered on every image (the "+ Description" mark), and one line in the schedule check: "2 images have no description · Add"** | Easy to do, hard to forget, never blocks | A person can still skip it; on X, descriptions cost Builtiz $0.005 each |
+| **A. Offered on every image (the "+ Description" mark), and one line in the schedule check: "2 images have no description · Add"** | Easy to do, hard to forget, never blocks | A person can still skip it; on X, descriptions may cost Builtiz $0.005 each (if that price row covers the call) |
 | B. Required before Schedule where the network takes one | Every image is described | A stop on every post; people type filler to get past it; the X cost on every image |
 | C. Offered only, no reminder | Fastest | Many images go out undescribed |
 
