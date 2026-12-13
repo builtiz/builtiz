@@ -8,7 +8,7 @@ import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, updateDraftPosts } from './posts-api';
 import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver } from './draft-saver';
-import { cancelPost, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
+import { cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
 import { isNotFound } from './drafts-api';
@@ -309,6 +309,21 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
     say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.', { tone: 'worked' });
   } catch (problem) {
     failureToast(sentenceOf(problem, "Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute."));
+  }
+}
+
+/**
+ * "Post as planned" on a post Builtiz paused: it is scheduled again at its own time, and the pane and the lists show
+ * it at once. For the account the press was made for only.
+ */
+export async function postAsPlannedShown(post: Post, owner: string | null): Promise<void> {
+  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string) => postAsPlanned(id, owner) });
+  try {
+    const now = await api.asPlanned(post.id);
+    changed(now, owner);
+    say(now.state === 'scheduled' ? 'Scheduled as planned.' : 'Saved. It posts once its social account is reconnected.', { tone: 'worked' });
+  } catch (problem) {
+    failureToast(sentenceOf(problem, "Builtiz couldn't schedule this post. Nothing was changed. Try again in 1 minute."));
   }
 }
 

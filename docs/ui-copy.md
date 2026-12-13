@@ -333,6 +333,21 @@ The MCP tools' titles and descriptions are read by the assistant and shown by so
 
 The promise in the first limit is the founder's 4 Dec decision (the yes typed in the chat counts). "goes out" is a refused word, so it ends "before it posts"; it is said the same on the permission screen, in the terms and in the MCP server's instructions.
 
+### After a restore, and late posts (13 Dec 2026)
+
+Builtiz says "went back to a copy of its data", never "restore" or "backup" on a screen; the email names the copy's time with its city.
+
+| Case | Words |
+|---|---|
+| Paused, time ahead | Builtiz paused posting after it went back to a copy of its data. You may have changed this post since. If it is still right, post it as planned. · Button: Post as planned · After: Scheduled as planned. |
+| Paused, time passed | Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on {Bluesky}. If it is not there, pick a time and schedule it again. |
+| In a list or on the Calendar | Builtiz paused posting |
+| More than 24 hours late | Builtiz was more than 24 hours late with this post, so it was not posted. Pick a time and schedule it again. |
+| Network not reached for 24 hours | Builtiz could not reach {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. |
+| Pressed after its time | This post's time has passed. Nothing was posted. Pick a time and schedule it again. |
+| Email after a restore | Subject: Builtiz paused {2} of your posts · Builtiz is checking {3} of your posts (none paused). The body is in `apps/api/src/restore-settle.ts`. |
+| Email for late posts | Subject: {3} posts were not posted. The body is in `apps/api/src/late-posts-email.ts`. |
+
 ### Posting from the chat (4 Dec 2026, pull request 3)
 
 Builtiz cannot see the chat, so no answer, email or page says the person agreed; each says what Builtiz did and what is not posted yet.

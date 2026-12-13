@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { openConnectForm } from '../lib/connect-form';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
-import { settleShown } from '../lib/post-actions';
+import { postAsPlannedShown, settleShown } from '../lib/post-actions';
 import { addRow, allAlike, postRows, wholeLine, type AccountRow } from '../lib/post-rows';
 import { whenWithCity } from '../lib/schedule-times';
 import { needsYou } from '../lib/social-accounts';
@@ -140,6 +140,15 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
       requestAnimationFrame(() => rowRef.current?.focus());
     });
   };
+  const asPlanned = () => {
+    if (settling) return;
+    setSettling(true);
+    // The button goes once pressed: the keyboard stays on this row, which then says Scheduled.
+    void postAsPlannedShown(post, owner).finally(() => {
+      setSettling(false);
+      requestAnimationFrame(() => rowRef.current?.focus());
+    });
+  };
   const { line, next } = row;
   // Said after each button's label, for screen readers: two accounts can offer the same button.
   const whose = <span className="sr-only">{`, ${row.name}`}</span>;
@@ -176,6 +185,12 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
           {next?.kind === 'try_again' ? (
             <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={busy || undefined} onClick={() => (busy ? undefined : onTryAgain(post))}>
               {busy ? 'Posting…' : next.label}
+              {whose}
+            </Button>
+          ) : null}
+          {next?.kind === 'as_planned' ? (
+            <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={asPlanned}>
+              {next.label}
               {whose}
             </Button>
           ) : null}

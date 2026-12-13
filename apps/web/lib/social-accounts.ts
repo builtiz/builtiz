@@ -477,6 +477,8 @@ export interface PostLineWords {
   link: { label: string; href: string } | null;
   /** The two answers to "did it reach the network?", when only the person can tell (LinkedIn cannot be asked). */
   settle?: { yes: string; no: string } | null;
+  /** The button that sends a post Builtiz paused at its own time, while that time is ahead. */
+  asPlanned?: string;
 }
 
 type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
@@ -498,8 +500,17 @@ const LATE_MS = 15 * 60_000;
  * scheduled again like a failed one (Try again, and "Give them new times"). Never a post held for a plan: a new time
  * does not help it, and on a plan with no X Schedule again is refused by the same plan, so it is moved to drafts.
  */
-export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'problem'>): boolean {
-  return post.state === 'on_hold' && post.problem !== 'needs_plan' && post.socialAccount?.state === 'connected';
+export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'problem'> & Partial<Pick<Post, 'publishAt'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem !== 'needs_plan' && post.socialAccount?.state === 'connected' && !pausedAhead(post, now);
+}
+
+/**
+ * A post Builtiz paused after it went back to a copy of its data (a restore from a backup; Register 13 Dec 2026, 17),
+ * while its time is still ahead: the person may have changed it since, so only their "Post as planned" sends it. Once
+ * its time has passed it is scheduled again like any post that missed its time.
+ */
+export function pausedAhead(post: Partial<Pick<Post, 'state' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem === 'posting_paused' && post.publishAt !== undefined && Date.parse(post.publishAt) > now;
 }
 
 /**
@@ -515,9 +526,10 @@ export function heldAheadForPlan(post: Partial<Pick<Post, 'state' | 'network' | 
  * Two kinds of waiting never look the same. A post on hold past its time waits for the person, who must pick a
  * new time: its badge says "Needs you". A post on hold for a reconnect says "On hold".
  */
-export function needsYou(post: Pick<Post, 'state' | 'socialAccount' | 'problem'>): boolean {
+export function needsYou(post: Pick<Post, 'state' | 'socialAccount' | 'problem'> & Partial<Pick<Post, 'publishAt'>>, now = Date.now()): boolean {
   // Held for a plan: only the person can act (a plan, or moving it to drafts), whatever its account's state.
-  return heldPastItsTime(post) || unclear(post) || (post.state === 'on_hold' && post.problem === 'needs_plan');
+  // Paused by Builtiz: only the person's yes, or a new time, sends it, whatever its account's state.
+  return heldPastItsTime(post, now) || unclear(post) || (post.state === 'on_hold' && (post.problem === 'needs_plan' || post.problem === 'posting_paused'));
 }
 
 /** A post whose answer was lost on a network that cannot be asked: only the person can say whether it is there. */
@@ -562,6 +574,16 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       const month = end ? ` for the month ending ${end}` : " at this post's time";
       return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
     }
+    // Paused after Builtiz went back to a copy of its data: said before anything about its account, since only the
+    // person's yes sends it. Ahead of its time, one button; past it, they look on the network first, because the
+    // post may have gone out before the copy was made current, and then pick a time.
+    if (post.problem === 'posting_paused') {
+      const fact = 'Builtiz paused posting after it went back to a copy of its data';
+      return pausedAhead(post, when?.now)
+        ? { ...none, words: `${fact}. You may have changed this post since. If it is still right, post it as planned.`, asPlanned: 'Post as planned' }
+        : { ...none, words: `${fact}, and this post's time passed. Look for it on ${name}. If it is not there, pick a time and schedule it again.` };
+    }
+    if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post, so it was not posted. Pick a time and schedule it again.' };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {
       return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
@@ -580,6 +602,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       const wait = when && when.now < from ? ` You can schedule it again from ${timeWords(from, when.zone)}.` : ' Pick a time and schedule it again.';
       return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
     }
+    if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not reach ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
@@ -628,6 +651,7 @@ export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAcc
   const account = post.socialAccount;
   if (!account) return 'Nothing was posted.';
   if (post.problem === 'needs_plan') return 'Not covered by your plan';
+  if (post.problem === 'posting_paused') return 'Builtiz paused posting';
   if (account.state === 'connected') return 'Its time passed. Nothing was posted.';
   if (account.state === 'disconnected' || post.problem === 'disconnected') return `${shownName(account)} is disconnected.`;
   return `${RULES[post.network].name} needs reconnecting.`;

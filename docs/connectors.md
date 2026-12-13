@@ -15,6 +15,10 @@ A person connects a social account once. A post scheduled to it is posted there 
 
 A network that signs people in on its own page (LinkedIn, X; Threads when built) uses the sign-in round trip, built with LinkedIn: its connector fills `signInAddress` and `finishConnect` instead of `connect`, its rules say `signIn: 'network-page'`, and the start route, the return route and the `connect_starts` row (`apps/api/src/networks/connect-starts.ts`) need no change. Its name goes in `SIGN_IN_PAGE_NETWORKS` in the web proxy (`apps/web/lib/proxy-rules.ts`). A network that gives no way to renew a sign-in says `renewal: 'person'`, and its connect answers the date the sign-in ends: the engine ends it on time and the worker reminds the person.
 
+## A post with no key, after a restore (13 Dec 2026)
+
+A post restored from a backup made before it was sent has no key in the copy. The engine then asks by words (`docs/architecture.md`, "After a restore"): a `check: 'words'` network as always; a `check: 'exact'` network through its optional `findPostByWords`, which only Bluesky has. Bluesky's reads `com.atproto.repo.listRecords` (no sign-in; newest key first, 100 a call, the cursor is the last key: read 13 Dec 2026 from Bluesky's published server code, not from a live call), up to 5 calls. Builtiz's keys hold their time, so it answers "absent" only at the end of the records or at the first key more than 5 minutes older than the post's time; an answer not in that order, or more than 500 records since, is "cannot say". Not yet run against the real network.
+
 ## The shared base for X, Mastodon and Threads (25 Nov 2026)
 
 Decided 25 Nov (Register, "More networks, five choices"): X, then Mastodon, then Threads, built in parallel after one shared base. Hosted X posts go through Builtiz's own X app, with an allowance of link posts and a daily cap; one X account per post; Threads in tester mode until a verified business exists; Mastodon on any server. The research behind it is in `docs/connectors-research.md`.
