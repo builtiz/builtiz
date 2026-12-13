@@ -1,6 +1,6 @@
 # Images, video, Instagram, TikTok and YouTube: the build plan
 
-As of 13 Dec 2026. Written from the six facts sheets in this folder (`1-media-base.md` to `6-youtube.md`); the questions for the founder are in `questions.md`. Register 13 Dec, 9 holds the decision to add images, video, Instagram, TikTok and YouTube; **13 Dec, 44 brings all of it before launch**, each network working for the founder's own accounts and opening to others when its platform's review passes, with Results after video. Rows 13 Dec, 30 to 33, 40 and 43, from the image base build and the editor design, are folded in below. A Fable review of this plan ran on 13 Dec; its findings are applied (one rejected: Meta's overview page does show "Updated: Oct 29, 2026", read in the browser on 13 Dec).
+As of 13 Dec 2026. Written from the six facts sheets in this folder (`1-media-base.md` to `6-youtube.md`); the questions for the founder are in `questions.md`. Register 13 Dec, 9 holds the decision to add images, video, Instagram, TikTok and YouTube; **13 Dec, 44 brings all of it before launch**, each network working for the founder's own accounts and opening to others when its platform's review passes, with Results after video. Rows 13 Dec, 30 to 33, 40 and 43, from the image base build and the editor design, are folded in below. A Fable review of the first version of this plan ran on 13 Dec and its findings are applied (one rejected: Meta's overview page does show "Updated: Oct 29, 2026", read in the browser on 13 Dec); the 13 Dec, 44 rewrite had its own Fable review, judged in pull request #144.
 
 ## What the research changes
 
@@ -15,7 +15,7 @@ As of 13 Dec 2026. Written from the six facts sheets in this folder (`1-media-ba
 
 ## The order of work, with days
 
-Register 13 Dec, 44: everything below is built before launch. Launch dates do not move: Show HN the week of 11 Jan 2027; sign-ups, the paid launch and Product Hunt the week of 1 Feb. **The aim is built by Show HN week and solid by Fri 29 Jan;** whatever is not solid by then ships right after launch behind its own switch.
+Register 13 Dec, 44: everything below is built before launch. Launch dates do not move: Show HN the week of 11 Jan 2027; sign-ups, the paid launch and Product Hunt the week of 1 Feb. Whatever is not solid by launch ships right after it behind a switch (the founder's words). **Claude's reading, for the founder to confirm:** solid means by Fri 29 Jan, aiming to have it built by Show HN week; the cut order below; a slice that spills comes before Results.
 
 Working days counted Monday to Friday, without 25 Dec and 1 Jan, from Mon 14 Dec: day 8 is Wed 23 Dec, day 13 Thu 31 Dec, day 18 Fri 8 Jan, day 19 Mon 11 Jan, day 33 Fri 29 Jan.
 
@@ -39,7 +39,7 @@ About 40 session-days in all; with slice 1 alone first, then slices 2 and 3 toge
 - **Instagram:** Standard Access, the founder's account added in the App Dashboard; not confirmed until the first live try, and a use case cannot be removed once added, so it is tried on a new app first (`4-instagram.md`).
 - **Threads:** tester mode, as since 29 Nov; the audit's Threads fix merged in #150.
 
-**Switches:** each new network is behind its own `*_OFFERED` switch, as Telegram and Discord were, and video behind one switch for all networks; names in each slice's brief. Once sign-ups open, a network still in review is offered only to the founder's account.
+**Switches:** each new network is behind its own `*_OFFERED` switch, as Telegram and Discord were, and video behind one switch for all networks; names in each slice's brief. Those switches are global (`apps/api/src/networks/networks.ts`), so once sign-ups open they cannot keep a network in review to the founder alone. Meta and TikTok already do that (testers, sandbox target accounts); YouTube does not (anyone, up to 100 users, behind an "unverified app" screen), so the YouTube slice adds a gate per account, or YouTube stays off for others until Google's check passes.
 
 **Risks, and what gives first:**
 
@@ -47,7 +47,8 @@ About 40 session-days in all; with slice 1 alone first, then slices 2 and 3 toge
 - **Shared files merge one at a time:** each slice's migration (`packages/db`) is regenerated on top of the last one merged; `rules.ts`, `docs/connectors.md`, `site-networks.ts` and the privacy page take one pull request at a time.
 - **Founder time:** about 15 live checks (his Allow and a yes to each delete, roughly 20 minutes each), the paperwork in slice 0, and later the platforms' demo videos. Over 24 Dec to 1 Jan live checks may wait for him.
 - **Platforms:** the TikTok, YouTube and Instagram limits above; any platform step that takes longer than its page says.
-- **Cut order** (13 Dec, 44), if the 29 Jan line is at risk, the first to move after launch behind its switch: Instagram, then TikTok, then video on the live networks, then YouTube. Images do not slip. The founder is told the day a slice is known to miss.
+- **A spilled slice and the 30-day notice:** once real accounts exist (from 1 Feb), a change that affects data needs the privacy page's 30-day email. So each network's privacy and deletion lines land before 1 Feb, even if its slice spills, as Threads' did before Threads opened.
+- **Cut order** (Claude's reading, to confirm), if the 29 Jan line is at risk, the first to move after launch behind its switch: Instagram, then TikTok, then video on the live networks, then YouTube. Images do not slip. The founder is told the day a slice is known to miss.
 
 ## Slice 0: now
 
@@ -95,7 +96,7 @@ API: `POST /api/media` (a presigned PUT valid 15 minutes, for one `content_type`
 - The deletion page: files go within 7 days.
 - `docs/backup-and-restore.md`: what protects files: the nightly copy kept 7 days (13 Dec, 14).
 - The self-host guide (`README.md`, `.env.example`) and `render.yaml`: the storage values (`STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_BACKUP_BUCKET`, `STORAGE_REGION`, the access key id and secret), and a copy without them runs text only.
-- `apps/web/lib/site-networks.ts`: "It does not post images or videos." changes per network in its slice-2 pull request.
+- `apps/web/lib/site-networks.ts`: "It does not post images or videos." changes for Bluesky in this slice and for each other network in its slice-2 pull request.
 - `apps/web/lib/site-claims.ts`, `README.md`, `apps/web/PRODUCT.md`: images listed once live.
 - The MCP tools: unchanged in this slice; an assistant's draft shows the person's images only after the person adds them.
 - Pricing: no line; 13 Dec, 14 set no storage limit per plan.
