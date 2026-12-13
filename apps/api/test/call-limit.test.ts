@@ -1,0 +1,246 @@
+import type { DbHandle } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { addressKey, callLimits } from '../src/call-limit.js';
+import { TOO_MANY_REQUESTS } from '../src/request-limit.js';
+import { createQueue } from '@builtiz/queue';
+import { HttpFailure } from '@builtiz/connectors';
+import request from 'supertest';
+import { createNetworks } from '../src/networks/networks.js';
+import { TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
+import { LOOKUPS_PER_MINUTE } from '../src/tools.controller.js';
+import { freshDb, forgetEveryone, TEST_PASSWORD, TEST_TOKEN_KEYS, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp | undefined;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+});
+beforeEach(async () => {
+  await forgetEveryone(handle);
+  await handle.db.execute(sql`truncate table call_limits`);
+});
+afterAll(async () => {
+  await api?.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+const rows = async () => (await handle.db.execute<{ key: string; calls: number }>(sql`select key, calls from call_limits order by key`)).rows;
+
+describe('The count of calls, in Postgres', () => {
+  it('lets the limit through and refuses the next, with the seconds until the window ends', async () => {
+    const limits = callLimits(handle.db);
+    for (let call = 0; call < 3; call += 1) expect(await limits.take('k', 3, 60)).toEqual({ allowed: true });
+    const refused = await limits.take('k', 3, 60);
+    expect(refused.allowed).toBe(false);
+    if (!refused.allowed) {
+      expect(refused.retryAfterSeconds).toBeGreaterThan(55);
+      expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
+    }
+    // Another key is another count.
+    expect(await limits.take('other', 3, 60)).toEqual({ allowed: true });
+  });
+
+  it('counts calls made at the same moment exactly: of 30 at once, the limit of 10 pass', async () => {
+    const limits = Array.from({ length: 3 }, () => callLimits(handle.db));
+    const answers = await Promise.all(Array.from({ length: 30 }, (_, at) => limits[at % 3]!.take('k', 10, 60)));
+    expect(answers.filter((answer) => answer.allowed)).toHaveLength(10);
+  });
+
+  it('a second copy of the API, or the same one after a restart, shares the count', async () => {
+    const first = callLimits(handle.db);
+    await first.take('k', 2, 60);
+    await first.take('k', 2, 60);
+    // Nothing remembered: the count is the database's.
+    const second = callLimits(handle.db);
+    expect((await second.take('k', 2, 60)).allowed).toBe(false);
+  });
+
+  it('a refused caller costs the database nothing more: the row stops growing', async () => {
+    const limits = callLimits(handle.db);
+    for (let call = 0; call < 4; call += 1) await limits.take('k', 2, 60);
+    expect(await rows()).toEqual([{ key: 'k', calls: 3 }]);
+    expect(limits.refused('k')?.allowed).toBe(false);
+    expect(limits.refused('other')).toBeUndefined();
+    for (let call = 0; call < 50; call += 1) expect((await limits.take('k', 2, 60)).allowed).toBe(false);
+    expect(await rows()).toEqual([{ key: 'k', calls: 3 }]);
+  });
+
+  it('starts again when the window has passed, by the database clock, and not a second before', async () => {
+    await callLimits(handle.db).take('k', 1, 60);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '58 seconds'`);
+    const before = await callLimits(handle.db).take('k', 1, 60);
+    expect(before).toMatchObject({ allowed: false });
+    if (!before.allowed) expect(before.retryAfterSeconds).toBeLessThanOrEqual(2);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 seconds'`);
+    expect(await callLimits(handle.db).take('k', 1, 60)).toEqual({ allowed: true });
+    expect(await rows()).toEqual([{ key: 'k', calls: 1 }]);
+  });
+
+  it('counts each message of a batch, and refuses a batch larger than the limit', async () => {
+    const limits = callLimits(handle.db);
+    expect(await limits.take('k', 5, 60, 3)).toEqual({ allowed: true });
+    expect((await limits.take('k', 5, 60, 3)).allowed).toBe(false);
+    expect((await callLimits(handle.db).take('big', 5, 60, 6)).allowed).toBe(false);
+  });
+
+  it('deletes rows untouched for two days, and keeps the rest', async () => {
+    await handle.db.execute(sql`insert into call_limits (key, window_started_at, calls) values ('old', now() - interval '49 hours', 9), ('day', now() - interval '23 hours', 9)`);
+    await callLimits(handle.db).take('k', 5, 60);
+    await expect.poll(async () => (await rows()).map((row) => row.key)).toEqual(['day', 'k']);
+  });
+
+  it('keeps an address as a keyed hash, an IPv6 caller by its /64', () => {
+    expect(addressKey('203.0.113.7', 's')).toMatch(/^address:[0-9a-f]{64}$/);
+    expect(addressKey('2001:db8:1:2:aaaa::1', 's')).toBe(addressKey('2001:db8:1:2:bbbb::9', 's'));
+    expect(addressKey('203.0.113.7', 's')).not.toBe(addressKey('203.0.113.7', 'another'));
+  });
+});
+
+describe('Calls a minute to the API', () => {
+  it('refuses a signed-in person past the limit with 429, a sentence and retry-after, and leaves another account alone', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 5, address: 100 } });
+    const ada = await api.person();
+    const bea = await api.person();
+    // `person()` read /api/me once.
+    for (let call = 0; call < 4; call += 1) await ada.agent.get('/api/drafts').expect(200);
+    const refused = await ada.agent.post('/api/drafts').send({ title: '', text: 'one more' }).expect(429);
+    expect(refused.body).toEqual({ message: TOO_MANY_REQUESTS });
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    expect(Number(refused.headers['retry-after'])).toBeLessThanOrEqual(60);
+    // Nothing was changed, and the other account is not slowed.
+    const drafts = await bea.agent.get('/api/drafts').expect(200);
+    expect(JSON.stringify(drafts.body)).not.toContain('one more');
+    expect((await handle.db.execute(sql`select 1 from drafts where account_id = ${ada.accountId}`)).rows).toHaveLength(0);
+    // The stored key holds no address.
+    expect((await rows()).map((row) => row.key).sort()).toEqual([`account:${ada.accountId}`, `account:${bea.accountId}`].sort());
+    await api.close();
+    api = undefined;
+  });
+
+  it('a flood from one account does not spend the database: every refused call is answered from memory', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 5, address: 100 } });
+    const ada = await api.person();
+    const bea = await api.person();
+    const flood = await Promise.all(Array.from({ length: 200 }, () => ada.agent.get('/api/drafts')));
+    expect(flood.filter((answer) => answer.status === 200).length).toBeLessThanOrEqual(4);
+    expect(flood.every((answer) => answer.status === 200 || answer.status === 429)).toBe(true);
+    const counted = (await rows()).find((row) => row.key === `account:${ada.accountId}`)!.calls;
+    await Promise.all(Array.from({ length: 200 }, () => ada.agent.get('/api/drafts').expect(429)));
+    expect((await rows()).find((row) => row.key === `account:${ada.accountId}`)!.calls).toBe(counted);
+    await bea.agent.get('/api/drafts').expect(200);
+    await api.close();
+    api = undefined;
+  });
+
+  it('counts a caller with no sign-in by address: open routes and calls told to sign in, never the health checks', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 100, address: 3 } });
+    const stranger = api.browser();
+    for (let call = 0; call < 20; call += 1) await stranger.get('/api/healthz').expect(200);
+    await stranger.get('/api/sign-in-options').expect(200);
+    await stranger.get('/api/drafts').expect(401);
+    await stranger.get('/api/drafts').set('cookie', 'better-auth.session_token=made-up').expect(401);
+    const refused = await stranger.get('/api/drafts').expect(429);
+    expect(refused.body).toEqual({ message: TOO_MANY_REQUESTS });
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    await stranger.get('/api/sign-in-options').expect(429);
+    await stranger.get('/api/healthz').expect(200);
+    const keys = (await rows()).map((row) => row.key);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^api:address:[0-9a-f]{64}$/);
+    await api.close();
+    api = undefined;
+  });
+
+  it('a restart keeps the count: a new API on the same database still refuses', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 100, address: 2 } });
+    await api.browser().get('/api/sign-in-options').expect(200);
+    await api.browser().get('/api/sign-in-options').expect(200);
+    await api.close();
+    api = await testApp(handle, queue, { requestLimits: { account: 100, address: 2 }, keepCounts: true });
+    await api.browser().get('/api/sign-in-options').expect(429);
+    await api.close();
+    api = undefined;
+  });
+
+  it('the real API counts, with numbers no person reaches', async () => {
+    api = await testApp(handle, queue, { requestLimits: 'default' });
+    const ada = await api.person();
+    await ada.agent.get('/api/drafts').expect(200);
+    expect((await rows()).find((row) => row.key === `account:${ada.accountId}`)?.calls).toBe(2);
+    await handle.db.execute(sql`update call_limits set calls = 600 where key = ${`account:${ada.accountId}`}`);
+    await ada.agent.get('/api/drafts').expect(429);
+    await api.close();
+    api = undefined;
+  });
+});
+
+describe('Counts that used to live in memory', () => {
+  const freeCall = () =>
+    request(api!.app.getHttpServer())
+      .post('/mcp')
+      .set('accept', 'application/json, text/event-stream')
+      .set('content-type', 'application/json')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'hi' } } });
+  const refusedInWords = (answer: { text: string }) => answer.text.includes(TOO_MANY_FREE_CALLS);
+
+  it('MCP calls without sign-in: a restart keeps the count, under a key that holds no address', async () => {
+    api = await testApp(handle, queue, { mcpLimits: { freePerMinute: 2 } });
+    expect(refusedInWords(await freeCall())).toBe(false);
+    expect(refusedInWords(await freeCall())).toBe(false);
+    await api.close();
+    api = await testApp(handle, queue, { mcpLimits: { freePerMinute: 2 }, keepCounts: true });
+    const third = await freeCall();
+    expect(refusedInWords(third)).toBe(true);
+    expect(Number(third.headers['retry-after'])).toBeLessThanOrEqual(60);
+    const keys = (await rows()).map((row) => row.key);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^mcp:address:[0-9a-f]{64}$/);
+    await api.close();
+    api = undefined;
+  });
+
+  it('connect tries: the eleventh in 5 minutes is refused after a restart too', async () => {
+    api = await testApp(handle, queue);
+    const ada = await api.person();
+    await handle.db.execute(sql`insert into call_limits (key, window_started_at, calls) values (${`connect:${ada.accountId}`}, now() - interval '4 minutes', 10)`);
+    await api.close();
+    api = await testApp(handle, queue, { keepCounts: true });
+    const again = api.browser();
+    await again.post('/api/auth/sign-in/email').send({ email: ada.email, password: TEST_PASSWORD }).expect(200);
+    const refused = await again.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: 'abcd-abcd-abcd-abcd' }).expect(429);
+    expect(refused.body.problem).toBe('too_many_tries');
+    // The 5 minutes pass: tries count from 1 again.
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '301 seconds'`);
+    await api.close();
+    api = await testApp(handle, queue, { keepCounts: true });
+    const later = api.browser();
+    await later.post('/api/auth/sign-in/email').send({ email: ada.email, password: TEST_PASSWORD }).expect(200);
+    expect((await later.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: 'abcd-abcd-abcd-abcd' })).status).not.toBe(429);
+    await api.close();
+    api = undefined;
+  });
+
+  it('the free Mastodon tool: lookups from one address are counted in the database', async () => {
+    // No internet: the stand-in reaches nothing. The count is made before any server is read.
+    const networks = () => createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, { request: () => Promise.reject(new HttpFailure(false, 'not reachable')) });
+    api = await testApp(handle, queue, { networks: networks() });
+    const lookup = () => api!.browser().post('/api/tools/mastodon-limit').send({ server: 'mastodon.social' });
+    await lookup();
+    const [row] = await rows();
+    expect(row?.key).toMatch(/^mastodon-limit:address:[0-9a-f]{64}$/);
+    await handle.db.execute(sql`update call_limits set calls = ${LOOKUPS_PER_MINUTE}`);
+    await api.close();
+    api = await testApp(handle, queue, { keepCounts: true, networks: networks() });
+    const refused = await lookup();
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    await api.close();
+    api = undefined;
+  });
+});

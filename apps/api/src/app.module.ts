@@ -13,6 +13,8 @@ import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
+import { callLimitsOf } from './call-limit.js';
+import { CALLS_PER_MINUTE, RequestLimit, type RequestLimits } from './request-limit.js';
 import { PADDLE_WEBHOOK_PATH, paddleWebhook, type WebhookDeps } from './billing/webhook.js';
 import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
@@ -49,6 +51,8 @@ export interface AppDeps {
   analytics?: SwitchDeps;
   /** Tests: smaller limits on calls to the MCP server. */
   mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
+  /** Calls a minute to the API's own routes (request-limit.ts). Left out: `CALLS_PER_MINUTE`. `'off'`: tests that are not about it. */
+  requestLimits?: RequestLimits | 'off';
   /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
   billingWebhook?: WebhookDeps;
 }
@@ -157,7 +161,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   if (errorReportsOn()) app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.
   if (secrets.length > 0) app.useGlobalGuards(new ProxySecretGuard(secrets));
-  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl));
+  const requestLimit = deps.requestLimits === 'off' ? undefined : new RequestLimit(callLimitsOf(deps.db), deps.requestLimits ?? CALLS_PER_MINUTE, deps.signInConfig.secret);
+  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl, requestLimit));
   // Do not tell callers which server framework answers them.
   (app.getHttpAdapter().getInstance() as { disable(setting: string): void }).disable('x-powered-by');
   return app;

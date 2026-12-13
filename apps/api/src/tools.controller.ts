@@ -1,13 +1,13 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res, UnprocessableEntityException } from '@nestjs/common';
 import { MASTODON_LOOKUP_MAX, type ListedMastodonServers, type MastodonLimit } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
-import { CallLimit } from './call-limit.js';
+import { addressKey, callLimitsOf } from './call-limit.js';
 import { reportError } from './error-reports.js';
 import { listedServerLimits, mastodonHost, readMastodonLimit, refreshListedServers } from './mastodon-limits.js';
-import { addressKey } from './mcp-server.js';
 import type { Networks } from './networks/social-accounts.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
-import { DB, NETWORKS } from './tokens.js';
+import type { SignInConfig } from './sign-in/config.js';
+import { DB, NETWORKS, SIGN_IN_CONFIG } from './tokens.js';
 
 interface HttpRequest {
   headers: Record<string, string | string[] | undefined>;
@@ -30,7 +30,6 @@ const BUSY = 'Builtiz has many lookups to do right now. Nothing was saved. Try a
  */
 @Controller('tools')
 export class ToolsController {
-  private readonly lookups = new CallLimit(LOOKUPS_PER_MINUTE);
   /** The refresh of the listed servers in flight, if any: one at a time, started at most once a minute. */
   private refreshing: Promise<void> | undefined;
   private refreshStarted = 0;
@@ -38,6 +37,7 @@ export class ToolsController {
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(NETWORKS) private readonly networks: Networks,
+    @Inject(SIGN_IN_CONFIG) private readonly config: SignInConfig,
   ) {}
 
   /**
@@ -53,9 +53,11 @@ export class ToolsController {
     if (!server) throw new BadRequestException(NOT_AN_ADDRESS);
     // Set for every call before the routes (app.module.ts): the proxy's word for the visitor, else the connection's.
     const address = request.headers[CLIENT_ADDRESS_HEADER];
-    const caller = `address:${addressKey(typeof address === 'string' ? address : '')}`;
-    if (!this.lookups.take(caller)) {
-      response.setHeader('retry-after', '60');
+    const caller = addressKey(typeof address === 'string' ? address : '', this.config.secret);
+    // Counted in Postgres (call-limit.ts), so a restart or a second copy of the API does not start the count again.
+    const counted = await callLimitsOf(this.db).take(`mastodon-limit:${caller}`, LOOKUPS_PER_MINUTE, 60);
+    if (!counted.allowed) {
+      response.setHeader('retry-after', String(counted.retryAfterSeconds));
       throw new HttpException({ message: TOO_MANY }, HttpStatus.TOO_MANY_REQUESTS);
     }
     const found = await readMastodonLimit({ http: this.networks.base.http }, server, caller);

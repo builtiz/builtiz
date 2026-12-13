@@ -1,4 +1,5 @@
 import { createTransport } from 'nodemailer';
+import type { CallLimits } from '../call-limit.js';
 
 /** One email, as plain text. Every word in it follows docs/ui-copy.md. */
 export interface Email {
@@ -20,6 +21,71 @@ export function smtpMailer(smtpUrl: string, from: string): Mailer {
   return {
     async send(email) {
       await transport.sendMail({ from, to: email.to, subject: email.subject, text: email.text });
+    },
+  };
+}
+
+/** Emails this copy of Builtiz sends at most, the API and the worker together: `EMAIL_MAX_PER_HOUR`, `EMAIL_MAX_PER_DAY`. */
+export interface EmailCaps {
+  perHour: number;
+  perDay: number;
+}
+export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 200, perDay: 1000 };
+
+/** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
+export function emailCapsFromEnv(env: Record<string, string | undefined>): EmailCaps {
+  const read = (name: string, otherwise: number): number => {
+    const value = env[name]?.trim();
+    if (!value) return otherwise;
+    if (!/^[1-9]\d{0,8}$/.test(value)) throw new Error(`${name} must be a whole number above 0, such as ${otherwise}.`);
+    return Number(value);
+  };
+  return { perHour: read('EMAIL_MAX_PER_HOUR', DEFAULT_EMAIL_CAPS.perHour), perDay: read('EMAIL_MAX_PER_DAY', DEFAULT_EMAIL_CAPS.perDay) };
+}
+
+/** Thrown for an email that was not sent because a cap was reached. Every caller already handles a failed send. */
+export class EmailCapReached extends Error {
+  /** What the error report carries: it sends an error's type and code, never its message (error-reports.ts). */
+  readonly code: 'EMAIL_CAP_HOUR' | 'EMAIL_CAP_DAY';
+  constructor(readonly window: 'hour' | 'day', readonly cap: number) {
+    super(`EMAIL_CAP_REACHED: the cap of ${cap} emails a${window === 'hour' ? 'n hour' : ' day'} was reached`);
+    this.name = 'EmailCapReached';
+    this.code = window === 'hour' ? 'EMAIL_CAP_HOUR' : 'EMAIL_CAP_DAY';
+  }
+}
+
+/**
+ * A mailer that sends at most `caps.perHour` emails an hour and `caps.perDay` a day, counted in Postgres
+ * (call-limit.ts) for every copy of the API and the worker together. A bug or a script that makes Builtiz send
+ * without end cannot spend the mail service's allowance or its sender reputation.
+ *
+ * An email over a cap is never dropped in silence: each one is logged by its subject (Builtiz's own words, never an
+ * address), `alarm` is told once per window in each process (the error report, so a person hears), and `send` throws
+ * `EmailCapReached` like any failed send. A count that cannot be made (the database did not answer) sends the email:
+ * a sign-in email is worth more than the cap.
+ */
+export function cappedMailer(inner: Mailer, limits: CallLimits, caps: EmailCaps, alarm: (reached: EmailCapReached) => void, log: (line: string) => void = console.error): Mailer {
+  const windows = [
+    { window: 'hour', key: 'email-hour', cap: caps.perHour, seconds: 3600 },
+    { window: 'day', key: 'email-day', cap: caps.perDay, seconds: 86_400 },
+  ] as const;
+  return {
+    async send(email) {
+      for (const { window, key, cap, seconds } of windows) {
+        const told = limits.refused(key) !== undefined;
+        let allowed = true;
+        try {
+          allowed = (await limits.take(key, cap, seconds)).allowed;
+        } catch (error) {
+          log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+        }
+        if (allowed) continue;
+        const reached = new EmailCapReached(window, cap);
+        log(`[mail] NOT SENT, the cap of ${cap} emails a${window === 'hour' ? 'n hour' : ' day'} was reached: "${email.subject}"`);
+        if (!told) alarm(reached);
+        throw reached;
+      }
+      await inner.send(email);
     },
   };
 }

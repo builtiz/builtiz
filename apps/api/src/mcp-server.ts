@@ -8,8 +8,8 @@ import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
 import { ASK_FOR_MORE, buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
 import { liveAssistant, markConnected, type LiveAssistant } from './assistants.js';
-import { CallLimit } from './call-limit.js';
-import { reportError } from './error-reports.js';
+import { addressKey, callLimitsOf, type Counted } from './call-limit.js';
+import { outageOver, reportError, reportOutage } from './error-reports.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
 import type { SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -40,6 +40,8 @@ export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI
 /** The same, for calls without sign-in: one address may be shared by every user of a host. */
 export const TOO_MANY_FREE_CALLS = 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.';
 /** A key whose assistant Builtiz could not mark as connected: refused until it can, so its row shows in Settings. */
+/** The count of calls could not be made (the database did not answer): the call is refused, since nothing limits it. */
+export const NOT_COUNTED = 'Builtiz could not answer right now. Nothing was changed. Try again in 1 minute.';
 export const NOT_MARKED = "Builtiz couldn't finish connecting this AI assistant. Nothing was changed. Try again in 1 minute.";
 
 /** The scopes a challenge to sign in asks for: what an assistant can be allowed on the MCP server. */
@@ -90,8 +92,22 @@ export function createMcpRoutes(deps: {
   const signInRoutes = toNodeHandler(signIn);
   const serverMetadata = toNodeHandler(oauthProviderAuthServerMetadata(signIn as never));
   const openIdMetadata = toNodeHandler(oauthProviderOpenIdConfigMetadata(signIn as never));
-  const assistantCalls = new CallLimit(deps.limits?.assistantPerMinute ?? ASSISTANT_CALLS_PER_MINUTE);
-  const freeCalls = new CallLimit(deps.limits?.freePerMinute ?? FREE_CALLS_PER_MINUTE);
+  // Counted in Postgres (call-limit.ts): a restart forgets nothing, and two copies of the API share one count.
+  const limits = callLimitsOf(db);
+  const assistantPerMinute = deps.limits?.assistantPerMinute ?? ASSISTANT_CALLS_PER_MINUTE;
+  const freePerMinute = deps.limits?.freePerMinute ?? FREE_CALLS_PER_MINUTE;
+  /** A count that could not be made (the database did not answer) refuses the call in words: nothing ran. */
+  const take = (key: string, limit: number, calls: number): Promise<Counted | 'unknown'> =>
+    limits.take(key, limit, 60, calls).then(
+      (counted) => {
+        outageOver('mcp-call-limit');
+        return counted;
+      },
+      (error: unknown) => {
+        reportOutage('mcp-call-limit', error, { where: 'api', route: 'POST /mcp' });
+        return 'unknown' as const;
+      },
+    );
 
   // A fresh server for every request: the protocol keeps no state between requests (`legacy: 'stateless'` also
   // answers hosts still on the 2025 revisions, without sessions). The server answers for the assistant the token
@@ -124,7 +140,9 @@ export function createMcpRoutes(deps: {
         );
         if (!marked) return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_MARKED, 503);
       }
-      if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body, request.headers.get(PROTOCOL_HEADER));
+      const counted = await take(`assistant:${assistant.id}`, assistantPerMinute, messageCount(body));
+      if (counted === 'unknown') return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_COUNTED, 503);
+      if (!counted.allowed) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_CALLS, counted.retryAfterSeconds);
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
       // Allowed to post in Settings after connecting with "Drafts only": the token's ceiling is lower than the row, so
       // the host is asked to get the person's yes for more (a step-up). "Drafts only" itself is answered in words.
@@ -143,8 +161,10 @@ export function createMcpRoutes(deps: {
     if (request.headers.has('authorization')) return withToken(call);
     // No token: counted by the caller's address (an IPv6 caller by its /64, which one machine can fill), then only the
     // free tools. A call to any other tool gets the challenge that asks the host to sign in.
-    const caller = `address:${addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '')}`;
-    if (!freeCalls.take(caller, messageCount(body))) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS);
+    const caller = addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '', config.secret);
+    const counted = await take(`mcp:${caller}`, freePerMinute, messageCount(body));
+    if (counted === 'unknown') return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_COUNTED, 503);
+    if (!counted.allowed) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, counted.retryAfterSeconds);
     if (!onlyFreeTools(body)) return withToken(call);
     return server.fetch(call, { authInfo: { token: '', clientId: '', scopes: [], extra: { caller } } });
   });
@@ -187,18 +207,6 @@ export function messageCount(body: string): number {
   } catch {
     return 1;
   }
-}
-
-/** The key a caller's address is counted under: an IPv4 address as it is, an IPv6 address by its first 64 bits. */
-export function addressKey(address: string): string {
-  const plain = address.replace(/^::ffff:(?=\d+\.)/i, '');
-  if (!plain.includes(':')) return plain;
-  // Written out to all 8 groups first: "::" stands for as many zero groups as are missing, wherever it is.
-  const [head = '', tail] = plain.split('::');
-  const before = head.split(':').filter(Boolean);
-  const after = tail === undefined ? [] : tail.split(':').filter(Boolean);
-  const full = tail === undefined ? before : [...before, ...Array<string>(Math.max(0, 8 - before.length - after.length)).fill('0'), ...after];
-  return `${full.slice(0, 4).map((group) => group.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 
 /** The same request with its body read into memory, so it can be looked at before it is answered. */
@@ -255,12 +263,12 @@ const PROTOCOL_HEADER = 'mcp-protocol-version';
  * Too many calls: a tool call gets a tool answer that says so (an assistant reads it and tells the person); any
  * other message gets 429 with the same sentence.
  */
-function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS): Response {
-  return refuseInWords(body, version, sentence, 429);
+function tooMany(body: string, version: string | null, sentence: string, retryAfterSeconds: number): Response {
+  return refuseInWords(body, version, sentence, 429, retryAfterSeconds);
 }
 
 /** A refusal an assistant reads: one tool call gets a tool answer in words; anything else an HTTP error with them. */
-function refuseInWords(body: string, version: string | null, sentence: string, status: number): Response {
+function refuseInWords(body: string, version: string | null, sentence: string, status: number, retryAfterSeconds = 60): Response {
   let id: unknown = null;
   let toolCall = false;
   let parsed: { id?: unknown; method?: unknown } | null = null;
@@ -273,9 +281,9 @@ function refuseInWords(body: string, version: string | null, sentence: string, s
   }
   if (toolCall) {
     const result = { ...(speaksModernMcp(mcpVersionOf(version, parsed)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: sentence }], isError: true };
-    return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'retry-after': '60' } });
+    return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'retry-after': String(retryAfterSeconds) } });
   }
-  return Response.json(rpcError(sentence), { status, headers: { 'retry-after': '60' } });
+  return Response.json(rpcError(sentence), { status, headers: { 'retry-after': String(retryAfterSeconds) } });
 }
 
 function refuseMethod(response: HttpResponse, allowed: string): void {

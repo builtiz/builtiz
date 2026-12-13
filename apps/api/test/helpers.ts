@@ -5,6 +5,7 @@ import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createApp } from '../src/app.module.js';
+import { forgetRemembered } from '../src/call-limit.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { createSignIn } from '../src/sign-in/auth.js';
@@ -120,7 +121,7 @@ export async function forgetEveryone(handle: DbHandle): Promise<void> {
 export async function testApp(
   handle: DbHandle,
   queue: Queue,
-  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; analytics?: SwitchDeps; billingWebhook?: WebhookDeps } = {},
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; analytics?: SwitchDeps; billingWebhook?: WebhookDeps } = {},
 ): Promise<TestApp> {
   const config: SignInConfig = {
     appUrl: TEST_APP_URL,
@@ -133,8 +134,11 @@ export async function testApp(
     ...options.signIn,
   };
   const mailer = memoryMailer();
+  // A new API is a new process: it remembers no refusal. The counts in the database go too, unless the test is about a restart.
+  forgetRemembered(handle.db);
+  if (!options.keepCounts) await handle.db.execute(sql`truncate table call_limits`);
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}) });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}) });
   await app.init();
   let people = 0;
 
