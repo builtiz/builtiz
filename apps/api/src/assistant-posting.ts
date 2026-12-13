@@ -9,6 +9,7 @@ import { cityTime } from './city-time.js';
 import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
@@ -48,6 +49,8 @@ export interface PostingDeps {
   appUrl: string;
   /** A network's own count before Schedule (X's allowance and daily cap), as the Schedule button has. */
   check?: CheckPlace;
+  /** The read before a post failed as not found is replaced, as the Schedule button has. */
+  readFirst?: ReadFirst;
   /** Where a mail failure is written. It never stops the post's wait. */
   log?: (message: string) => void;
 }
@@ -294,7 +297,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     },
   };
 
-  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by);
+  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, deps.readFirst);
   switch (result.kind) {
     case 'created': {
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the

@@ -18,6 +18,7 @@ import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
+import { readBeforeNewPost } from './read-before-new-post.js';
 import { UndoLinksController } from './undo-links.controller.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
@@ -89,7 +90,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     signIn: deps.signIn,
     config: deps.signInConfig,
     http: deps.networks.base.http,
-    posting: { queue: deps.queue, mailer: deps.mailer, check: placeChecker(deps.networks) },
+    posting: { queue: deps.queue, mailer: deps.mailer, check: placeChecker(deps.networks), readFirst: readBeforeNewPost(deps.networks) },
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const paddleRoute = paddleWebhook(deps.billingWebhook);

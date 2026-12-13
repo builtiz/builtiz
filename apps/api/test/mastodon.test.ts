@@ -232,6 +232,61 @@ describe('posting to Mastodon once', () => {
     expect(stand.posts).toHaveLength(0);
   });
 
+  /** A draft scheduled on Mastodon through the API, due now, whose send was lost and whose first read found nothing. */
+  async function failedAsNotFound(text: string) {
+    const person = await api.person();
+    const id = (await connectByAddress(person, '@maya@social.example')).searchParams.get('connected')!;
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }), 201).body;
+    const postId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('lost_reply');
+    expect(await publishPost(deps, postId)).toBe('unconfirmed');
+    // The server has it, but does not show it yet: the read a minute later finds nothing.
+    const late = stand.posts.splice(0);
+    expect(await checkPost(deps, postId)).toBe('failed');
+    expect(await postRow(postId)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    // Long enough ago that no late answer of the send itself can still arrive (`nothingCanStillPost`).
+    await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [postId]);
+    const again = async () => {
+      const draft = (await person.agent.get(`/api/drafts/${made.id}`)).body;
+      return person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id });
+    };
+    return { person, draftId: made.id as string, postId, late, again };
+  }
+
+  it('Schedule again on a post that failed as not found reads Mastodon once more: a post the server stored late is Posted, and nothing new is sent (Register 13 Dec, 27)', async () => {
+    const { draftId, postId, late, again } = await failedAsNotFound('Stored late by the server');
+    stand.posts.push(...late);
+    const creates = stand.creates;
+    const answer = await again();
+    expect(answer.status).toBe(200);
+    expect(answer.body.posts).toEqual([expect.objectContaining({ id: postId, state: 'posted' })]);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, draftId))).map((row) => row.status)).toEqual(['posted']);
+    expect(await postRow(postId)).toMatchObject({ status: 'posted', externalId: late[0]!.id, problem: null });
+    expect(stand.creates).toBe(creates);
+    expect(stand.postsOf('social.example', 'maya', 'Stored late by the server')).toBe(1);
+  });
+
+  it('Schedule again when Mastodon cannot be read is refused in plain words and writes nothing; a clear "not there" goes ahead', async () => {
+    const { draftId, postId, again } = await failedAsNotFound('Never stored');
+    stand.readsDown = true;
+    try {
+      const refused = await again();
+      expect(refused.status).toBe(400);
+      expect(refused.body.message).toBe("Builtiz couldn't check Mastodon for the post that failed. Nothing was scheduled. Try again in a few minutes.");
+      expect((await handle.db.select().from(posts).where(eq(posts.draftId, draftId))).map((row) => row.status)).toEqual(['failed']);
+    } finally {
+      stand.readsDown = false;
+    }
+    // Mastodon answers, and the post is not there: the failed one is set aside and a new one is written.
+    const answer = await again();
+    expect(answer.status).toBe(201);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draftId));
+    expect(rows.map((row) => row.status).sort()).toEqual(['canceled', 'scheduled']);
+    expect(rows.find((row) => row.status === 'canceled')!.id).toBe(postId);
+  });
+
   it('a post over the server\'s limit is refused by the server as too long', async () => {
     const { row } = await connected();
     // Written straight in: the API refuses it at Schedule; this is the server's own check, as a last guard.

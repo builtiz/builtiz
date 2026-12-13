@@ -364,14 +364,15 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
  * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed, or on hold for the person when
  * the post came back in a restore from a backup.
  * A read error throws, so the queue retries with growing waits.
- * `includeFailed` lets a later confirmation override a failed status.
+ * `includeFailed` lets a later confirmation override a failed status (the read before Schedule again,
+ * read-before-new-post.ts); a failed post the network clearly does not have answers `absent`, and stays failed.
  * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
  */
 export async function checkPost(
   deps: PublisherDeps,
   postId: string,
   options: { includeFailed?: boolean } = {},
-): Promise<'posted' | 'failed' | 'on_hold' | 'skipped'> {
+): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent'> {
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -395,7 +396,8 @@ export async function checkPost(
     if (posted?.postedAt) afterCommit(() => reportPosted(deps.db, post, posted.postedAt!, `check:${postId}`));
     return 'posted';
   }
-  if (post.status !== 'unconfirmed') return 'skipped';
+  // A failed post read again (`includeFailed`): the network answered, and the post is not there. Nothing changes.
+  if (post.status !== 'unconfirmed') return 'absent';
   // A post the settle step of a restore sent to be checked (restore-settle.ts): "absent" is what the network says of
   // the copy's words, key and social account, and the person may have changed any of them after the backup, or moved
   // the post to drafts. So it is neither failed nor sent again: it waits on hold, and the person says what happens.

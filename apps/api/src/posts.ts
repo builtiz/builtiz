@@ -7,6 +7,7 @@ import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-
 import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
 import { nothingCanStillPost } from './late-success.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -271,7 +272,11 @@ export async function schedule(
   check?: CheckPlace,
   /** Scheduled by an AI assistant after the person's yes in the chat (assistant-posting.ts). Left out: the person. */
   by?: ScheduledBy,
+  /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
+  readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
+  const unread = await readFirst?.(db, accountId, draftId, input.socialAccountIds);
+  if (unread) return { kind: 'refused', ...unread };
   // The posts this press wrote, for the event sent once the press has committed.
   let scheduled: ScheduledPost[] = [];
   const result = await undoneAs(() =>

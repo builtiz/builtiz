@@ -20,6 +20,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
+import { readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
@@ -121,6 +122,7 @@ function tooLate(post: ApiPost, edit = false): ConflictException {
 export class PostsController {
   /** A network's own count before Schedule (X's allowance and daily cap). */
   private readonly check: CheckPlace;
+  private readonly readFirst: ReadFirst;
 
   constructor(
     @Inject(DB) private readonly db: Database,
@@ -128,6 +130,7 @@ export class PostsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+    this.readFirst = readBeforeNewPost(networks);
   }
 
   /** `tooLate`, with a post held for a plan said by the person's plan in force (billing on). */
@@ -191,7 +194,7 @@ export class PostsController {
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountIds = readSocialAccounts(input, nothing);
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created':
         return { posts: result.posts, leftOut: result.leftOut };

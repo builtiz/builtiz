@@ -4,6 +4,7 @@ import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/d
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { CheckPlace } from './networks/schedule-checks.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { cancel, schedule, scheduleRefusal } from './posts.js';
 
 /**
@@ -100,12 +101,13 @@ export async function scheduleMany(
   accountId: string,
   items: ApproveItem[],
   check?: CheckPlace,
+  readFirst?: ReadFirst,
 ): Promise<ScheduledOne[]> {
   const results: ScheduledOne[] = [];
   let approved = 0;
   try {
     for (const item of items) {
-      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
+      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check, undefined, readFirst);
       if (result.kind === 'created') {
         approved += 1;
         const mine = result.posts.filter((post) => result.written.includes(post.id));
