@@ -54,10 +54,11 @@ Order of work: checkout, then sign-ups open, then launch. Launch dates (Register
 4. **Right after launch, one pull request each:** Results, then in-app AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov). On Threads it needs `threads_manage_insights` in the sign-in request and in Meta's App Review.
    - Each read of an X post costs money, so Results weighs fewer read-backs on X.
+5. **Images, video, then Instagram, TikTok and YouTube** (Register 13 Dec, 9; research and plan in `docs/research/2026-12-14-media-and-networks/`, 13 Dec): images on the live networks are Launch 12, after Show HN (an image base pull request, then three in parallel by network); video and the three new networks come after launch, where the founder places them (question 3 there). YouTube no longer keeps uploads from unaudited projects private (Google, 2 Nov 2026); TikTok posts stay private until its audit; Instagram, like Threads, needs a verified business. Five questions wait on the founder.
 
 Waiting:
 
-- **Threads** waits on Meta's App Review. Its `threads-live-check -- --renew` check can run now, then one small pull request with its answers in `docs/connectors.md` (card 44.891). Known limit: a post Threads published under words changed afterwards shows as posted with the new words after 10 minutes.
+- **Threads** waits on a verified business, then Meta's App Review (Business Verification needs a registered business; `docs/research/2026-12-14-media-and-networks/4-instagram.md`). Its `threads-live-check -- --renew` check can run now, then one small pull request with its answers in `docs/connectors.md` (card 44.891). Known limit: a post Threads published under words changed afterwards shows as posted with the new words after 10 minutes.
 
 Alongside, when due:
 
@@ -70,8 +71,8 @@ Alongside, when due:
 - Once sign-in at app.builtiz.com has been steady a week: remove the old builtiz.vercel.app return addresses, and point the GitHub sign-in app's homepage at builtiz.com (Task Board 44.839).
 - Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only.
 - Later pieces, each with its own brief:
-  - LinkedIn: Pages (the vetted Community Management API, once there is a company), images, mentions of LinkedIn people, Undo on the answer to an unclear post.
-  - Bluesky: images (object storage first), the clean-up 30 days after a disconnect, the post's language.
+  - LinkedIn: Pages (the vetted Community Management API, once there is a company), mentions of LinkedIn people, Undo on the answer to an unclear post.
+  - Bluesky: the clean-up 30 days after a disconnect, the post's language (images: item 5 above).
   - X: pressing the other X account on a post that waits moves the post to it, with Undo (decided 28 Nov 2026 as a later slice).
 
 ## Open decisions
