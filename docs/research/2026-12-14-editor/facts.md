@@ -15,7 +15,7 @@ As of 13 Dec 2026. Facts only, with their sources; the design built from them is
 
 ## 2. Image slice 1 as already decided (Register 13 Dec, 30 to 33 and 40; `plan.md` slice 1)
 
-- Tables `media`, `draft_media` (`position`, `alt_text`), `draft_media_networks` (rows only when a person narrows a network; none means the first images up to the network's count), `post_media` (copied at approval).
+- Tables `media`, `draft_media` (`position`, `alt_text`), `draft_media_networks` (rows only when a person narrows a network; none means the first images up to the network's count), `post_media` (copied at approval). The per-network choice of images is already an expected piece of slice 1 (`plan.md`).
 - `NetworkRules.images` with `max`, `maxBytes`, `altMax`, `textMaxWithImages`, `gif`; `DRAFT_IMAGES_MAX` 10; `ALT_TEXT_MAX` 4,000 (branch `claude/images-slice-1-7b3498`, `packages/connectors/src/rules-shape.ts`).
 - Expected pieces in slice 1: reorder by drag and keyboard, the per-network choice, a link preview dropped when images are attached, Telegram's 1,024-character caption with images, X's one GIF. Cropping waits for Instagram. Bluesky posts images inside slice 1 (Register 13 Dec, 40).
 
@@ -25,14 +25,14 @@ As of 13 Dec 2026. Facts only, with their sources; the design built from them is
 |---|---|---|---|---|---|
 | Bluesky | 4 images, or 1 video | 300 | allowed, no limit stated | whole image, grid | none |
 | Mastodon | per server (often 4) | per server | per server (1,500 example) | whole image, grid | none in v1 (content warning later) |
-| X | 20 photos, or 1 GIF, or 1 video | 280 | 1,000 | grid crop, whole on open | none in v1 |
+| X | 20 photos (not confirmed for an account without Premium), or 1 GIF, or 1 video | 280 | 1,000 | grid crop, whole on open | none in v1 |
 | LinkedIn | 20 images (at least 2 for many), or 1 video | 3,000 | 4,086 | grid | none |
 | Threads | 20 (carousel, at least 2), or 1 video | 500 | 1,000 | carousel | none |
 | Telegram | 10 (album, at least 2) | 1,024 with media, 4,096 without | none found | album | none |
 | Discord | 10 files | 2,000 | 1,024 | attachments | none |
 | Instagram | 1 image, carousel of up to 20, or a Reel | 2,200 | 1,000, images only | 4:5 to 1.91:1, carousel cut to the first image's shape | post or Reel; Business or Creator account only |
-| TikTok | 1 video, or up to 35 photos | photo title 90, description 4,000 | none | 9:16 | privacy, Comment, Duet, Stitch, disclosure (below) |
-| YouTube | 1 video | description 5,000 | none | 16:9; Shorts square or vertical up to 3 min | title 100, description, privacy, made for kids |
+| TikTok | 1 video, or up to 35 photos | video: 2,200; photos: title 90, description 4,000 | none | 9:16 | privacy, Comment, Duet, Stitch, disclosure (below) |
+| YouTube | 1 video | description 5,000 (Google's two pages disagree on characters or bytes) | none | 16:9; Shorts square or vertical up to 3 min | title 100, description, privacy, made for kids |
 
 Sources: `2-images-per-network.md` section 8, `3-video.md` section 14, `4-instagram.md` "Media specs", `5-tiktok.md` section 3, `6-youtube.md` section 6. Instagram needs a picture or a video: a caption alone cannot be posted (`4-instagram.md`, section 4).
 
@@ -40,7 +40,9 @@ Sources: `2-images-per-network.md` section 8, `3-video.md` section 14, `4-instag
 - The creator's nickname shown; creator info read fresh when the page shows; stop and ask to try later if it says the creator cannot post.
 - Privacy "manually" picked "from a dropdown and there should be no default value", from the options creator info returns (a public account: everyone, friends, only me; a private account: followers, friends, only me).
 - Comment, Duet and Stitch: "none should be checked by default"; greyed out when the creator turned one off; photos show only Comment.
-- A content disclosure toggle, off by default; on, it needs "Your brand" or "Branded content" or both; branded content cannot be private.
+- A content disclosure toggle, off by default; on, it needs "Your brand" or "Branded content" or both, and publishing is off until one is ticked; "Branded content visibility cannot be set to private."
+- A video's length is checked against the longest that account may post (`max_video_post_duration_sec`, from creator info).
+- Before the audit: every post is private, "All user accounts using the API client to post must be set to private at the time of posting", and "up to 5 users" can post in 24 hours.
 - A line above the post button: "By posting, you agree to TikTok's Music Usage Confirmation" (and the Branded Content Policy when ticked).
 - A preview; preset text editable; no watermark added; send only after the person's express consent; say processing takes a few minutes; show the post's status.
 - The page says nothing about scheduling (also checked by the competitor read below).
@@ -51,8 +53,8 @@ Sources: `2-images-per-network.md` section 8, `3-video.md` section 14, `4-instag
 
 From help centres and changelogs, read 13 Dec 2026 (most pages carry no date; a dated line says so). Not seen in the apps unless marked "seen".
 
-- **Postiz** (seen read-only in the founder's account on 13 Dec, nothing saved; and docs.postiz.com): channel avatars at the top; a "global" editor, and one small tab per chosen channel. A channel's tab is locked behind "Edit content" until the person leaves global editing; "Back to global" returns. A red "!" with the lowest limit sits beside the count ("0/2200" with Instagram chosen); opening it says "Your post should have at least one character or one image." Settings per channel sit in a collapsible "Settings" band under the editor, stacked by channel (Instagram: Post / Reel or Story, collaborators, audio, Trial Reel, Made with AI; X: Post or Article, who can reply, community, Made with AI, Paid partnership). "Insert Media" opens a media library dialog with Upload. Docs: drag to reorder, click a thumbnail for alt text, saving is blocked and jumps to the channel at fault. Not seen live: media attached, its preview, alt text, crop; this account has no TikTok or YouTube channel. The saved hands-on teardown (16 Nov) records the same global editor and tabs, a hidden "Your Assistant" side chat, and media-first AI (images, video).
-- **Buffer:** upload, drag, paste, link import, Canva; reorder by drag; basic crop. Alt text per network, after "Customize for each network". A network that takes fewer images keeps the first ones automatically. The preview shows "the true aspect ratio"; an Instagram carousel is cut to the first image's shape. Schedule stays off until uploads finish. A bad Instagram shape quietly switches to phone-notification publishing. TikTok videos post public by default, per its FAQ (not checked; it seems to conflict with TikTok's rule). AI in a "Tools" side panel.
+- **Postiz** (seen in the app on 13 Dec, read-only; and docs.postiz.com): channel avatars at the top; a "global" editor, and one small tab per chosen channel. A channel's tab is locked behind "Edit content" until the person leaves global editing; "Back to global" returns. A red "!" with the lowest limit sits beside the count ("0/2200" with Instagram chosen); opening it says "Your post should have at least one character or one image." Settings per channel sit in a collapsible "Settings" band under the editor, stacked by channel (Instagram: Post / Reel or Story, collaborators, audio, Trial Reel, Made with AI; X: Post or Article, who can reply, community, Made with AI, Paid partnership). "Insert Media" opens a media library dialog with Upload. Docs: drag to reorder, click a thumbnail for alt text, saving is blocked and jumps to the channel at fault. Not seen live: media attached, its preview, alt text, crop; this account has no TikTok or YouTube channel. The saved hands-on teardown (16 Nov) records the same global editor and tabs, a hidden "Your Assistant" side chat, and media-first AI (images, video).
+- **Buffer:** upload, drag, paste, link import, Canva; reorder by drag; basic crop. Alt text per network, after "Customize for each network". A network that takes fewer images keeps the first ones automatically. The preview shows "the true aspect ratio"; an Instagram carousel is cut to the first image's shape. Schedule stays off until uploads finish. A bad Instagram shape quietly switches to phone-notification publishing. AI in a "Tools" side panel.
 - **Typefully:** up to 20 media items (changelog, 18 Nov); "+ALT" on each image (Oct 2021); AI image descriptions (5 Nov 2025); realistic previews in the sidebar by default (28 May); one primary platform syncs to the others, switch sync off to customise one (30 Jul 2025); AI as ✨ on selected text and as a sidebar assistant.
 - **Publer:** "Customize Post" per account for text and media; one "Privacy & Interaction Settings" window for every chosen network; TikTok privacy required on every post, citing TikTok's rules, but hidden until scheduling fails with "Please select the TikTok video privacy".
 - **Hootsuite:** per-network media and per-network image edits; auto-crop to a network's ratio (2022); YouTube is its own mode (title, description, tags, category, thumbnail from frames, scheduled as Unlisted then "Schedule to go Public"); TikTok has its own tab with notification publishing (22 Jul 2026).
@@ -61,7 +63,7 @@ From help centres and changelogs, read 13 Dec 2026 (most pages carry no date; a 
 
 **Mobbin, read 13 Dec** (web and iOS): Buffer's "Create Post" (Instagram Post / Reel / Story radio above the words, thumbnails and a dashed "Drag & drop or select a file" tile under the words, the count at the right, preview on the right); Later (Post Type, image carousel with "Edit Image", "Edit Alt Text", "Change Media", "Media may get cropped or resized by Instagram"); HubSpot ("Add media" with image and video buttons, a per-network "X first reply"); Hootsuite (per-network preview, an OwlyGPT side panel); Semrush (thumbnails under the words, a GIF picker, "AI Assistant" chip); Mailchimp (one card per network side by side, a switch on each); Eventbrite (AI caption with a disclosure line, "Design with Canva" tile); Adobe Express; Cofounder (a draft card with "Needs account before posting"); Instagram iOS (audience row, AI label switch); Ladder and stoic iOS (thumbnails above the words, + tile first); YouTube iOS create post; alt text dialogs in Superhuman Docs, Microsoft Loop (a "decorative" box); crop tools in Air (ratio chips 1:1, 4:3, 16:9), Klook (preview beside the crop), Expensify. No Mobbin screen showed a TikTok or YouTube upload details form; those come from docs only.
 
-**Our saved boards:** the Postiz hands-on teardown (16 Nov, in the Hub), read for the composer; the OpenTweet and Okara boards cover public pages and permission screens, not composing with media, and were not read again.
+**Our saved boards:** the Postiz hands-on teardown (16 Nov), read for the composer; the OpenTweet and Okara boards cover public pages and permission screens, not composing with media, and were not read again.
 
 ## 5. Editor libraries (npm registry, read 13 Dec)
 
@@ -82,4 +84,4 @@ MIT and ISC fit AGPL-3.0 (every current dependency is MIT, ISC or Apache, `desig
 
 - Buffer's "Editing your images" help page answered 429 (rate limited); one Later help link answered 404 (its other address loaded).
 - No official page on Later's per-network editing or previews, or on Hootsuite's TikTok privacy fields.
-- The Hub's saved OpenTweet and Okara boards were not re-read (they are not about composing with media).
+- The saved OpenTweet and Okara boards were not re-read (they are not about composing with media).
