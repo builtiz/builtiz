@@ -38,6 +38,8 @@ Images (slices 1 and 2, about 10 to 14 days with live checks) fit Launch 12's 11
 
 ## Slice 1: the image base (one pull request)
 
+**Changed 13 Dec, after the plan (Register 13 Dec, 30 to 33 and 40):** Bluesky's images are built in this slice, so it ends with one live network posting images, and session A of slice 2 is Mastodon only. A HEIC over 12 megapixels is always refused, with words on how to export it smaller. A network that fetches by address gets the file from Builtiz's own API at a random temporary address while the post sends, built with Threads in slice 2; there is no public bucket. Libraries: sharp with heic-decode, and aws4fetch.
+
 What a person can do: add images to a draft, with alt text on each, choose which images go to a network that takes fewer than the draft has, see them in every network's preview, and schedule; the post goes out once with its images, or fails and says which image and why.
 
 **Data, in plain words (names from `packages/db/CLAUDE.md`):**
