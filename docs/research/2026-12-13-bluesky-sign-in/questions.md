@@ -1,6 +1,8 @@
 # Bluesky's own sign-in page: questions for the founder (one batch)
 
-As of 13 Dec 2026. Asked once. Decided before this batch: an app password now, Bluesky's own sign-in page before sign-ups open (22 Nov); research now, app passwords kept alongside unless research says otherwise (13 Dec). Research found no reason to drop them (`handover.md`, section 4), so that is not asked again. Facts and sources are in `study.md`.
+As of 13 Dec 2026. Asked once. **Answered in part, 13 Dec:** Bluesky keeps app passwords at launch and its own sign-in page is built after launch, not before sign-ups open; question 2 is B, the broad permission; questions 1 and 3 are open and wait for the build.
+
+ Decided before this batch: an app password now, Bluesky's own sign-in page before sign-ups open (22 Nov); research now, app passwords kept alongside unless research says otherwise (13 Dec). Research found no reason to drop them (`handover.md`, section 4), so that is not asked again. Facts and sources are in `study.md`.
 
 ## 1. Write Bluesky's sign-in by hand, or add Bluesky's own library?
 
@@ -16,7 +18,7 @@ As of 13 Dec 2026. Asked once. Decided before this batch: an app password now, B
 
 **Recommendation: C.** The library's design (its own stores, its own retries) pulls against the parts of Builtiz that prove a post goes out once, so the product code is ours. But our tests would then check our code against a stand-in we also wrote, from one reading of the spec; Bluesky's own code in the tests is the second reading, and it never ships to anyone. What would change it: you want no new package at all, then A, with the live check as the only outside proof; or you would rather not own this code, then B. **Confidence 65%.**
 
-## 2. What Builtiz asks Bluesky for: only posting, or everything an app password gives?
+## 2. What Builtiz asks Bluesky for: only posting, or everything an app password gives? (Answered 13 Dec: B, broad)
 
 **Why it needs you:** it is what every person reads on Bluesky's page before they allow Builtiz, and what the network page and privacy policy promise.
 
@@ -48,5 +50,5 @@ As of 13 Dec 2026. Asked once. Decided before this batch: an app password now, B
 - **The page first, the app password second:** the connect dialog opens on the handle and "Continue to Bluesky"; "Use an app password instead" sits under it. On a self-hosted copy without a key, the app password alone, as today.
 - **Accounts connected by app password are left as they are,** with "Sign in on Bluesky's page instead" in their menu. Nobody is made to move.
 - **What Bluesky's page may show for Builtiz:** the name "Builtiz", its icon, and links to the terms and the privacy policy on builtiz.com. Bluesky shows these only for apps it trusts; otherwise the address of question 3.
-- **When:** 8.5 to 10.5 days over three sessions (`handover.md` 8). The coordinator places it: it changes the Bluesky connector's main file, as the images slice's Bluesky part does, so one merges first. It must start by the first week of January to end before 1 Feb, because Bluesky's unproven parts are found only by the live check. The images slice's Bluesky part is planned for the week of 25 Jan today, so either that part moves up or this sign-in merges first and images builds on it (`handover.md` 8).
+- **When:** answered 13 Dec: after launch. 8.5 to 10.5 days over three sessions (`handover.md` 8).
 - **One new secret,** `BLUESKY_CLIENT_KEYS`, made and set by the coordinator through the host's API after your yes; and your sign-in and allow press on Bluesky's page for the live check.

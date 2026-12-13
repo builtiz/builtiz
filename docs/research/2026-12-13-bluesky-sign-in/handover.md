@@ -1,6 +1,8 @@
 # Bluesky's own sign-in page: brief and hand-over
 
-As of 13 Dec 2026. Research and brief for sign-up gate 5 (decided 22 Nov: an app password now, Bluesky's own sign-in page before sign-ups open to others; 13 Dec: research now, app passwords kept alongside unless research says otherwise). No product code yet: the build waits for the founder's answers to `questions.md`.
+As of 13 Dec 2026. Research and brief for sign-up gate 5 (decided 22 Nov: an app password now, Bluesky's own sign-in page before sign-ups open to others; 13 Dec: research now, app passwords kept alongside unless research says otherwise). No product code yet.
+
+**Parked, 13 Dec 2026.** The founder decided the same day: Bluesky keeps app passwords at launch, and its own sign-in page is built after launch. This changes the 22 Nov decision's "before sign-ups open": the page no longer blocks sign-ups. This file is the plan for that later build. His answers so far (`questions.md`): the permission is the broad one, everything an app password gives (question 2, B); by hand or the library (question 1) and the address (question 3) are open. Before building, read the facts again: Bluesky's docs call parts of this a draft, and `study.md` is dated.
 
 - `study.md`: facts only, with sources and the day read.
 - `stress-cases.md`: what can go wrong, what the design does, the test that guards it.
@@ -10,12 +12,12 @@ As of 13 Dec 2026. Research and brief for sign-up gate 5 (decided 22 Nov: an app
 ## 1. What a person can do when it is done
 
 1. **Connect Bluesky without making an app password.** In Social accounts, press Bluesky, type the handle, press "Continue to Bluesky". Bluesky's own page asks them to sign in and shows what Builtiz may do; they press its allow button and land back in Builtiz, connected. Two fields and four steps in Bluesky's settings become one field and two presses.
-2. **See on Bluesky's page that Builtiz may only create posts and upload their pictures** (if question 2 is A), not read messages, not delete, not change the account.
+2. **See on Bluesky's page what Builtiz may do.** Decided 13 Dec: the broad permission, the same as an app password, so Bluesky's page shows wide access. Builtiz's own words beside "Continue to Bluesky" say what it does with it: it posts, and reads nothing else.
 3. **Still connect by app password,** from "Use an app password instead" under the handle field: for an account on a server without the page, and on a self-hosted copy without a public address (`study.md` 7).
 4. **Keep every scheduled post when moving.** An account connected by app password keeps working untouched. Its "…" menu gains "Sign in on Bluesky's page instead"; after it, the same account, posts and Calendar, and Builtiz says the app password can now be deleted on Bluesky.
 5. **End it from either side:** Disconnect in Builtiz ends the sign-in at Bluesky too; removing Builtiz in Bluesky's settings puts the account's posts on hold and emails the person, as any ended sign-in does.
 
-States and failures, each with its words: `stress-cases.md` 9 to 20. Later slices add nothing to the connect dialog. Images use the upload permission asked for now, so nobody signs in twice for them (`study.md` 3.7). Video is asked for now too, but its calls need a service named in the request that no page read gives (`study.md` 3.4): the live check proves it, or the video slice asks people to sign in once more, and the brief for that slice says so.
+States and failures, each with its words: `stress-cases.md` 9 to 20. Later slices add nothing to the connect dialog. The broad permission covers images and video, so nobody signs in twice for them. If Builtiz narrows it later, or Bluesky removes it as its docs say it will "eventually", everyone connected by then signs in once more (`study.md` 3.7).
 
 ## 2. Data in plain words (names picked from the naming rules)
 
@@ -37,7 +39,7 @@ No new table. One migration: the two columns, the fill and `social_accounts_sign
 
 1. **By hand, in the Bluesky connector's folder, against the spec** (if question 1 is A or C): `oauth.ts` (description, pushed request, token calls, the two proofs, nonce handling) on Node's own `crypto`, through `ctx.http`. Why, and the other way: `questions.md` 1.
    - The app's proof: `iss` and `sub` the `client_id`, `aud` the sign-in server, `iat`, a new `jti` each time (`study.md` 1.3). The proof of the sign-in's key: `htm`, `htu` without the query, `iat`, a new `jti` on every send and resend, the nonce, and `ath` only towards the person's server (`study.md` 1.7).
-   - The scope, written once: `atproto include:app.bsky.authCreatePosts?aud=<the video service, from the live check> blob:image/* blob:video/*` (question 2, A). Until the live check gives the service, the `include:` goes without `aud` and grants posting only.
+   - The scope, written once: `atproto transition:generic` (question 2, B, decided 13 Dec). The narrow string, kept for the day Bluesky removes the broad one: `atproto include:app.bsky.authCreatePosts?aud=<the video service> blob:image/* blob:video/*`; its video service and whether Bluesky's hosting grants it are unproven (`study.md` "Not checked").
    - **One resend after a nonce refusal, on every call that carries a proof:** the pushed request, the code exchange, a renewal, ending a sign-in, an upload and the create. Each with its own test.
 2. **Start:** resolve the handle both ways (today's `identity.ts`), read the server's and the sign-in server's descriptions, make a key for this sign-in, push the request (`login_hint` the handle, PKCE from the engine, the scope above), keep the key, the issuer, the server and the account id in `connect_starts.return_secrets`, answer the page's address. A Reconnect starts from the account's permanent id, never from the stored handle or server, since both can change.
 3. **Return:** check `iss`, exchange the code with both proofs, check `sub` is the account kept and the granted scope covers creating posts, read the name and picture from Bluesky's public address with no sign-in, save as a connect or reconnect of the row with that permanent id. `saveConnection` ends the sign-in it replaces at Bluesky, of either kind (today it does so only for a network with `newSignInEachConnect`), and ends the new one when the return is refused as `other_account`.
@@ -96,7 +98,7 @@ Then `bluesky-live-check` gains a page mode against real Bluesky. Its first step
 | Reviews | The audits, an independent security review of `oauth.ts` against the spec, the copy pass | about 1.5 days |
 | Wrap-up | The public page's previews, records, hand-over running | about 1 day |
 
-Adds 8.5 to 10.5 days before sign-ups open; nothing else moves if it starts by the first week of January. **That start does not fit the plan as it stands (13 Dec):** the images slice's Bluesky part is planned for the week of 25 Jan, and a build that waits for it cannot end before 1 Feb. Two ways out, for the coordinator to pick: move the images slice's Bluesky part up to before the first week of January, or merge this sign-in first and let the images slice build on it (the sign-in changes how every call to Bluesky is signed, so images would then write its upload once, for both kinds of sign-in). The description route is a new open path (no proxy secret), with its reason in the pull request, as `apps/api/CLAUDE.md` asks. It touches `packages/connectors/src/bluesky/connector.ts`, which the images slice also changes: one pull request at a time on that file (`docs/parallel-sessions.md`).
+8.5 to 10.5 days, after launch (decided 13 Dec), so it no longer competes with the images slice for January. The description route is a new open path (no proxy secret), with its reason in the pull request, as `apps/api/CLAUDE.md` asks. It touches `packages/connectors/src/bluesky/connector.ts`, which the images slice also changes: one pull request at a time on that file (`docs/parallel-sessions.md`).
 
 **The founder's steps:**
 1. Answer `questions.md`.
@@ -129,7 +131,8 @@ One Fable review of the facts, the plan, the stress cases and the questions agai
 
 ## 10. Left for the build session
 
-- Everything under "Not checked" in `study.md`, settled by the live check's first step before the screens are built: if Bluesky's hosting does not grant the narrow scope, question 2's fallback applies.
+- Questions 1 and 3, still open (`questions.md`).
+- What is still under "Not checked" in `study.md` and bears on the broad permission, settled by the live check's first step before the screens are built: what a refused nonce does to a renewal pass, and the shape of the granted scope.
 - The words: drafts below, to go through `docs/ui-copy.md` and the copy pass.
 
 | Where | Draft |
