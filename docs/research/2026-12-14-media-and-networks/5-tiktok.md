@@ -2,6 +2,8 @@
 
 As of 13 Dec 2026. This sheet holds facts only, each with its source and the day it was read. It makes no recommendations.
 
+**Re-checked in a browser, 13 Dec 2026:** the Direct Post guide (updated 26 Nov 2026): "All content posted by unaudited clients will be restricted to private viewing mode." The Content Sharing Guidelines (updated 30 Nov 2026): "Unaudited API Clients can allow up to 5 users to post in a 24 hour window. All user accounts using the API client to post must be set to private at the time of posting."
+
 All pages were read on 13 Dec 2026 through a fetch tool that turns a page into text and answers questions about it. That tool quotes only short lines.
 
 - **Quoted:** text in quotation marks below is what the tool returned as a quote from the page.

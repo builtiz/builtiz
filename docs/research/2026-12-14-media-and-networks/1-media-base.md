@@ -2,6 +2,8 @@
 
 As of 13 Dec 2026. Facts only, each with its source and the day it was read. No recommendations; the open points for the plan are at the end. Cloudflare's pages were read on 13 Dec 2026 from their raw Markdown (`<page>/index.md`), so the quoted lines are the page's own words. Other web pages were read through a fetch tool that summarises; a line from those is marked "(summary)" where it may not be word for word. A page dated before June 2026 is flagged **[older than 6 months]**. A page that would not load is named in section 9, never filled from memory.
 
+**Re-checked in a browser, 13 Dec 2026:** the S3 compatibility page (https://developers.cloudflare.com/r2/api/s3/api/, updated 10 Nov 2026) marks `GetBucketVersioning` and `PutBucketVersioning` as not implemented. The pricing page (https://developers.cloudflare.com/r2/pricing/, updated 8 Dec 2026): "R2 Standard storage pricing is changing from $0.015 / GB-month to $0.0185 / GB-month"; a subscription started before 1 Jan 2027 keeps $0.015 "until March 15, 2027".
+
 ## 1. Uploading from the browser straight to R2
 
 - **A presigned URL can do GET, HEAD, PUT and DELETE.** Upload from a browser is a presigned PUT. Source: https://developers.cloudflare.com/r2/api/s3/presigned-urls/ (modified 12 Nov 2026), read 13 Dec.

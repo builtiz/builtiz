@@ -1,6 +1,6 @@
 # Backups and restore
 
-As of 27 Nov 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
+As of 13 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
 
 ## What protects the data
 

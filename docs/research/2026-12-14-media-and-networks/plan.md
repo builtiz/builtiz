@@ -20,7 +20,7 @@ The current order (PROGRESS "Next"; Launch Task Board): checkout, the assistant 
 | # | Slice | When | Days (build + reviews) | Gate |
 |---|---|---|---|---|
 | 0 | Platform paperwork (founder's hands) and two small changes | Now | His time: Google's step and TikTok's sign-up | Question 1 for Meta |
-| 1 | Image base | After Show HN (Launch 12) | 5 | Questions 2 and 5; connected pieces approved |
+| 1 | Image base | After Show HN (Launch 12) | 5 to 7 (converting, the public read path and the per-network choice all land here) | Questions 2 and 5; connected pieces approved |
 | 2 | Images on each live network, 3 sessions in parallel | After slice 1 merges | 5 calendar days (7 network days) | Slice 1 |
 | 3 | Video base | After launch (question 4) | 5 | Question 2 |
 | 4 | Video on each live network | After slice 3 | 4 calendar days | Slice 3 |
@@ -28,7 +28,7 @@ The current order (PROGRESS "Next"; Launch Task Board): checkout, the assistant 
 | 6 | TikTok | After slice 3 | 6 | TikTok app review, then the audit to go public |
 | 7 | Instagram | Once a business is verified | 4 | Business Verification, then App Review |
 
-Images (slices 1 and 2, about 10 to 12 days with live checks) fit Launch 12's 11 to 14 days and change nothing before launch. Video and the three networks add about 23 days after launch; where they sit beside Results and AI drafting is question 4.
+Images (slices 1 and 2, about 10 to 14 days with live checks) fit Launch 12's 11 to 14 days only just, and change nothing before launch. **Risk:** if slice 1 runs to 7 days or more, the window is full; then session C (Telegram, Discord, Threads) moves after the paid launch rather than the launch moving, and the founder is told the day it is known. Video and the three networks add about 23 days after launch; where they sit beside Results and AI drafting is question 4.
 
 ## Slice 0: now
 
@@ -62,6 +62,7 @@ API: `POST /api/media` (a presigned PUT valid 15 minutes, for one `content_type`
 - **Read-back with images matches the images too.** A post is found by its words and its image count (and, where the network answers it, each image's alt text); an image-only post on a network checked by words is checked by the person. Test per network.
 - **Deletes never race a post.** `DELETE /api/media` and the sweep delete only with a conditional update that finds no draft, scheduled, on-hold, publishing, checking or failed post using the file; a test races Delete against Schedule and the claim. `delete-account` writes the account's storage keys to a deletion list in the same transaction, and a job deletes those objects after it commits.
 - **The clocks.** Builtiz sets its own caps below the networks' (for example, at most 10 images and 25 MB each in slice 1), streams from R2 instead of reading into memory (the guarded client reads 1 MB by default), and measures the worst case: 10 images of the cap on X, LinkedIn and Discord, and a Threads carousel inside its 120-second wait, against `prepare`'s clocks and the 300-second ceiling.
+- **"Schedule again" with images** (from the 13 Dec exactly-once audit, which found that Schedule again writes a new row with a fresh `post_key` and `attempts` 0, so no read runs before the send): a post failed as not found after a check, or one stored but answered "limited", must be read once before its images go out again, or the new row can post twice. The brief carries the audit's lower item 5 and its Threads finding as tests for image posts.
 - **Alt text** is offered on every image and refused with a count when over the shortest chosen network's limit, never cut; an empty one is allowed where the network allows it.
 - **Files stay only while needed** (question 5): a sweep deletes files no draft or waiting post uses after the chosen time; R2's own lifecycle rules (deletion "typically within 24 hours", by key prefix only) only clean unfinished uploads.
 - **Where files sit:** a private R2 bucket in the `us` jurisdiction (fixed at creation). The public read path for fetching networks is built here, not in slice 2: a second bucket for files a waiting post sends by address, on a public custom domain, each file under a long random name and deleted after its post goes out. That makes a waiting image reachable by anyone holding its address for that time; the privacy policy says so, and the path is tried with Threads in tester mode first.
@@ -89,7 +90,7 @@ Slice 1 lands everything shared: the contract (`Content` gains `media`), the sha
 | B | X, LinkedIn | X: 20 photos or 1 GIF, 5 MB, alt text by a separate call at $0.005 (question 3 settles the post price). LinkedIn: `w_member_social` suffices, but it cannot read an image's processing state, so the create waits a fixed, measured time |
 | C | Telegram, Discord, Threads | Telegram: an album comes back as several messages, each with its own id. Discord: 10 files, 20 MiB. Threads fetches from the public read path; its live check stays in tester mode |
 
-Each ends with its live check on the real network, as every network did.
+Each ends with its live check on the real network, as every network did. Session C's Threads images wait for the audit's Threads fix (re-read the container when Threads answers "limited"), which is gated before Threads opens anyway.
 
 ## Slice 3: the video base
 
@@ -106,6 +107,14 @@ Each is a connector on the shared base with its own stand-in, live check, networ
 - **YouTube (slice 5):** resumable upload with the session address saved first; the uploads playlist read back (1 unit) to check a lost reply; `youtube.upload` plus `youtube.readonly`; title (100 characters), description, privacy (public, unlisted, private), "made for kids" asked of the person (not required by the API, but the channel owner is legally responsible for it), the YouTube terms and Google privacy links beside the connect and upload buttons, a revoke link, and YouTube's data rules (data refreshed or deleted within 30 days, deleted when access is revoked). Until Google's check passes: an "unverified app" screen and at most 100 new users. 100 uploads a day for all of Builtiz until the quota audit; a held-network message covers the 101st. The sensitive-scope check starts the day the demo exists.
 - **TikTok (slice 6):** Direct Post with the 16 screen rules, settled against scheduling and assistants first (above); photos (up to 35, fetched from a verified folder on the public read path) and video; the status read by `publish_id` until done (it works for private posts; only a lost reply to the first call cannot be checked, and goes to the person); private-only, 5 posters a day and private accounts until the audit, said on the screen; TikTok's terms III.3(c) on commercial use read again with the slice.
 - **Instagram (slice 7):** Business or Creator accounts only (a personal account answers "not business or creator", said before connect); Unified Login (Meta's recommended setup for new apps, needs the app owned by a business portfolio) weighed against Instagram Login in the brief; the Threads two-step container code reused; JPEG only, converted at upload; 4:5 to 1.91:1 with a crop; carousels up to 20; Reels; posts a day per account at the lower of Meta's two numbers (50 and 100) until its pages agree. Whether the Threads app can also carry Instagram is not stated, and a use case cannot be removed once added: tried on a new app first.
+
+**Connected pieces for slices 3 to 7** (each listed again in its slice's brief and approved before that build):
+
+- **Video (slices 3 and 4):** FFmpeg in the self-host image and the self-host guide, if question 2 is A; the per-file video cap and any storage limit on the pricing page and in `site-claims.ts`; the privacy page's file lines, with the 30-day email once real accounts exist; `site-networks.ts` per network.
+- **YouTube (slice 5):** its network page and `/networks` row; a YouTube section in the privacy page (YouTube's terms, Google's privacy policy, the revoke link at Google's security settings, the 30-day data rule), which Google's check reads; the deletion page; `.env.example` and the self-host guide for the Google keys.
+- **TikTok (slice 6):** its network page and `/networks` row, saying posts stay private until TikTok's audit; the privacy page's TikTok lines and the deletion page; the self-host guide for its keys.
+- **Instagram (slice 7):** its network page and `/networks` row, saying only Business and Creator accounts connect; the privacy page's Meta lines (shared with Threads) and the deletion page; the self-host guide.
+- **Every one:** `README.md`, `apps/web/PRODUCT.md` and `site-claims.ts` say the same thing once it is live; the MCP tools' network list.
 
 ## Tests the plan asks for
 

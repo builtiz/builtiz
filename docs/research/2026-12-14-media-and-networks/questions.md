@@ -42,13 +42,13 @@ The options, their costs and a recommendation are in the ops records, since they
 
 **Why it needs you:** it moves Results and AI drafting, which you placed right after launch (Register 2 Dec).
 
-**Found:** images fit Launch 12 as planned. Video and the three networks add about 23 days of building (`plan.md`). The gates differ: YouTube needs Google's sign-in check for the upload permission (uploads are no longer kept private, since 2 Nov 2026; Google gives "up to 10 days" to "several months"); TikTok needs its app review ("a few days to two weeks") and then its audit (no time stated; posts private until then); Instagram needs a verified business, then App Review. The waits can run while other work is built.
+**Found:** images fit Launch 12 as planned. Video and the three networks add about 23 days of building (`plan.md`). The gates differ: YouTube needs Google's sign-in check for the upload permission (uploads are no longer kept private, since 2 Nov 2026; Google gives "up to 10 days" to "several months"); TikTok needs its app review ("a few days to two weeks") and then its audit (no time stated; posts private until then); Instagram needs a verified business, then App Review. The waits can run while other work is built. Video before launch is not offered: you kept the launch first, and video's 9 days would push it past the window images already fill (Register 10 Dec, 14).
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. Results, AI drafting, then video and the networks** | Keeps the 2 Dec order | The platform reviews start later | Video and the networks start about 2 weeks later than in B (Results 3 to 4 days and AI drafting 4 to 6 days, by their Task Board cards) |
-| **B. Results, then video with YouTube and TikTok, then AI drafting; Instagram once its business is verified** | The reviews run while AI drafting is built | AI drafting starts later | About 4 weeks later for AI drafting (video 9 days, YouTube 4, TikTok 6) |
-| **C. Video and the networks right after launch** | New networks soonest | Results and AI drafting both wait; the first paying users get no numbers | About 5 weeks later for both |
+| **A. Results, AI drafting, then video and the networks** | Keeps the 2 Dec order | The platform reviews start later | Video and the networks start about 1 week later than in B: AI drafting's 4 to 6 days (its Task Board card) come first. Results comes first in A and B alike |
+| **B. Results, then video with YouTube and TikTok, then AI drafting; Instagram once its business is verified** | The reviews run while AI drafting is built | AI drafting starts later | AI drafting starts about 4 weeks later than in A (19 working days: video 9, YouTube 4, TikTok 6) |
+| **C. Video and the networks right after launch** | New networks soonest | Results and AI drafting both wait; the first paying users get no numbers | Results and AI drafting each start about 5 weeks later (23 working days: video 9, YouTube 4, TikTok 6, Instagram 4) |
 
 Order inside the networks: YouTube, then TikTok, then Instagram, by how soon each can go public.
 
@@ -62,7 +62,7 @@ Order inside the networks: YouTube, then TikTok, then Instagram, by how soon eac
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. Keep a file while a draft or waiting post uses it, and 30 days after its last post went out or its draft was deleted; a nightly copy of files to a second R2 bucket, kept 7 days like the database backups; a per-file cap of 25 MB for images, none per plan** | "Schedule again" works for a month; a lost bucket does not lose waiting posts' images | A post older than 30 days needs its files added again; a second bucket to run | Pennies a month per person; the copy doubles storage |
+| **A. Keep a file while a draft or waiting post uses it, and 30 days after its last post went out or its draft was deleted; a nightly copy of files to a second R2 bucket, kept 7 days like the database backups; a per-file cap of 25 MB for images, none per plan** | "Schedule again" works for a month; a lost bucket does not lose waiting posts' images | A post older than 30 days needs its files added again; a second bucket to run | Images: cents a month per person. Video is larger: 20 videos of 300 MB kept 30 days is 6 GB, about $0.11 a month, $0.22 with the copy (at $0.0185 per GB); the video cap is set in the video base slice |
 | **B. As A, with no file backup** | Less to run | A lost or emptied bucket fails every waiting post with images | Half of A's storage |
 | **C. Keep files until the account is deleted,** with a storage limit per plan | Everything can be posted again | More stored and more to lose; a limit to design and show on pricing | Grows with use |
 
