@@ -1,6 +1,6 @@
 # Billing: checks to run on Paddle's sandbox
 
-As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the code depends on, from the exactly-once audit of 13 Dec (lower items 8 and 9). None is run yet: each needs the sandbox API key, and the two refund checks need one subscription bought in the sandbox. No code changes for them until an answer is recorded here.
+As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the code depends on, from the exactly-once audit of 13 Dec (lower items 8 and 9). Check 1 is answered (13 Dec); the two refund checks are not run yet: they need one subscription bought in the sandbox. No code changes for them until an answer is recorded here.
 
 ## What the docs say (read 13 Dec 2026)
 
@@ -26,7 +26,19 @@ As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the c
 
 **Reading the answer:** the same few seconds on all three lines means each retry is signed anew: narrow the window toward Paddle's 5 seconds. A number that grows with each retry (about 0, then tens of seconds, then over a minute) means a retry keeps its first `ts`: the window must cover live's two days of retries, or a signature older than the window must be taken when its event id is new (replays are already applied once by event id).
 
-**Answer:** not run yet.
+**Answer (13 Dec 2026, in the sandbox): each retry is signed anew.** One `customer.created` was delivered three times to a temporary destination whose secret Builtiz does not hold, and the hosted API's log says for each:
+
+| Delivery | Came at (UTC) | Signed before it came |
+|---|---|---|
+| First | 22:07:19.745 | 0 s |
+| Second | 22:08:02.933 | 0 s |
+| Third | 22:08:45.236 | 0 s |
+
+The two retries came about 43 seconds apart, each with a signing time of its own. So a retry is never refused for its age, whatever the window, and the case in "Why" above (every live retry after 5 minutes refused) does not happen.
+
+What it means for the code: nothing must change. The 300-second window can be narrowed toward Paddle's own 5 seconds, which only shortens the time a captured delivery could be sent again (replays are already applied once by event id); it must keep room for the API's and Paddle's clocks to differ. Not checked: live (the sandbox makes 3 attempts in about two minutes, live up to 60 over about two days; that live signs each anew is taken from the sandbox, not seen).
+
+How it was run: the destination was made and deleted and the customer made and archived through Paddle's API; nothing of the check is left in the sandbox. Paddle refuses a second destination at the same address, so the temporary one had a query string on the end, which the API ignores.
 
 ## Check 2: a refunded first payment (audit item 8)
 
