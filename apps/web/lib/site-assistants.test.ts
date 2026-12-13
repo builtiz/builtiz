@@ -166,7 +166,7 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(claude.step.words).toContain('In "Other options", turn on "Sign in when needed"');
     // Claude's place before 12 Dec, and the sign-in choice it no longer has.
     expect(steps('claude')).not.toMatch(/Customize|"Connectors"|"No sign-in"|Connected to Builtiz/);
-    expect(steps('claude')).toContain('"Authorization required": press "Reconnect".');
+    expect(steps('claude')).toContain('Claude shows a card, "Authorization required". Press "Reconnect" on it.');
     // The menu that turns on "Sign in when needed" was not seen: neither Settings nor the page says to press "…" for it.
     expect(steps('claude')).not.toContain('…');
     // "Couldn't connect" was seen on 9 Dec only: a fix on the page, not a step.
@@ -485,10 +485,13 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`, 'Sign-in method: OAuth', 'Other options: Sign in when needed']);
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([claude.step.copy]);
-    // The menu that turns "Sign in when needed" on was not seen: the line says only what claude.ai's warning says, and
-    // what then shows beside "…". No form picture: it would show the result, which the line says, not the click.
-    expect(of('path').line).toContain('In "Other options", turn on "Sign in when needed".');
+    // The menu that turns "Sign in when needed" on was not seen: the line says what claude.ai's warning says, where
+    // Claude's help page puts it, and what then shows. No form picture: it would show the result, not the click.
+    expect(of('path').line).toContain('Claude then warns that Builtiz didn\'t ask for sign-in.');
+    expect(of('path').line).toContain('In "Other options", turn on "Sign in when needed". Claude\'s help page says it is under "…" there.');
     expect(of('path').line).not.toMatch(/press "…"/);
+    // "Leave the rest" comes last, after the one change in "Other options".
+    expect(of('path').line).toMatch(/Leave the rest as it is, and press "Add"\.$/);
     expect(of('path').picture).toBeUndefined();
     expect(of('press').line).toContain('"Authorization required"');
     expect(of('press').line).toContain('Press "Reconnect" on it.');
@@ -506,6 +509,9 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     const fields = of('path').fields.filter((field) => !field.copy).flatMap((field) => [field.label, field.value]);
     const labels = [...of('path').path, ...fields, ...quoted(of('path').line).filter((label) => label !== '…'), ...quoted(of('press').line)];
     for (const label of labels) expect(tested, label).toContain(label);
+    // "Add" on its own, not only inside "Add custom connector".
+    expect(labels).toContain('Add');
+    expect(tested).toContain('press "Add".');
   });
 
   it('answers what went differently in the walks, each with what to do', () => {
@@ -515,12 +521,19 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(fix('has expired').todo).toContain('"Reconnect"');
     // Seen on 9 Dec only, so it says an earlier test.
     expect(fix('"Couldn\'t connect"').todo).toContain('In an earlier test, the second press opened Builtiz.');
+    // Under "No sign-in" the walk saw no "…" in "Other options"; without "Sign in when needed" (9 Dec), no card.
+    expect(fix('there is no "…"').todo).toMatch(/^Choose "OAuth" under "Sign-in method" first\./);
+    expect(fix('shows no card').todo).toContain('In an earlier test, Claude offered to sign in only with "Sign in when needed" on.');
     // "Drafts only" at Allow, then scheduling allowed in Settings: claude.ai's card, and "Reconnect" on it.
     expect(fix('does not schedule').todo).toContain('"Drafts only"');
     expect(fix('does not schedule').todo).toContain('"Allow additional access to continue"');
-    expect(fix('"Allow additional access to continue"').todo).toMatch(/^Press "Reconnect" on that card, press Allow in Builtiz/);
-    // "Draft a post…" got the words in the chat: the fix names Builtiz and asks to save.
-    expect(fix('in the chat, not in Builtiz').todo).toContain('"Save a draft in Builtiz…"');
+    expect(fix('does not schedule').todo).toContain('Then ask Claude to schedule again.');
+    expect(fix('a card, "Allow additional access to continue"').todo).toMatch(/^Press "Reconnect" on the card, press Allow in Builtiz/);
+    // "Draft a post…" got the words in the chat: the fix asks to save it in Builtiz.
+    expect(fix('in the chat, not in Builtiz').todo).toContain('"Save a draft in Builtiz"');
+    // In the order a person meets them: Try it's chat comes before scheduling.
+    const order = connect.fixes!.map((one) => one.happens);
+    expect(order.findIndex((one) => one.includes('in the chat'))).toBeLessThan(order.findIndex((one) => one.includes('does not schedule')));
     // Claude's own box was seen in "Manual" only, so the line says "If"; "Always allow" was not tested.
     expect(connect.tryIt.asks).toMatch(/^If Claude's "Permission mode" is "Manual"/);
     expect(connect.tryIt.asks).toContain('"Allow once"');
@@ -534,6 +547,7 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
 
   it('claims only what the walk saw: the plan tested, the help page for the rest, and Remove in Plugins', () => {
     expect(page.limits[0]).toBe('We tested Builtiz in Claude on the web, on the Ultra plan. There, Claude drafted and scheduled posts. We did not test other plans.');
+    expect(page.limits).toHaveLength(3);
     expect(page.limits.slice(1).every((limit) => limit.startsWith('Claude\'s help page says'))).toBe(true);
     // Cowork and the phone apps were not walked, and the help page read on 12 Dec does not say it.
     expect([...page.limits, ...page.faq.map((item) => item.a)].join(' ')).not.toMatch(/Cowork|phone|Customize/);
@@ -543,9 +557,10 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(claude.source.readOn).toBe('2026-12-12');
   });
 
-  it('shows the walk\'s chat, which says what was sent, so Approvals stands below the steps', () => {
+  it('shows the walk\'s chat, which says what was sent, with Approvals beside it rather than beside the lead', () => {
     expect(connect.chat?.takenOn).toBe('2026-12-12');
     expect(connect.chat?.alt).toMatch(/^A chat in Claude\. The message: "Save 2 drafts in Builtiz/);
+    expect(approvalsBesideLead(page.connect, true)).toBe(false);
   });
 });
 

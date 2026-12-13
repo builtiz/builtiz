@@ -57,13 +57,14 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'claude',
     name: 'Claude',
-    // Tested 9 and 10 Dec 2026 on claude.ai. Walked again on 12 Dec 2026 (UTC) on claude.ai on the web, the founder's
-    // Ultra plan (Register 12 Dec, 9): connectors are now added from "Plugins", then "Add" and "Add custom connector";
+    // Tested 9 and 10 Dec 2026 on claude.ai. Walked again on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra
+    // plan (Register 12 Dec, 9): connectors are now added from "Plugins", then "Add" and "Add custom connector";
     // after "Continue" the form shows "Server URL", the name Builtiz gives, and "Sign-in method" on "No sign-in"
     // ("Detected"), because Builtiz's free tools answer without an account. Under "No sign-in" there is no "Sign in when
     // needed" any more. "OAuth" brings claude.ai's warning that Builtiz didn't ask for sign-in and an "Add anyway"
     // button; with "Sign in when needed" turned on in "Other options", the warning goes and the button says "Add". The
-    // menu that turns it on was not seen, only the result, beside "…", so the words follow the warning's.
+    // menu that turns it on was not seen, only the result, beside "…", so the words follow the warning's; the page adds
+    // where Claude's help page puts it. On 9 Dec, without "Sign in when needed", Claude never offered sign-in.
     // Nothing signs in at Add: the first account question fails, and claude.ai shows the card "Authorization required"
     // with "Reconnect", which opens Builtiz's Allow; Claude does not ask again by itself. It then drafted, scheduled and
     // unscheduled at once. After "Drafts only" at Allow and scheduling allowed in Settings, claude.ai showed "Allow
@@ -77,7 +78,7 @@ export const ASSISTANTS: readonly Assistant[] = [
       copy: ADDRESS,
     },
     steps: [
-      { words: 'Start a new chat and ask Claude to list your social accounts in Builtiz. Claude shows "Authorization required": press "Reconnect".', copy: null },
+      { words: 'Open a new chat and ask Claude to list your social accounts in Builtiz. Claude shows a card, "Authorization required". Press "Reconnect" on it.', copy: null },
       { words: 'Builtiz opens. If you\'re signed out, sign in first. Choose what Claude may do, and press Allow. Then ask Claude again.', copy: null },
     ],
     source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-12' },

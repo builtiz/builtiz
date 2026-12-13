@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Eye } from 'lucide-react';
@@ -261,9 +261,12 @@ function Label({ children }: { children: string }) {
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
+  // From 1280 px a wide chat (Claude's) draws at its own half size, so its words are not drawn smaller than ChatGPT's;
+  // a tall one, or one narrower than 34rem at half size, keeps 34rem.
+  const wide = image.width > image.height ? Math.max(544, Math.round(image.width / 2)) : 544;
   return (
     // 34rem: small enough to sit beside Approvals at 1280, large enough to read ChatGPT's text there.
-    <figure className="m-0 w-full max-w-[34rem] lg:shrink-0">
+    <figure className="m-0 w-full max-w-[34rem] lg:shrink-0 xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
       <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
       <figcaption className="mt-3 text-xs text-muted-foreground">{`Our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. ${name} words its answer differently each time.`}</figcaption>
     </figure>
