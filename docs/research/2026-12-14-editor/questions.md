@@ -1,6 +1,6 @@
 # The editor: questions for the founder
 
-As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A** (Register 13 Dec, 45 to 49); each answer is marked under its question. The six connected pieces listed in `design.md` were approved by the founder on 13 Dec (Register 13 Dec, 52). One batch, asked once. The design is `design.md`; facts and sources are `facts.md`. Names of tables and fields are decided in the design, not asked here.
+As of 13 Dec 2026. **Answered by the founder on 13 Dec: 1 A, 2 A, 3 A, 4 B, 5 A** (Register 13 Dec, 45 to 49); each answer is marked under its question. The seven connected pieces listed in `design.md` were approved by the founder on 13 Dec (Register 13 Dec, 52 and 53). One batch, asked once. The design is `design.md`; facts and sources are `facts.md`. Names of tables and fields are decided in the design, not asked here.
 
 ## 1. Where does a network's own setup go (YouTube's video title, who can see a TikTok)?
 
