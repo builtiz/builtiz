@@ -107,7 +107,9 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                 {closed.email ? (
                   <>
                     {' '}
-                    <TextLink href={`/#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.
+                    <span className="whitespace-nowrap">
+                      <TextLink href={`/#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.
+                    </span>
                   </>
                 ) : null}
               </p>
@@ -134,15 +136,13 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             </p>
           </header>
           {picture ? (
-            <figure className="m-0 w-full max-w-[42.5rem] lg:w-1/2 lg:shrink-0">
-              {/* The page's first picture, in the first screen from 1024 px, so it loads first. */}
-              <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} />
-              <figcaption className="mt-3 text-xs text-muted-foreground">{`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`}</figcaption>
-            </figure>
+            // The page's first picture, in the first screen from 1024 px, so it loads first. 45% of the row below 1280 px, so
+            // Claude Code's command keeps to two lines at 1024 and its step 1 stays in the first screen there.
+            <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`} />
           ) : null}
         </div>
 
-        <section aria-labelledby="connect" className="mt-12 max-w-[48rem]">
+        <section aria-labelledby="connect" className="mt-12 max-w-[48rem] lg:mt-8">
           <h2 id="connect" className={H2}>
             {`Connect in ${count} ${count === 1 ? 'step' : 'steps'}`}
           </h2>
@@ -250,51 +250,62 @@ function Label({ children }: { children: string }) {
 }
 
 /**
- * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10), in "Try it" as what the person will see
- * (Register 13 Dec, 2). Its text is too small to read on a phone, so its alt says what it shows. The page does not build
- * without the picture.
- */
-/**
  * Approvals, as the page's first picture: the wide capture from 640 px, and under it the capture taken at a phone's width
  * (`approvals-{id}-phone`), so its words are not drawn at half size on a phone (the 13 Dec site audit measured 53% at
  * 390 px). One `<picture>`, so a browser downloads only the one it shows, and still first (`fetchPriority`).
  */
-function ApprovalsPicture({ id, wide, alt }: { id: string; wide: StaticImageData; alt: string }) {
+function ApprovalsPicture({ id, wide, alt, caption }: { id: string; wide: StaticImageData; alt: string; caption: string }) {
   const phone = APPROVALS_PHONE_PICTURES[id];
   const half = (image: StaticImageData) => ({ width: Math.round(image.width / 2), height: Math.round(image.height / 2) });
   const { props } = getImageProps({ src: phone ?? wide, alt, ...half(phone ?? wide), unoptimized: true, loading: 'eager', fetchPriority: 'high' });
   return (
-    // Under 640 px the phone capture is drawn no wider than its own size, so a wide phone does not blow it up.
-    <picture>
-      {phone ? <source media="(min-width: 640px)" srcSet={wide.src} {...half(wide)} /> : null}
-      <img {...props} alt={alt} style={{ ...props.style, ...(phone ? ({ '--phone-width': `${half(phone).width}px` } as CSSProperties) : {}) }} className="h-auto w-full max-w-(--phone-width) rounded-panel shadow-lift sm:max-w-none" />
-    </picture>
+    // Under 640 px the figure, caption too, is no wider than the phone capture's own size, so a wide phone does not blow
+    // it up and the caption keeps to the picture's width.
+    <figure
+      style={phone ? ({ '--phone-width': `${half(phone).width}px` } as CSSProperties) : undefined}
+      className={`m-0 w-full max-w-[42.5rem] lg:w-[45%] lg:shrink-0 xl:w-1/2 ${phone ? 'max-sm:max-w-(--phone-width)' : ''}`}
+    >
+      <picture>
+        {phone ? <source media="(min-width: 640px)" srcSet={wide.src} {...half(wide)} /> : null}
+        <img {...props} alt={alt} className="h-auto w-full rounded-panel shadow-lift" />
+      </picture>
+      <figcaption className="mt-3 text-xs text-muted-foreground">{caption}</figcaption>
+    </figure>
   );
 }
 
 /**
- * A picture taken by hand in a walk, which cannot be retaken at a phone's width (Register 12 Dec, 6): a tap opens it at
- * its full size, as a plain link to the image. Out of the tab order: the caption's link goes to the same place.
+ * A picture taken by hand in a walk, which cannot be retaken at a phone's width (Register 12 Dec, 6): a tap on it opens
+ * its file, where it can be zoomed, as a plain link. The image stays an image for screen readers, with its alt; the
+ * tap is an empty layer over it, hidden from them and out of the tab order, since the caption's link (`ZoomLink`)
+ * goes to the same file.
  */
 function FullSize({ image, children }: { image: StaticImageData; children: ReactNode }) {
   return (
-    <a href={image.src} tabIndex={-1} className="block cursor-zoom-in">
+    <div className="relative">
       {children}
-    </a>
+      <a href={image.src} tabIndex={-1} aria-hidden="true" className="absolute inset-0 cursor-zoom-in rounded-panel" />
+    </div>
   );
 }
 
-function FullSizeLink({ image }: { image: StaticImageData }) {
+/** The caption's way to the same file, named for what it opens so two on a page can be told apart. */
+function ZoomLink({ image, what }: { image: StaticImageData; what: string }) {
   return (
     <>
       <a href={image.src} className={TEXT_LINK}>
-        See it full size
+        {`Open the ${what} picture to zoom in`}
       </a>
       .
     </>
   );
 }
 
+/**
+ * A real chat in the assistant, from a walk, dated (Register 10 Dec, 10), in "Try it" as what the person will see
+ * (Register 13 Dec, 2). Its text is too small to read on a phone, so its alt says what it shows. The page does not build
+ * without the picture.
+ */
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
@@ -306,14 +317,14 @@ function ChatPicture({ id, name, chat }: { id: string; name: string; chat: Assis
   return (
     // 34rem: large enough to read ChatGPT's text at 1280; it loads as it nears the screen, below the steps. On a phone it
     // leaves "Try it"'s indent (3.5rem, which lines up with step numbers "Try it" has none of), so it is drawn the
-    // width of the page's column, as it was in the opening.
-    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-none sm:ml-0 sm:w-full sm:max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px` } as CSSProperties}>
+    // width of the page's column, as it was in the opening, but never wider than its own size (`--chat-own`).
+    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[34rem] xl:max-w-(--chat-width)" style={{ '--chat-width': `${wide}px`, '--chat-own': `${Math.round(image.width / 2)}px` } as CSSProperties}>
       <FullSize image={image}>
         <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
       </FullSize>
       <figcaption className="mt-3 text-xs text-muted-foreground">
         {`Another message, from our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. `}
-        <FullSizeLink image={image} />
+        <ZoomLink image={image} what="chat" />
       </figcaption>
     </figure>
   );
@@ -399,9 +410,10 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          {/* Under 640 px it leaves the step's indent (3.5rem, its number's column), as the chat picture does, so the screen
-              is drawn at almost its own size on a phone (84% in the step's column; the 13 Dec site audit asks 85% or more). */}
-          <figure className="m-0 mt-5 -ml-14 w-[calc(100%+3.5rem)] max-w-card sm:ml-0 sm:w-full">
+          {/* Under 448 px, where the step's column is narrower than the screen (360 px), it leaves the step's indent (3.5rem,
+              its number's column), as the chat picture does: 99% of its size at 390 px, 84% in the column (the 13 Dec site
+              audit asks 85% or more). */}
+          <figure className="m-0 mt-5 w-full max-w-card max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]">
             {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
             <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
             <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
@@ -429,14 +441,14 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   const image = FORM_PICTURES[id];
   if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
   return (
-    // Under 640 px it leaves the step's indent, as the Allow screen does; it is still wide, so a tap opens it full size.
-    <figure className="m-0 mt-5 -ml-14 w-[calc(100%+3.5rem)] max-w-none sm:ml-0 sm:w-full sm:max-w-[30rem]">
+    // Under 448 px it leaves the step's indent, as the Allow screen does; it is still wide, so a tap opens it to zoom in.
+    <figure className="m-0 mt-5 w-full max-w-[30rem] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]">
       <FullSize image={image}>
         <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
       </FullSize>
       <figcaption className="mt-2 text-xs text-muted-foreground">
         {`${possessive(name)} form on ${checkedWords(picture.takenOn)}, with the fields to fill marked. `}
-        <FullSizeLink image={image} />
+        <ZoomLink image={image} what="form" />
       </figcaption>
     </figure>
   );
@@ -531,7 +543,9 @@ function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: T
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}
-        <TextLink href={toFixes ? '#different' : '#questions'}>{toFixes ? 'see what to do' : 'see Questions'}</TextLink>.
+        <span className="whitespace-nowrap">
+          <TextLink href={toFixes ? '#different' : '#questions'}>{toFixes ? 'see what to do' : 'see Questions'}</TextLink>.
+        </span>
       </p>
     </div>
   );

@@ -10,6 +10,13 @@ import { SHARED_ROUTES } from './site-host';
 import { networkPages } from './site-networks';
 import { assistantSeo, SITE_SEO } from './site-seo';
 
+/** One map of pictures.ts, from its declaration to its own closing brace, so a key in a later map cannot answer for it. */
+function mapIn(source: string, name: string): string {
+  const from = source.indexOf(`export const ${name}: Record`);
+  if (from < 0) throw new Error(`pictures.ts has no map named ${name}.`);
+  return source.slice(from, source.indexOf('};', from));
+}
+
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const one = ASSISTANTS[1]!;
 const tested = (lastTested: string | null): Assistant => ({ ...one, lastTested });
@@ -361,7 +368,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
       // The picture is imported and keyed by the assistant's id, so the page finds it (the page also stops the build without it).
       expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
-      expect(pictures.slice(pictures.indexOf('ALLOW_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+      expect(mapIn(pictures, 'ALLOW_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
     }
   });
 
@@ -375,7 +382,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
       expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
-      expect(pictures.slice(pictures.indexOf('APPROVALS_PHONE_PICTURES')), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+      expect(mapIn(pictures, 'APPROVALS_PHONE_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
     }
   });
 
@@ -394,7 +401,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
         expect(captureIds, file).not.toContain(file);
         expect(existsSync(join(__dirname, '..', 'site-pictures/assistants', `${file}.webp`)), file).toBe(true);
         expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
-        expect(pictures.slice(pictures.indexOf(list)), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+        expect(mapIn(pictures, list), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
         // Taken on a walk: on or before the day the page says it was last tested, and never in the future.
         expect(shot.takenOn, file).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(shot.takenOn <= assistant.lastTested!, file).toBe(true);
