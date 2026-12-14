@@ -25,7 +25,7 @@ As of 14 Dec 2026. Three questions, asked once. Not asked again: building all th
 **Why it needs you:** both fallbacks need an account step only you can take, and each changes what a person connecting Instagram sees.
 
 **Found** (Meta's pages, read raw 14 Dec; `instagram.md`, 2):
-- Meta's migration guide: "Newly created apps can't set up the Instagram API with Instagram Login." Meta's "Create an Instagram app" page: it "is automatically added to your app." Only a new app's dashboard settles it; you open one and look (a 2-minute step in the Instagram prompt).
+- Meta's migration guide: "Newly created apps can't set up the Instagram API with Instagram Login." Meta's "Create an Instagram app" page: it "is automatically added to your app." Only a new app's dashboard settles it; you create a new app and look (about 5 minutes in the Instagram prompt). The setups may show only after the Instagram use case is added, which cannot be undone on that app; that new app is the one Instagram would use anyway, so nothing else is touched.
 - **Unified Login** (Meta's recommended setup): the app must be "owned by a business portfolio"; the person picks a business portfolio, then the account. Meta: "Many clients think of their business as just their Instagram account"; also "Every Instagram professional account already has one". Whether an unverified portfolio can own the app is inference (the app flow offers "An unverified business portfolio").
 - **Facebook Login:** each person needs a Facebook Page linked to their Instagram account.
 - Instagram is first in the cut order (plan.md).
@@ -34,10 +34,10 @@ As of 14 Dec 2026. Three questions, asked once. Not asked again: building all th
 |---|---|---|---|
 | **A. Unified Login, the new app owned by a business portfolio** (unverified at first; you create it in Meta Business, free) | Meta's recommended path, where new features ship; no Page for anyone; tokens can be set to not expire | A person sees a business portfolio step; Builtiz's app owned by a portfolio you create | About 10 minutes of your clicks; about half a day more build. Risk: Meta says an app must be connected to a business that "has completed Business Verification before you can publish your app" (`4-instagram.md`); if that also gates Standard Access, A stops until verification |
 | **B. Facebook Login** | Reads captions back and deletes test posts by API; Meta's oldest path | Every person needs a Facebook Page linked to Instagram, which most solo builders do not have | About 10 minutes of your clicks (a Page for the brand) |
-| **D. Both Unified (or Instagram) Login and Facebook Login,** side by side, as Postiz does | A person with a Page and one without can both connect | Two sign-ins to build, test and keep; two review paths at Meta | About 1.5 days more build; your clicks for both |
-| **C. Wait:** build Instagram only on Instagram's own sign-in; if the new app cannot, Instagram moves after launch | Nothing new to set up | Instagram may not come before launch | None now |
+| **C. Both Unified (or Instagram) Login and Facebook Login,** side by side, as Postiz does | A person with a Page and one without can both connect | Meta allows one setup per app ("Your app can either use Facebook Login or Instagram Login but not both"), so two Meta apps, two sign-ins to build, test and keep, two reviews | About 1.5 days more build; your clicks for a second app |
+| **D. Wait:** build Instagram only on Instagram's own sign-in; if the new app cannot, Instagram moves after launch | Nothing new to set up | Instagram may not come before launch | None now |
 
-**Recommendation: A** if the new app cannot use Instagram's own sign-in (if it can, nothing to decide). What would change it: Meta asking for Business Verification before Unified Login works at all under Standard Access; then C. **Confidence: 60%.**
+**Recommendation: A** if the new app cannot use Instagram's own sign-in (if it can, nothing to decide). What would change it: Meta asking for Business Verification before Unified Login works at all under Standard Access; then D. **Confidence: 60%.**
 
 ## 3. A gate per account for networks still in review: yes?
 
