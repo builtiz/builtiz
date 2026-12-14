@@ -225,6 +225,19 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     await expect(again).rejects.toMatchObject({ problem: 'took_too_long' });
   });
 
+  it('gives TikTok its grant back when it refuses a connect after the sign-in: no token is left alive', async () => {
+    stand.grantScopes = 'user.info.basic';
+    await expect(connect()).rejects.toMatchObject({ problem: 'posting_not_allowed' });
+    expect(stand.validAccessTokens.size).toBe(0);
+    stand.grantScopes = 'user.info.basic,video.publish';
+  });
+
+  it('links no profile for an account whose name TikTok did not give', async () => {
+    const http = { request: async () => ({ status: 200, headers: {}, body: Buffer.from(JSON.stringify({ data: { status: 'PUBLISH_COMPLETE', publicaly_available_post_id: [] }, error: { code: 'ok' } })) }) };
+    const answer = await connector.checkProcessing!({ ...base(), http, secrets: { accessToken: 't' }, account: { handle: '' } } as never, { postKey: 'pub-1' } as never);
+    expect(answer).toMatchObject({ externalId: 'pub-1', url: '' });
+  });
+
   it('renews with the new refresh token each time; the old one is refused, so a renewal never reuses it', async () => {
     const connection = await connect();
     const first = renewalOf(await connector.refresh(connection.account, connection.secrets, base()));

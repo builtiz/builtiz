@@ -66,7 +66,7 @@ export class FakeConnector implements Connector {
   /** Each connect gives a new pass, as a real network does. */
   connects = 0;
   /** What a post the network is finishing reads as, by its name (`processing`): set by a test as the network moves on. */
-  readonly finishing = new Map<string, 'pending' | 'done' | Exclude<CheckAnswer, string | { externalId: string }>>();
+  readonly finishing = new Map<string, 'pending' | 'done' | 'done_unnamed' | Exclude<CheckAnswer, string | { externalId: string }>>();
   private readonly script: FakeCreate[] = [];
   /** What the next `prepare` answers instead of a prepared post: `held`, Builtiz's own account cannot post. */
   private readonly prepareScript: FakePrepare[] = [];
@@ -260,13 +260,15 @@ export class FakeConnector implements Connector {
       if (state === undefined) return 'cannot_check';
       if (state === 'pending') return 'pending';
       if (state === 'done') return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}` };
+      // Up, with no address to link (TikTok, for an account whose name it never gave).
+      if (state === 'done_unnamed') return { externalId: `fake:${lookup.postKey}`, url: '' };
       return state;
     };
   }
 
   /** How many posts the network made public: those it finished. */
   get finished(): number {
-    return [...this.finishing.values()].filter((state) => state === 'done').length;
+    return [...this.finishing.values()].filter((state) => state === 'done' || state === 'done_unnamed').length;
   }
 
   async findPost(_ctx: unknown, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'> {
@@ -274,6 +276,8 @@ export class FakeConnector implements Connector {
       const state = this.finishing.get(lookup.postKey);
       if (state === undefined) return 'cannot_check';
       if (state === 'done') return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}` };
+      // Up, with no address to link (TikTok, for an account whose name it never gave).
+      if (state === 'done_unnamed') return { externalId: `fake:${lookup.postKey}`, url: '' };
       if (state === 'pending') throw new Error('still being finished');
       return 'absent';
     }

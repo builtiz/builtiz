@@ -267,7 +267,7 @@ async function record(
         const [posted] = await db
           .update(posts)
           // The words the network holds, when an earlier try posted words the person changed afterwards.
-          .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, uploadSessionUrl: null, ...(more.text !== undefined ? { text: more.text } : {}) })
+          .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url || null, problem: null, lastError: null, uploadSessionUrl: null, ...(more.text !== undefined ? { text: more.text } : {}) })
           // Also a post the restore's check held as not found while this send was still at the network (the settle
           // step closed its try): the network's own answer wins, so the person is never asked to post it again.
           .where(and(eq(posts.id, postId), or(inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[]), and(eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused')))))
@@ -459,7 +459,8 @@ export async function checkPost(
     });
   }
   if (found !== 'absent') {
-    const where = found === 'found' ? {} : { externalId: found.externalId, url: found.url, ...(found.text !== undefined ? { text: found.text } : {}) };
+    // No address (a TikTok account whose name TikTok never gave): no link, rather than an empty one.
+    const where = found === 'found' ? {} : { externalId: found.externalId, url: found.url || null, ...(found.text !== undefined ? { text: found.text } : {}) };
     const [posted] = await deps.db
       .update(posts)
       .set({ status: 'posted', postedAt: sql`coalesce(${posts.postedAt}, now())`, problem: null, lastError: null, uploadSessionUrl: null, ...where })
