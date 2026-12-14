@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, CONNECT_NOTE, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { beforeLeaving, CONNECT_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -52,6 +52,11 @@ describe('connecting on the network\'s own page', () => {
     // "At most": LinkedIn reads only the profile, Discord and Telegram read nothing; the line holds for every network.
     expect(CONNECT_NOTE).toBe("A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads at most your profile and newest posts.");
     for (const sentence of CONNECT_NOTE.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
+  });
+
+  it('says, before a TikTok account is connected, that it must be private until TikTok approves Builtiz', () => {
+    expect(privateOnlyNote('tiktok')).toBe('Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app.');
+    for (const sentence of privateOnlyNote('tiktok').split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
   });
 
   it('names each network\'s connect button by what it adds: a first account, another account, or another place', () => {

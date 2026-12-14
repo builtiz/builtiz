@@ -36,6 +36,24 @@ export interface Draft {
   media?: AttachedMedia[];
   /** How a network takes the images when it is not the default (the first ones it can take). Part of the revision. */
   mediaChoices?: MediaChoices;
+  /**
+   * What a network asks of a post besides its words: for YouTube the video's title, who can watch it, made for kids
+   * and made with AI. Part of the revision. Missing: none chosen.
+   */
+  networkDetails?: NetworkDetails;
+}
+
+/** A network's own choices for a post, as the draft holds them: each field may still be unchosen. */
+export interface NetworkDetails {
+  youtube?: { videoTitle?: string; visibility?: 'public' | 'unlisted' | 'private'; madeForKids?: boolean; madeWithAi?: boolean };
+}
+
+/** The networks that ask for details of their own. */
+export const DETAILED_NETWORKS = ['youtube'] as const;
+
+function isNetworkDetails(value: unknown): value is NetworkDetails {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return Object.entries(value).every(([network, details]) => (DETAILED_NETWORKS as readonly string[]).includes(network) && typeof details === 'object' && details !== null && !Array.isArray(details));
 }
 
 /** The most images one draft carries, and the longest description of one. */
@@ -308,7 +326,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -324,7 +342,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken', 'image_refused'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken', 'image_refused', 'network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', 'video_refused', 'fetch_failed'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -383,6 +401,8 @@ export interface SocialAccounts {
   images?: boolean;
   /** Set when videos can be added too (storage, and VIDEO_OFFERED on). */
   videos?: boolean;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok before its audit). */
+  privateOnly?: SocialNetwork[];
 }
 
 /** The answer to Connect and Reconnect. */
@@ -553,6 +573,7 @@ export function isDraft(value: unknown): value is Draft {
     value.posts.every(isPost) &&
     (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
     (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices)) &&
+    (value.networkDetails === undefined || isNetworkDetails(value.networkDetails)) &&
     (value.formatted === undefined || typeof value.formatted === 'boolean') &&
     (value.formattedVersions === undefined || (Array.isArray(value.formattedVersions) && value.formattedVersions.every((network) => isOneOf(SOCIAL_NETWORKS, network))))
   );
@@ -640,7 +661,7 @@ export function isSocialAccounts(value: unknown): value is SocialAccounts {
   if (!isRecord(value)) return false;
   // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
   if (value.counted === undefined) value.counted = [];
-  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean') && (value.videos === undefined || typeof value.videos === 'boolean');
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean') && (value.videos === undefined || typeof value.videos === 'boolean') && (value.privateOnly === undefined || (Array.isArray(value.privateOnly) && value.privateOnly.every((n) => isOneOf(SOCIAL_NETWORKS, n))));
 }
 
 export function isConnected(value: unknown): value is Connected {

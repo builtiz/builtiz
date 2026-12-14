@@ -75,8 +75,8 @@ jobs:
   api-tests:
     # The API's tests against real Postgres: about 10 minutes one file at a time, because every file shares one
     # database. Here they run as four parts at once, each on a machine and database of its own (one machine for all
-    # four was measured: they fight over its two cores and take as long). vitest's --shard splits the files, so a new
-    # test file always lands in one part.
+    # four was measured: they fight over its two cores and take as long). --shard splits the files by their measured times
+    # (apps/api/vitest.shard.ts), so the parts end close together and a new test file always lands in one part.
     name: api-tests (part ${{ matrix.part }} of 4)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
@@ -109,8 +109,60 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # FFmpeg, as the image has it (Dockerfile): apps/api/test/ffmpeg.test.ts converts real videos with it. Every part
-      # installs it, because which part holds that file changes as files are added.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # installs it, because which part holds that file changes as files are added. Twice Ubuntu's Azure mirror held a
+      # part until the job's limit (once stalled, once at 50 KB/s), so FFmpeg's packages are kept in GitHub's cache, one
+      # copy per runner image: most runs never reach a mirror. The image's name and version come from the runner's own
+      # environment (the workflow's env context does not hold them); without them the step fails, never a fixed key.
+      - name: FFmpeg cache key
+        id: ffmpeg-key
+        run: |
+          test -n "$ImageOS" && test -n "$ImageVersion" || { echo "::error::The runner gives no ImageOS or ImageVersion"; exit 1; }
+          echo "key=ffmpeg-debs-$ImageOS-$ImageVersion" | tee -a "$GITHUB_OUTPUT"
+      - name: FFmpeg packages from the cache
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
+      # Without the cache: a download takes 10 to 36 s. Each try stops after 2 minutes, a second or third try uses
+      # Ubuntu's own mirror in place of Azure's, and a third failed try fails the step. ffmpeg -version proves it.
+      - name: Install FFmpeg
+        id: ffmpeg
+        timeout-minutes: 7
+        env:
+          CACHED: ${{ steps.ffmpeg-cache.outputs.cache-hit }}
+        run: |
+          debs="$HOME/ffmpeg-debs"
+          if [ "$CACHED" = true ]; then
+            echo "FFmpeg's packages from the cache: $(ls "$debs"/*.deb | wc -l) files"
+          else
+            rm -rf "$debs" && mkdir -p "$debs/partial"
+            for try in 1 2 3; do
+              if [ "$try" -gt 1 ]; then
+                sudo sed -i 's#azure\.archive\.ubuntu\.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+              fi
+              echo "Try $try, mirrors: $(cat /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d/* 2>/dev/null | grep -oE 'https?://[a-z.]*ubuntu\.com' | sort -u | tr '\n' ' ')"
+              if timeout 120 sudo sh -c "apt-get update -o Acquire::Retries=3 && apt-get install -y --no-install-recommends --download-only -o Acquire::Retries=3 -o Dir::Cache::archives=$debs ffmpeg"; then
+                break
+              fi
+              echo "::warning::FFmpeg download, try $try of 3, failed or ran past 2 minutes"
+              if [ "$try" = 3 ]; then exit 1; fi
+            done
+            # apt leaves its lock and partial folder, owned by root; the cache keeps only the packages.
+            sudo rm -rf "$debs/lock" "$debs/partial" && sudo chown -R "$(id -u):$(id -g)" "$debs"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+          sudo dpkg -i "$debs"/*.deb > /dev/null
+          ffmpeg -version | head -1
+      # Saved at once, so a test that fails later still leaves the packages for the next run. Parts that download at
+      # the same moment race to save one key; the losers only warn.
+      - name: FFmpeg packages to the cache
+        if: steps.ffmpeg.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg-debs
+          key: ${{ steps.ffmpeg-key.outputs.key }}
       - run: pnpm --filter @builtiz/api exec vitest run --shard=${{ matrix.part }}/4
 
   api-tests-done:
