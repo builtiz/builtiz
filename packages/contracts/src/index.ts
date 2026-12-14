@@ -401,6 +401,8 @@ export interface SocialAccounts {
   images?: boolean;
   /** Set when videos can be added too (storage, and VIDEO_OFFERED on). */
   videos?: boolean;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok before its audit). */
+  privateOnly?: SocialNetwork[];
 }
 
 /** The answer to Connect and Reconnect. */
@@ -659,7 +661,7 @@ export function isSocialAccounts(value: unknown): value is SocialAccounts {
   if (!isRecord(value)) return false;
   // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
   if (value.counted === undefined) value.counted = [];
-  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean') && (value.videos === undefined || typeof value.videos === 'boolean');
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean') && (value.videos === undefined || typeof value.videos === 'boolean') && (value.privateOnly === undefined || (Array.isArray(value.privateOnly) && value.privateOnly.every((n) => isOneOf(SOCIAL_NETWORKS, n))));
 }
 
 export function isConnected(value: unknown): value is Connected {

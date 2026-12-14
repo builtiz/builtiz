@@ -430,7 +430,9 @@ TikTok says "private" for an account only its approved followers see, as the Tik
 | A post with no video or image | TikTok needs a video or images. · Add images, or leave TikTok out (until the engine sends TikTok videos). · Tag: No video or images |
 | A video with images, or two videos | TikTok takes one video, or only images, in a post. · Choose one video or only images for TikTok. |
 
-Each on-hold line above, while the TikTok account needs signing in again, ends "Before that, reconnect TikTok." with a Reconnect button, or, once it is disconnected, "Before that, connect TikTok again." with a Connect again button. The line that the account must be private and posts are visible only to the person until TikTok approves Builtiz is not shown anywhere yet: it depends on `TIKTOK_AUDITED`, so it comes with Connect TikTok's note and the TikTok tab, from the API's answer, never as fixed text.
+Each on-hold line above, while the TikTok account needs signing in again, ends "Before that, reconnect TikTok." with a Reconnect button, or, once it is disconnected, "Before that, connect TikTok again." with a Connect again button.
+
+Under the networks to connect, while TikTok has not approved Builtiz (the API's `privateOnly`, from `TIKTOK_AUDITED`): "Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app." It goes away the day `TIKTOK_AUDITED` is on. The TikTok tab says it too, once built.
 
 ### Names, tags, bold and italic in the words (13 Dec 2026)
 

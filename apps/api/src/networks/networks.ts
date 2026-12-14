@@ -169,6 +169,8 @@ export function createNetworks(env: Record<string, string | undefined> = process
     offered,
     offeredOnlyTo,
     reconnectable,
+    // Until TikTok approves Builtiz (TIKTOK_AUDITED), it posts only from a private account and only for the person.
+    privateOnly: configured.tiktok && !tiktok.audited && !all.tiktok.notBuilt ? ['tiktok'] : [],
     connectors: all,
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
     localServers: anyDev,

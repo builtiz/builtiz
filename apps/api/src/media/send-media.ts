@@ -111,15 +111,28 @@ export interface FittedImage {
  * draw them. A moving GIF cannot be made smaller without losing its movement: it answers null, as does a picture
  * that fits at no step.
  */
-export async function fitImage(image: FittedImage, maxBytes: number): Promise<FittedImage | null> {
-  if (image.bytes.length <= maxBytes) return image;
+export async function fitImage(image: FittedImage, maxBytes: number, fit?: ImageRules['fit']): Promise<FittedImage | null> {
+  if (!needsFitting({ ...image, bytes: image.bytes.length }, { maxBytes, fit })) return image;
   if (image.contentType === 'image/gif') return null;
-  return shrink(image, maxBytes);
+  return shrink(image, maxBytes, fit?.maxSide);
 }
 
-async function shrink(image: FittedImage, maxBytes: number): Promise<FittedImage | null> {
+/**
+ * Whether a stored photo must be fitted before a network takes it: over its bytes, or (where the network limits them)
+ * another type or over its longest side. The worker and the media address decide by this one rule, so the photo a
+ * connector is told of is the one the address serves.
+ */
+export function needsFitting(file: { contentType: string; width: number; height: number; bytes: number }, rules: Pick<ImageRules, 'maxBytes' | 'fit'>): boolean {
+  if (file.bytes > rules.maxBytes) return true;
+  if (!rules.fit) return false;
+  return !rules.fit.types.includes(file.contentType) || Math.max(file.width, file.height) > rules.fit.maxSide;
+}
+
+async function shrink(image: FittedImage, maxBytes: number, maxSide?: number): Promise<FittedImage | null> {
   // A picture more than twice the size cannot fit by a lower quality alone: those steps are not tried.
-  const steps = image.bytes.length > maxBytes * 2 ? FIT_STEPS.filter((step) => step.side !== null) : FIT_STEPS;
+  const tried = image.bytes.length > maxBytes * 2 ? FIT_STEPS.filter((step) => step.side !== null) : FIT_STEPS;
+  // A network with a longest side (TikTok's 1080): no step is larger, and the first steps are that side.
+  const steps = maxSide === undefined ? tried : tried.map((step) => ({ ...step, side: Math.min(step.side ?? maxSide, maxSide) }));
   for (const step of steps) {
     let pipeline = sharp(image.bytes, { limitInputPixels: IMAGE_MAX_PIXELS, failOn: 'error' });
     if (step.side !== null) pipeline = pipeline.resize({ width: step.side, height: step.side, fit: 'inside', withoutEnlargement: true });
@@ -175,12 +188,11 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
     const { storageKey, etag, contentType, width, height } = row;
     const bytes = Number(row.bytes);
     if (rules.byAddress) {
-      // The network fetches the file itself, so it is read here only when over the cap, to check it can be fitted;
-      // the address fits it again, the same way, when it is fetched (post-images.ts), and serves only this same file.
+      // The network fetches the file itself, so it is read here only when it must be fitted, to check it can be and to
+      // tell the connector what it gets; the address fits it again, the same way, when it is fetched (post-images.ts,
+      // media-host.ts), and serves only this same file.
       if (rules.gif === 'no' && contentType === 'image/gif') throw new ImagesRefused('image_refused', `image ${row.id} is a GIF, and the network takes none`);
-      // The media address serves a file as it is stored, never fitted (media-host.ts).
-      if (rules.fetchedAfterTake && bytes > rules.maxBytes) throw new ImagesRefused('image_too_large', `image ${row.id} is over ${rules.maxBytes} bytes, and the media address sends files as they are`);
-      if (bytes <= rules.maxBytes) {
+      if (!needsFitting({ contentType, width, height, bytes }, rules)) {
         // Within the cap: storage's own record of the file is compared with what was checked, without its bytes.
         if (signal?.aborted) throw new Error('out of time before every image was read');
         const object = await storage.head(storageKey);
@@ -199,12 +211,15 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
           });
           if (!stored || stored.object.etag !== etag || stored.body.length !== bytes) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);
           try {
-            return (await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes)) !== null;
+            return await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes, rules.fit);
           } catch (error) {
             throw new ImagesRefused('image_changed', `image ${row.id} cannot be opened: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
           }
         });
         if (!fits) throw new ImagesRefused('image_too_large', `image ${row.id} cannot be made to fit ${rules.maxBytes} bytes`);
+        // The connector is told of the photo the address serves: the fitted one.
+        images.push({ ...about, contentType: fits.contentType, width: fits.width, height: fits.height, url: address!(postId, row.id) });
+        continue;
       }
       images.push({ ...about, url: address!(postId, row.id) });
       continue;

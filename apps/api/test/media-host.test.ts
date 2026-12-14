@@ -1,10 +1,12 @@
 import { RULES } from '@builtiz/connectors/rules';
+import { tiktokTakesPhoto } from '@builtiz/connectors/testing';
+import sharp from 'sharp';
 import { accounts, media, postMedia, posts, publishAttempts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
 import { connect } from 'node:net';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv, mediaHostRoute } from '../src/media/media-host.js';
@@ -56,14 +58,17 @@ afterAll(async () => {
 });
 
 /** A post with one stored file, sent now: `publishing` with a try armed a moment ago, unless told otherwise. */
-async function postWithFile(options: { network?: string; status?: string; armedAgoMs?: number | null; contentType?: string } = {}) {
+async function postWithFile(options: { network?: string; status?: string; armedAgoMs?: number | null; contentType?: string; bytes?: Buffer; width?: number; height?: number } = {}) {
   const [account] = await handle.db.insert(accounts).values({}).returning();
   const post = await seedPost(handle, { text: 'words', publishAt: new Date(Date.now() - 1000), accountId: account!.id, network: options.network ?? 'tiktok', status: (options.status ?? 'publishing') as 'publishing' });
   const key = `media/${account!.id}/${Math.random()}`;
-  const etag = await storage.put(key, BYTES, options.contentType ?? 'video/mp4');
+  const bytes = options.bytes ?? BYTES;
+  const etag = await storage.put(key, bytes, options.contentType ?? 'video/mp4');
+  // A photo is 1080 on a side unless told: within what TikTok takes, so it is served as stored.
+  const photo = (options.contentType ?? '').startsWith('image/');
   const [file] = await handle.db
     .insert(media)
-    .values({ accountId: account!.id, kind: (options.contentType ?? 'video/mp4').startsWith('video/') ? 'video' : 'image', contentType: options.contentType ?? 'video/mp4', bytes: BYTES.length, width: 1080, height: 1920, etag, storageKey: key, uploadedAt: new Date() })
+    .values({ accountId: account!.id, kind: (options.contentType ?? 'video/mp4').startsWith('video/') ? 'video' : 'image', contentType: options.contentType ?? 'video/mp4', bytes: bytes.length, width: options.width ?? 1080, height: options.height ?? (photo ? 1080 : 1920), etag, storageKey: key, uploadedAt: new Date() })
     .returning();
   await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position: 0 });
   if (options.armedAgoMs !== null) {
@@ -322,6 +327,97 @@ describe('the media host, closed by default (review, 14 Dec)', () => {
   });
 });
 
+describe('a photo TikTok would not take is fitted: a JPEG within 1080 and 20 MB (14 Dec)', () => {
+  const tiktok = RULES.tiktok.images!;
+  const address = (post: string, file: string) => mediaAddress(HOST, keys)(post, file, later());
+  const phonePhoto = () => sharp({ create: { width: 3024, height: 4032, channels: 3, background: '#3a7' } }).png().toBuffer();
+
+  it('the engine tells TikTok the fitted photo, and the host serves that photo, which TikTok takes', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
+    const [sent] = await imagesToSend(handle.db, storage, post.id, tiktok, 1, undefined, address);
+    expect(sent).toMatchObject({ contentType: 'image/jpeg', width: 810, height: 1080 });
+    const answer = await onHost('get', pathOf(sent!.url!)).buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-type']).toBe('image/jpeg');
+    const body = answer.body as Buffer;
+    expect(Number(answer.headers['content-length'])).toBe(body.length);
+    expect(tiktokTakesPhoto(body)).toEqual({ ok: true, width: 810, height: 1080 });
+    // The same file every time it is fetched, so a range of it is a range of the whole.
+    const again = await onHost('get', pathOf(address(post.id, file.id))).set('range', 'bytes=0-9').buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    expect(again.status).toBe(206);
+    expect(again.headers['content-range']).toBe(`bytes 0-9/${body.length}`);
+    expect(again.body).toEqual(body.subarray(0, 10));
+    const head = await onHost('head', pathOf(address(post.id, file.id)));
+    expect(head.status).toBe(200);
+    expect(Number(head.headers['content-length'])).toBe(body.length);
+    expect((await onHost('get', pathOf(address(post.id, file.id))).set('range', `bytes=${body.length}-`)).status).toBe(416);
+  });
+
+  it('several fetches at once each get the whole fitted photo, the same bytes (one made, kept for the pull)', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
+    const path = pathOf(address(post.id, file.id));
+    const reads = vi.spyOn(storage, 'get');
+    const answers = await Promise.all([1, 2, 3].map(() => onHost('get', path).buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    })));
+    expect(answers.map((one) => one.status)).toEqual([200, 200, 200]);
+    expect(answers[1]!.body).toEqual(answers[0]!.body);
+    expect(answers[2]!.body).toEqual(answers[0]!.body);
+    // A range afterwards, and a range that ends before it starts (the whole photo, as HTTP asks): no new read.
+    expect((await onHost('get', path).set('range', 'bytes=0-9')).status).toBe(206);
+    const backwards = await onHost('get', path).set('range', 'bytes=5-3');
+    expect(backwards.status).toBe(200);
+    expect(Number(backwards.headers['content-length'])).toBe((answers[0]!.body as Buffer).length);
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockRestore();
+  });
+
+  it('a fetch that leaves before its photo is made never costs the next fetch its photo', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
+    const path = pathOf(address(post.id, file.id));
+    const server = api.app.getHttpServer();
+    if (!server.listening) await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    // Asked, then gone at once, while the photo waits its turn.
+    await new Promise<void>((resolve) => {
+      const left = connect(port, '127.0.0.1', () => {
+        left.end(`GET ${path} HTTP/1.1\r\nHost: ${HOST}\r\n\r\n`);
+        left.destroy();
+        resolve();
+      });
+      left.on('error', () => resolve());
+    });
+    const next = await onHost('get', path);
+    expect(next.status).toBe(200);
+    expect(next.headers['content-type']).toBe('image/jpeg');
+  });
+
+  it('a JPEG within what TikTok takes is served as stored', async () => {
+    const stored = await sharp({ create: { width: 1080, height: 720, channels: 3, background: '#123' } }).jpeg().toBuffer();
+    const { post, file } = await postWithFile({ contentType: 'image/jpeg', bytes: stored, width: 1080, height: 720 });
+    const [sent] = await imagesToSend(handle.db, storage, post.id, tiktok, 1, undefined, address);
+    expect(sent).toMatchObject({ contentType: 'image/jpeg', width: 1080, height: 720 });
+    const answer = await onHost('get', pathOf(address(post.id, file.id)));
+    expect(Number(answer.headers['content-length'])).toBe(stored.length);
+  });
+
+  it('a photo over TikTok\'s bytes is fitted, not refused', async () => {
+    const { post } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
+    const [sent] = await imagesToSend(handle.db, storage, post.id, { ...tiktok, maxBytes: 20_000 }, 1, undefined, address);
+    expect(sent).toMatchObject({ contentType: 'image/jpeg' });
+  });
+});
+
 describe('the engine gives TikTok the media address', () => {
   const tiktok = RULES.tiktok.images!;
   const address = (post: string, file: string) => mediaAddress(HOST, keys)(post, file, later());
@@ -334,9 +430,10 @@ describe('the engine gives TikTok the media address', () => {
     expect((await onHost('get', pathOf(sent[0]!.url!))).status).toBe(200);
   });
 
-  it('a file over TikTok\'s cap is refused before anything is sent, since the host sends files as they are', async () => {
-    const { post } = await postWithFile({ contentType: 'image/jpeg' });
-    await expect(imagesToSend(handle.db, storage, post.id, { ...tiktok, maxBytes: 100 }, 1, undefined, address)).rejects.toBeInstanceOf(ImagesRefused);
+  it('a file that cannot be opened is refused before anything is sent, and the host serves nothing for it', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/png', width: 3024, height: 4032 });
+    await expect(imagesToSend(handle.db, storage, post.id, tiktok, 1, undefined, address)).rejects.toBeInstanceOf(ImagesRefused);
+    expect((await onHost('get', pathOf(address(post.id, file.id)))).status).toBe(404);
   });
 
   it('TikTok is pointed at the media host, Threads at its own address, and TikTok at nothing without a media host', () => {

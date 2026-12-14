@@ -5,7 +5,9 @@ import { media, postMedia, posts, publishAttempts, type Database } from '@builti
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import type { TokenKeys } from '../networks/secrets.js';
-import type { Storage } from './storage.js';
+import { IMAGE_MAX_BYTES, oneAtATime } from './convert.js';
+import { fitImage, needsFitting } from './send-media.js';
+import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
  * The media address (founder's choice, 14 Dec 2026; docs/architecture.md, "The media address"): a host of its own on
@@ -93,7 +95,11 @@ interface Found {
   contentType: string;
   /** When the address ends, in milliseconds: a read still going then is stopped. */
   endsAt: number;
+  /** A photo the network takes only fitted (TikTok's JPEG or WebP within 1080): served fitted, made as the worker made it. */
+  fit?: { width: number; height: number; maxBytes: number; rules: NonNullable<ImageRulesOf['fit']> };
 }
+
+type ImageRulesOf = NonNullable<NonNullable<RulesOf[string]>['images']>;
 
 /** The file an address stands for, or null for anything that is not a live address. The mark is checked first. */
 export async function mediaToServe(db: Database, keys: TokenKeys, postId: string, fileId: string, expires: string, mark: string): Promise<Found | null> {
@@ -106,6 +112,8 @@ export async function mediaToServe(db: Database, keys: TokenKeys, postId: string
       etag: media.etag,
       bytes: media.bytes,
       contentType: media.contentType,
+      width: media.width,
+      height: media.height,
       // The address's own end, and how long ago the post's last try was armed, both by the database's clock.
       ended: sql<boolean>`to_timestamp(${Number(expires)}) <= now()`,
       armedWithin: sql<boolean>`coalesce((select max(${publishAttempts.armedAt}) from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id}) > now() - make_interval(secs => ${MEDIA_PULL_WINDOW_MS / 1000}), false)`,
@@ -119,7 +127,12 @@ export async function mediaToServe(db: Database, keys: TokenKeys, postId: string
   if (!images?.byAddress) return null;
   const live = row.status === 'publishing' || (row.status === 'unconfirmed' && images.fetchedAfterTake === true && row.armedWithin);
   if (!live || !row.storageKey || !row.etag || !row.contentType || row.bytes === null) return null;
-  return { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType, endsAt: Number(expires) * 1000 };
+  const found: Found = { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType, endsAt: Number(expires) * 1000 };
+  if (images.fit && row.contentType.startsWith('image/')) {
+    if (!row.width || !row.height) return null;
+    if (needsFitting({ contentType: row.contentType, width: row.width, height: row.height, bytes: found.bytes }, images)) found.fit = { width: row.width, height: row.height, maxBytes: images.maxBytes, rules: images.fit };
+  }
+  return found;
 }
 
 const unquote = (value: string | null) => (value ?? '').replace(/^W\//, '').replace(/^"|"$/g, '');
@@ -134,6 +147,7 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     throw new Error('MEDIA_HOST needs the storage settings and TOKEN_KEYS: without them it could serve nothing.');
   }
   const reading = new Map<string, number>();
+  const fitted = fittedPhotos();
   const nothing = (response: Response) => {
     if (response.headersSent) return;
     response.status(404).setHeader('content-length', '0');
@@ -179,7 +193,9 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     try {
       // A read lasts until the address ends (and a little more for the last bytes), however slowly it is read.
       const ends = AbortSignal.timeout(Math.max(0, found.endsAt - Date.now()) + READ_MARGIN_MS);
-      await send(deps.storage!, request, response, found, AbortSignal.any([stop.signal, ends]));
+      const signal = AbortSignal.any([stop.signal, ends]);
+      if (found.fit) await sendFitted(deps.storage!, request, response, found, found.fit, fitted, fileId, signal);
+      else await send(deps.storage!, request, response, found, signal);
     } finally {
       const left = (reading.get(fileId) ?? 1) - 1;
       if (left > 0) reading.set(fileId, left);
@@ -238,6 +254,112 @@ async function send(storage: Storage, request: Request, response: Response, foun
   await pipeline(Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>), response).catch(async () => {
     await body.cancel().catch(() => undefined);
   });
+}
+
+/** Fitted photos kept in memory, by file and the mark of its bytes, up to this many bytes in all. */
+const FITTED_KEPT_BYTES = 64 * 1024 * 1024;
+
+type Made = Uint8Array | null | 'left';
+
+/**
+ * Each fitted photo is made once and kept while its addresses may be fetched (the pull window), so a network's second
+ * fetch or a range costs no second conversion, and two fetches at once share one. The oldest go first past the cap; a
+ * restart or a second copy of the API makes them again, the same way, so nothing depends on the cache.
+ */
+function fittedPhotos() {
+  const kept = new Map<string, { made: Promise<Made>; bytes: number; at: number }>();
+  let total = 0;
+  const drop = (key: string) => {
+    const entry = kept.get(key);
+    if (!entry) return;
+    total -= entry.bytes;
+    kept.delete(key);
+  };
+  return (key: string, make: () => Promise<Made>): Promise<Made> => {
+    const now = Date.now();
+    for (const [old, entry] of kept) if (now - entry.at > MEDIA_PULL_WINDOW_MS) drop(old);
+    const there = kept.get(key);
+    if (there) return there.made;
+    const entry = { made: make(), bytes: 0, at: now };
+    kept.set(key, entry);
+    entry.made.then(
+      (bytes) => {
+        // Dropped meanwhile (past the window or the cap): a newer one under the same key is left alone.
+        if (kept.get(key) !== entry) return;
+        // Nothing made (a file that changed or could not be opened, or a fetch that left first): kept for no one.
+        if (!bytes || bytes === 'left') return void drop(key);
+        entry.bytes = bytes.length;
+        total += bytes.length;
+        // The oldest made go first; one still being made frees nothing, and fetches wait on it.
+        for (const [old, other] of kept) {
+          if (total <= FITTED_KEPT_BYTES) break;
+          if (old !== key && other.bytes > 0) drop(old);
+        }
+      },
+      () => {
+        if (kept.get(key) === entry) drop(key);
+      },
+    );
+    return entry.made;
+  };
+}
+
+/**
+ * A photo served fitted: the checked file read whole (one picture at a time in this process, as everywhere one is
+ * opened), made a JPEG the same way the worker did, and answered from memory, a range of it too. The same file gives
+ * the same bytes, so ranges of two fetches agree. The read slot is held until the answer is written or the caller left.
+ */
+async function sendFitted(storage: Storage, request: Request, response: Response, found: Found, fit: NonNullable<Found['fit']>, fittedPhoto: ReturnType<typeof fittedPhotos>, fileId: string, signal: AbortSignal): Promise<void> {
+  const make = () =>
+    oneAtATime(async (): Promise<Made> => {
+      // A fetch that left, or an address that ended, while waiting its turn: nothing is read or made.
+      if (signal.aborted) return 'left';
+      const stored = await storage.get(found.storageKey, IMAGE_MAX_BYTES).catch((error: unknown) => (error instanceof ObjectTooLarge ? null : Promise.reject(error)));
+      if (signal.aborted) return 'left';
+      // Only the file that was checked: the same mark of its bytes and the same size.
+      if (!stored || stored.object.etag !== found.etag || stored.body.length !== found.bytes) return null;
+      const made = await fitImage({ bytes: stored.body, contentType: found.contentType, width: fit.width, height: fit.height }, fit.maxBytes, fit.rules).catch(() => null);
+      return made?.bytes ?? null;
+    });
+  let fitted: Made = 'left';
+  try {
+    // A photo another fetch began and then left is begun again, once, for this one.
+    for (let turn = 0; turn < 2 && fitted === 'left' && !signal.aborted; turn += 1) fitted = await fittedPhoto(`${fileId}:${found.etag}`, make);
+  } catch {
+    if (!response.headersSent) response.status(503).end();
+    return;
+  }
+  if (signal.aborted) return void response.destroy();
+  if (!fitted || fitted === 'left') return nothingFor(response);
+  if (response.destroyed) return;
+  const total = fitted.length;
+  const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+  // A range that ends before it starts is not one: the whole photo, as HTTP asks.
+  const start = asked ? Number(asked[1]) : 0;
+  const askedEnd = asked?.[2] ? Number(asked[2]) : undefined;
+  const range = asked && (askedEnd === undefined || askedEnd >= start) ? { start, end: Math.min(askedEnd ?? total - 1, total - 1) } : undefined;
+  if (range && range.start >= total) {
+    response.status(416).setHeader('content-range', `bytes */${total}`);
+    response.end();
+    return;
+  }
+  response.status(range ? 206 : 200);
+  response.setHeader('content-length', String(range ? range.end - range.start + 1 : total));
+  if (range) response.setHeader('content-range', `bytes ${range.start}-${range.end}/${total}`);
+  response.setHeader('content-type', 'image/jpeg');
+  response.setHeader('accept-ranges', 'bytes');
+  response.setHeader('cache-control', 'private, no-store');
+  response.setHeader('x-content-type-options', 'nosniff');
+  const done = new Promise<void>((resolve) => {
+    response.once('finish', resolve);
+    response.once('close', resolve);
+  });
+  const stop = () => response.destroy();
+  signal.addEventListener('abort', stop, { once: true });
+  if (request.method === 'HEAD') response.end();
+  else response.end(Buffer.from(fitted.buffer, fitted.byteOffset, fitted.length).subarray(range?.start ?? 0, (range?.end ?? total - 1) + 1));
+  await done;
+  signal.removeEventListener('abort', stop);
 }
 
 function nothingFor(response: Response): void {

@@ -3,7 +3,7 @@ import { media, postMedia, posts, type Database } from '@builtiz/db';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { TokenKeys } from '../networks/secrets.js';
 import { IMAGE_MAX_BYTES, oneAtATime } from './convert.js';
-import { fitImage } from './send-media.js';
+import { fitImage, needsFitting } from './send-media.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
@@ -58,8 +58,8 @@ export async function postImage(db: Database, storage: Storage | null, keys: Tok
     }
     // Only the file that was checked: the same mark of its bytes and the same size.
     if (!stored || stored.object.etag !== etag || stored.body.length !== Number(row.bytes)) return null;
-    const fitted = await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes);
+    const fitted = await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes, rules.fit);
     return fitted ? { bytes: fitted.bytes, contentType: fitted.contentType } : null;
   };
-  return Number(row.bytes) > rules.maxBytes ? oneAtATime(serve) : serve();
+  return needsFitting({ contentType, width, height, bytes: Number(row.bytes) }, rules) ? oneAtATime(serve) : serve();
 }

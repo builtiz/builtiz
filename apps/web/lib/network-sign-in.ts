@@ -48,6 +48,15 @@ export const DISCORD_BOX = {
  */
 export const CONNECT_NOTE = "A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads at most your profile and newest posts.";
 
+/**
+ * Said under the networks to connect, for one that posts only privately until it approves Builtiz (TikTok before its
+ * audit, `TIKTOK_AUDITED`): the API says which, so the words go away the day it does.
+ */
+export function privateOnlyNote(network: PostNetwork): string {
+  const { name } = RULES[network];
+  return `Until ${name} approves Builtiz, your ${name} account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the ${name} app.`;
+}
+
 /** A network's connect button, by what it adds: the first account, another account, or another place (a Discord channel). */
 export function connectButtonName(network: PostNetwork, hasOne: boolean): string {
   const { name, place } = RULES[network];

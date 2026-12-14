@@ -129,6 +129,7 @@ export class SocialAccountsController {
       accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
       turnedOn: this.networks.keys !== undefined,
       offered,
+      ...(this.networks.privateOnly?.length ? { privateOnly: this.networks.privateOnly } : {}),
       onTestNetwork,
       counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
       // Said only where images can be kept: a copy without the storage values runs text only.

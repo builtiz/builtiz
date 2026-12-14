@@ -101,9 +101,6 @@ const nextUtcDay = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.ge
  * What a refused create means, before TikTok wrote anything (the error tables of the direct post and photo post
  * pages, read 14 Dec 2026). Each refusal below names a reason TikTok checks before it takes a post.
  */
-/** TikTok's photos are "Maximum 1080p": the longest side, in pixels (docs/research/2026-12-14-media-and-networks/5-tiktok.md). */
-const TIKTOK_PHOTO_SIDE_MAX = 1080;
-
 export function classifyTikTokCreate(answer: HttpAnswer, now: Date): Exclude<Outcome, { kind: 'posted' | 'processing' }> {
   const code = codeOf(answer);
   const text = detail(answer);
@@ -203,6 +200,17 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     };
   }
 
+  /** Gives TikTok's grant back (`/v2/oauth/revoke/` with the access token; whether the refresh token ends too, TikTok's page does not say). */
+  async function revoke(ctx: BaseContext, secrets: Secrets): Promise<void> {
+    await ctx.http.request({
+      method: 'POST',
+      url: api('/v2/oauth/revoke/'),
+      ...form({ client_key: config.clientKey, client_secret: config.clientSecret, token: secrets.accessToken ?? '' }),
+      timeoutMs: CALL_TIMEOUT_MS,
+      maxBytes: 100_000,
+    });
+  }
+
   /** A read of TikTok's status for a post it named, as a check answers. */
   async function statusOf(ctx: CallContext, publishId: string): Promise<CheckAnswer> {
     const answer = await ctx.http.request({ method: 'POST', url: api('/v2/post/publish/status/fetch/'), headers: bearer(ctx.secrets), json: { publish_id: publishId }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
@@ -211,7 +219,9 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     // The person took Builtiz's access away: TikTok cannot be asked, so the person looks.
     if (code === 'scope_not_authorized' || code === 'scope_permission_missed') return 'cannot_check';
     if (answer.status !== 200 || (code !== 'ok' && code !== '')) throw new Error(`status ${detail(answer)}`);
-    return readTikTokStatus(object(json(answer).data), (postId) => (postId && ctx.account.handle ? `${profileOf(ctx.account.handle)}/video/${postId}` : profileOf(ctx.account.handle)), publishId);
+    // No name from TikTok (its account read failed at connect): no link, never one to a page that is not the account's.
+    const handle = ctx.account.handle;
+    return readTikTokStatus(object(json(answer).data), (postId) => (!handle ? '' : postId ? `${profileOf(handle)}/video/${postId}` : profileOf(handle)), publishId);
   }
 
   return {
@@ -230,7 +240,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       return url.toString();
     },
 
-    async finishConnect({ code, returnTo }, ctx): Promise<Connection> {
+    async finishConnect({ code, returnTo, alreadyHere }, ctx): Promise<Connection> {
       const call = async (request: HttpRequest) => {
         try {
           return await ctx.http.request(request);
@@ -254,8 +264,17 @@ export function tiktokConnector(config: TikTokConfig): Connector {
         if ((answer.status >= 400 && answer.status < 500) || error === 'invalid_grant') throw new ConnectRefused('took_too_long', `code ${detail(answer)}`);
         throw new ConnectRefused('network_unreachable', `code ${detail(answer)}`);
       }
+      // Refused for good after TikTok gave its grant (posting unticked, an account TikTok bars from posting): on a
+      // first connect the grant is given back, so TikTok holds no access for Builtiz the person did not end up with. Its
+      // answer does not change the refusal. Nothing is given back where a TikTok account is already here (a reconnect,
+      // or Connect pressed again), since a revoke may end that account's working sign-in too, nor for a refusal that
+      // may pass (TikTok not answering).
+      const refuse = async (refusal: ConnectRefused): Promise<never> => {
+        if (!alreadyHere) await revoke(ctx, tokens.secrets).catch(() => undefined);
+        throw refusal;
+      };
       // The person can untick posting on TikTok's page. Without it Builtiz could only read their name.
-      if (!tokens.scopes.includes('video.publish')) throw new ConnectRefused('posting_not_allowed', `granted ${tokens.scopes.join(',')}`);
+      if (!tokens.scopes.includes('video.publish')) return refuse(new ConnectRefused('posting_not_allowed', `granted ${tokens.scopes.join(',')}`));
       let read;
       try {
         read = await creatorInfo(ctx, tokens.secrets);
@@ -264,9 +283,10 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       }
       if ('answer' in read) {
         const refused = codeOf(read.answer);
-        if (refused === 'spam_risk_user_banned_from_posting') throw new ConnectRefused('account_cannot_post', `creator info ${detail(read.answer)}`);
+        if (refused === 'spam_risk_user_banned_from_posting') return refuse(new ConnectRefused('account_cannot_post', `creator info ${detail(read.answer)}`));
         // An account that cannot post more today still connects: its posts wait at their time.
-        if (refused !== 'spam_risk_too_many_posts') throw new ConnectRefused(refused.startsWith('scope') ? 'posting_not_allowed' : 'network_unreachable', `creator info ${detail(read.answer)}`);
+        if (refused.startsWith('scope')) return refuse(new ConnectRefused('posting_not_allowed', `creator info ${detail(read.answer)}`));
+        if (refused !== 'spam_risk_too_many_posts') throw new ConnectRefused('network_unreachable', `creator info ${detail(read.answer)}`);
       }
       const creator = 'creator' in read ? read.creator : null;
       return {
@@ -321,13 +341,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     },
 
     async signOut(_account, secrets, ctx) {
-      await ctx.http.request({
-        method: 'POST',
-        url: api('/v2/oauth/revoke/'),
-        ...form({ client_key: config.clientKey, client_secret: config.clientSecret, token: secrets.accessToken ?? '' }),
-        timeoutMs: CALL_TIMEOUT_MS,
-        maxBytes: 100_000,
-      });
+      await revoke(ctx, secrets);
     },
 
     async prepare(ctx, content) {
@@ -338,11 +352,12 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       if ((videos.length === 0 && photos.length === 0) || (videos.length > 0 && photos.length > 0) || videos.length > 1 || photos.length > TIKTOK_PHOTOS_MAX) {
         return { kind: 'rejected', problem: 'images_not_taken', detail: `${videos.length} videos and ${photos.length} photos` };
       }
-      // TikTok takes photos as "WebP or JPEG", "Maximum 1080p"; the media address sends files as stored, so any other is
-      // refused here, before anything is sent, rather than failing once TikTok fetches it.
+      // TikTok takes photos as "WebP or JPEG", "Maximum 1080p": the engine fits any other (the media address serves it
+      // fitted), and says the fitted size here. One that comes anyway is refused before anything is sent.
+      const fit = TIKTOK_RULES.images!.fit!;
       for (const [at, photo] of photos.entries()) {
-        if (photo.contentType !== 'image/jpeg' && photo.contentType !== 'image/webp') return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is ${photo.contentType}, and TikTok takes JPEG and WebP` };
-        if (Math.max(photo.width, photo.height) > TIKTOK_PHOTO_SIDE_MAX) return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is over ${TIKTOK_PHOTO_SIDE_MAX} pixels on a side, and TikTok takes up to 1080p` };
+        if (!fit.types.includes(photo.contentType)) return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is ${photo.contentType}, and TikTok takes JPEG and WebP` };
+        if (Math.max(photo.width, photo.height) > fit.maxSide) return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is over ${fit.maxSide} pixels on a side, and TikTok takes up to 1080p` };
       }
       if (media.some((one) => !one.url)) return { kind: 'not_sent', detail: 'a file has no address for TikTok to fetch' };
       if (overLimit('tiktok', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length TikTok takes' };

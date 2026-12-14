@@ -87,6 +87,16 @@ describe('a post the network is still finishing', () => {
     expect(await checksQueued(post.id)).toBe(1);
   });
 
+  it('is Posted with no link when the network gives no address for it', async () => {
+    const row = await connected();
+    const post = await due(row);
+    fake.next('processing');
+    await publishPost(deps, post.id);
+    fake.finishing.set('net-1', 'done_unnamed');
+    expect(await checkPost(deps, post.id)).toBe('posted');
+    expect(await read(post.id)).toMatchObject({ status: 'posted', externalId: 'fake:net-1', url: null });
+  });
+
   it('is Posted once the network says it is up, and the network was asked to make it once', async () => {
     const row = await connected();
     const post = await due(row);

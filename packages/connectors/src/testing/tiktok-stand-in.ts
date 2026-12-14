@@ -66,6 +66,10 @@ export interface TikTokStandIn {
   refreshExpiresIn: number;
   /** The scopes the next sign-in grants (a person can untick posting). */
   grantScopes: string;
+  /** The error code the account read answers with, when set (`spam_risk_user_banned_from_posting`, `internal_error`). */
+  creatorRefusal: string | null;
+  /** Access tokens given back with a revoke. */
+  revoked: string[];
   next(...steps: TikTokCreateStep[]): void;
   /** Sets a post's status as TikTok moves on. */
   finish(publishId: string, status: TikTokCreate['status'], failReason?: string): void;
@@ -79,10 +83,44 @@ export interface TikTokStandIn {
 const VISIBILITY_PUBLIC = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
 const VISIBILITY_PRIVATE = ['FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
 
+/**
+ * What TikTok says of a photo it fetches: "WebP or JPEG", "Maximum 1080p" (read here as the longer side, the stricter
+ * reading), "Maximum of 20MB". Read from the bytes, as TikTok would; anything else is refused.
+ */
+export function tiktokTakesPhoto(bytes: Buffer): { ok: true; width: number; height: number } | { ok: false; reason: 'file_format_check_failed' | 'picture_size_check_failed' } {
+  const size = photoSize(bytes);
+  if (!size) return { ok: false, reason: 'file_format_check_failed' };
+  if (bytes.length > 20_000_000 || Math.max(size.width, size.height) > 1080) return { ok: false, reason: 'picture_size_check_failed' };
+  return { ok: true, ...size };
+}
+
+function photoSize(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let at = 2;
+    while (at + 9 < bytes.length) {
+      if (bytes[at] !== 0xff) return null;
+      const marker = bytes[at + 1]!;
+      const length = bytes.readUInt16BE(at + 2);
+      // A frame header (SOF0 to SOF15, less DHT, JPG and DAC) holds the size.
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
+      at += 2 + length;
+    }
+    return null;
+  }
+  if (bytes.length > 30 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    const chunk = bytes.toString('latin1', 12, 16);
+    if (chunk === 'VP8 ') return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff };
+    if (chunk === 'VP8L') return { width: 1 + (bytes[21]! | ((bytes[22]! & 0x3f) << 8)), height: 1 + ((bytes[22]! >> 6) | (bytes[23]! << 2) | ((bytes[24]! & 0x0f) << 10)) };
+    if (chunk === 'VP8X') return { width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3) };
+  }
+  return null;
+}
+
 export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?: number } = {}): Promise<TikTokStandIn> {
   const codes = new Map<string, { scope: string; redirect: string }>();
   const script: TikTokCreateStep[] = [];
   const pending: Array<Promise<void>> = [];
+  const pairs = new Map<string, string>();
   const stand: TikTokStandIn = {
     url: '',
     clientKey: `key${randomBytes(6).toString('hex')}`,
@@ -96,6 +134,8 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
     expiresIn: 86_400,
     refreshExpiresIn: 31_536_000,
     grantScopes: 'user.info.basic,video.publish',
+    creatorRefusal: null,
+    revoked: [],
     next: (...steps) => void script.push(...steps),
     finish(publishId, status, failReason) {
       const create = stand.creates.find((one) => one.publishId === publishId);
@@ -114,6 +154,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
     const refreshToken = `rft.${randomBytes(12).toString('hex')}`;
     stand.validAccessTokens.add(accessToken);
     stand.liveRefreshTokens.add(refreshToken);
+    pairs.set(accessToken, refreshToken);
     return { access_token: accessToken, expires_in: stand.expiresIn, open_id: stand.creator.openId, refresh_expires_in: stand.refreshExpiresIn, refresh_token: refreshToken, scope: stand.grantScopes, token_type: 'Bearer' };
   };
   const apiError = (code: string, message = code) => ({ data: {}, error: { code, message, log_id: `log${randomBytes(4).toString('hex')}` } });
@@ -123,8 +164,14 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
     for (const url of urls) {
       try {
         const answer = await fetch(url, { headers: { 'user-agent': 'TikTok-Downloader-StandIn' }, redirect: 'manual' });
+        const bytes = Buffer.from(await answer.arrayBuffer());
+        // A photo TikTok would not take fails the post as TikTok's status says it (its check of the fetched file).
+        const photo = create.kind === 'photos' && answer.status === 200 ? tiktokTakesPhoto(bytes) : null;
+        if (photo && !photo.ok && create.status === 'PROCESSING_DOWNLOAD') {
+          create.status = 'FAILED';
+          create.failReason = photo.reason;
+        }
         create.fetched.push(answer.status);
-        await answer.arrayBuffer();
       } catch {
         create.fetched.push(0);
       }
@@ -187,7 +234,15 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
         return send(400, { error: 'unsupported_grant_type' });
       }
       if (request.method === 'POST' && url.pathname === '/v2/oauth/revoke/') {
-        stand.validAccessTokens.delete(new URLSearchParams(raw).get('token') ?? '');
+        const token = new URLSearchParams(raw).get('token') ?? '';
+        stand.revoked.push(token);
+        stand.validAccessTokens.delete(token);
+        // The stricter reading (TikTok's page does not say which): the person's whole grant to the app ends, every
+        // token given to them, so a test catches a revoke that would end a working sign-in.
+        for (const [access, refresh] of pairs) {
+          stand.validAccessTokens.delete(access);
+          stand.liveRefreshTokens.delete(refresh);
+        }
         return send(200, {});
       }
       if (request.method !== 'POST' || !url.pathname.startsWith('/v2/post/publish/')) return send(404, apiError('not_found'));
@@ -201,6 +256,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
       const c = stand.creator;
 
       if (url.pathname === '/v2/post/publish/creator_info/query/') {
+        if (stand.creatorRefusal) return send(stand.creatorRefusal.startsWith('spam') ? 200 : 500, apiError(stand.creatorRefusal));
         if (c.capped) return send(200, apiError('spam_risk_too_many_posts', 'The user has reached the daily post cap.'));
         return send(200, ok({ creator_avatar_url: 'https://p16.tiktokcdn.test/avatar.jpeg', creator_username: c.username, creator_nickname: c.nickname, privacy_level_options: c.private ? VISIBILITY_PRIVATE : VISIBILITY_PUBLIC, comment_disabled: c.commentsOff, duet_disabled: c.duetOff, stitch_disabled: c.stitchOff, max_video_post_duration_sec: c.maxVideoSeconds }));
       }
