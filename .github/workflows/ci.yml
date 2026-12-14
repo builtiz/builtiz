@@ -76,6 +76,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @builtiz/api exec vitest run --shard=${{ matrix.part }}/4
 
+  api-tests-done:
+    # One name for branch protection to require, whatever the number of parts: green only when every part passed.
+    # It runs even when a part failed or was cancelled, so a red part never leaves it skipped (a skipped check counts
+    # as passed).
+    if: always()
+    needs: api-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.api-tests.result }}
+        run: |
+          echo "api-tests: $RESULT"
+          test "$RESULT" = success
+
   names:
     # The founder's name never reaches GitHub (docs/public-repo.md): the pull request's commit messages and its title.
     # The title is passed as an environment value, never written into the command.
