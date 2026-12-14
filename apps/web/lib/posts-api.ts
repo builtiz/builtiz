@@ -97,7 +97,7 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
  */
 export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ posts: Post[]; existed: boolean; leftOut: ScheduleLeftOut[] }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
-  const answer = await readAs(response, isScheduled);
+  const answer = noted(await readAs(response, isScheduled), account);
   return { posts: answer.posts, existed: response.status === 200, leftOut: answer.leftOut ?? [] };
 }
 

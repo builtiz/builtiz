@@ -12,6 +12,8 @@ import type { DraftSaver } from './draft-saver';
 import { cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
+import { createAlsoHeld } from './also-held';
+import { whenPostGone, whenPostsSeen } from './posts-seen';
 import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { takenOffWords } from './post-targets';
@@ -19,7 +21,7 @@ import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
@@ -27,7 +29,6 @@ import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost,
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const ALSO_HELD = 'also-held';
-const NONE_CAN_MOVE = 'This post is posting, posted or on hold, so its time can no longer change. Nothing was changed.';
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
 
 /**
@@ -87,15 +88,26 @@ onAlsoChanged((posts, owner) => {
   }
   // A social account's count of posts on hold changed with them.
   loadSocialAccounts(true);
-  const zone = accountZone(owner, theSession().state().me?.timeZone ?? null) ?? browserZone();
-  const words = alsoHeldSentence(posts, zone, Date.now());
-  // One message, whichever of a whole post's requests answers: the next takes its place. It stays until it is
-  // closed, so the action's own message ("Moved to …", with its Undo), which comes after this one, shows over it and
-  // never erases it (lib/toast-time.ts `replacedIds`). Taken away when a later change (its Undo) sends the posts
-  // back to waiting.
-  if (words) say(words, { tone: 'news', id: ALSO_HELD, duration: Number.POSITIVE_INFINITY });
-  else if (posts.some((post) => post.state === 'scheduled')) toast.dismiss(ALSO_HELD);
+  alsoHeldFor = owner;
+  alsoHeld.named(posts);
 });
+
+// One message, whichever of a whole post's requests answers: the next takes its place. It stays until it is closed,
+// so the action's own message ("Moved to …", with its Undo), which comes after this one, shows over it and never
+// erases it (lib/toast-time.ts `replacedIds`). It names only posts it is still true of (lib/also-held.ts): one the
+// person then moves, or a later change sends back to waiting, leaves it, and it closes with the last.
+let alsoHeldFor: string | null = null;
+const alsoHeld = createAlsoHeld({
+  show: (posts) => {
+    const zone = accountZone(alsoHeldFor, theSession().state().me?.timeZone ?? null) ?? browserZone();
+    const words = alsoHeldSentence(posts, zone, Date.now());
+    if (words) say(words, { tone: 'news', id: ALSO_HELD, duration: Number.POSITIVE_INFINITY });
+  },
+  close: () => toast.dismiss(ALSO_HELD),
+  showing: () => toast.getToasts().some((shown) => shown.id === ALSO_HELD),
+});
+whenPostsSeen((rows) => alsoHeld.seen(rows));
+whenPostGone((id) => alsoHeld.gone(id));
 
 /** A post is scheduled (again): it is in Scheduled, its draft leaves Drafts, and the open draft knows. */
 function nowScheduled(post: Post, owner: string | null): void {
@@ -601,7 +613,7 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
   const rows = posts.map((post) => rowOf(post));
   const waiting = rows.filter((row) => canChangeTime(row, deps.now()));
   // None can move (each started, posted, or waits for something a new time does not end): said, never silence.
-  if (waiting.length === 0) return NONE_CAN_MOVE;
+  if (waiting.length === 0) return noneCanMoveWords(rows);
   const taken = waiting.filter((row) => moves.begin(row.id));
   if (taken.length < waiting.length) {
     for (const row of taken) moves.end(row.id);

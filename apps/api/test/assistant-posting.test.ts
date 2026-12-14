@@ -736,6 +736,34 @@ describe('email notices off (the account\'s setting)', () => {
 });
 
 describe('unschedule_post', () => {
+  it('with plans on, schedule_post that replaces a post in a full plan month frees its place: the post held for the plan goes back to waiting', async () => {
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 }, networks });
+    const { person, social, claude, draft } = await ready();
+    // Free: 15 posts a plan month on networks other than X; this person's month starts at their sign-up, so +1 to +3
+    // hours is in it and 40 days from now is not, whatever the hour this runs at.
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${person.accountId}=free` });
+    const write = async (draftId: string | undefined, hours: number, status: 'scheduled' | 'posted' | 'on_hold') => {
+      const own = draftId ?? (await handle.db.insert(drafts).values({ accountId: person.accountId }).returning())[0]!.id;
+      const [row] = await handle.db
+        .insert(posts)
+        .values({ accountId: person.accountId, draftId: own, text: `post ${hours}`, publishAt: new Date(Date.now() + hours * 3_600_000), socialAccountId: social, network: 'bluesky', status, ...(status === 'on_hold' ? { problem: 'needs_reconnecting' as const } : {}) })
+        .returning();
+      return row!.id;
+    };
+    for (let i = 0; i < 14; i += 1) await write(undefined, 1 + i / 100, 'posted');
+    // The assistant's draft has a post on hold until its account is reconnected: it keeps the month's last place.
+    const first = await write(draft.id, 2, 'on_hold');
+    const next = await write(undefined, 3, 'scheduled');
+    expect(await settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, person.accountId)).toEqual({ released: 0, held: 1 });
+    const state = async (id: string) => (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, id)))[0]!.status;
+    expect([await state(first), await state(next)]).toEqual(['on_hold', 'on_hold']);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 40 * 24 * 3_600_000).toISOString() });
+    expect(done.isError, done.text).toBe(false);
+    expect([await state(first), await state(next)]).toEqual(['canceled', 'scheduled']);
+  });
+
   it("with plans on, a place an assistant's unschedule or an Undo link frees sends the next post held for the plan back to waiting", async () => {
     // Its own API, with billing on and this person on Free: 15 posts a plan month on networks other than X.
     await api.close();

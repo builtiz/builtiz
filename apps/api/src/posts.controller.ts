@@ -97,14 +97,20 @@ export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, pl
   const end = plan ? planMonth(plan, at).next : null;
   const until = end ? cityTime(end, timeZone, new Date(now)) : '';
   // Off X and still ahead: held when the plan ended, past Free's posts a month (decided 11 Dec 2026). Its time has not come.
-  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && at.getTime() > now) {
-    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for the month ending ${until}, so it will not be posted. Move it to drafts, or choose a plan.`;
+  // Still ahead of its time: nothing has happened to it yet, so nothing is said to be posted or not. As its pane says
+  // it (the web app's `postLine`): what the plan does not cover, and Change time where a time would be covered.
+  const ahead = at.getTime() > now;
+  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && ahead) {
+    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. It does not cover this post in the month ending ${until}. Nothing was changed. Change its time, move it to drafts, or choose a plan.`;
   }
   if (plan && end && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
+    if (ahead) return `Your plan does not cover this X post in the month ending ${until}. Nothing was changed. Change its time to ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
     // Its month is over: the month running now has its own count, so no day that has passed is offered.
-    if (end.getTime() <= now) return "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.";
-    return `Your plan had no X posts left for the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
+    if (end.getTime() <= now) return 'Your plan did not cover this X post at its time. Nothing was posted. Schedule it again, or move it to drafts.';
+    return `Your plan did not cover this X post in the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
   }
+  // A plan with no X, or none known: Schedule again is refused by the same plan, so what always works is said.
+  if (ahead) return 'Your plan does not cover this post. Nothing was changed. Move it to drafts, or choose a plan.';
   return 'Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.';
 }
 
@@ -240,9 +246,13 @@ export class PostsController {
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
     switch (result.kind) {
       case 'created':
-        // Schedule again at a time in another plan month frees the place the replaced post had.
-        await this.freed(request);
-        return { posts: result.posts, leftOut: result.leftOut };
+        // Schedule again at a time in another plan month frees the place the replaced post had, and one moved behind
+        // a post held for the plan may now be the one that waits: its posts are answered as they stand after the settle.
+        // The rest of what the settle changed is `alsoChanged`.
+        const now = new Map(((await this.also(request)).alsoChanged ?? []).map((post) => [post.id, post]));
+        const own = new Set(result.posts.map((post) => post.id));
+        const others = [...now.values()].filter((post) => !own.has(post.id));
+        return { posts: result.posts.map((post) => now.get(post.id) ?? post), leftOut: result.leftOut, ...(others.length > 0 ? { alsoChanged: others } : {}) };
       case 'existing':
         response.status(200);
         return { posts: result.posts, leftOut: result.leftOut ?? [] };

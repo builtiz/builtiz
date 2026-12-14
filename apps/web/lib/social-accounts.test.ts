@@ -390,11 +390,11 @@ describe('what a post says about itself', () => {
     // Neither Connect again nor a reconnect sends it, and the screen does not know the plan: what is true on every plan.
     for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {
       // Without the month's end (an older API): no month named, never one in universal time.
-      expect(postLine(x(state))).toEqual({ words: "Your plan had no X posts left at this post's time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      expect(postLine(x(state))).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
       // With it: the person's own month, by its end in their zone.
-      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan had no X posts left for the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
+      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan did not cover this X post in the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
       // Still ahead of its time, in a month the plan has posts in: present tense, and what may still send it.
-      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('Your plan has no room for this X post in the month ending Sun, Feb 14, 9:30 AM. It is posted at its time only if your plan has room by then. You can change its time, or move it to drafts.');
+      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('Your plan does not cover this X post in the month ending Sun, Feb 14, 9:30 AM. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, or move it to drafts.');
       expect(rowNote(x(state))).toBe('Not covered by your plan');
       expect(needsYou(x(state))).toBe(true);
       // No Try again and no "Give them new times": a new time does not help it.
@@ -410,7 +410,7 @@ describe('what a post says about itself', () => {
     const held = { ...ahead('2026-12-31T23:30:00Z'), planUntil: '2027-01-14T17:30:00.000Z' };
     expect(heldAheadForPlan(held, now)).toBe(true);
     expect(postLine(held, { zone: 'America/Los_Angeles', now })).toEqual({
-      words: 'Free covers 15 posts a month on networks other than X, and none is left for the month ending Thu, Jan 14, 2027, 9:30 AM. This LinkedIn post is posted at its time only if your plan has room by then. You can change its time, move it to drafts, or choose a plan.',
+      words: 'Free covers 15 posts a month on networks other than X. It does not cover this LinkedIn post in the month ending Thu, Jan 14, 2027, 9:30 AM. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, move it to drafts, or choose a plan.',
       action: null,
       link: null,
     });
@@ -421,11 +421,11 @@ describe('what a post says about itself', () => {
     const passed = ahead('2026-12-01T09:00:00Z');
     expect(heldAheadForPlan(passed, now)).toBe(false);
     expect(heldPastItsTime(passed)).toBe(false);
-    expect(postLine({ ...passed, planUntil: '2026-12-14T17:30:00.000Z' }, { zone: 'UTC', now }).words).toBe('Your plan had no LinkedIn posts left for the month ending Mon, Dec 14, 5:30 PM. Nothing was posted. Move it to drafts.');
+    expect(postLine({ ...passed, planUntil: '2026-12-14T17:30:00.000Z' }, { zone: 'UTC', now }).words).toBe('Your plan did not cover this LinkedIn post in the month ending Mon, Dec 14, 5:30 PM. Nothing was posted. Move it to drafts.');
     // Its account disconnected: still the plan's line (a cancel can find it so, 11 Dec), never "had no posts left".
     const away = post({ network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-20T09:00:00Z', socialAccount: { id: 'sa-li', network: 'linkedin', handle: 'maya', name: 'Maya', state: 'disconnected' } });
     // With no month's end from the API, no Change time is offered, so the line does not name it.
-    expect(postLine(away, { zone: 'UTC', now }).words).toBe('Free covers 15 posts a month on networks other than X, and none is left for its month. This LinkedIn post is posted at its time only if your plan has room by then. You can move it to drafts, or choose a plan.');
+    expect(postLine(away, { zone: 'UTC', now }).words).toBe('Free covers 15 posts a month on networks other than X. It does not cover this LinkedIn post in its month. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can move it to drafts, or choose a plan.');
   });
 
   it('on hold with its account connected again: it needs the person, who picks a new time in the same pane', () => {

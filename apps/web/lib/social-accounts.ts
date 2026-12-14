@@ -484,6 +484,12 @@ export interface PostLineWords {
 type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
 
 /**
+ * What every sentence about a post waiting for the plan promises, and no more: what makes the plan cover it by its
+ * time. Said as a condition, never as a step to take: no earlier post may still be waiting.
+ */
+export const POSTS_IF_COVERED = 'Builtiz posts it at its time if an earlier post moves to drafts or to another month by then.';
+
+/**
  * When the plan month a held post was counted in ends, in the person's zone ("Mon, Dec 14, 9:30 AM"): the month is
  * the person's own (Register 11 Dec 2026, 8), which only the API knows (`Post.planUntil`). Null without it.
  */
@@ -573,20 +579,20 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       const end = planEnd(post, when);
       const month = end ? `the month ending ${end}` : 'its month';
       // Change time is offered only with the month's end from the API (lib/schedule-times.ts `canChangeTime`), so only then is it named.
-      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X, and none is left for ${month}. This ${name} post is posted at its time only if your plan has room by then. ${post.planUntil ? 'You can change its time, move it to drafts, or choose a plan.' : 'You can move it to drafts, or choose a plan.'}` };
+      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. It does not cover this ${name} post in ${month}. ${POSTS_IF_COVERED} ${post.planUntil ? 'You can change its time, move it to drafts, or choose a plan.' : 'You can move it to drafts, or choose a plan.'}` };
     }
     // An X post held ahead of its time, in a month the plan has posts in (the API sends the month's end): it comes
-    // after the ones the plan covers, and posts if the month has room by its time (a post moved to drafts or to another month, a
-    // bigger plan). Present tense: nothing has happened to it yet.
+    // after the ones the plan covers, and posts if the plan covers it by its time (a post moved to drafts or to another
+    // month, a bigger plan). Present tense: nothing has happened to it yet.
     if (post.problem === 'needs_plan' && post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > (when?.now ?? Date.now())) {
       const end = planEnd(post, when);
-      return { ...none, words: `Your plan has no room for this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. It is posted at its time only if your plan has room by then. You can change its time, or move it to drafts.` };
+      return { ...none, words: `Your plan does not cover this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.` };
     }
     if (post.problem === 'needs_plan') {
       const end = planEnd(post, when);
       // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.
-      const month = end ? ` for the month ending ${end}` : " at this post's time";
-      return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
+      const month = end ? ` in the month ending ${end}` : ' at its time';
+      return { ...none, words: `Your plan did not cover this ${name} post${month}. Nothing was posted. Move it to drafts.` };
     }
     // Paused after Builtiz went back to a copy of its data: said before anything about its account, since only the
     // person's yes sends it. Ahead of its time, one button; past it, they look on the network first, because the

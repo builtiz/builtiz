@@ -581,7 +581,7 @@ describe('plans through the API and the worker', () => {
     expect(moved.status).toBe(409);
     // On a paid plan whose month was full: the day it starts again, never "choose a plan".
     const next = new Date(Date.UTC(post.publishAt.getUTCFullYear(), post.publishAt.getUTCMonth() + 1, 1));
-    expect(moved.body.message).toBe(`Your plan had no X posts left for the month ending ${said(next)}. Nothing was posted. Schedule it for ${dayTime(next, null)} or later, or move it to drafts.`);
+    expect(moved.body.message).toBe(`Your plan did not cover this X post in the month ending ${said(next)}. Nothing was posted. Schedule it for ${dayTime(next, null)} or later, or move it to drafts.`);
     // On a plan with no X, Schedule again would be refused by the same plan: what always works.
     await onPlans([[maya, 'free']]);
     const onFree = await maya.agent.patch(`/api/posts/${post.id}`).send({ publishAt: ahead().toISOString() });
@@ -596,22 +596,28 @@ describe('plans through the API and the worker', () => {
     // Signed up on 14 Nov at 23:32 UTC: the month holding 20 Dec ends on 14 Jan, said in the person's zone.
     const free = { name: 'free' as const, limits: PLANS.free, monthFrom: new Date('2026-11-14T23:32:00.000Z') };
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-20T09:00:00.000Z' }, free, now, 'America/Los_Angeles')).toBe(
-      'Free covers 15 posts a month on networks other than X. This post is past them for the month ending Thu, Jan 14, 2027, 3:32 PM (Los Angeles time), so it will not be posted. Move it to drafts, or choose a plan.',
+      'Free covers 15 posts a month on networks other than X. It does not cover this post in the month ending Thu, Jan 14, 2027, 3:32 PM (Los Angeles time). Nothing was changed. Change its time, move it to drafts, or choose a plan.',
     );
-    // Its time passed, or X: as before.
+    // Its time passed: nothing was posted, and it is said so.
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
-    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    // X on a plan with no X, still ahead: no time would be covered, and nothing is said to be posted or not.
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan does not cover this post. Nothing was changed. Move it to drafts, or choose a plan.');
   });
 
   it("an X post held on a paid plan names the month's end while it is ahead, and never offers a time that has passed", () => {
     const now = Date.UTC(2026, 11, 11, 12);
     const builder = { name: 'builder' as const, limits: PLANS.builder, monthFrom: new Date('2026-11-14T23:32:00.000Z'), period: { startsAt: new Date('2026-11-14T23:32:00.000Z'), endsAt: new Date('2026-12-14T23:32:00.000Z'), interval: 'month' as const } };
     expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-10T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
-      'Your plan had no X posts left for the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was posted. Schedule it for Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
+      'Your plan did not cover this X post in the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was posted. Schedule it for Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
+    );
+    // Still ahead of its time: as its pane says it, with Change time, and nothing said to be posted or not.
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-12T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
+      'Your plan does not cover this X post in the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was changed. Change its time to Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
     );
     // Its month is over: a new one has room, so no day is offered.
     expect(planHoldRefusal({ network: 'x', publishAt: '2026-11-10T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
-      "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.",
+      'Your plan did not cover this X post at its time. Nothing was posted. Schedule it again, or move it to drafts.',
     );
   });
 
@@ -909,7 +915,7 @@ describe('plans through the API and the worker', () => {
     // Held for the plan, its words no longer change: the plan's own sentence.
     const again = await edit(linked.id, linkedPost, 'do read https://builtiz.com');
     expect(again.status, JSON.stringify(again.body)).toBe(409);
-    expect(again.body.message).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(again.body.message).toBe('Your plan does not cover this post. Nothing was changed. Move it to drafts, or choose a plan.');
     // A new time still moves it, link and all; it stays waiting for the plan.
     const moved = await maya.agent.patch(`/api/posts/${linkedPost}`).send({ publishAt: new Date(at.getTime() + 60_000).toISOString() });
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);

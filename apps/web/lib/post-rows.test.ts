@@ -57,7 +57,7 @@ describe('the post pane, one row per account', () => {
       const held = post({ ...X, state }, { state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-10T12:00:00.000Z' });
       const [row] = postRows([held]);
       expect(row?.next).toBeNull();
-      expect(row?.line).toEqual({ words: "Your plan had no X posts left at this post's time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      expect(row?.line).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
     }
     // Beside a failed post, the failed one still offers it: only the plan's hold does not.
     const rows = postRows([post({ id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' }, { state: 'on_hold', problem: 'needs_plan' }), post(LINKED, { id: 'p-l', state: 'failed', problem: 'refused' })]);

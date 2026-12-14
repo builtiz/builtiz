@@ -258,7 +258,7 @@ export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: D
  * A failed post that may still turn out posted: a try armed within `LATE_SUCCESS_MINUTES` whose outcome is not one
  * that sent nothing. The plan counts it, so a late success never takes a post past the month's count.
  */
-const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
+export const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
 
 /**
  * A post that is on its way or went (never canceled, nor failed for good), and not held because the plan did not

@@ -51,6 +51,8 @@ export interface Scheduled {
   posts: Post[];
   /** Missing from an API older than the web app (they deploy apart): read as none. */
   leftOut?: ScheduleLeftOut[];
+  /** As `Post.alsoChanged`: the account's other posts the plan's settle changed (Schedule again can free a place). */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Move to drafts for one post: the draft it came from. */
@@ -422,7 +424,8 @@ export function isScheduled(value: unknown): value is Scheduled {
     isRecord(value) &&
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
-    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
+    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut))) &&
+    hasAlsoChanged(value)
   );
 }
 

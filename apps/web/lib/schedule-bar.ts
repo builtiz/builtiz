@@ -80,7 +80,7 @@ export function nextOpenWords(at: number, zone: string, now = at): string {
   return `Next open time: ${day}, ${timeWords(at, zone)}`;
 }
 
-/** A plan month with no posts left, from the check before Schedule: its start, and the moment the count starts again. */
+/** A plan month the plan covers no more posts in, from the check before Schedule: its start, and the moment the count starts again. */
 export interface FullMonth {
   from: number;
   until: number;
@@ -150,7 +150,7 @@ export function openTimeWithRoom(offered: number, known: readonly FullMonth[], z
 
 /** The second line when the open time was moved past a full month: why it is so far away. */
 export function roomFromWords(until: number, zone: string, now: number): string {
-  return `Your plan has no posts left until ${whenWords(until, zone, now)}. This is the first open time after that.`;
+  return `Your plan does not cover more posts before ${whenWords(until, zone, now)}. This is the first open time after that.`;
 }
 
 // ---------------------------------------------------------------------------------------------------------

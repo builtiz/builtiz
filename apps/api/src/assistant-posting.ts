@@ -299,6 +299,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by);
   switch (result.kind) {
     case 'created': {
+      // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
+      await deps.changed?.(assistant.accountId);
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
       // web app's 15 seconds, and it would be told to try again for a post that is already going.
       if (undo) await Promise.race([emailUndo(deps, assistant, writtenPosts, undo, timeZone, now), new Promise((resolve) => setTimeout(resolve, UNDO_EMAIL_WAIT_MS).unref())]);
