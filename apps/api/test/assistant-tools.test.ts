@@ -188,7 +188,7 @@ describe('without sign-in', () => {
     expect(short.isError).toBe(false);
     expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
     const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
-    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord and YouTube\. It is too long for Bluesky and X\. Nothing was saved\./);
+    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram and Discord\. It is too long for Bluesky and X\. Nothing was saved\./);
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);

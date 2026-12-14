@@ -237,7 +237,7 @@ export interface HttpRequest {
   json?: unknown;
   bytes?: Uint8Array;
   /**
-   * Bytes read as they are sent, never held whole (a video of up to 1.5 GB on a worker with 512 MB): `length` is
+   * Bytes read as they are sent, never held whole (a video of up to 1 GB on a worker with 512 MB): `length` is
    * sent as the body's size, and the stream must hold exactly that many bytes.
    */
   stream?: { length: number; body: AsyncIterable<Uint8Array> };

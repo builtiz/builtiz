@@ -265,7 +265,7 @@ async function record(
         const [posted] = await db
           .update(posts)
           // The words the network holds, when an earlier try posted words the person changed afterwards.
-          .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, ...(more.text !== undefined ? { text: more.text } : {}) })
+          .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, uploadSessionUrl: null, ...(more.text !== undefined ? { text: more.text } : {}) })
           // Also a post the restore's check held as not found while this send was still at the network (the settle
           // step closed its try): the network's own answer wins, so the person is never asked to post it again.
           .where(and(eq(posts.id, postId), or(inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[]), and(eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused')))))
@@ -418,6 +418,13 @@ export async function checkPost(
     return inTransaction(deps.db, async ({ db, executor }) => {
       const [back] = await db.update(posts).set({ status: 'scheduled', notBefore: sql`now()` }).where(unsettled).returning({ notBefore: posts.notBefore, lane: publishLane });
       if (!back?.notBefore) return 'skipped' as const;
+      // The upload says it still waits for bytes, so no earlier try made a video: one upload per post, opened before
+      // its first byte. Those tries are settled as not sent, so a try that has to open a new upload (Update post, a
+      // move to another channel, an upload that ended) is not stopped by a read for a video that cannot exist.
+      await db
+        .update(publishAttempts)
+        .set({ outcome: 'not_sent' })
+        .where(and(eq(publishAttempts.postId, postId), sql`${publishAttempts.armedAt} is not null`, or(isNull(publishAttempts.outcome), eq(publishAttempts.outcome, 'unknown'))));
       await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
       return 'resumed' as const;
     });

@@ -34,9 +34,11 @@ export function YoutubeFields({ details, video, onChange }: { details: Details; 
           <label htmlFor={`${ids}-title`} className="text-body font-semibold">
             Title
           </label>
-          <span className={length > YOUTUBE_TITLE_MAX ? 'text-xs text-not-posted-foreground tabular-nums' : 'text-xs text-muted-foreground tabular-nums'}>{`${length} of ${YOUTUBE_TITLE_MAX}`}</span>
+          <span id={`${ids}-count`} className={length > YOUTUBE_TITLE_MAX ? 'text-xs text-not-posted-foreground tabular-nums' : 'text-xs text-muted-foreground tabular-nums'}>{`${length} of ${YOUTUBE_TITLE_MAX}`}</span>
         </div>
-        <Input id={`${ids}-title`} value={title} placeholder="What the video is about" onChange={(event) => set({ videoTitle: event.target.value })} aria-describedby={`${ids}-about`} />
+        {/* Room past YouTube's 100 to see the count go over, never past the 200 the API saves: a long paste is cut here
+            rather than refusing every save of the draft. */}
+        <Input id={`${ids}-title`} value={title} maxLength={YOUTUBE_TITLE_MAX * 2} placeholder="What the video is about" onChange={(event) => set({ videoTitle: event.target.value })} aria-describedby={`${ids}-count ${ids}-about`} />
         <p id={`${ids}-about`} className="text-xs text-muted-foreground">
           {"The words above are the video's description."}
         </p>

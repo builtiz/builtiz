@@ -16,7 +16,7 @@ import type { NetworkRules } from '../rules-shape.js';
 export const YOUTUBE_DESCRIPTION_MAX_BYTES = 5000;
 /** "The property value has a maximum length of 100 characters" (videos resource, `snippet.title`). */
 export const YOUTUBE_TITLE_MAX = 100;
-/** Builtiz's own cap on a stored video (the video base's 1.5 GB) is far under YouTube's 256 GB. */
+/** Builtiz's own cap on a stored video (the video base's 1 GB) is far under YouTube's 256 GB. */
 export const YOUTUBE_VIDEO_MAX_BYTES = 256 * 1024 ** 3;
 /** YouTube takes up to 12 hours (YouTube Help, "Upload videos longer than 15 minutes"). */
 export const YOUTUBE_VIDEO_MAX_MS = 12 * 3_600_000;

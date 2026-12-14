@@ -12,6 +12,7 @@ import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { cancel } from '../src/posts.js';
 import { checkPost, MAX_RESUMES, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
 import { freshDb, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
@@ -192,7 +193,7 @@ describe('YouTube posting, exactly once', () => {
     expect(yt.videos[0]!.sha256).toBe(sha256);
   });
 
-  it('uses the upload it opened when the worker died before sending a byte', async () => {
+  it('uses the upload it opened when the worker died before the try was armed', async () => {
     const { id, sha256 } = await videoPost();
     yt.nextBytes('cut');
     expect(await publishPost(deps, id)).toBe('unconfirmed');
@@ -275,6 +276,68 @@ describe('YouTube posting, exactly once', () => {
     expect(yt.videos).toHaveLength(1);
     expect(yt.videos[0]!.sha256).toBe(sha256);
     await noSessionShown(id);
+  });
+
+  it('opens a new upload with the new words after a cut upload was resumed and then changed, and posts once', async () => {
+    const { id } = await videoPost();
+    yt.nextBytes('cut');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('resumed');
+    // What Update post and a move to another channel do to the row (youtube-drafts.test.ts calls them for real):
+    // the upload opened for the old words is forgotten.
+    await handle.db.update(posts).set({ text: 'Changed after the cut', networkDetails: { ...DETAILS, videoTitle: 'A changed title' }, uploadSessionUrl: null, notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(yt.starts).toBe(2);
+    expect(yt.videos).toHaveLength(1);
+    expect(yt.videos[0]!.title).toBe('A changed title');
+    expect((await row(id)).problem).toBeNull();
+  });
+
+  it('forgets the upload once a try finds the video already there', async () => {
+    const { id } = await videoPost();
+    yt.nextBytes('lost_reply');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    // Put back to be sent, as a lost run is: the try reads the upload first and finds the video made.
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(yt.videos).toHaveLength(1);
+    expect((await row(id)).uploadSessionUrl).toBeNull();
+  });
+
+  it('two checks that both read the upload as waiting put the post back once, and it posts once', async () => {
+    const { id, sha256 } = await videoPost();
+    yt.nextBytes('cut');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    const answers = await Promise.all([checkPost(deps, id), checkPost(deps, id)]);
+    expect(answers.sort()).toEqual(['resumed', 'skipped']);
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(yt.starts).toBe(1);
+    expect(yt.videos).toHaveLength(1);
+    expect(yt.videos[0]!.sha256).toBe(sha256);
+  });
+
+  it('forgets the upload when the post is moved to drafts', async () => {
+    const { id } = await videoPost();
+    yt.nextBytes('cut');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('resumed');
+    expect(await cancel(handle.db, social.accountId, id)).toMatchObject({ kind: 'done' });
+    expect((await row(id)).uploadSessionUrl).toBeNull();
+  });
+
+  it('opens a new upload when a resumed upload has ended, and posts once', async () => {
+    const { id, sha256 } = await videoPost();
+    yt.nextBytes('cut');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('resumed');
+    yt.nextBytes('session_ends');
+    expect(await publishPost(deps, id)).toBe('not_sent');
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(yt.starts).toBe(2);
+    expect(yt.videos).toHaveLength(1);
+    expect(yt.videos[0]!.sha256).toBe(sha256);
   });
 
   it("holds the post until midnight Pacific when Builtiz's uploads for the day are spent", async () => {

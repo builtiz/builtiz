@@ -116,7 +116,7 @@ describe('YouTube details on a draft, and at Schedule', () => {
     }
     const session = async (id: string) => (await handle.db.select({ at: posts.uploadSessionUrl, details: posts.networkDetails }).from(posts).where(eq(posts.id, id)))[0]!;
 
-    it('Update post forgets the upload, so the next try opens a new one with the new title', async () => {
+    it('Update post forgets the upload and keeps the new title (youtube.test.ts sends the next try)', async () => {
       const me = await api.person();
       const { id, revision } = await partwayPost(me);
       await me.agent.post(`/api/posts/${id}/update`).send({ revision }).expect(200);

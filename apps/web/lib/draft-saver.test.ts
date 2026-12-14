@@ -1103,6 +1103,30 @@ describe("a draft's images are part of what posts", () => {
     expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', networkDetails: { youtube: null }, revision: 2 });
   });
 
+  it('a YouTube title is sent as the API stores it, so a pasted NUL never stops the words from saving', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week\u000012' } } });
+    await settle(800);
+    expect(server.sent.at(-1)).toMatchObject({ networkDetails: { youtube: { videoTitle: 'Week12' } } });
+    saver.change({ text: 'shared, changed' });
+    await settle(800);
+    expect(server.drafts.get('a')!.text).toBe('shared, changed');
+    expect(saver.snapshot().saveState).toBe('saved');
+  });
+
+  it("a new draft with only YouTube's details is unsaved, and is created", async () => {
+    const { saver, server } = setup();
+    await saver.open(null);
+    saver.change({ networkDetails: { youtube: { madeForKids: false } } });
+    expect(saver.snapshot().saveState).toBe('unsaved');
+    await settle(800);
+    // Made with its words first, then its details, as with images and versions.
+    expect(server.calls).toEqual(['create id-1', 'save id-1 r1']);
+    expect(server.drafts.get('id-1')!.networkDetails).toEqual({ youtube: { madeForKids: false } });
+  });
+
   it("a save's answer arriving while the YouTube title is typed keeps what was typed", async () => {
     const { saver, server } = setup();
     server.put({ id: 'a', text: 'shared' });

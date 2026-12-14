@@ -458,7 +458,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
   const isSaved = () =>
     created
       ? title === saved.title && text === saved.text && sameVersions(versions, saved.versions) && sameMedia(media, saved.media) && sameChoices(mediaChoices, saved.mediaChoices) && sameDetails(networkDetails, saved.networkDetails) && sameFormatted({ formattedWords, versions }, saved)
-      : title === '' && text === '' && Object.keys(versions).length === 0 && media.length === 0;
+      : title === '' && text === '' && Object.keys(versions).length === 0 && media.length === 0 && Object.keys(networkDetails).length === 0;
   const tooLong = () => deps.storedLength(text) > deps.textMax || Object.values(versions).some((words) => typeof words === 'string' && deps.storedLength(words) > deps.textMax);
   /** Kept text differs from a draft the API holds. Kept text from before versions is judged by its words only. */
   const keptDiffers = (kept: KeptText, draft: Pick<Draft, 'title' | 'text' | 'versions' | 'media' | 'mediaChoices' | 'networkDetails' | 'formatted' | 'formattedVersions'>) =>
@@ -497,6 +497,10 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     const typed = { title, text, versions, media, mediaChoices, networkDetails, formattedWords };
     const sent = { title: deps.storable(typed.title), text: deps.storable(typed.text) };
     const sentVersions: DraftVersions = Object.fromEntries(Object.entries(typed.versions).map(([network, words]) => [network, deps.storable(words as string)]));
+    // A title is sent as the API stores it, as the words are: a pasted NUL or half an emoji never refuses the save.
+    const sentDetails: NetworkDetails = Object.fromEntries(
+      Object.entries(typed.networkDetails).map(([network, one]) => [network, one && typeof one.videoTitle === 'string' ? { ...one, videoTitle: deps.storable(one.videoTitle) } : one]),
+    );
     try {
       let answer: Draft;
       if (!created) {
@@ -533,7 +537,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         const change = versionChange(saved.versions, sentVersions);
         const images = sameMedia(saved.media, typed.media) ? null : typed.media.map((image) => ({ id: image.id, description: deps.storable(image.description) }));
         const choices = choiceChange(saved.mediaChoices, typed.mediaChoices);
-        const details = detailsChange(saved.networkDetails, typed.networkDetails);
+        const details = detailsChange(saved.networkDetails, sentDetails);
         const flags = formattedChange(saved, { formattedWords: typed.formattedWords, versions: sentVersions });
         answer = await deps.api.save(id as string, { ...sent, ...(change ? { versions: change } : {}), ...(images ? { media: images } : {}), ...(choices ? { mediaChoices: choices } : {}), ...(details ? { networkDetails: details } : {}), ...(flags ?? {}), revision: revision as number });
         revision = answer.revision;
@@ -551,7 +555,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         media: sameMedia(answered.media, typed.media) ? typed.media : answered.media,
         mediaChoices: sameChoices(answered.mediaChoices, typed.mediaChoices) ? typed.mediaChoices : answered.mediaChoices,
         // Compared after the API kept only what it reads, so a field it does not know never starts a second save.
-        networkDetails: sameDetails(answered.networkDetails, typed.networkDetails) ? typed.networkDetails : answered.networkDetails,
+        networkDetails: sameDetails(answered.networkDetails, sentDetails) ? typed.networkDetails : answered.networkDetails,
         // A first save makes the draft without flags: they follow in the next save, like its versions.
         formattedWords: sameFormatted({ formattedWords: formattedOf(answer), versions: answer.versions }, { formattedWords: typed.formattedWords, versions: sentVersions }) ? typed.formattedWords : formattedOf(answer),
       };
@@ -575,7 +579,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         } catch {
           // The choice below still works without the other text.
         }
-        if (newest && newest.title === sent.title && newest.text === sent.text && sameVersions(newest.versions, sentVersions) && sameMedia(newest.media ?? [], typed.media) && sameChoices(newest.mediaChoices ?? {}, typed.mediaChoices) && sameDetails(newest.networkDetails ?? {}, typed.networkDetails) && sameFormatted({ formattedWords: formattedOf(newest), versions: newest.versions }, { formattedWords: typed.formattedWords, versions: sentVersions })) {
+        if (newest && newest.title === sent.title && newest.text === sent.text && sameVersions(newest.versions, sentVersions) && sameMedia(newest.media ?? [], typed.media) && sameChoices(newest.mediaChoices ?? {}, typed.mediaChoices) && sameDetails(newest.networkDetails ?? {}, sentDetails) && sameFormatted({ formattedWords: formattedOf(newest), versions: newest.versions }, { formattedWords: typed.formattedWords, versions: sentVersions })) {
           // The API already holds exactly this text: an earlier save of it got there first (from a screen
           // just left, or a save whose answer was lost). Nothing differs, so there is nothing to ask.
           revision = newest.revision;
