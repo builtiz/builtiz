@@ -226,14 +226,14 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     'get_draft',
     {
       title: 'Read a draft',
-      description: "Reads one draft: its title, its words, each network's own words, its social accounts and its posts. Send its revision to update_draft.",
+      description: "Reads one draft: its title, words, each network's own words, its images' descriptions, its social accounts and its posts. Send its revision to update_draft.",
       inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { ...READ, title: 'Read a draft' },
     },
     forAssistant('get_draft', async (assistant, { id }: { id: string }) => {
       const draft = await readDraft(db, assistant.accountId, id.toLowerCase());
       if (!draft) return refuse("Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.");
-      return answer(`Here is the draft. Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id)) });
+      return answer(`Here is the draft. ${imagesLine(draft)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id)) });
     }),
   );
 
@@ -522,6 +522,7 @@ function draftData(draft: Draft, link: string): Record<string, unknown> {
     title: draft.title,
     text: draft.text,
     versions: draft.versions,
+    images: imagesData(draft.media),
     socialAccountIds: draft.socialAccountIds,
     revision: draft.revision,
     updatedAt: draft.updatedAt,
@@ -530,12 +531,26 @@ function draftData(draft: Draft, link: string): Record<string, unknown> {
   };
 }
 
+/**
+ * A draft's or a post's images as an assistant reads them: how many, in order, and each one's description. Never a
+ * file's id or address: an assistant cannot add, remove or reorder images, and has no use for either.
+ */
+function imagesData(media: Draft['media']): Array<{ description: string }> {
+  return (media ?? []).map((one) => ({ description: one.description }));
+}
+
+/** One sentence when a draft has images, so the assistant tells the person the post is more than its words. */
+function imagesLine(draft: Draft): string {
+  const n = draft.media?.length ?? 0;
+  return n === 0 ? '' : `It has ${count(n, 'image', 'images')}, which only the person can add or change in Builtiz. `;
+}
+
 function postData(post: Post | PostSummary, link: string): Record<string, unknown> {
   return {
     id: post.id,
     draftId: post.draftId,
     title: post.title,
-    ...('text' in post ? { text: post.text } : { excerpt: post.excerpt }),
+    ...('text' in post ? { text: post.text, images: imagesData(post.media) } : { excerpt: post.excerpt }),
     state: post.state,
     publishAt: post.publishAt,
     postedAt: post.postedAt,

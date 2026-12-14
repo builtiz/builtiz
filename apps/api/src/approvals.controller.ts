@@ -7,6 +7,7 @@ import { currentAccount } from './account.js';
 import { cancelMany, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
 import { reportError } from './error-reports.js';
 import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
+import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
 import { readPost, withPlanUntil } from './posts.js';
 import type { Networks } from './networks/social-accounts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
@@ -20,6 +21,7 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
 @Controller()
 export class ApprovalsController {
   private readonly check: CheckPlace;
+  private readonly readFirst: ReadFirst;
 
   constructor(
     @Inject(DB) private readonly db: Database,
@@ -27,6 +29,7 @@ export class ApprovalsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+    this.readFirst = readBeforeNewPost(networks, READ_FIRST_MS, 'person', queue);
   }
 
   @Get('approvals')
@@ -63,7 +66,7 @@ export class ApprovalsController {
       return { id: (id as string).toLowerCase(), revision: revision as number, publishAt: new Date(publishAt as string), socialAccountIds: (socialAccountIds as string[]).map((s) => s.toLowerCase()) };
     });
     if (new Set(items.map((item) => item.id)).size !== items.length) throw new BadRequestException(`The same draft was sent twice. ${nothing} Send each draft once.`);
-    const results = await scheduleMany(this.db, this.queue, currentAccount(request), items, this.check);
+    const results = await scheduleMany(this.db, this.queue, currentAccount(request), items, this.check, this.readFirst);
     // A post scheduled again into another plan month frees the place it had: the next post held for the plan goes back to waiting.
     // One scheduled behind a post held for the plan may now be the one that waits: each is answered as it stands after the settle.
     if (!results.some((one) => one.outcome === 'scheduled')) return { results };

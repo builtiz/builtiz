@@ -40,7 +40,7 @@ The 25 Nov tables `country_rules` and `country_plan_limits` are not built: since
 
 Normalised so the rest of Builtiz never sees a provider's words. Events are `provider_state` (the subscription's whole state, applied if newer), `refund_approved`, `chargeback`, `ignored`.
 
-- `verifyWebhook(rawBody, headers)`: an event or a refusal. Paddle: `Paddle-Signature` `ts` and one or more `h1`, HMAC-SHA256 of `ts:body`, constant-time, with a tolerance that also passes the provider's re-signed retries (checked on the sandbox). Dodo: Standard Webhooks.
+- `verifyWebhook(rawBody, headers)`: an event or a refusal. Paddle: `Paddle-Signature` `ts` and one or more `h1`, HMAC-SHA256 of `ts:body`, constant-time, within 60 seconds either way (Paddle signs each retry anew, seen on the sandbox 13 Dec; live unchecked). Dodo: Standard Webhooks.
 - `prices(country)`: each plan and interval, formatted, for a country code (never the visitor's IP).
 - `startCheckout(account, plan, interval)`: a provider transaction made on the server; the app opens it by id.
 - `subscription(id)` and `checkoutResult(transactionId, account)`: the provider's current state, to fill the gap of a slow webhook; the transaction must carry the signed-in account's id.

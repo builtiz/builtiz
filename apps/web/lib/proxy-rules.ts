@@ -48,7 +48,20 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all' };
+  | {
+      kind: 'forward';
+      path: string;
+      hasBody: boolean;
+      search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all';
+      /** The one answer that is not JSON: a stored image, for its owner's screen (`isStoredImage`). */
+      answers?: 'image';
+    };
+
+/** The types Builtiz stores an image as (the worker converts every upload to one). Nothing else is passed back as an image: never SVG or a page. */
+const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif']);
+export function isStoredImage(contentType: string | null): boolean {
+  return contentType !== null && STORED_IMAGE_TYPES.has(contentType.trim().toLowerCase());
+}
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
@@ -75,6 +88,7 @@ const draftNotFound = (method: string): Plan => ({
   status: 404,
   message: method === 'GET' || method === 'HEAD' ? "Builtiz couldn't find this draft. It may have been deleted." : "Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.",
 });
+const MEDIA_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this image. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const ASSISTANT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this AI assistant. It may already be disconnected." };
 const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
@@ -146,6 +160,18 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
     return draftNotFound(method);
+  }
+  // Images: the browser asks where to send a file, sends it straight to storage, then says it is done. The file
+  // itself comes back only to its signed-in owner.
+  if (area === 'media') {
+    const [id, action, ...more] = rest;
+    if (more.length > 0) return MEDIA_NOT_FOUND;
+    if (id === undefined) return method === 'POST' ? { kind: 'forward', path: '/api/media', hasBody: true, search: 'none' } : MEDIA_NOT_FOUND;
+    if (!UUID.test(id)) return MEDIA_NOT_FOUND;
+    if (action === undefined) return method === 'GET' || method === 'DELETE' ? { kind: 'forward', path: `/api/media/${id}`, hasBody: false, search: 'none' } : MEDIA_NOT_FOUND;
+    if (action === 'done' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/done`, hasBody: true, search: 'none' };
+    if (action === 'file' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/file`, hasBody: false, search: 'none', answers: 'image' };
+    return MEDIA_NOT_FOUND;
   }
   if (area === 'posts') {
     const [id, action, ...more] = rest;

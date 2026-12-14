@@ -7,15 +7,20 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * JSON parsed and written again.
  *
  * No SDK: the check is these lines with `node:crypto`. Paddle's SDK allows 5 seconds between `ts` and now; Builtiz
- * allows `SIGNATURE_TOLERANCE_SECONDS` either way, since a retry may carry its first signing time (live retries span
- * two days: checked on the sandbox, and the window narrowed then if Paddle signs each retry anew). A replay inside
- * the window changes nothing: each event is recorded once by its id.
+ * allows `SIGNATURE_TOLERANCE_SECONDS` either way: room for this clock and Paddle's to differ, and for the delivery's
+ * own time on the way. Paddle signs each retry anew (seen on the sandbox, 13 Dec 2026:
+ * `docs/research/2026-12-08-billing/sandbox-checks.md`), so the window needs no room for a retry, and a delivery
+ * that was slow on its way is sent again with a new signing time (seen on the sandbox only; live is unchecked). A
+ * clock steadily more than the window from Paddle's refuses every delivery until it is set right, and is reported
+ * (`BILLING_WEBHOOK_CLOCK`, `webhook.ts`; `docs/architecture.md`, Known gaps).
+ * A replay inside the window changes nothing: each event is recorded once by its id.
  */
-export const SIGNATURE_TOLERANCE_SECONDS = 300;
+export const SIGNATURE_TOLERANCE_SECONDS = 60;
 
 /**
  * `signedSecondsAgo`: how long before it came a refused delivery was signed (negative: signed ahead of this clock).
- * Only a time, so the log may say it: on the sandbox it shows whether a retry keeps its first signing time.
+ * `old`: Paddle signed it, outside the window. `mismatch`: not signed with the destination's secret, whatever its time.
+ * Only a time, so the log may say it: it showed on the sandbox that a retry is signed anew, and shows a clock that differs.
  */
 export type SignatureCheck = { ok: true } | { ok: false; why: 'missing' | 'shape' } | { ok: false; why: 'old' | 'mismatch'; signedSecondsAgo: number };
 
@@ -42,17 +47,22 @@ export function verifyPaddleSignature(rawBody: Buffer, header: string | string[]
     // Any other key is a later scheme of Paddle's: left alone, as its SDK does.
   }
   if (ts === undefined || !/^[0-9]{1,12}$/.test(ts) || signatures.length === 0 || signatures.length > 4) return { ok: false, why: 'shape' };
+  // In whole seconds, as the log says it: the refusal and its line never disagree at the window's edge.
   const signedSecondsAgo = Math.floor(nowMs / 1000) - Number(ts);
-  if (Math.abs(nowMs / 1000 - Number(ts)) > SIGNATURE_TOLERANCE_SECONDS) return { ok: false, why: 'old', signedSecondsAgo };
+  // The signature first, the time after: anyone can write a time into the header, so `old` is said only of a
+  // delivery Paddle signed (the clock alarm counts on it, `webhook.ts`).
+  let signed = false;
   for (const secret of secrets) {
     const expected = createHmac('sha256', secret).update(`${ts}:`, 'utf8').update(rawBody).digest();
     for (const given of signatures) {
       const bytes = Buffer.from(given, 'hex');
       // Both are 32 bytes here (`HEX64`), so the comparison is constant time.
-      if (bytes.length === expected.length && timingSafeEqual(bytes, expected)) return { ok: true };
+      if (bytes.length === expected.length && timingSafeEqual(bytes, expected)) signed = true;
     }
   }
-  return { ok: false, why: 'mismatch', signedSecondsAgo };
+  if (!signed) return { ok: false, why: 'mismatch', signedSecondsAgo };
+  if (Math.abs(signedSecondsAgo) > SIGNATURE_TOLERANCE_SECONDS) return { ok: false, why: 'old', signedSecondsAgo };
+  return { ok: true };
 }
 
 /** A header as Paddle signs, for the stand-in and the tests. */

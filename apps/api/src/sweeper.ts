@@ -28,6 +28,8 @@ export interface SweepResult {
   limited: number;
   /** Posts more than 24 hours late whose last try was "not sent", failed. */
   unreachable: number;
+  /** Posts still being checked 24 hours after their last try, handed to the person (`unclear`). */
+  unclear: number;
   /** Unconfirmed posts given a fresh check. */
   checks: number;
 }
@@ -128,7 +130,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     const at = new Date(r.at);
     if (r.status === 'failed') sendEvent(deps.db, r.account_id, 'post_failed', { post_id: r.id, network: countedNetwork(r.network), reason: 'network_unreachable', retryable: true }, { seed: `late:${r.id}:${at.toISOString()}`, at });
     else sendEvent(deps.db, r.account_id, 'post_on_hold', { post_id: r.id, network: countedNetwork(r.network), reason: r.problem === 'limited_too_late' ? 'limited_too_late' : 'too_late' }, { seed: `late:${r.id}:${at.toISOString()}`, at });
-    const told = late.get(r.account_id) ?? { accountId: r.account_id, tooLate: 0, unreachable: 0 };
+    const told = late.get(r.account_id) ?? { accountId: r.account_id, tooLate: 0, unreachable: 0, unclear: 0 };
     if (r.status === 'failed') told.unreachable += 1;
     else if (r.problem === 'limited_too_late') told.limitedOn = { ...told.limitedOn, [r.network]: (told.limitedOn?.[r.network] ?? 0) + 1 };
     else told.tooLate += 1;
@@ -140,8 +142,38 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
 
   // The steps after the stop run inside one function, so the people whose posts were stopped are told even when a
   // later step fails (a lock that times out, a dropped connection): the next sweep finds nothing left to stop, and
-  // would tell nobody.
+  // would tell nobody. The hand-over below is one of them: it runs after the stop has committed.
   const rest = async () => {
+    // A post still being checked 24 hours after its last try (or after a restore, when that came later): the reads
+    // keep failing, and an hourly read without end tells the person nothing (Register 13 Dec 2026, 28). It is handed to
+    // them: the screen asks whether the post is there, no more reads are queued, and the owner gets the email. Counted
+    // from the last try, never `requeued_at`, which every hourly check moves. Not while Builtiz paused posting: the
+    // settle step of a restore reads such a post first. Never a post on Builtiz's test network (no social account): it
+    // has no line or button to answer on. A post handed over is counted for its account before any later step runs.
+    const asked = deps.paused?.() ? [] : await inTransaction(deps.db, async ({ executor }) => {
+      const { rows } = await executor.executeSql(
+        `update posts set problem = 'unclear'
+         where id in (
+           select p.id from posts p
+           where p.status = 'unconfirmed' and p.problem is distinct from 'unclear' and p.social_account_id is not null
+             and greatest(
+               (select max(coalesce(a.armed_at, a.claimed_at)) from publish_attempts a where a.post_id = p.id),
+               p.restored_at) <= now() - make_interval(hours => $1)
+           order by p.publish_at
+           limit $2
+           for update of p skip locked)
+           and status = 'unconfirmed' and problem is distinct from 'unclear'
+         returning id, account_id`,
+        [TOO_LATE_HOURS, LATE_BATCH],
+      );
+      return rows as Array<{ id: string; account_id: string }>;
+    });
+    for (const r of asked) {
+      const told = late.get(r.account_id) ?? { accountId: r.account_id, tooLate: 0, unreachable: 0, unclear: 0 };
+      told.unclear += 1;
+      late.set(r.account_id, told);
+    }
+    const unclear = asked.length;
 
     // The late drain: a post on a social account that missed its moment (its time, or a wait that ended) by more than
     // 10 minutes can no longer be claimed. Each gets a new moment: the first now, or 30 minutes behind the last moment
@@ -210,12 +242,12 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
       for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);
       return rows.length;
     });
-    return { requeued, spaced, checks };
+    return { requeued, spaced, checks, unclear };
   };
 
   try {
-    const { requeued, spaced, checks } = await rest();
-    return { released, unconfirmed, requeued, spaced, tooLate, limited, unreachable, checks };
+    const { requeued, spaced, checks, unclear } = await rest();
+    return { released, unconfirmed, requeued, spaced, tooLate, limited, unreachable, unclear, checks };
   } finally {
     // Told last, one account at a time: a slow mail server holds up no post, and a failure to tell never undoes the sweep.
     for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));

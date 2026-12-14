@@ -20,6 +20,7 @@ import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
+import { READ_FIRST_MS, readBeforeNewPost } from './read-before-new-post.js';
 import { UndoLinksController } from './undo-links.controller.js';
 import { settleAfterChange, settleAfterChangeKnown } from './billing/billing-job.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
@@ -31,7 +32,9 @@ import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
-import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS } from './tokens.js';
+import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS, STORAGE } from './tokens.js';
+import { MediaController } from './media/media.controller.js';
+import type { Storage } from './media/storage.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
 import { errorReportsOn, reportError } from './error-reports.js';
@@ -58,6 +61,8 @@ export interface AppDeps {
   statusKeptMs?: number;
   /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
   billingWebhook?: WebhookDeps;
+  /** Where uploaded images are kept. Undefined: this copy runs text only, and uploads answer a plain refusal. */
+  storage?: Storage;
 }
 
 @Module({})
@@ -65,7 +70,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, ToolsController, UndoLinksController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
@@ -74,6 +79,7 @@ export class AppModule {
         { provide: MAILER, useValue: deps.mailer },
         { provide: STATUS_KEPT_MS, useValue: deps.statusKeptMs ?? 0 },
         { provide: NETWORKS, useValue: deps.networks },
+        { provide: STORAGE, useValue: deps.storage ?? null },
         { provide: ANALYTICS_SWITCH, useValue: deps.analytics ?? { deleter: { kind: 'off' } } },
       ],
     };
@@ -101,6 +107,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
       queue: deps.queue,
       mailer: deps.mailer,
       check: placeChecker(deps.networks),
+      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant', deps.queue),
       changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
       settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
     },

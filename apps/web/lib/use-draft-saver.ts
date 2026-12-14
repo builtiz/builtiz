@@ -2,7 +2,7 @@
 
 import { theSession } from './session-store';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createDraftSaver, type DraftSaver, type Snapshot, type VersionChange } from './draft-saver';
+import { createDraftSaver, type DraftSaver, type MediaChoiceChange, type MediaSave, type Snapshot, type VersionChange } from './draft-saver';
 import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
 import { browserStorage, keptStore } from './kept-text';
 import { ownedBy } from './owned-work';
@@ -34,6 +34,11 @@ export function removeOpenDraftPosts(draftId: string, ids: readonly string[]): v
 /** The open draft, if it is this one, learns every live post it has (after Schedule, for one). */
 export function setOpenDraftPosts(draftId: string, posts: readonly Post[]): void {
   if (onScreenSaver?.snapshot().id === draftId) onScreenSaver.setPosts(posts);
+}
+
+/** The id of the draft that is open on screen, or null. */
+export function openDraftId(): string | null {
+  return onScreenSaver?.snapshot().id ?? null;
 }
 
 /** The posts of the draft that is open on screen. */
@@ -75,7 +80,7 @@ export function useDraftSaver(
       api: ownedBy(owner, () => (stillTheirs() ? owner : null), {
         read: (id: string) => readDraft(id, owner),
         create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
-        save: (id: string, change: { title: string; text: string; versions?: VersionChange; revision: number }) => saveDraft(id, change, owner),
+        save: (id: string, change: { title: string; text: string; versions?: VersionChange; media?: MediaSave; mediaChoices?: MediaChoiceChange; revision: number }) => saveDraft(id, change, owner),
         delete: (id: string) => deleteDraft(id, owner),
       }),
       kept: { read: kept.read, write: kept.write, clear: kept.clear },

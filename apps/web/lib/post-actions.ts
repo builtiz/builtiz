@@ -1,15 +1,15 @@
 'use client';
 
 import { RULES } from '@builtiz/connectors/rules';
-import { POST_NOW_SECONDS, UNDO_SECONDS, type DraftVersions, type Post, type PostSummary } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type Post, type PostSummary } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, onAlsoChanged, updateDraftPosts } from './posts-api';
 import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
-import type { DraftSaver } from './draft-saver';
-import { cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
+import type { DraftSaver, MediaSave } from './draft-saver';
+import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { goTo } from './go-to';
 import { offerUndo } from './undo-offers';
@@ -18,7 +18,7 @@ import { whenPostGone, whenPostsSeen } from './posts-seen';
 import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { takenOffWords } from './post-targets';
-import { postChanged, postRemoved, rowOf } from './posts-store';
+import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
@@ -26,11 +26,28 @@ import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAll
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
-import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
+import { flushOpenDraft, openDraftId, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const ALSO_HELD = 'also-held';
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
+
+/**
+ * A press the API refused may still have changed the post it was pressed on: a Mastodon post that failed as not found
+ * is handed to the person when Mastodon cannot be read (it leaves Failed and asks under Scheduled). So after a
+ * refusal the lists on screen and the open draft's posts are read again, behind what is shown; the refusal is
+ * passed on as it was.
+ */
+function rereadWhenRefused<T>(call: Promise<T>, owner: string | null): Promise<T> {
+  return call.catch((problem: unknown) => {
+    if (problem instanceof ApiRefusal && stillTheirs(owner)) {
+      refreshPostLists();
+      const open = openDraftId();
+      if (open) void readDraft(open, owner).then((draft) => stillTheirs(owner) && setOpenDraftPosts(open, draft.posts)).catch(() => undefined);
+    }
+    throw problem;
+  });
+}
 
 /**
  * The schedule actions (lib/schedule-actions.ts) joined to the API, the lists on screen and the toasts. Every
@@ -39,9 +56,9 @@ const NOT_YOURS = 'You are signed in to another account now. Nothing was changed
  */
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    schedule: (draftId: string, input: ScheduleInput) => schedulePost(draftId, input, owner),
+    schedule: (draftId: string, input: ScheduleInput) => rereadWhenRefused(schedulePost(draftId, input, owner), owner),
     changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
-    cancel: (postId: string) => cancelPost(postId, owner),
+    cancel: (postId: string) => rereadWhenRefused(cancelPost(postId, owner), owner),
     restore: (postId: string) => restorePost(postId, owner),
   });
   return {
@@ -59,7 +76,7 @@ export function actionsFor(owner: string | null): ActionDeps {
 export function wholePostActionsFor(owner: string | null): WholePostDeps {
   const deps = actionsFor(owner);
   const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    cancelDraft: (draftId: string) => cancelDraft(draftId, owner),
+    cancelDraft: (draftId: string) => rereadWhenRefused(cancelDraft(draftId, owner), owner),
     updateDraft: (draftId: string, revision: number) => updateDraftPosts(draftId, revision, owner),
   });
   return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };
@@ -443,15 +460,21 @@ export async function takeAccountOff(
  * Copy to a new draft: words the post did not take become a draft of their own, so they can still be posted.
  * Bound to the account the open draft belongs to. Answers the new draft's id, or null when it was not made.
  */
-export async function copyToNewDraft(words: { title: string; text: string; versions?: DraftVersions }, owner: string | null): Promise<string | null> {
+export async function copyToNewDraft(words: { title: string; text: string; versions?: DraftVersions; media?: readonly AttachedMedia[]; mediaChoices?: MediaChoices }, owner: string | null): Promise<string | null> {
   const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
-    save: (id: string, change: { title: string; text: string; versions: DraftVersions; revision: number }) => saveDraft(id, change, owner),
+    save: (id: string, change: { title: string; text: string; versions?: DraftVersions; media?: MediaSave; mediaChoices?: MediaChoices; revision: number }) => saveDraft(id, change, owner),
   });
   try {
     const { draft, existed } = await api.create({ id: newId(), title: words.title, text: words.text });
     // A network's own words are the person's words too: the copy carries them (a new draft is made, then they are saved on it).
-    if (!existed && words.versions && Object.keys(words.versions).length > 0) await api.save(draft.id, { title: draft.title, text: draft.text, versions: words.versions, revision: draft.revision });
+    const versions = words.versions && Object.keys(words.versions).length > 0 ? words.versions : null;
+    // So are its images, with their descriptions and what each network takes.
+    const media = words.media && words.media.length > 0 ? words.media.map(({ id, description }) => ({ id, description })) : null;
+    const choices = media && words.mediaChoices && Object.keys(words.mediaChoices).length > 0 ? words.mediaChoices : null;
+    if (!existed && (versions || media)) {
+      await api.save(draft.id, { title: draft.title, text: draft.text, ...(versions ? { versions } : {}), ...(media ? { media } : {}), ...(choices ? { mediaChoices: choices } : {}), revision: draft.revision });
+    }
     if (existed) loadDrafts(true);
     else draftCreated();
     return draft.id;

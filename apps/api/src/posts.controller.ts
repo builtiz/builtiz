@@ -1,3 +1,4 @@
+import { RULES } from '@builtiz/connectors/rules';
 import {
   BadRequestException,
   Body,
@@ -20,6 +21,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
+import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
 import { settleAfterChange } from './billing/billing-job.js';
 import { reportError } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
@@ -131,6 +133,7 @@ function tooLate(post: ApiPost, edit = false): ConflictException {
 export class PostsController {
   /** A network's own count before Schedule (X's allowance and daily cap). */
   private readonly check: CheckPlace;
+  private readonly readFirst: ReadFirst;
 
   constructor(
     @Inject(DB) private readonly db: Database,
@@ -138,6 +141,7 @@ export class PostsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+    this.readFirst = readBeforeNewPost(networks, READ_FIRST_MS, 'person', queue);
   }
 
   /** The change is saved: the plan covers the month's earliest posts again (`settleAfterChange`). Never fails the request. */
@@ -245,7 +249,7 @@ export class PostsController {
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountIds = readSocialAccounts(input, nothing);
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created':
         // Schedule again at a time in another plan month frees the place the replaced post had, and one moved behind
@@ -378,7 +382,9 @@ export class PostsController {
   @HttpCode(200)
   async cancelDraft(@Req() request: object, @Param('id') id: string): Promise<MovedToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase());
+    const read = await this.readFirst(this.db, currentAccount(request), { draftId: id.toLowerCase() });
+    if ('refusal' in read) throw new ConflictException(refusalSentence(read.refusal, 'Nothing was moved to drafts.'));
+    const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase(), read.absent);
     if (result.kind === 'done') {
       return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept, ...(await this.also(request)) };
     }
@@ -421,11 +427,15 @@ export class PostsController {
   @HttpCode(200)
   async cancel(@Req() request: object, @Param('id') id: string): Promise<MovedPostToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await cancel(this.db, currentAccount(request), id);
+    const read = await this.readFirst(this.db, currentAccount(request), { postId: id.toLowerCase() });
+    if ('refusal' in read) throw new ConflictException(refusalSentence(read.refusal, 'Nothing was moved to drafts.'));
+    const result = await cancel(this.db, currentAccount(request), id, read.absent);
     if (result.kind === 'done') {
       return { draftId: result.draftId, ...(await this.also(request)) };
     }
     if (result.kind === 'not_found') throw postNotFound();
+    // A post that failed as not found after this press's read began: the next press reads it.
+    if (result.kind === 'needs_read') throw new ConflictException(`Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was moved to drafts. Try again.`);
     if (result.kind === 'not_yet') {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
     }
@@ -465,7 +475,7 @@ export class PostsController {
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was scheduled.'));
     if (result.kind === 'time_passed') throw new ConflictException("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
-    throw new ConflictException('Builtiz no longer pauses this post. Nothing was changed.');
+    throw new ConflictException('Builtiz no longer pauses this post. Nothing was changed. Open it to see its time.');
   }
 
   /** Undo of Move to drafts, shortly after it. */

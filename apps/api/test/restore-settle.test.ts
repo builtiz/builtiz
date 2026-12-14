@@ -484,7 +484,7 @@ describe('the command', () => {
     const mailer = memoryMailer();
     expect(await emailRestored(handle.db, mailer, 'https://app.example', result.accounts, backupAt())).toEqual({ sent: 1, failed: 0 });
     expect(mailer.sent[0]!.subject).toBe('Builtiz went back to a copy of its data');
-    expect(mailer.sent[0]!.text).toContain('Your scheduled posts keep their times. If you changed or unscheduled one after that time, change it again. Look them over:');
+    expect(mailer.sent[0]!.text).toContain('Your scheduled posts keep their times. If you changed or unscheduled one after that time, change it again. Check them:');
   });
 
   it('an account with nobody to tell is counted as not sent, never passed over', async () => {
@@ -509,10 +509,10 @@ describe('the command', () => {
     expect(one.subject).toBe('Builtiz paused 1 of your posts');
     expect(one.text).toBe(
       [
-        'Builtiz had a problem with its data and went back to a copy made Sat, Dec 12, 9:30 PM (universal time). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled.',
+        'Builtiz had a problem with its data and went back to a copy made Sat, Dec 12, 9:30 PM (universal time). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled. Sorry.',
         '1 post due soon is on hold. Builtiz paused posting for it, because you may have changed or posted it since. Open it. If it is still right and not on its network yet, press "Post as planned". If not, move it to drafts.',
         '1 post whose time has passed is being checked with its network. If it is already there, it shows as posted. If Builtiz cannot find it, it waits for you. Builtiz does not post it again by itself.',
-        'Posts due later keep their times. If you changed or unscheduled one after that time, change it again. Look them over:',
+        'Posts due later keep their times. If you changed or unscheduled one after that time, change it again. Check them:',
         'https://app.example/?view=scheduled',
       ].join('\n\n'),
     );
@@ -577,7 +577,7 @@ describe('Post as planned', () => {
     await handle.db.update(posts).set({ problem: 'needs_plan' }).where(eq(posts.id, id));
     const other = await person.agent.post(`/api/posts/${id}/post-as-planned`).send({});
     expect(other.status).toBe(409);
-    expect(other.body.message).toBe('Builtiz no longer pauses this post. Nothing was changed.');
+    expect(other.body.message).toBe('Builtiz no longer pauses this post. Nothing was changed. Open it to see its time.');
     await handle.db.update(posts).set({ problem: 'posting_paused' }).where(eq(posts.id, id));
     const stranger = await api.person();
     expect((await stranger.agent.post(`/api/posts/${id}/post-as-planned`).send({})).status).toBe(404);

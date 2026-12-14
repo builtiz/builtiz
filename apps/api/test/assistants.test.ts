@@ -993,7 +993,9 @@ describe('Disconnect', () => {
     const [waiting] = await handle.db.select().from(assistants).where(isNull(assistants.disconnectedAt));
     expect(waiting!.connectedAt).toBeNull();
     expect((await ada.agent.get('/api/assistants').expect(200)).body).toEqual([]);
-    // Its app collects the new code: connected, and the new key works.
+    // Its app collects the new code: connected, and the new key works. The Allow gets a real time again first: a key
+    // is never older than its Allow, whether or not the row is marked connected.
+    await handle.db.update(assistants).set({ createdAt: sql`now()` }).where(isNull(assistants.disconnectedAt));
     await disconnectedJustBefore(first.accessToken);
     const code = new URL(allowed.body.url as string).searchParams.get('code')!;
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
@@ -1011,7 +1013,8 @@ describe('Disconnect', () => {
     const again = await connect(ada, { clientId: first.clientId });
     await callMcp(again.accessToken).expect(200);
     await callMcp(first.accessToken).expect(401);
-    // A second computer's key on the new connection, made after the Disconnect, still works when the app is allowed once more.
+    // A second computer of the same app signs in on the new connection without being asked: its key, made after the
+    // Disconnect, works, and so does the first computer's new key.
     const second = await collect(first.clientId, await codeWithoutAsking(ada, first.clientId)).expect(200);
     await callMcp(again.accessToken).expect(200);
     await callMcp(second.body.access_token as string).expect(200);
@@ -1032,12 +1035,67 @@ describe('Disconnect', () => {
     const first = await connect(ada);
     const [row] = await handle.db.select().from(assistants);
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
-    // The app, allowed again at once, has a key from the Disconnect's own second: it could be one renewed just before.
     const soon = await connect(ada, { clientId: first.clientId });
+    // The test is given its times, never the seconds it happens to take: the Disconnect is put in the key's own
+    // second, as when the app is allowed again at once. That key could be one renewed just before the Disconnect.
+    await handle.db.update(assistants).set({ disconnectedAt: sql`to_timestamp(${madeAt(soon.accessToken)})` }).where(isNotNull(assistants.disconnectedAt));
+    await callMcp(soon.accessToken).expect(401);
+    // And 5 seconds before the key, the last second of the slack.
+    await handle.db.update(assistants).set({ disconnectedAt: sql`to_timestamp(${madeAt(soon.accessToken) - 5})` }).where(isNotNull(assistants.disconnectedAt));
     await callMcp(soon.accessToken).expect(401);
     // The same key, had the Disconnect been 6 seconds before it: past the slack, so it is a key of the new Allow.
     await handle.db.update(assistants).set({ disconnectedAt: sql`to_timestamp(${madeAt(soon.accessToken) - 6})` }).where(isNotNull(assistants.disconnectedAt));
     await callMcp(soon.accessToken).expect(200);
+  });
+
+  it('a key whose assistant row is gone never works again either, once the app is allowed again and connected (review, 13 Dec)', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    // Builtiz kept no row for it (a row it could not keep after Allow, or one the sweep deleted), so the password
+    // change that follows has no row to mark as disconnected.
+    await handle.db.delete(assistants).where(eq(assistants.clientId, first.clientId));
+    await disconnectEveryAssistant(handle.db, ada.userId);
+    await callMcp(first.accessToken).expect(401);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const again = await connect(ada, { clientId: first.clientId });
+    // The Allow is given its time: 6 seconds after the old key was made, so the old key is past the slack and the
+    // new one, made a second later, is inside it.
+    await handle.db.update(assistants).set({ createdAt: sql`to_timestamp(${madeAt(first.accessToken) + 6})` }).where(eq(assistants.clientId, first.clientId));
+    await callMcp(again.accessToken).expect(200);
+    await callMcp(first.accessToken).expect(401);
+    await callMcp(again.accessToken).expect(200);
+    // The edge of the slack, on a connected row: a key 5 seconds older than its Allow passes, 6 seconds does not.
+    await handle.db.update(assistants).set({ createdAt: sql`to_timestamp(${madeAt(again.accessToken) + 5})` }).where(eq(assistants.clientId, first.clientId));
+    await callMcp(again.accessToken).expect(200);
+    await handle.db.update(assistants).set({ createdAt: sql`to_timestamp(${madeAt(again.accessToken) + 6})` }).where(eq(assistants.clientId, first.clientId));
+    await callMcp(again.accessToken).expect(401);
+  });
+
+  it('a renewal that was in flight at the Disconnect gives the app nothing once it is allowed again (review, 13 Dec)', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    // The race, made to happen: a renewal read its token before the Disconnect revoked it and wrote the next one
+    // after, so one refresh token of the old connection is left live.
+    const renew = () => server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: first.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL });
+    await handle.db.update(authOauthRefreshTokens).set({ revoked: null }).where(eq(authOauthRefreshTokens.clientId, first.clientId));
+    // While no assistant is connected, a renewal gives no key at all: one made in the seconds before the next Allow
+    // would pass for that Allow's own.
+    const refused = await renew().expect(400);
+    expect(refused.body).toMatchObject({ error: 'invalid_grant', error_description: 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.' });
+    expect(refused.body.access_token).toBeUndefined();
+    // Another app's token is not this Allow's to end.
+    const other = await connect(ada, { name: 'Codex' });
+    await disconnectedJustBefore(first.accessToken);
+    const again = await connect(ada, { clientId: first.clientId });
+    await callMcp(again.accessToken).expect(200);
+    // The Allow deleted every refresh token the app held before it, live or revoked: only the new connection's is left.
+    expect(await handle.db.select({ id: authOauthRefreshTokens.id }).from(authOauthRefreshTokens).where(eq(authOauthRefreshTokens.clientId, first.clientId))).toHaveLength(1);
+    // An old token sent again finds nothing. It is not read as a stolen one, which would end the new connection's too.
+    await renew().expect(400);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: again.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: other.refreshToken!, client_id: other.clientId, resource: TEST_MCP_URL }).expect(200);
   });
 
   it('a sign-in code its app has not collected ends with the Disconnect, and with a password change (audit, 13 Dec)', async () => {

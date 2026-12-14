@@ -46,11 +46,13 @@ export interface PublisherDeps {
   tellLate?: (late: LateTold) => Promise<unknown>;
 }
 
-/** What one sweep stopped for one account: posts put on hold as too late, and posts failed after a day of "not sent". */
+/** What one sweep stopped for one account: posts put on hold as too late, posts failed after a day of "not sent", and posts it could not read for a day. */
 export interface LateTold {
   accountId: string;
   tooLate: number;
   unreachable: number;
+  /** Posts still being checked 24 hours after their last try, handed to the person to settle. */
+  unclear: number;
   /** Posts put on hold because their network kept asking Builtiz to wait (`limited_too_late`), by network. Absent when there are none; never counted in `tooLate`. */
   limitedOn?: Record<string, number>;
 }
@@ -364,14 +366,16 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
  * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed, or on hold for the person when
  * the post came back in a restore from a backup.
  * A read error throws, so the queue retries with growing waits.
- * `includeFailed` lets a later confirmation override a failed status.
+ * `includeFailed` lets a later confirmation override a failed status (the read before Schedule again,
+ * read-before-new-post.ts); a failed post the network clearly does not have answers `absent`, and stays failed.
  * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
+ * `found_after_change`: the network has the post, and its row was changed meanwhile so that it could not be marked.
  */
 export async function checkPost(
   deps: PublisherDeps,
   postId: string,
   options: { includeFailed?: boolean } = {},
-): Promise<'posted' | 'failed' | 'on_hold' | 'skipped'> {
+): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change'> {
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -393,9 +397,15 @@ export async function checkPost(
       .where(and(eq(posts.id, postId), inArray(posts.status, allowed)))
       .returning({ postedAt: posts.postedAt });
     if (posted?.postedAt) afterCommit(() => reportPosted(deps.db, post, posted.postedAt!, `check:${postId}`));
-    return 'posted';
+    if (posted) return 'posted';
+    // The network has the post, and this check marked nothing: the row changed while the network was read (another
+    // press set it aside or moved it to drafts, or another check settled it). Only a row that is Posted now answers
+    // "posted"; any other is said as it is, so no caller goes on as if this post were settled (review, 13 Dec).
+    const [now] = await deps.db.select({ status: posts.status }).from(posts).where(eq(posts.id, postId));
+    return now?.status === 'posted' ? 'posted' : 'found_after_change';
   }
-  if (post.status !== 'unconfirmed') return 'skipped';
+  // A failed post read again (`includeFailed`): the network answered, and the post is not there. Nothing changes.
+  if (post.status !== 'unconfirmed') return 'absent';
   // A post the settle step of a restore sent to be checked (restore-settle.ts): "absent" is what the network says of
   // the copy's words, key and social account, and the person may have changed any of them after the backup, or moved
   // the post to drafts. So it is neither failed nor sent again: it waits on hold, and the person says what happens.

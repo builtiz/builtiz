@@ -278,6 +278,9 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 | A post waiting for the plan ahead of its time (a new time or an Undo left it past what the plan covers; billing on) | Toast: On hold. Your plan does not cover this X post in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts. (after a move: Moved to Sun, Nov 22, 9:00 AM (Los Angeles time), and on hold. Your plan does not cover …; the Undo of Move to drafts, which has no zone to say a day in: … in its month. …; with no month from the API, a plan with no X: On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.) · Its pane, on X: Your plan does not cover this X post in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts. Never "until you reconnect" (a reconnect does not send it), never a count (which count held it is not known on the screen: plain X posts may remain), never "move an earlier post" and no other way the plan comes to cover it (there may be none still waiting, and a post with no link moved does not free a post held by the links' count): the steps are the actions themselves. |
 | A scheduled post a network asked Builtiz to wait with | X asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself. |
 | A post Builtiz cannot settle on X (more posts since than it reads) | We don't know if this was posted on X. Look at your recent posts there, then say which. [Your posts on X] [It's on X] [It's not there] |
+| Schedule again, Post now or Move to drafts on a Mastodon post that failed as not found, when Builtiz cannot read Mastodon | Builtiz couldn't check whether the post that failed is on Mastodon. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Mastodon, then press "It's on Mastodon" or "It's not there". ("Nothing was posted." · "Nothing was moved to drafts.") · To an AI assistant: … That post now waits for the person under Scheduled in Builtiz. Ask them to look for it on Mastodon, then to say in Builtiz whether it is there. |
+| The same press, when Mastodon has the post and another press changed it meanwhile | Builtiz found the post that failed on Mastodon, after it was moved or scheduled again somewhere else. Nothing was scheduled. It is on Mastodon already: do not schedule this draft there again. · When the other press scheduled it again: Builtiz found the post that failed on Mastodon, after it had been scheduled again. Then, by what the new post is: stopped: Nothing new was scheduled or posted. Builtiz stopped the new post, so the post is on Mastodon once. Do not schedule this draft there again. · posted: Nothing was scheduled. Builtiz had already posted the new one, so the post is on Mastodon twice. Delete one there. · being sent: … Builtiz was posting the new one and could not stop it. Look on Mastodon: if the post is there twice, delete one. Do not schedule this draft there again. · being checked: Builtiz had sent the new one and is still checking whether it went out. … · tried: Builtiz had already tried to post the new one. … ("Nothing was posted." · "Nothing was moved to drafts." as the press) · To an AI assistant, each ends by saying what to tell or ask the person. |
+| Move to drafts from a place that does not read Mastodon first (an AI assistant, the Undo of Approve all), on such a post | Builtiz has to check Mastodon for this post first. Nothing was changed. Open Failed and press "Move to drafts" on the post. · To an AI assistant: Builtiz has to check Mastodon for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post. |
 | An allowance, where it is spent | This is post 1 of your 25 X posts with links. The count starts again Mon, Dec 14, 9:30 AM. (with a plan: Post 12 of your 150 X posts, 3 of your 25 with links. The count starts again Mon, Dec 14, 9:30 AM.; the second sentence only when the answer gives the month's end) (Under the words, with one network or many and on a phone, only while the post goes there; for screen readers on the network's mark.) |
 | A post X refused as the same words as an earlier post of the person's, when Builtiz finds no such post within X's day (found, the post is marked posted with that link) | X refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again. |
 | Back from a network's page, connected | LinkedIn connected as Maya Chen until Thu, Jan 21, 2027. · Discord channel connected. · Threads connected as @maya. If your profile is private, Threads asks you to sign in again every 90 days. Then, when it happened: 3 posts are scheduled again. 1 post needs a new time. |
@@ -348,13 +351,49 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | More than 24 hours late | Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again. |
 | Not posted, and its network was still asking Builtiz to wait | Builtiz could not post this for 24 hours. {Bluesky} was still asking Builtiz to wait, so Builtiz stopped trying. Nothing was posted. Pick a time and schedule it again. · In the email, one network: Builtiz could not post 2 posts for 24 hours, because {Bluesky} was still asking it to wait. Nothing was posted. · Several networks: Builtiz could not post 3 posts for 24 hours, because their networks were still asking it to wait. (One post: its network was.) (Not "Builtiz was late", and not "kept asking": only the last try is known to have been a wait.) |
 | Not posted after 24 hours of tries | Builtiz could not post this on {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. (No "could not reach": a try fails for more reasons than a network that is down.) |
+| An image changed or is gone | An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again. |
+| An image cannot be made small enough for the network | Builtiz couldn't make an image small enough for {Bluesky}. Nothing was posted. Use a smaller image, then schedule it again. |
+| A post has more images than the network takes (a backstop) | {Bluesky} takes up to {4} images in a post. Nothing was posted. Remove some, then schedule it again. ("1 image" when the most is 1) |
+| A post has images where Builtiz sends none (a backstop) | Builtiz can't post images on {X} yet. Nothing was posted. Remove the images, then schedule it again. |
+| Too many uploads open at once, on the file's row in the composer | {name} wasn't uploaded. Too many images are uploading. Try again when they finish. |
+| Uploading past the most images Builtiz keeps (API) | Your account has 2,000 images or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes an image 30 days after nothing uses it. |
+| … the same, on the file's row in the composer | {name} wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it. |
+| Deleting an image a draft uses | This image is on a draft. Nothing was deleted. Remove it from the draft first. |
+| … one a draft deleted in the last day uses | This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow. |
+| … one a post not yet posted uses | This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first. |
+| … one a post that didn't post uses | This image is on a post that didn't post. Nothing was deleted. Move that post to drafts, then remove the image there. |
 | Pressed after its time | This post's time has passed. Nothing was scheduled. Pick a time and schedule it again. |
-| Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. |
+| Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. Open it to see its time. |
 | Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |
 | A paused post edited or moved by a route | Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again. |
 | An AI assistant schedules or posts a draft whose post is paused | Builtiz paused this post after it went back to a copy of its data. Nothing was scheduled. The person can post it as planned or change it in Builtiz: {link} ("Nothing was posted." for Post now) |
 | Email after a restore | Subject: Builtiz paused {2} of your posts · Builtiz is checking {3} of your posts (none paused) · Builtiz went back to a copy of its data (only later posts). It says "a copy", "due soon" and "whose time has passed", never "backup" or "Nothing is posted twice". The body is in `apps/api/src/restore-settle.ts`. |
-| Email for late posts | Subject: {3} posts were not posted. It names no network and links to Scheduled (Failed when every post failed). The body is in `apps/api/src/late-posts-email.ts`. |
+| Email for late posts | Subject: {3} posts were not posted · {1} post needs you to check (only posts Builtiz could not read on their network for 24 hours) · {3} posts need a check or a new time (both kinds). It names no network and links to Scheduled (Failed when every post failed). For a post Builtiz could not read it never says "Nothing was posted." Beside such posts, the ones it settled are named: "That post was not posted." · "Those posts were not posted." The body is in `apps/api/src/late-posts-email.ts`. |
+
+### Images in the composer (13 Dec 2026)
+
+Builtiz says "image", never "media", "attachment" or "photo", and "description" for the words that describe one. A sentence names the file ("photo.heic") while it is being added and the image's place ("Image 2") once it is on the post. A network that leaves the post out says why in its own row; Schedule still posts to the others.
+
+| Case | Words |
+|---|---|
+| The buttons under the words | Add image · Emoji |
+| A tile's name | Image 2 of 4, no description · Image 2 of 4, described: {the description} |
+| The mark on a tile | + Description · Description (on a phone: + Describe · Described) |
+| The image's own panel | Title: Image 2 of 4 · Field: Description · Hint: Say what the image shows, for people who can't see it. · Count: 120 of 2,000 (the smallest limit of the networks it goes to) · Move earlier · Move later · Remove |
+| While a file is added | Getting it ready… |
+| Dropping files on the words | Drop to add 1 image · Drop to add 3 images |
+| A post is full | 10 of 10 images · A post holds 10 images. Remove one to add another. · Added 2. A post holds 10 images. |
+| Removed | Image 2 removed. · Button: Undo |
+| Said to a screen reader | photo.png added, image 3 of 3 · Image 3 moved to place 1 of 3 · Image 3 picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back. · Image 3 is back in place 3. · photo.png was not added. {the reason} |
+| A file Builtiz cannot open | Builtiz can't open {photo.png} as an image. Export it as a JPEG and add it again. |
+| A file that did not arrive | {photo.png} wasn't uploaded. Check your connection, then try again. · {photo.png} didn't arrive. Add it again. · Buttons: Try again · Remove |
+| Too large, too many pixels | The sentence names the file, the limit that applies and what to do ("Export it as a JPEG and add it again.", "Make it smaller and add it again.") |
+| This copy stores no images | This copy of Builtiz isn't set up to store images. |
+| A network takes fewer images | {Bluesky} posts the first 4 images · Link: Choose |
+| In a network's own tab | Uses the shared words · Write a {Bluesky} version · {Bluesky} takes 4 images. The ticked ones post there. · A tick's name: Image 2, goes to {Bluesky} · On an image left out: Not on {Bluesky} |
+| A network left out for its images | Builtiz can't post images on {X} yet. · On {Bluesky}, a GIF must be the only image. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
+| The check before Schedule | 2 images have no description · Link: Add (it opens the first of them) |
+| An assistant reads a draft with images | Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed. |
 
 ### Posting from the chat (4 Dec 2026, pull request 3)
 
@@ -482,6 +521,7 @@ publish* | post
 go out | post
 goes out | posts
 went out | was posted
+gone out | posted
 going out | posting
 go live | post
 live | posted, on X
