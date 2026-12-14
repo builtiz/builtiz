@@ -21,6 +21,8 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
   switch (problem.kind) {
     case 'not_taken':
       return { reason: `Builtiz can't post images on ${name} yet.`, more: `Post the words alone on ${name}, or leave it out.` };
+    case 'video_not_taken':
+      return { reason: `Builtiz can't post videos on ${name} yet.`, more: `Post on ${name} without the video, or leave it out.` };
     case 'too_many':
       return { reason: `${name} takes up to ${problem.max} images in a post. This one has ${problem.count}.`, more: `Choose the images for ${name}.` };
     case 'description_too_long': {
@@ -79,14 +81,14 @@ export async function readPostMedia(db: Reader, postIds: string[]): Promise<Map<
   const answer = new Map<string, AttachedMedia[]>();
   if (postIds.length === 0) return answer;
   const rows = await db
-    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes })
+    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs })
     .from(postMedia)
     .innerJoin(media, eq(media.id, postMedia.mediaId))
     .where(and(inArray(postMedia.postId, postIds), isNull(media.deletedAt)))
     .orderBy(asc(postMedia.position));
   for (const row of rows) {
     const list = answer.get(row.postId) ?? [];
-    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0 });
+    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) });
     answer.set(row.postId, list);
   }
   return answer;

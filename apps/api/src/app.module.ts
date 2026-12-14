@@ -34,7 +34,7 @@ import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
-import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS, STORAGE } from './tokens.js';
+import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS, STORAGE, VIDEO_PART_BYTES_TOKEN } from './tokens.js';
 import { MediaController } from './media/media.controller.js';
 import { PostImagesController } from './media/post-images.controller.js';
 import type { Storage } from './media/storage.js';
@@ -66,6 +66,8 @@ export interface AppDeps {
   billingWebhook?: WebhookDeps;
   /** Where uploaded images are kept. Undefined: this copy runs text only, and uploads answer a plain refusal. */
   storage?: Storage;
+  /** Tests only: the size of a video upload's parts, in place of 16 MiB. */
+  videoPartBytes?: number;
 }
 
 @Module({})
@@ -83,6 +85,7 @@ export class AppModule {
         { provide: STATUS_KEPT_MS, useValue: deps.statusKeptMs ?? 0 },
         { provide: NETWORKS, useValue: deps.networks },
         { provide: STORAGE, useValue: deps.storage ?? null },
+        { provide: VIDEO_PART_BYTES_TOKEN, useValue: deps.videoPartBytes },
         { provide: ANALYTICS_SWITCH, useValue: deps.analytics ?? { deleter: { kind: 'off' } } },
       ],
     };

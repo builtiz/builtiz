@@ -97,3 +97,30 @@ describe('imageProblems: what stops a network taking a post\'s images', () => {
     expect(DRAFT_IMAGES_MAX).toBe(10);
   });
 });
+
+describe('a video on a draft (the video base): no network posts one until its own video slice', () => {
+  const video: RuledImage = { id: 'v', contentType: 'video/mp4', description: '' };
+  const photo: RuledImage = { id: 'p', contentType: 'image/jpeg', description: '' };
+
+  it('leaves out every live network, with or without images beside it, so a video is never sent as an image', () => {
+    for (const network of NETWORKS) {
+      expect(imageProblems(network, imagesByChoice(network, [video]), 'Words.')).toEqual([{ kind: 'video_not_taken' }]);
+      expect(imageProblems(network, imagesByChoice(network, [photo, video]), 'Words.')[0]).toEqual({ kind: 'video_not_taken' });
+    }
+  });
+
+  it('a network set to post the words alone takes the draft as it is', () => {
+    for (const network of NETWORKS) expect(imageProblems(network, imagesByChoice(network, [video], { mode: 'none' }), 'Words.')).toEqual([]);
+  });
+
+  it('a video after as many images as the network takes still leaves it out, never cut off quietly', () => {
+    const four = ['a', 'b', 'c', 'd'].map((id) => image(id));
+    expect(imageProblems('bluesky', imagesByChoice('bluesky', [...four, video]), 'Words.')).toEqual([{ kind: 'video_not_taken' }]);
+  });
+
+  it('a network choosing only the images takes them without the video', () => {
+    const bluesky = imagesByChoice('bluesky', [photo, video], { mode: 'chosen', mediaIds: ['p'] });
+    expect(bluesky.map((one) => one.id)).toEqual(['p']);
+    expect(imageProblems('bluesky', bluesky, 'Words.')).toEqual([]);
+  });
+});

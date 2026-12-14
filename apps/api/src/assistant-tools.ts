@@ -541,8 +541,10 @@ function imagesData(media: Draft['media']): Array<{ description: string }> {
 
 /** One sentence when a draft has images, so the assistant tells the person the post is more than its words. */
 function imagesLine(draft: Draft): string {
-  const n = draft.media?.length ?? 0;
-  return n === 0 ? '' : `It has ${count(n, 'image', 'images')}, which only the person can add or change in Builtiz. `;
+  const videos = draft.media?.filter((one) => one.kind === 'video').length ?? 0;
+  const images = (draft.media?.length ?? 0) - videos;
+  const parts = [...(images > 0 ? [count(images, 'image', 'images')] : []), ...(videos > 0 ? [count(videos, 'video', 'videos')] : [])];
+  return parts.length === 0 ? '' : `It has ${parts.join(' and ')}, which only the person can add or change in Builtiz. `;
 }
 
 function postData(post: Post | PostSummary, link: string): Record<string, unknown> {
