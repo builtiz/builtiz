@@ -76,6 +76,10 @@ services:
         sync: false
       - key: THREADS_APP_SECRET
         sync: false
+      - key: THREADS_OFFERED # "accounts": Connect Threads only for THREADS_ACCOUNTS while Meta's review runs. Unset: offered to all
+        sync: false
+      - key: THREADS_ACCOUNTS # Comma-separated account ids, read with THREADS_OFFERED=accounts
+        sync: false
       - key: TELEGRAM_OFFERED # "on" offers Connect Telegram (on since its live check passed). Off, connected accounts keep posting
         sync: false
       - key: DISCORD_POSTING_CLIENT_ID # Builtiz's Discord application. With both, Discord can be connected

@@ -29,6 +29,11 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * TELEGRAM_OFFERED: "on" offers Telegram (each person brings their own bot, so it needs no app values of ours). Off
  * by default in code (decided 8 Dec 2026; the hosted copy has it on since its live check passed): off, Connect is not offered, while a Telegram account
  * already connected keeps posting and can still be reconnected.
+ * THREADS_OFFERED, THREADS_ACCOUNTS: a gate per account for a network whose own review is still running (decided 14 Dec
+ * 2026; YouTube, TikTok and Instagram join `GATED_NETWORKS` as each is built). `on`: offered to every account.
+ * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). `off`: not
+ * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for every network added later unset is off.
+ * Only connecting is gated: an account already connected keeps posting and can be reconnected, listed or not.
  * VIDEO_OFFERED: "on" lets people add videos, on every network that takes them (the video base, 14 Dec 2026). Off by
  * default in code: uploads take images only, and a video already kept stays where it is.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
@@ -45,6 +50,30 @@ export function onThisMachine(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Networks that can be offered to listed accounts only while their own review runs (`<NETWORK>_OFFERED=accounts`). */
+export const GATED_NETWORKS = ['threads'] as const satisfies readonly Network[];
+type GatedNetwork = (typeof GATED_NETWORKS)[number];
+/** What `<NETWORK>_OFFERED` means when unset: Threads was offered to all before the gate, so it stays so. */
+const UNSET_MEANS: Record<GatedNetwork, 'on' | 'off'> = { threads: 'on' };
+
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A gated network's switch: offered to all, to the listed accounts, or to none. Throws a sentence for a list that
+ * names no account or holds something that is not an account id, so a mistyped value stops the start.
+ */
+export function readGate(env: Record<string, string | undefined>, network: GatedNetwork): 'on' | 'off' | string[] {
+  const name = network.toUpperCase();
+  const switched = env[`${name}_OFFERED`]?.trim().toLowerCase() || UNSET_MEANS[network];
+  if (switched === 'on' || switched === 'off') return switched;
+  // A mistyped switch would quietly take the network away from everyone: it stops the start instead.
+  if (switched !== 'accounts') throw new Error(`${name}_OFFERED is on, off or accounts. "${switched}" is none of them.`);
+  const ids = (env[`${name}_ACCOUNTS`] ?? '').split(',').map((part) => part.trim().toLowerCase()).filter(Boolean);
+  if (ids.length === 0) throw new Error(`${name}_ACCOUNTS is empty. List the account ids it is offered to, separated by commas, or set ${name}_OFFERED to on or off.`);
+  for (const id of ids) if (!ACCOUNT_ID.test(id)) throw new Error(`${name}_ACCOUNTS holds account ids, separated by commas. "${id}" is not one.`);
+  return ids;
 }
 
 const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
@@ -102,14 +131,30 @@ export function createNetworks(env: Record<string, string | undefined> = process
     telegram: value('TELEGRAM_OFFERED') === 'on',
     discord: Boolean(discord.clientId && discord.clientSecret) && value('DISCORD_OFFERED') === 'on',
   };
+  // A gated network with its app values: offered to all, to the listed accounts only, or to none.
+  const gates = Object.fromEntries(GATED_NETWORKS.map((network) => [network, readGate(env, network)])) as Record<GatedNetwork, 'on' | 'off' | string[]>;
+  const gateOf = (network: Network) => ((GATED_NETWORKS as readonly Network[]).includes(network) ? gates[network as GatedNetwork] : 'on');
   // A network whose connector is not built yet is never offered, whatever the environment holds.
-  const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);
-  // Not offered, but with its app values: an account already here can still be reconnected (Discord before its live check).
-  const reconnectable = NETWORKS.filter((network) => network === 'discord' && !offered.includes(network) && Boolean(discord.clientId && discord.clientSecret) && !all[network].notBuilt);
+  const usable = (network: Network) => configured[network] && !all[network].notBuilt;
+  const offered = NETWORKS.filter((network) => usable(network) && gateOf(network) === 'on');
+  const offeredOnlyTo: Partial<Record<Network, string[]>> = {};
+  for (const network of NETWORKS) {
+    const gate = gateOf(network);
+    if (usable(network) && Array.isArray(gate)) offeredOnlyTo[network] = gate;
+  }
+  // Not offered to everyone, but with its app values: an account already here can still be reconnected (Discord before
+  // its live check; a gated network, by any account, listed or not).
+  const reconnectable = NETWORKS.filter(
+    (network) =>
+      !offered.includes(network) &&
+      !all[network].notBuilt &&
+      (network === 'discord' ? Boolean(discord.clientId && discord.clientSecret) : (GATED_NETWORKS as readonly Network[]).includes(network) && configured[network]),
+  );
   return {
     billing: readBilling(env),
     keys: readTokenKeys(env.TOKEN_KEYS),
     offered,
+    offeredOnlyTo,
     reconnectable,
     connectors: all,
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
