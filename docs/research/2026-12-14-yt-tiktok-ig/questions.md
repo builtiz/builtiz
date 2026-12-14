@@ -1,6 +1,8 @@
 # YouTube, TikTok and Instagram: questions for the founder (one batch)
 
-As of 14 Dec 2026. Three questions, asked once. Not asked again: building all three before launch, each for the founder's own accounts first (Register 13 Dec, 44); a verified business for Meta (question 1 of the media research, still open, its options private). Names, the upload timing on YouTube, sending TikTok media by address and the order of checks are Claude's calls, each with its evidence in the briefs (`youtube.md`, `tiktok.md`, `instagram.md`, `shared.md`).
+As of 14 Dec 2026. **Answered 14 Dec:** question 2, A (Unified Login, the app owned by a business portfolio; Register 14 Dec, networks 1); question 3, A (a gate per account; Register 14 Dec, networks 2). Question 1 is still open.
+
+Three questions, asked once. Not asked again: building all three before launch, each for the founder's own accounts first (Register 13 Dec, 44); a verified business for Meta (question 1 of the media research, still open, its options private). Names, the upload timing on YouTube, sending TikTok media by address and the order of checks are Claude's calls, each with its evidence in the briefs (`youtube.md`, `tiktok.md`, `instagram.md`, `shared.md`).
 
 ## 1. When does Builtiz ask TikTok to review it?
 
@@ -20,7 +22,7 @@ As of 14 Dec 2026. Three questions, asked once. Not asked again: building all th
 
 **Recommendation: A.** A refusal costs a resubmission on 1 Feb, which is where B starts anyway. What would change it: TikTok's portal showing, when you open it, that a refused review blocks or delays the next one. **Confidence: 65%.**
 
-## 2. If a new Meta app can no longer use Instagram's own sign-in, which way for Instagram?
+## 2. If a new Meta app can no longer use Instagram's own sign-in, which way for Instagram? (Answered 14 Dec: A)
 
 **Why it needs you:** both fallbacks need an account step only you can take, and each changes what a person connecting Instagram sees.
 
@@ -39,7 +41,7 @@ As of 14 Dec 2026. Three questions, asked once. Not asked again: building all th
 
 **Recommendation: A** if the new app cannot use Instagram's own sign-in (if it can, nothing to decide). What would change it: Meta asking for Business Verification before Unified Login works at all under Standard Access; then D. **Confidence: 60%.**
 
-## 3. A gate per account for networks still in review: yes?
+## 3. A gate per account for networks still in review: yes? (Answered 14 Dec: A)
 
 **Why it needs you:** plan.md wrote it as Claude's reading, to confirm; it decides who sees YouTube, TikTok, Instagram and Threads after sign-ups open.
 
