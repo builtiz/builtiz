@@ -45,8 +45,9 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
     const saved = await person.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, media: [{ id: photo!.id, description: '' }] }).expect(200);
     return saved.body as { id: string; revision: number };
   }
-  async function chosen(person: TestPerson, draft: { id: string; revision: number }, details: object = ONLY_YOU) {
-    const saved = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, networkDetails: { tiktok: details } }).expect(200);
+  /** Choices saved as the tab saves them: with the TikTok accounts it read them for (`seenFor`). */
+  async function chosen(person: TestPerson, draft: { id: string; revision: number }, details: object = ONLY_YOU, seenFor: string[] = []) {
+    const saved = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, networkDetails: { tiktok: { ...details, seenFor } } }).expect(200);
     return { id: draft.id, revision: saved.body.revision as number };
   }
   const later = () => new Date(Date.now() + 3_600_000).toISOString();
@@ -80,7 +81,7 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
     const draft = await draftWithPhoto(me);
     const none = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), socialAccountIds: [account.id], consent: ['tiktok'] }).expect(400);
     expect(none.body.message).toContain('Choose who can see it on TikTok.');
-    const ready = await chosen(me, draft);
+    const ready = await chosen(me, draft, ONLY_YOU, [account.id]);
     const elsewhere = await me.agent.post(`/api/drafts/${ready.id}/schedule`).send({ revision: ready.revision, publishAt: later(), socialAccountIds: [account.id] }).expect(400);
     expect(elsewhere.body.message).toContain("Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.");
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
@@ -89,7 +90,7 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
   it("schedules with the dialog's consent, and copies TikTok's choices onto the post in the connector's names", async () => {
     const me = await api.person();
     const account = await tiktokAccount(me);
-    const draft = await chosen(me, await draftWithPhoto(me), { ...ONLY_YOU, allowComments: true });
+    const draft = await chosen(me, await draftWithPhoto(me), { ...ONLY_YOU, allowComments: true }, [account.id]);
     const scheduled = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), socialAccountIds: [account.id], consent: ['tiktok'] }).expect(201);
     const [post] = await handle.db.select().from(posts).where(eq(posts.id, scheduled.body.posts[0].id));
     expect(post!.networkDetails).toEqual({ visibility: 'SELF_ONLY', allow_comments: true, allow_duet: false, allow_stitch: false, disclose_your_brand: false, disclose_branded: false, made_with_ai: false, photo_title: 'Launch day', nickname_seen: 'Maya' });
@@ -98,12 +99,34 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
   it('refuses consent it cannot read, and Branded content that only the person can see', async () => {
     const me = await api.person();
     const account = await tiktokAccount(me);
-    const draft = await chosen(me, await draftWithPhoto(me));
+    const draft = await chosen(me, await draftWithPhoto(me), ONLY_YOU, [account.id]);
     const unread = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), socialAccountIds: [account.id], consent: 'tiktok' }).expect(400);
     expect(unread.body.message).toContain('consent');
-    const branded = await chosen(me, draft, { ...ONLY_YOU, discloseBranded: true });
+    const branded = await chosen(me, draft, { ...ONLY_YOU, discloseBranded: true }, [account.id]);
     const refused = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: branded.revision, publishAt: later(), socialAccountIds: [account.id], consent: ['tiktok'] }).expect(400);
     expect(refused.body.message).toContain("TikTok doesn't allow branded content that only you can see.");
+  });
+
+  it('refuses Disclose this post switched on with neither box ticked (review, 14 Dec)', async () => {
+    const me = await api.person();
+    const account = await tiktokAccount(me);
+    const draft = await chosen(me, await draftWithPhoto(me), { ...ONLY_YOU, disclose: true }, [account.id]);
+    const refused = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), socialAccountIds: [account.id], consent: ['tiktok'] }).expect(400);
+    expect(refused.body.message).toContain('Tick Your brand or Branded content to disclose this post.');
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
+  });
+
+  it("refuses a TikTok account the tab did not read the choices for: they were made for another (review, 14 Dec)", async () => {
+    const me = await api.person();
+    const first = await tiktokAccount(me);
+    const second = await tiktokAccount(me, 'b');
+    const draft = await chosen(me, await draftWithPhoto(me), ONLY_YOU, [first.id]);
+    const refused = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), socialAccountIds: [second.id], consent: ['tiktok'] }).expect(400);
+    expect(refused.body.message).toContain("TikTok's choices were made for another TikTok account.");
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
+    // A seenFor that is not a list of social account ids is not read.
+    const bad = await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, networkDetails: { tiktok: { ...ONLY_YOU, seenFor: ['not-an-id'] } } }).expect(400);
+    expect(bad.body.message).toContain("Builtiz couldn't read the network details.");
   });
 
   it('Approve all leaves a TikTok post unscheduled, with words, and schedules nothing for it', async () => {
@@ -118,7 +141,7 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
   describe('a TikTok post already scheduled', () => {
     async function scheduledPost(me: TestPerson) {
       const account = await tiktokAccount(me);
-      const draft = await chosen(me, await draftWithPhoto(me));
+      const draft = await chosen(me, await draftWithPhoto(me), ONLY_YOU, [account.id]);
       const scheduled = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), socialAccountIds: [account.id], consent: ['tiktok'] }).expect(201);
       const changed = await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: 'New words after the press' }).expect(200);
       return { id: scheduled.body.posts[0].id as string, draftId: draft.id, revision: changed.body.revision as number, account };
@@ -142,6 +165,16 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
       const moved = await me.agent.patch(`/api/posts/${id}`).send({ socialAccountId: other.id });
       expect(moved.status).toBe(400);
       expect(moved.body.message).toContain('Unschedule it, change it, then schedule it again.');
+    });
+
+    it("moving it off TikTok is refused too: the post would carry TikTok's choices (review, 14 Dec)", async () => {
+      const me = await api.person();
+      const { id } = await scheduledPost(me);
+      const [bluesky] = await handle.db.insert(socialAccounts).values({ accountId: me.accountId, network: 'bluesky', networkAccountId: `did:plc:${me.accountId}`, handle: 'maya.bsky.social' }).returning();
+      const moved = await me.agent.patch(`/api/posts/${id}`).send({ socialAccountId: bluesky!.id });
+      expect(moved.status).toBe(400);
+      expect(moved.body.message).toContain('Unschedule it, change it, then schedule it again.');
+      expect((await handle.db.select({ network: posts.network }).from(posts).where(eq(posts.id, id)))[0]!.network).toBe('tiktok');
     });
   });
 });

@@ -1438,7 +1438,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   {RULES[name].name}
                   {mine && mine.over > 0 ? <span className="text-xs font-normal text-not-posted-foreground">{`${mine.over.toLocaleString('en-US')} over`}</span> : null}
                   {/* A network whose own choices still stop the post: a dot, and its name says so to a screen reader. */}
-                  {pane.editable && detailsMissing(name, networkDetails) ? (
+                  {pane.editable && detailsMissing(name, networkDetails, tiktokIds) ? (
                     <span data-tab-missing className="size-1.5 rounded-full bg-not-posted-foreground">
                       <span className="sr-only">{`, ${RULES[name].name}'s choices need a look`}</span>
                     </span>
@@ -1894,6 +1894,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     accountIds={tiktokIds}
                     owner={owner}
                     privateOnly={social.privateOnly.includes('tiktok')}
+                    waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}
                     onChange={changeTikTok}
                   />
                 ) : null}

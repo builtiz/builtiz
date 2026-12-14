@@ -46,8 +46,9 @@ export function joinChoices(accounts: readonly AccountChoices[]): JoinedChoices 
  * The choices kept true to the accounts as TikTok describes them now: who can see it, cleared when no longer offered
  * (never moved to another); an interaction the account turned off, unticked; the nicknames the tab showed, kept.
  */
-export function withChoices(details: TikTokDraft, joined: JoinedChoices): TikTokDraft {
-  const next: TikTokDraft = { ...details, nicknameSeen: joined.nicknames.join(', ') };
+export function withChoices(details: TikTokDraft, joined: JoinedChoices, accountIds: readonly string[]): TikTokDraft {
+  // `seenFor`: the accounts these were read for. Schedule refuses any other TikTok account (`other_account`).
+  const next: TikTokDraft = { ...details, nicknameSeen: joined.nicknames.join(', '), seenFor: [...accountIds] };
   if (next.visibility && !joined.visibilities.includes(next.visibility)) delete next.visibility;
   if (joined.commentsOff && next.allowComments) next.allowComments = false;
   if (joined.duetOff && next.allowDuet) next.allowDuet = false;
@@ -58,12 +59,12 @@ export function withChoices(details: TikTokDraft, joined: JoinedChoices): TikTok
 /** The same choices, field by field (a field left out is the same as one not set). */
 export function sameTikTok(a: TikTokDraft, b: TikTokDraft): boolean {
   const fields = new Set([...Object.keys(a), ...Object.keys(b)] as Array<keyof TikTokDraft>);
-  return [...fields].every((field) => a[field] === b[field]);
+  return [...fields].every((field) => (field === 'seenFor' ? (a.seenFor ?? []).join(' ') === (b.seenFor ?? []).join(' ') : a[field] === b[field]));
 }
 
 /** True when a network's own fields still stop the post: its tab shows a dot. */
-export function detailsMissing(network: SocialNetwork, details: NetworkDetails): boolean {
-  if (network === 'tiktok') return tiktokDetailsProblem(details.tiktok) !== null;
+export function detailsMissing(network: SocialNetwork, details: NetworkDetails, tiktokAccounts: readonly string[] = []): boolean {
+  if (network === 'tiktok') return tiktokDetailsProblem(details.tiktok, tiktokAccounts) !== null;
   if (network === 'youtube') return youtubeDetailsProblem(details.youtube) !== null;
   return false;
 }

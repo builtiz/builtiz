@@ -78,7 +78,7 @@ describe('a TikTok photo post, from the Schedule dialog to Posted, once', () => 
     const withPhoto = await me.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, media: [{ id: photo!.id, description: '' }] }).expect(200);
     // What the tab writes: the nickname it showed, read from TikTok, and the person's own choices.
     const choices = (await me.agent.get(`/api/social-accounts/${accountId}/choices`).expect(200)).body;
-    const tab = { visibility: 'SELF_ONLY', allowComments: true, madeWithAi: true, photoTitle: 'Launch day', nicknameSeen: choices.nickname };
+    const tab = { visibility: 'SELF_ONLY', allowComments: true, madeWithAi: true, photoTitle: 'Launch day', nicknameSeen: choices.nickname, seenFor: [accountId] };
     const chosen = await me.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: withPhoto.body.revision, networkDetails: { tiktok: tab } }).expect(200);
     const scheduled = await me.agent
       .post(`/api/drafts/${created.body.id}/schedule`)

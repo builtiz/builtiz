@@ -24,8 +24,11 @@ export function TikTokFields({
   accountIds,
   owner,
   privateOnly,
+  waiting,
   onChange,
 }: {
+  /** A TikTok post of this draft is scheduled: opening the tab changes nothing (TikTok's choices were agreed with it). */
+  waiting: boolean;
   details: Details;
   /** The chosen TikTok accounts: one set of choices goes to each. */
   accountIds: readonly string[];
@@ -38,8 +41,8 @@ export function TikTokFields({
   const [read, setRead] = useState<{ key: string; accounts: AccountChoices[] } | { key: string; failed: string } | null>(null);
   const [tries, setTries] = useState(0);
   const key = accountIds.join(' ');
-  // Disclose this post is the tab's own switch: on with either of its two ticked, or while the person is choosing.
-  const [disclosing, setDisclosing] = useState(details.discloseYourBrand === true || details.discloseBranded === true);
+  // Disclose this post is saved with the draft, so a switch on with nothing ticked stops Schedule everywhere.
+  const disclosing = details.disclose === true || details.discloseYourBrand === true || details.discloseBranded === true;
 
   useEffect(() => {
     if (accountIds.length === 0) return;
@@ -59,13 +62,15 @@ export function TikTokFields({
 
   // The choices kept true to the accounts as TikTok describes them now, and the nickname shown here kept with them.
   useEffect(() => {
-    if (!joined) return;
-    const kept = withChoices(details, joined);
+    if (!joined || waiting) return;
+    const kept = withChoices(details, joined, accountIds);
     if (!sameTikTok(kept, details)) onChange(kept);
-  }, [joined, details, onChange]);
+    // `accountIds` is named by `key`, which `joined` follows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joined, details, onChange, waiting]);
 
   const set = (patch: Partial<Details>) => onChange({ ...details, ...patch });
-  const problem = tiktokDetailsProblem(details, disclosing);
+  const problem = tiktokDetailsProblem(details, waiting ? [] : accountIds);
   const title = details.photoTitle ?? '';
   const length = title.length;
 
@@ -157,10 +162,7 @@ export function TikTokFields({
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-foreground outline-none"
             checked={disclosing}
-            onChange={(event) => {
-              setDisclosing(event.target.checked);
-              if (!event.target.checked) set({ discloseYourBrand: false, discloseBranded: false });
-            }}
+            onChange={(event) => set(event.target.checked ? { disclose: true } : { disclose: false, discloseYourBrand: false, discloseBranded: false })}
           />
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="text-body font-semibold">Disclose this post</span>

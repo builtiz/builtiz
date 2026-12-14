@@ -21,13 +21,15 @@ describe("TikTok's tab", () => {
 
   it('keeps the choices true to the account: a choice no longer offered is cleared, a turned-off one unticked, the nickname kept', () => {
     const joined = joinChoices([account({ commentsOff: true })])!;
-    expect(withChoices({ visibility: 'PUBLIC_TO_EVERYONE', allowComments: true, madeWithAi: true }, joined)).toEqual({ allowComments: false, madeWithAi: true, nicknameSeen: 'Maya' });
-    expect(withChoices({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya' }, joinChoices([account()])!)).toEqual({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya' });
+    expect(withChoices({ visibility: 'PUBLIC_TO_EVERYONE', allowComments: true, madeWithAi: true }, joined, ['a'])).toEqual({ allowComments: false, madeWithAi: true, nicknameSeen: 'Maya', seenFor: ['a'] });
+    expect(withChoices({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] }, joinChoices([account()])!, ['a'])).toEqual({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] });
   });
 
   it('tells the same choices from changed ones, so the tab writes only a real change', () => {
     expect(sameTikTok({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya' }, { nicknameSeen: 'Maya', visibility: 'SELF_ONLY' })).toBe(true);
     expect(sameTikTok({ visibility: 'SELF_ONLY' }, { visibility: 'SELF_ONLY', nicknameSeen: 'Maya' })).toBe(false);
+    expect(sameTikTok({ seenFor: ['a', 'b'] }, { seenFor: ['a', 'b'] })).toBe(true);
+    expect(sameTikTok({ seenFor: ['a'] }, { seenFor: ['b'] })).toBe(false);
   });
 
   it('says a choice is missing only when TikTok is chosen and something stops it', () => {
@@ -37,6 +39,10 @@ describe("TikTok's tab", () => {
     expect(detailsMissing('youtube', {})).toBe(true);
     expect(detailsMissing('youtube', { youtube: { videoTitle: 'A', visibility: 'public', madeForKids: false } })).toBe(false);
     expect(detailsMissing('bluesky', {})).toBe(false);
+    // Disclose this post on with neither ticked, and another TikTok account than the tab read for: both show the dot.
+    expect(detailsMissing('tiktok', { tiktok: { visibility: 'SELF_ONLY', disclose: true } })).toBe(true);
+    expect(detailsMissing('tiktok', { tiktok: { visibility: 'SELF_ONLY', seenFor: ['a'] } }, ['a'])).toBe(false);
+    expect(detailsMissing('tiktok', { tiktok: { visibility: 'SELF_ONLY', seenFor: ['a'] } }, ['b'])).toBe(true);
   });
 
   it("gives the Schedule dialog TikTok's row and its declaration, Branded Content's when ticked", () => {

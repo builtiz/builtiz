@@ -8,13 +8,14 @@ import type { Refusal } from './schedule-checks.js';
  * with AI; TikTok: who can see it, its interactions and disclosure), read once for a draft and checked by the rules the composer shows. Copied onto the post at approval, as
  * its words are (`posts.network_details`): later changes to the draft reach the post only with Update post.
  */
-export async function detailsOfDraft(db: Database | TxDatabase, draftId: string): Promise<(network: PostNetwork) => { details: Record<string, unknown> | null } | { refusal: Required<Refusal> }> {
+/** `socialAccountId`: the account a post goes to; TikTok's choices must have been read for it in its tab. */
+export async function detailsOfDraft(db: Database | TxDatabase, draftId: string): Promise<(network: PostNetwork, socialAccountId?: string) => { details: Record<string, unknown> | null } | { refusal: Required<Refusal> }> {
   const rows = await db.select({ network: draftNetworkDetails.network, details: draftNetworkDetails.details }).from(draftNetworkDetails).where(eq(draftNetworkDetails.draftId, draftId));
   const of = new Map(rows.map((row) => [row.network as string, row.details]));
-  return (network) => {
+  return (network, socialAccountId) => {
     if (network === 'tiktok') {
       const chosen = of.get('tiktok');
-      const problem = tiktokDetailsProblem(chosen);
+      const problem = tiktokDetailsProblem(chosen, socialAccountId ? [socialAccountId] : []);
       if (problem) {
         const { reason, more } = tiktokDetailsSentence(problem);
         return { refusal: { reason, more } };

@@ -116,12 +116,19 @@ export interface TikTokDetailsDraft {
   madeWithAi?: boolean;
   photoTitle?: string;
   nicknameSeen?: string;
+  /** Disclose this post is switched on: then Your brand or Branded content must be ticked. */
+  disclose?: boolean;
+  /** The TikTok accounts (social account ids) the tab read these choices for: the post goes only to those. */
+  seenFor?: string[];
 }
 
 /** Why TikTok's choices cannot go as they are, before the account is asked. Each has one sentence a person sees. */
-export type TikTokDetailsProblem = 'visibility_missing' | 'disclosure_unticked' | 'branded_only_you' | 'photo_title_too_long';
+export type TikTokDetailsProblem = 'visibility_missing' | 'disclosure_unticked' | 'branded_only_you' | 'photo_title_too_long' | 'other_account';
 
-const FLAGS = ['allowComments', 'allowDuet', 'allowStitch', 'discloseYourBrand', 'discloseBranded', 'madeWithAi'] as const;
+const FLAGS = ['allowComments', 'allowDuet', 'allowStitch', 'discloseYourBrand', 'discloseBranded', 'madeWithAi', 'disclose'] as const;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The most TikTok accounts one post's choices are read for. */
+export const TIKTOK_SEEN_FOR_MAX = 20;
 
 /**
  * Reads what a client sent as TikTok's choices, keeping only known fields of the right type: anything else is left
@@ -135,21 +142,23 @@ export function readTikTokDraft(value: unknown): TikTokDetailsDraft | null {
   for (const flag of FLAGS) if (typeof input[flag] === 'boolean') out[flag] = input[flag];
   if (typeof input.photoTitle === 'string') out.photoTitle = input.photoTitle.slice(0, 1_000);
   if (typeof input.nicknameSeen === 'string') out.nicknameSeen = input.nicknameSeen.slice(0, 200);
+  if (Array.isArray(input.seenFor)) out.seenFor = input.seenFor.filter((one): one is string => typeof one === 'string' && UUID.test(one)).map((one) => one.toLowerCase()).slice(0, TIKTOK_SEEN_FOR_MAX);
   return out;
 }
 
 /**
- * The first thing that stops these choices from going to TikTok, read without the account; null when they can go.
- * What the account allows today is checked against it in the tab and again at posting (`tiktokChoiceProblem`).
- * "Disclose this post" is on when either of its two is ticked: the tab keeps the switch, and a switch on with
- * nothing ticked stays on screen only (`disclosure_unticked` is the tab's, never stored).
+ * The first thing that stops these choices from going to TikTok, read without asking TikTok; null when they can go.
+ * `accounts`: the TikTok accounts (social account ids) the post goes to, each of which the tab must have read the
+ * choices for. What an account allows today is checked against it in the tab and again at posting
+ * (`tiktokChoiceProblem`).
  */
-export function tiktokDetailsProblem(details: TikTokDetailsDraft | null | undefined, disclosing = false): TikTokDetailsProblem | null {
+export function tiktokDetailsProblem(details: TikTokDetailsDraft | null | undefined, accounts: readonly string[] = []): TikTokDetailsProblem | null {
   if (!details?.visibility || !isVisibility(details.visibility)) return 'visibility_missing';
-  if (disclosing && !details.discloseYourBrand && !details.discloseBranded) return 'disclosure_unticked';
+  if (details.disclose && !details.discloseYourBrand && !details.discloseBranded) return 'disclosure_unticked';
   // "Branded content visibility cannot be set to private."
   if (details.discloseBranded && details.visibility === 'SELF_ONLY') return 'branded_only_you';
   if ((details.photoTitle ?? '').length > TIKTOK_PHOTO_TITLE_MAX) return 'photo_title_too_long';
+  if (accounts.some((one) => !(details.seenFor ?? []).includes(one.toLowerCase()))) return 'other_account';
   return null;
 }
 
@@ -164,6 +173,8 @@ export function tiktokDetailsSentence(problem: TikTokDetailsProblem): { reason: 
       return { reason: "TikTok doesn't allow branded content that only you can see.", more: 'Choose who else can see it, or untick Branded content.' };
     case 'photo_title_too_long':
       return { reason: `TikTok takes a photo title of up to ${TIKTOK_PHOTO_TITLE_MAX} characters.`, more: 'Shorten the title.' };
+    case 'other_account':
+      return { reason: "TikTok's choices were made for another TikTok account.", more: "Open TikTok's tab to check them for this account, then schedule the post." };
   }
 }
 

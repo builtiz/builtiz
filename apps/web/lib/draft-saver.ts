@@ -132,7 +132,8 @@ export function sameDetails(a: NetworkDetails, b: NetworkDetails): boolean {
     const one: Record<string, unknown> = a[network] ?? {};
     const other: Record<string, unknown> = b[network] ?? {};
     const fields = new Set([...Object.keys(one), ...Object.keys(other)]);
-    return [...fields].every((field) => one[field] === other[field]);
+    // A list (TikTok's `seenFor`) is the same when its items are, in order.
+    return [...fields].every((field) => (Array.isArray(one[field]) && Array.isArray(other[field]) ? JSON.stringify(one[field]) === JSON.stringify(other[field]) : one[field] === other[field]));
   });
 }
 

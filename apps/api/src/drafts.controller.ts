@@ -19,7 +19,7 @@ import {
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
 import { DETAILED_NETWORKS, DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
-import { TIKTOK_PHOTO_TITLE_MAX, TIKTOK_VISIBILITIES, YOUTUBE_TITLE_MAX } from '@builtiz/connectors/rules';
+import { TIKTOK_PHOTO_TITLE_MAX, TIKTOK_SEEN_FOR_MAX, TIKTOK_VISIBILITIES, YOUTUBE_TITLE_MAX } from '@builtiz/connectors/rules';
 import type { MediaChange, MediaChoiceChange } from './media/draft-media.js';
 import { refusalSentence } from './networks/schedule-checks.js';
 import { type DraftChange, chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
@@ -160,7 +160,7 @@ function parseTikTokDetails(details: Record<string, unknown>, unread: () => BadR
     if (typeof visibility !== 'string' || !(TIKTOK_VISIBILITIES as readonly string[]).includes(visibility)) throw unread();
     out.visibility = visibility as (typeof TIKTOK_VISIBILITIES)[number];
   }
-  for (const flag of ['allowComments', 'allowDuet', 'allowStitch', 'discloseYourBrand', 'discloseBranded', 'madeWithAi'] as const) {
+  for (const flag of ['allowComments', 'allowDuet', 'allowStitch', 'discloseYourBrand', 'discloseBranded', 'madeWithAi', 'disclose'] as const) {
     if (details[flag] === undefined) continue;
     if (typeof details[flag] !== 'boolean') throw unread();
     out[flag] = details[flag];
@@ -174,6 +174,11 @@ function parseTikTokDetails(details: Record<string, unknown>, unread: () => BadR
   if (nicknameSeen !== undefined) {
     if (typeof nicknameSeen !== 'string' || !isStorableText(nicknameSeen) || nicknameSeen.length > 200) throw unread();
     out.nicknameSeen = nicknameSeen;
+  }
+  const { seenFor } = details;
+  if (seenFor !== undefined) {
+    if (!Array.isArray(seenFor) || seenFor.length > TIKTOK_SEEN_FOR_MAX || !seenFor.every((one) => typeof one === 'string' && UUID.test(one))) throw unread();
+    out.seenFor = seenFor.map((one: string) => one.toLowerCase());
   }
   return out;
 }

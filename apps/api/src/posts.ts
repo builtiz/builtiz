@@ -379,6 +379,8 @@ export async function schedule(
       const images = await imagesOfDraft(tx, draftId);
       const details = await detailsOfDraft(tx, draftId);
       for (const place of due) {
+        // TikTok first: any other way in is refused before it is told what to fix or choose.
+        if (place?.network === 'tiktok' && !input.consent?.includes('tiktok')) return { kind: 'refused', ...TIKTOK_ELSEWHERE };
         // The draft's images for this network, by the rules the composer shows: a network that cannot take them
         // is refused in words, never posted with the images quietly left off.
         const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
@@ -387,9 +389,8 @@ export async function schedule(
         if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
         const characters = refuseCharacters(place?.network ?? 'test', words(place?.network ?? 'test'));
         if (characters) return { kind: 'refused', reason: characters };
-        const chosen = details(place?.network ?? 'test');
+        const chosen = details(place?.network ?? 'test', place?.id);
         if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
-        if (place?.network === 'tiktok' && !input.consent?.includes('tiktok')) return { kind: 'refused', ...TIKTOK_ELSEWHERE };
       }
       if (input.publishAt !== 'now') {
         const reason = refuseTime(input.publishAt);
@@ -868,7 +869,7 @@ export async function changeSocialAccount(
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails })
+      .select({ status: posts.status, network: posts.network, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -884,8 +885,8 @@ export async function changeSocialAccount(
     if (unfit) return { kind: 'refused', ...unfit };
     const characters = refuseCharacters(place.network, row.text);
     if (characters) return { kind: 'refused', reason: characters };
-    // TikTok's choices belong to the account they were made for, and were agreed for it.
-    if (place.network === 'tiktok') return { kind: 'refused', ...TIKTOK_CHANGED };
+    // TikTok's choices belong to the account they were made for, and were agreed for it; a TikTok post keeps them.
+    if (place.network === 'tiktok' || row.network === 'tiktok') return { kind: 'refused', ...TIKTOK_CHANGED };
     // YouTube's title and the rest were approved with the post: one going there must have them already.
     if (place.network === 'youtube' && !row.networkDetails) return { kind: 'refused', reason: "This post has no YouTube title yet.", more: "Move it to drafts, fill in YouTube's tab, then schedule it." };
     // One account per post on a network that asks for it (X): the draft's other live posts count.

@@ -21,6 +21,23 @@ describe("TikTok's choices as the draft holds them", () => {
     expect(tiktokDetailsSentence('branded_only_you').reason).toBe("TikTok doesn't allow branded content that only you can see.");
   });
 
+  it('Disclose this post switched on with neither ticked stops the post, wherever it is checked (review, 14 Dec)', () => {
+    expect(tiktokDetailsProblem({ ...chosen, disclose: true })).toBe('disclosure_unticked');
+    expect(tiktokDetailsProblem({ ...chosen, disclose: true, discloseYourBrand: true })).toBeNull();
+    expect(tiktokDetailsProblem({ ...chosen, disclose: false })).toBeNull();
+    expect(readTikTokDraft({ disclose: true })?.disclose).toBe(true);
+  });
+
+  it('belongs to the TikTok accounts its tab was read for: another account is checked in the tab first (review, 14 Dec)', () => {
+    const A = '11111111-1111-4111-8111-111111111111';
+    const B = '22222222-2222-4222-8222-222222222222';
+    expect(tiktokDetailsProblem({ ...chosen, seenFor: [A] }, [A])).toBeNull();
+    expect(tiktokDetailsProblem({ ...chosen, seenFor: [A] }, [B])).toBe('other_account');
+    expect(tiktokDetailsProblem(chosen, [A])).toBe('other_account');
+    expect(tiktokDetailsSentence('other_account')).toEqual({ reason: "TikTok's choices were made for another TikTok account.", more: "Open TikTok's tab to check them for this account, then schedule the post." });
+    expect(readTikTokDraft({ seenFor: [A, 7, 'not-an-id'] })?.seenFor).toEqual([A]);
+  });
+
   it("counts a photo title in TikTok's UTF-16 units: 90 fit, 91 don't, and an emoji counts two", () => {
     expect(TIKTOK_PHOTO_TITLE_MAX).toBe(90);
     expect(tiktokDetailsProblem({ ...chosen, photoTitle: 'a'.repeat(90) })).toBeNull();

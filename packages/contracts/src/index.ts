@@ -57,6 +57,10 @@ export interface NetworkDetails {
     madeWithAi?: boolean;
     photoTitle?: string;
     nicknameSeen?: string;
+    /** Disclose this post is on: Your brand or Branded content must then be ticked. */
+    disclose?: boolean;
+    /** The TikTok accounts (social account ids) the tab read these choices for. */
+    seenFor?: string[];
   };
 }
 
