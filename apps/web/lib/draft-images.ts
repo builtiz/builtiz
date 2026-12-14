@@ -12,7 +12,7 @@
  */
 
 import { countSeen, imageProblems, imagesByChoice, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
-import type { AttachedMedia, MediaChoices, MediaKind, SocialNetwork } from '@builtiz/contracts';
+import { DETAILED_NETWORKS, type AttachedMedia, type MediaChoices, type MediaKind, type SocialNetwork } from '@builtiz/contracts';
 
 /** The part of a draft the image rules read. Missing fields read as no images and no choices. */
 export interface Pictured {
@@ -102,6 +102,9 @@ export function imageFixesFor(problem: ImageProblem): ImageFix[] {
       return ['no_images'];
     case 'video_not_taken':
       return ['no_video'];
+    // No video on the draft: nothing to choose here. Adding one is above, and leaving YouTube out is the chip's.
+    case 'video_needed':
+      return [];
     case 'description_too_long':
       return ['shorten'];
     case 'text_too_long':
@@ -208,7 +211,8 @@ export const NO_LINK_PREVIEW = 'With images, networks show no link preview.';
  */
 export function tabsWithImages<T extends string>(tabs: readonly T[], networks: readonly SocialNetwork[], draft: Pictured): Array<T | SocialNetwork> {
   const [first, ...own] = tabs;
-  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft));
+  // A network with fields of its own (YouTube's title and the rest) always has its tab, where those fields are.
+  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft) || (DETAILED_NETWORKS as readonly string[]).includes(network));
   return first === undefined ? named : [first, ...named];
 }
 

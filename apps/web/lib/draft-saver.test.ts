@@ -16,7 +16,7 @@ function fakeApi() {
   const drafts = new Map<string, Draft>();
   const calls: string[] = [];
   /** What each save sent. */
-  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; revision: number }> = [];
+  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; networkDetails?: Record<string, unknown>; revision: number }> = [];
   let failNext: { status: number; call?: string } | null = null;
   let hold: Promise<void> | null = null;
   let loseAnswer = false;
@@ -84,7 +84,7 @@ function fakeApi() {
         }
         return { draft: { ...draft }, existed: false };
       },
-      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) {
+      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; networkDetails?: Record<string, Record<string, unknown> | null>; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) {
         calls.push(`save ${id} r${change.revision}`);
         sent.push(change);
         await maybeHold();
@@ -103,9 +103,14 @@ function fakeApi() {
           if (choice === null) delete mediaChoices[network];
           else mediaChoices[network] = choice;
         }
+        const networkDetails: Record<string, unknown> = { ...(draft.networkDetails ?? {}) };
+        for (const [network, details] of Object.entries(change.networkDetails ?? {})) {
+          if (details === null) delete networkDetails[network];
+          else networkDetails[network] = details;
+        }
         // As the API: a flag is only ever added, and a network's goes with its own words.
         const formattedVersions = [...new Set([...(draft.formattedVersions ?? []), ...(change.formattedVersions ?? [])])].filter((network) => typeof versions[network] === 'string');
-        const next = { ...draft, title: change.title, text: change.text, versions, media, mediaChoices, formatted: draft.formatted === true || change.formatted === true, formattedVersions, revision: draft.revision + 1, updatedAt: stamp() };
+        const next = { ...draft, title: change.title, text: change.text, versions, media, mediaChoices, networkDetails, formatted: draft.formatted === true || change.formatted === true, formattedVersions, revision: draft.revision + 1, updatedAt: stamp() };
         drafts.set(id, next);
         return { ...next };
       },
@@ -1082,6 +1087,35 @@ describe("a draft's images are part of what posts", () => {
     await settle(800);
     expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', mediaChoices: { x: null }, revision: 2 });
     expect(saver.snapshot()).toMatchObject({ saveState: 'saved', mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+  });
+
+  it("YouTube's details alone are a change: a title typed is saved, and only the details are sent", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week 12' } } });
+    expect(saver.snapshot().saveState).not.toBe('saved');
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', networkDetails: { youtube: { videoTitle: 'Week 12' } }, revision: 1 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', networkDetails: { youtube: { videoTitle: 'Week 12' } } });
+    saver.change({ networkDetails: {} });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', networkDetails: { youtube: null }, revision: 2 });
+  });
+
+  it("a save's answer arriving while the YouTube title is typed keeps what was typed", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    const release = server.holdNext();
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week' } } });
+    await settle(800);
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week 12' } } });
+    release();
+    await settle(800);
+    expect(saver.snapshot().networkDetails).toEqual({ youtube: { videoTitle: 'Week 12' } });
+    expect(server.drafts.get('a')!.networkDetails).toEqual({ youtube: { videoTitle: 'Week 12' } });
+    expect(saver.snapshot().saveState).toBe('saved');
   });
 
   it('removing an image unticks it, and a network with no tick left takes the first images again', async () => {

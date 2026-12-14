@@ -22,7 +22,7 @@
  *   answer about an older post never replaces the newer post that took its place.
  */
 
-import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, Post, SocialNetwork } from '@builtiz/contracts';
+import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, NetworkDetails, Post, SocialNetwork } from '@builtiz/contracts';
 
 /** Unsaved text kept in the browser. `revision` is the save it was typed on top of. */
 export interface KeptText {
@@ -34,6 +34,8 @@ export interface KeptText {
   /** The images and each network's choice. Missing in text kept before images existed: it then says nothing about them. */
   media?: AttachedMedia[];
   mediaChoices?: MediaChoices;
+  /** A network's own details (YouTube's title and the rest). Missing in text kept before they existed: it then says nothing about them. */
+  networkDetails?: NetworkDetails;
   /** Which words use Bold or Italic (`formattedWords`). Missing in text kept before marks existed: it then says nothing about them. */
   formattedWords?: FormattedWords;
   revision: number | null;
@@ -120,6 +122,30 @@ export function sameChoices(a: MediaChoices, b: MediaChoices): boolean {
   return [...networks].every((network) => sameChoice(a[network], b[network]));
 }
 
+/** A network's details as the API sends them back: `null` removes a network's, a value replaces it whole. */
+export type DetailsChange = { [N in keyof NetworkDetails]?: NetworkDetails[N] | null };
+
+/** Two sets of a network's details are the same: the same fields with the same values, a missing field like an empty one. */
+export function sameDetails(a: NetworkDetails, b: NetworkDetails): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as Array<keyof NetworkDetails>);
+  return [...keys].every((network) => {
+    const one: Record<string, unknown> = a[network] ?? {};
+    const other: Record<string, unknown> = b[network] ?? {};
+    const fields = new Set([...Object.keys(one), ...Object.keys(other)]);
+    return [...fields].every((field) => one[field] === other[field]);
+  });
+}
+
+/** The details to send so the API goes from `saved` to `typed`, or null when they are the same. */
+export function detailsChange(saved: NetworkDetails, typed: NetworkDetails): DetailsChange | null {
+  const change: DetailsChange = {};
+  for (const network of new Set([...Object.keys(saved), ...Object.keys(typed)] as Array<keyof NetworkDetails>)) {
+    if (sameDetails({ [network]: saved[network] }, { [network]: typed[network] })) continue;
+    change[network] = typed[network] ?? null;
+  }
+  return Object.keys(change).length > 0 ? change : null;
+}
+
 /** The choices to send so the API goes from `saved` to `typed`, or null when they are the same. */
 export function choiceChange(saved: MediaChoices, typed: MediaChoices): MediaChoiceChange | null {
   const change: MediaChoiceChange = {};
@@ -191,7 +217,7 @@ export interface SaverDeps {
     /** `existed` is true when the API already had a draft with this id. */
     create(draft: { id: string; title: string; text: string }): Promise<{ draft: Draft; existed: boolean }>;
     /** `versions` is sent only when a version changed; `media` and `mediaChoices` only when the images or a choice did. */
-    save(id: string, change: { title: string; text: string; versions?: VersionChange; media?: MediaSave; mediaChoices?: MediaChoiceChange; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }): Promise<Draft>;
+    save(id: string, change: { title: string; text: string; versions?: VersionChange; media?: MediaSave; mediaChoices?: MediaChoiceChange; networkDetails?: DetailsChange; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }): Promise<Draft>;
     delete(id: string): Promise<void>;
   };
   /** Where unsaved text is kept. The key is a draft's id, or null for a draft the API does not have yet. */
@@ -240,6 +266,8 @@ export interface Snapshot {
   media: AttachedMedia[];
   /** How a network takes the images when it is not the first ones it can take. */
   mediaChoices: MediaChoices;
+  /** A network's own details: YouTube's title, who can watch, made for kids, made with AI. */
+  networkDetails: NetworkDetails;
   /** The words the person used Bold or Italic in (`FormattedWords`). */
   formattedWords: FormattedWords;
   /** True once the API has the draft. */
@@ -266,7 +294,7 @@ export interface DraftSaver {
   /** Opens a draft by id, or with null starts a new one (bringing back text of a first save that never finished). */
   open(id: string | null): Promise<void>;
   /** `versions`: all of the networks' own words, as they are now. */
-  change(next: { title?: string; text?: string; versions?: DraftVersions; media?: readonly AttachedMedia[]; mediaChoices?: MediaChoices; formattedWords?: FormattedWords }): void;
+  change(next: { title?: string; text?: string; versions?: DraftVersions; media?: readonly AttachedMedia[]; mediaChoices?: MediaChoices; networkDetails?: NetworkDetails; formattedWords?: FormattedWords }): void;
   /** Sends what is not saved yet, now. */
   flush(): Promise<void>;
   /** When the draft was changed elsewhere: keep this text, or take the other one. */
@@ -329,8 +357,9 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
   let versions: DraftVersions = {};
   let media: AttachedMedia[] = [];
   let mediaChoices: MediaChoices = {};
+  let networkDetails: NetworkDetails = {};
   let formattedWords: FormattedWords = [];
-  let saved: { title: string; text: string; versions: DraftVersions; media: AttachedMedia[]; mediaChoices: MediaChoices; formattedWords: FormattedWords } = { title: '', text: '', versions: {}, media: [], mediaChoices: {}, formattedWords: [] };
+  let saved: { title: string; text: string; versions: DraftVersions; media: AttachedMedia[]; mediaChoices: MediaChoices; networkDetails: NetworkDetails; formattedWords: FormattedWords } = { title: '', text: '', versions: {}, media: [], mediaChoices: {}, networkDetails: {}, formattedWords: [] };
   let busy = false;
   /** Saving waits for the person: a newer save exists, the draft is gone, or it is being deleted. */
   let blocked = false;
@@ -366,6 +395,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     versions: {},
     media: [],
     mediaChoices: {},
+    networkDetails: {},
     formattedWords: [],
     exists: false,
     keptText: false,
@@ -382,24 +412,24 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     const hasKept = deps.kept.read(startWith) !== null || deps.kept.read(null)?.id === startWith;
     shown =
       cached && !hasKept
-        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, versions: cached.versions, media: cached.media ?? [], mediaChoices: cached.mediaChoices ?? {}, formattedWords: formattedOf(cached), saveState: 'saved', revision: cached.revision, posts: seen(cached.posts), socialAccountIds: [...cached.socialAccountIds] }
+        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, versions: cached.versions, media: cached.media ?? [], mediaChoices: cached.mediaChoices ?? {}, networkDetails: cached.networkDetails ?? {}, formattedWords: formattedOf(cached), saveState: 'saved', revision: cached.revision, posts: seen(cached.posts), socialAccountIds: [...cached.socialAccountIds] }
         : { ...shown, id: startWith, exists: true, phase: 'loading' };
   }
 
   function show(change: Partial<Snapshot> = {}): void {
-    shown = { ...shown, id, title, text, versions, media, mediaChoices, formattedWords, exists: created, revision, posts, socialAccountIds: accountIds, ...change };
+    shown = { ...shown, id, title, text, versions, media, mediaChoices, networkDetails, formattedWords, exists: created, revision, posts, socialAccountIds: accountIds, ...change };
     for (const listener of listeners) listener();
   }
 
   function keep(): void {
-    deps.kept.write(created ? id : null, { id, title, text, versions, media, mediaChoices, formattedWords, revision });
+    deps.kept.write(created ? id : null, { id, title, text, versions, media, mediaChoices, networkDetails, formattedWords, revision });
   }
 
   function adopt(draft: Draft): void {
     revision = draft.revision;
     posts = seen(draft.posts);
     accountIds = [...draft.socialAccountIds];
-    saved = { title: draft.title, text: draft.text, versions: draft.versions, media: draft.media ?? [], mediaChoices: draft.mediaChoices ?? {}, formattedWords: formattedOf(draft) };
+    saved = { title: draft.title, text: draft.text, versions: draft.versions, media: draft.media ?? [], mediaChoices: draft.mediaChoices ?? {}, networkDetails: draft.networkDetails ?? {}, formattedWords: formattedOf(draft) };
     remember(draft);
   }
 
@@ -411,7 +441,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
 
   /** Puts a title, text and versions on screen from outside the editor. Kept text from before versions says nothing about them: the saved ones stay. */
   function replaceText(
-    next: { title: string; text: string; versions?: DraftVersions; media?: AttachedMedia[]; mediaChoices?: MediaChoices; formattedWords?: FormattedWords; formatted?: boolean; formattedVersions?: SocialNetwork[] },
+    next: { title: string; text: string; versions?: DraftVersions; media?: AttachedMedia[]; mediaChoices?: MediaChoices; networkDetails?: NetworkDetails; formattedWords?: FormattedWords; formatted?: boolean; formattedVersions?: SocialNetwork[] },
     change: Partial<Snapshot> = {},
   ): void {
     title = next.title;
@@ -419,6 +449,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     versions = next.versions ?? saved.versions;
     media = [...(next.media ?? saved.media)];
     mediaChoices = next.mediaChoices ?? saved.mediaChoices;
+    networkDetails = next.networkDetails ?? saved.networkDetails;
     // Kept text names its formatted words; a draft from the API says them in its own fields.
     formattedWords = next.formattedWords ?? (next.formatted !== undefined || next.formattedVersions !== undefined ? formattedOf({ ...next, versions }) : saved.formattedWords);
     show({ textReplacements: shown.textReplacements + 1, ...change });
@@ -426,16 +457,17 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
 
   const isSaved = () =>
     created
-      ? title === saved.title && text === saved.text && sameVersions(versions, saved.versions) && sameMedia(media, saved.media) && sameChoices(mediaChoices, saved.mediaChoices) && sameFormatted({ formattedWords, versions }, saved)
+      ? title === saved.title && text === saved.text && sameVersions(versions, saved.versions) && sameMedia(media, saved.media) && sameChoices(mediaChoices, saved.mediaChoices) && sameDetails(networkDetails, saved.networkDetails) && sameFormatted({ formattedWords, versions }, saved)
       : title === '' && text === '' && Object.keys(versions).length === 0 && media.length === 0;
   const tooLong = () => deps.storedLength(text) > deps.textMax || Object.values(versions).some((words) => typeof words === 'string' && deps.storedLength(words) > deps.textMax);
   /** Kept text differs from a draft the API holds. Kept text from before versions is judged by its words only. */
-  const keptDiffers = (kept: KeptText, draft: Pick<Draft, 'title' | 'text' | 'versions' | 'media' | 'mediaChoices' | 'formatted' | 'formattedVersions'>) =>
+  const keptDiffers = (kept: KeptText, draft: Pick<Draft, 'title' | 'text' | 'versions' | 'media' | 'mediaChoices' | 'networkDetails' | 'formatted' | 'formattedVersions'>) =>
     kept.title !== draft.title ||
     kept.text !== draft.text ||
     (kept.versions !== undefined && !sameVersions(kept.versions, draft.versions)) ||
     (kept.media !== undefined && !sameMedia(kept.media, draft.media ?? [])) ||
     (kept.mediaChoices !== undefined && !sameChoices(kept.mediaChoices, draft.mediaChoices ?? {})) ||
+    (kept.networkDetails !== undefined && !sameDetails(kept.networkDetails, draft.networkDetails ?? {})) ||
     (kept.formattedWords !== undefined && !sameFormatted({ formattedWords: kept.formattedWords, versions: kept.versions ?? draft.versions }, { formattedWords: formattedOf(draft), versions: draft.versions }));
 
   /** Starts a save unless one is running. The one way in: it remembers the running save. */
@@ -462,7 +494,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     busy = true;
     show({ saveState: 'saving' });
     // What was on screen when this save started, and the same text in a form the API can hold.
-    const typed = { title, text, versions, media, mediaChoices, formattedWords };
+    const typed = { title, text, versions, media, mediaChoices, networkDetails, formattedWords };
     const sent = { title: deps.storable(typed.title), text: deps.storable(typed.text) };
     const sentVersions: DraftVersions = Object.fromEntries(Object.entries(typed.versions).map(([network, words]) => [network, deps.storable(words as string)]));
     try {
@@ -478,7 +510,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         keep();
         deps.onCreated?.(id, existed);
         if (existed && (draft.title !== sent.title || draft.text !== sent.text)) {
-          saved = { title: draft.title, text: draft.text, versions: draft.versions, media: draft.media ?? [], mediaChoices: draft.mediaChoices ?? {}, formattedWords: formattedOf(draft) };
+          saved = { title: draft.title, text: draft.text, versions: draft.versions, media: draft.media ?? [], mediaChoices: draft.mediaChoices ?? {}, networkDetails: draft.networkDetails ?? {}, formattedWords: formattedOf(draft) };
           busy = false;
           const ours =
             firstSaves.some((earlier) => earlier.title === draft.title && earlier.text === draft.text) ||
@@ -501,8 +533,9 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         const change = versionChange(saved.versions, sentVersions);
         const images = sameMedia(saved.media, typed.media) ? null : typed.media.map((image) => ({ id: image.id, description: deps.storable(image.description) }));
         const choices = choiceChange(saved.mediaChoices, typed.mediaChoices);
+        const details = detailsChange(saved.networkDetails, typed.networkDetails);
         const flags = formattedChange(saved, { formattedWords: typed.formattedWords, versions: sentVersions });
-        answer = await deps.api.save(id as string, { ...sent, ...(change ? { versions: change } : {}), ...(images ? { media: images } : {}), ...(choices ? { mediaChoices: choices } : {}), ...(flags ?? {}), revision: revision as number });
+        answer = await deps.api.save(id as string, { ...sent, ...(change ? { versions: change } : {}), ...(images ? { media: images } : {}), ...(choices ? { mediaChoices: choices } : {}), ...(details ? { networkDetails: details } : {}), ...(flags ?? {}), revision: revision as number });
         revision = answer.revision;
       }
       posts = seen(answer.posts);
@@ -510,13 +543,15 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
       // A first save makes the draft with its shared words only: its versions follow in the next save.
       // A first save makes the draft with its words only: its images and choices follow in the next save, like its versions.
-      const answered = { media: answer.media ?? [], mediaChoices: answer.mediaChoices ?? {} };
+      const answered = { media: answer.media ?? [], mediaChoices: answer.mediaChoices ?? {}, networkDetails: answer.networkDetails ?? {} };
       saved = {
         title: typed.title,
         text: typed.text,
         versions: sameVersions(answer.versions, sentVersions) ? typed.versions : answer.versions,
         media: sameMedia(answered.media, typed.media) ? typed.media : answered.media,
         mediaChoices: sameChoices(answered.mediaChoices, typed.mediaChoices) ? typed.mediaChoices : answered.mediaChoices,
+        // Compared after the API kept only what it reads, so a field it does not know never starts a second save.
+        networkDetails: sameDetails(answered.networkDetails, typed.networkDetails) ? typed.networkDetails : answered.networkDetails,
         // A first save makes the draft without flags: they follow in the next save, like its versions.
         formattedWords: sameFormatted({ formattedWords: formattedOf(answer), versions: answer.versions }, { formattedWords: typed.formattedWords, versions: sentVersions }) ? typed.formattedWords : formattedOf(answer),
       };
@@ -540,7 +575,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         } catch {
           // The choice below still works without the other text.
         }
-        if (newest && newest.title === sent.title && newest.text === sent.text && sameVersions(newest.versions, sentVersions) && sameMedia(newest.media ?? [], typed.media) && sameChoices(newest.mediaChoices ?? {}, typed.mediaChoices) && sameFormatted({ formattedWords: formattedOf(newest), versions: newest.versions }, { formattedWords: typed.formattedWords, versions: sentVersions })) {
+        if (newest && newest.title === sent.title && newest.text === sent.text && sameVersions(newest.versions, sentVersions) && sameMedia(newest.media ?? [], typed.media) && sameChoices(newest.mediaChoices ?? {}, typed.mediaChoices) && sameDetails(newest.networkDetails ?? {}, typed.networkDetails) && sameFormatted({ formattedWords: formattedOf(newest), versions: newest.versions }, { formattedWords: typed.formattedWords, versions: sentVersions })) {
           // The API already holds exactly this text: an earlier save of it got there first (from a screen
           // just left, or a save whose answer was lost). Nothing differs, so there is nothing to ask.
           revision = newest.revision;
@@ -671,7 +706,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         return;
       }
       deps.kept.clear(draftId);
-      if (shown.phase === 'ready' && title === draft.title && text === draft.text && sameVersions(versions, draft.versions) && sameMedia(media, draft.media ?? []) && sameChoices(mediaChoices, draft.mediaChoices ?? {})) {
+      if (shown.phase === 'ready' && title === draft.title && text === draft.text && sameVersions(versions, draft.versions) && sameMedia(media, draft.media ?? []) && sameChoices(mediaChoices, draft.mediaChoices ?? {}) && sameDetails(networkDetails, draft.networkDetails ?? {})) {
         show({ saveState: 'saved' });
       } else {
         replaceText(draft, { phase: 'ready', saveState: 'saved' });
@@ -688,6 +723,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         (next.versions === undefined || sameVersions(next.versions, versions)) &&
         sameMedia(nextMedia, media) &&
         sameChoices(nextChoices, mediaChoices) &&
+        (next.networkDetails === undefined || sameDetails(next.networkDetails, networkDetails)) &&
         (next.formattedWords === undefined || sameFormatted({ formattedWords: next.formattedWords, versions: next.versions ?? versions }, { formattedWords, versions }))
       )
         return;
@@ -699,6 +735,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       if (next.versions !== undefined) versions = { ...next.versions };
       media = [...nextMedia];
       mediaChoices = nextChoices;
+      if (next.networkDetails !== undefined) networkDetails = next.networkDetails;
       // A network's flag goes with its own words: written again, they start unformatted.
       formattedWords = liveFormatted(next.formattedWords ?? formattedWords, versions);
       edits += 1;
@@ -746,7 +783,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       id = null;
       created = false;
       revision = null;
-      saved = { title: '', text: '', versions: {}, media: [], mediaChoices: {}, formattedWords: [] };
+      saved = { title: '', text: '', versions: {}, media: [], mediaChoices: {}, networkDetails: {}, formattedWords: [] };
       firstSaves = [];
       idTries = 0;
       blocked = false;
