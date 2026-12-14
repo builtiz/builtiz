@@ -19,7 +19,7 @@ import {
 } from '../contract.js';
 import { overLimit } from '../rules.js';
 import { readTikTokDetails, tiktokChoiceProblem, TIKTOK_VISIBILITIES, type TikTokCreator, type TikTokVisibility } from './details.js';
-import { TIKTOK_PHOTOS_MAX, TIKTOK_RULES } from './rules.js';
+import { TIKTOK_PHOTOS_MAX, TIKTOK_RULES, TIKTOK_VIDEO } from './rules.js';
 
 /**
  * TikTok, posting to a person's own account through Builtiz's TikTok app with the Content Posting API ("Direct Post"),
@@ -163,7 +163,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     const visibilities = (Array.isArray(data.privacy_level_options) ? data.privacy_level_options : []).filter((one): one is TikTokVisibility => (TIKTOK_VISIBILITIES as readonly unknown[]).includes(one));
     const avatar = typeof data.creator_avatar_url === 'string' && data.creator_avatar_url.startsWith('https://') && data.creator_avatar_url.length <= 2_000 ? data.creator_avatar_url : null;
     // Not said: the most any account may post, never 0 (which would hold every video).
-    const seconds = typeof data.max_video_post_duration_sec === 'number' && data.max_video_post_duration_sec > 0 ? data.max_video_post_duration_sec : TIKTOK_RULES.video!.maxDurationMs / 1000;
+    const seconds = typeof data.max_video_post_duration_sec === 'number' && data.max_video_post_duration_sec > 0 ? data.max_video_post_duration_sec : TIKTOK_VIDEO.maxDurationMs / 1000;
     return {
       creator: {
         nickname: typeof data.creator_nickname === 'string' ? Array.from(data.creator_nickname.trim()).slice(0, 100).join('') : '',

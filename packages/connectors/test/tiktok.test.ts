@@ -13,6 +13,7 @@ import {
   readTikTokStatus,
   renewalOf,
   RULES,
+  TIKTOK_VIDEO,
   SignInEnded,
   tiktokChoiceProblem,
   tiktokConnector,
@@ -50,9 +51,18 @@ describe('TikTok rules', () => {
     const photo = { id: 'p', contentType: 'image/jpeg', description: '' };
     const video = { id: 'v', contentType: 'video/mp4', description: '' };
     expect(imageProblems('tiktok', [], 'words')).toEqual([{ kind: 'media_needed' }]);
-    expect(imageProblems('tiktok', [video, photo], 'words')).toEqual([{ kind: 'images_and_video' }]);
-    expect(imageProblems('tiktok', [video, { ...video, id: 'w' }], 'words')).toEqual([{ kind: 'images_and_video' }]);
-    expect(imageProblems('tiktok', [video], 'words')).toEqual([]);
+    // Until the engine sends videos, a video is left out of TikTok.
+    expect(imageProblems('tiktok', [video], 'words')).toEqual([{ kind: 'video_not_taken' }]);
+    // Once TikTok's rules take a video: one video, or only images.
+    const rules = RULES.tiktok as { video?: unknown };
+    rules.video = TIKTOK_VIDEO;
+    try {
+      expect(imageProblems('tiktok', [video, photo], 'words')).toEqual([{ kind: 'images_and_video' }]);
+      expect(imageProblems('tiktok', [video, { ...video, id: 'w' }], 'words')).toEqual([{ kind: 'images_and_video' }]);
+      expect(imageProblems('tiktok', [video], 'words')).toEqual([]);
+    } finally {
+      delete rules.video;
+    }
     expect(imageProblems('tiktok', [photo, { ...photo, id: 'q' }], 'words')).toEqual([]);
     // Another network is unchanged: words alone are fine there.
     expect(imageProblems('bluesky', [], 'words')).toEqual([]);

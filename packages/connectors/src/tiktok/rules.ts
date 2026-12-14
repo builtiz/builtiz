@@ -29,13 +29,19 @@ export function tiktokCount(text: string): number {
   return text.length;
 }
 
+/**
+ * TikTok's video, for its rules once the engine sends videos. Builtiz's own stored-video cap (1 GB, 10 minutes: the
+ * video base) is below TikTok's 4 GB; TikTok's "10 minutes" is the longest any account may post, and each account's own
+ * longest is read at posting.
+ */
+export const TIKTOK_VIDEO = { maxBytes: 1_000_000_000, maxDurationMs: 600_000, minDurationMs: 1_000 } as const;
+
 export const TIKTOK_RULES: NetworkRules = {
   name: 'TikTok',
   text: { max: TIKTOK_TEXT_MAX, count: tiktokCount },
   images: { max: TIKTOK_PHOTOS_MAX, maxBytes: 20_000_000, descriptionMax: null, gif: 'no', byAddress: true },
-  // Builtiz's own stored-video cap (1 GB, 10 minutes: the video base) is below TikTok's 4 GB; TikTok's "10 minutes"
-  // is the longest any account may post, and each account's own longest is read at posting.
-  video: { maxBytes: 1_000_000_000, maxDurationMs: 600_000, minDurationMs: 1_000 },
+  // No `video` yet: nothing in the engine hands a post's video to a network, so a TikTok post with a video is left
+  // out ("Builtiz can't post videos on TikTok yet") until it does. The connector already posts one (TIKTOK_VIDEO).
   needsMedia: true,
   imagesOrVideo: true,
   linkPreview: 'none',
