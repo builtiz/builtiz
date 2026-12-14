@@ -21,11 +21,13 @@ import { countMastodon } from '../mastodon/rules.js';
  * `error_after` (stored, then 500), `error_unsent` (500, nothing stored), `limited` (429 with Mastodon's
  * `X-RateLimit-Reset`), `unavailable` (503, nothing stored), `refused` (422), `disabled` (403, the login is
  * disabled), `expired` (401 until the sign-in is next checked with `verify_credentials`: not something Mastodon does
- * on its own, but the shared suite's "the pass ended").
+ * on its own, but the shared suite's "the pass ended"), `media_gone` (every upload no post uses is deleted first, as the
+ * server's daily clean-up does). Uploads (`POST /api/v2/media`, `write:media`): a GIF answers 202 and is ready after
+ * two asks; `failUploads` scripts failed uploads.
  */
 
-export type MastodonCreateStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'unavailable' | 'refused' | 'disabled' | 'expired';
-const STEPS: readonly MastodonCreateStep[] = ['ok', 'lost_reply', 'error_after', 'error_unsent', 'limited', 'unavailable', 'refused', 'disabled', 'expired'];
+export type MastodonCreateStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'unavailable' | 'refused' | 'disabled' | 'expired' | 'media_gone';
+const STEPS: readonly MastodonCreateStep[] = ['ok', 'lost_reply', 'error_after', 'error_unsent', 'limited', 'unavailable', 'refused', 'disabled', 'expired', 'media_gone'];
 
 export interface MastodonStandInPost {
   id: string;
@@ -36,6 +38,21 @@ export interface MastodonStandInPost {
   key: string | null;
   at: Date;
   deleted: boolean;
+  /** The uploads it holds, in order. */
+  mediaIds: string[];
+}
+
+/** One upload (`POST /api/v2/media`): an image the account sent, with its description. */
+export interface MastodonStandInMedia {
+  id: string;
+  accountId: string;
+  description: string;
+  contentType: string;
+  bytes: number;
+  /** The post it is attached to; null while no post uses it. */
+  statusId: string | null;
+  /** Asks left before a GIF is processed (`GET /api/v1/media/:id` answers 206 until then). */
+  processing: number;
 }
 
 export interface MastodonStandIn {
@@ -69,6 +86,16 @@ export interface MastodonStandIn {
   pending(host: string, username: string): void;
   /** Forgets registrations, so a test starts below the 5-in-10-minutes limit. */
   forgetRegistrations(): void;
+  /** Takes a scope away from every sign-in, as one made before Builtiz asked for it (`write:media`). */
+  dropScope(scope: string): void;
+  /** Every upload, attached or not, by id. */
+  media: Map<string, MastodonStandInMedia>;
+  /** How many uploads arrived (accepted or not). */
+  uploads: number;
+  /** The next `count` uploads answer this status and keep nothing. */
+  failUploads(count: number, status: number): void;
+  /** Deletes every upload no post uses, as the server's daily clean-up does. */
+  forgetUploads(): void;
   /** Live posts of one account (`host`, `username`), with these words when given. */
   postsOf(host: string, username: string, text?: string): number;
   close(): Promise<void>;
@@ -110,6 +137,37 @@ const read = (request: IncomingMessage): Promise<Record<string, string>> =>
     request.on('error', reject);
   });
 
+const readRaw = (request: IncomingMessage): Promise<Buffer> =>
+  new Promise((resolve, reject) => {
+    const parts: Buffer[] = [];
+    request.on('data', (part: Buffer) => parts.push(part));
+    request.on('end', () => resolve(Buffer.concat(parts)));
+    request.on('error', reject);
+  });
+
+/** The fields of a `multipart/form-data` body, by name: each one's bytes and its own content type. */
+function multipart(body: Buffer, contentType: string): Record<string, { bytes: Buffer; contentType: string }> {
+  const boundary = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const fields: Record<string, { bytes: Buffer; contentType: string }> = {};
+  if (!boundary) return fields;
+  const mark = Buffer.from(`--${boundary[1] ?? boundary[2]}`);
+  let at = body.indexOf(mark);
+  while (at !== -1) {
+    const start = at + mark.length;
+    const next = body.indexOf(mark, start);
+    if (next === -1) break;
+    const part = body.subarray(start + 2, next - 2);
+    const split = part.indexOf('\r\n\r\n');
+    if (split !== -1) {
+      const head = part.subarray(0, split).toString('utf8');
+      const name = /name="([^"]+)"/.exec(head)?.[1];
+      if (name) fields[name] = { bytes: part.subarray(split + 4), contentType: /content-type:\s*([^\r\n]+)/i.exec(head)?.[1]?.trim() ?? 'text/plain' };
+    }
+    at = next;
+  }
+  return fields;
+}
+
 const json = (response: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}) => {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...headers });
   response.end(JSON.stringify(value));
@@ -135,6 +193,7 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
   const registerTimes = new Map<string, number[]>();
   const script: MastodonCreateStep[] = [];
   let expired = false;
+  const uploadFaults: number[] = [];
   let skew = 0;
   let counter = 113_000_000_000_000_000n;
   const nextId = () => String((counter += 1n));
@@ -169,6 +228,10 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
       application: { name: 'Builtiz', website: 'https://builtiz.com' },
       account: { id: account.id, username: account.username, acct: account.username },
       card: null,
+      media_attachments: post.mediaIds.map((id) => {
+        const one = stand.media.get(id)!;
+        return { id, type: one.contentType === 'image/gif' ? 'gifv' : 'image', url: `https://${post.host}/system/media/${id}`, description: one.description || null };
+      }),
       ...(withText ? { text: post.text } : {}),
     };
   };
@@ -196,6 +259,15 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
       stand.registrations.clear();
     },
     pending: (host, username) => void (accountOf(host, username).pending = true),
+    dropScope: (scope) => {
+      for (const value of tokens.values()) value.scope.delete(scope);
+    },
+    media: new Map(),
+    uploads: 0,
+    failUploads: (count, status) => void uploadFaults.push(...Array.from({ length: count }, () => status)),
+    forgetUploads: () => {
+      for (const [id, one] of stand.media) if (!one.statusId) stand.media.delete(id);
+    },
     postsOf: (host, username, text) => {
       const account = accountOf(host, username);
       return stand.posts.filter((post) => post.accountId === account.id && !post.deleted && (text === undefined || post.text === text)).length;
@@ -344,6 +416,35 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
           source: { privacy: 'public', sensitive: false, language: null, note: '' },
         });
       }
+      if (request.method === 'POST' && path === '/api/v2/media') {
+        stand.uploads += 1;
+        if (!who) return invalid();
+        if (!has('write:media')) return outside();
+        const fault = uploadFaults.shift();
+        if (fault) return json(response, fault, { error: fault === 429 ? 'Too many requests' : 'Error processing thumbnail for uploaded media' });
+        const form = multipart(await readRaw(request), String(request.headers['content-type'] ?? ''));
+        const file = form.file;
+        if (!file || !/^image\/(jpeg|png|gif|webp)$/.test(file.contentType)) return json(response, 422, { error: 'File type of uploaded media could not be verified' });
+        if (file.bytes.length >= 16 * 1024 * 1024) return json(response, 422, { error: 'Validation failed: File file size must be less than 16 MB' });
+        const description = form.description?.bytes.toString('utf8') ?? '';
+        if (description.length > 10_000) return json(response, 422, { error: 'Validation failed: Description is too long (maximum is 10000 characters)' });
+        const gif = file.contentType === 'image/gif';
+        const one: MastodonStandInMedia = { id: nextId(), accountId: who.id, description, contentType: file.contentType, bytes: file.bytes.length, statusId: null, processing: gif ? 2 : 0 };
+        stand.media.set(one.id, one);
+        return json(response, gif ? 202 : 200, { id: one.id, type: gif ? 'gifv' : 'image', url: gif ? null : `https://${host}/system/media/${one.id}`, description: description || null });
+      }
+      const mediaOne = /^\/api\/v1\/media\/([^/]+)$/.exec(path);
+      if (request.method === 'GET' && mediaOne) {
+        if (!who) return invalid();
+        if (!has('write:media')) return outside();
+        const one = stand.media.get(mediaOne[1]!);
+        if (!one || one.accountId !== who.id || one.statusId) return json(response, 404, { error: 'Record not found' });
+        if (one.processing > 0) {
+          one.processing -= 1;
+          return json(response, 206, { id: one.id, type: 'gifv', url: null });
+        }
+        return json(response, 200, { id: one.id, type: one.contentType === 'image/gif' ? 'gifv' : 'image', url: `https://${host}/system/media/${one.id}` });
+      }
       if (request.method === 'POST' && path === '/api/v1/statuses') {
         stand.creates += 1;
         const step = script.shift() ?? 'ok';
@@ -365,14 +466,23 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
           return json(response, 200, statusOf(first));
         }
         const text = String(body.status ?? '');
+        if (step === 'media_gone') stand.forgetUploads();
+        // The images, after the key and before anything is stored, as Mastodon's `validate_media!` checks them.
+        const named: unknown = (body as Record<string, unknown>).media_ids;
+        const wanted = Array.isArray(named) ? named.map(String) : [];
+        if (wanted.length > 4) return json(response, 422, { error: 'Cannot attach more than 4 files' });
+        const missing = wanted.filter((id) => { const one = stand.media.get(id); return !one || one.accountId !== who.id || one.statusId !== null; });
+        if (missing.length > 0) return json(response, 422, { error: `Media ${missing.join(', ')} not found or already attached to another post` });
+        if (wanted.some((id) => stand.media.get(id)!.processing > 0)) return json(response, 422, { error: 'Cannot attach files that have not finished processing. Try again in a moment!' });
         if (step === 'refused') return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });
-        if (text.trim() === '') return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });
+        if (text.trim() === '' && wanted.length === 0) return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });
         if (countMastodon(text) > maxOf(host)) return json(response, 422, { error: `Validation failed: Text character limit of ${maxOf(host)} exceeded` });
         // Mastodon keeps a mention of someone on its own server as `@name` (ProcessMentionsService): the source differs.
         const kept = text.replace(/(^|[^\p{L}\p{N}_/])@([a-z0-9_]+(?:[.-]+[a-z0-9_]+)*)@([a-z0-9.-]+)/giu, (whole, before: string, name: string, server: string) =>
           server.toLowerCase() === host ? `${before}@${name}` : whole,
         );
-        const post: MastodonStandInPost = { id: nextId(), host, accountId: who.id, text: kept, key, at: new Date(now), deleted: false };
+        const post: MastodonStandInPost = { id: nextId(), host, accountId: who.id, text: kept, key, at: new Date(now), deleted: false, mediaIds: wanted };
+        for (const id of wanted) stand.media.get(id)!.statusId = post.id;
         stand.posts.push(post);
         if (key) keys.set(`${who.id}:${key}`, { postId: post.id, at: now });
         if (step === 'lost_reply') return void request.socket.destroy();

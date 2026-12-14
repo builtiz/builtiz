@@ -52,6 +52,12 @@ export function countMastodon(text: string): number {
 export const MASTODON_RULES: NetworkRules = {
   name: 'Mastodon',
   text: { max: 500, count: countMastodon },
+  // Read 13 Dec 2026 from Mastodon's server code, 3.5 to 5.0.1 (docs/research/2026-12-14-media-and-networks/
+  // slice-2-images-gaps.md): every server from 3.5 takes 4 images, each under 10 MB (16 MB from 4.2), with a
+  // description of 1,500 characters (10,000 from 5.0); the lowest of each is used, since servers differ. A GIF is
+  // taken and made a looping video by the server. An upload no post uses is deleted after a day: one is used again
+  // for 20 hours.
+  images: { max: 4, maxBytes: 10_000_000, descriptionMax: 1500, gif: 'any', keptSeconds: 20 * 3600 },
   linkPreview: 'network',
   check: 'words',
   readAgainBeforeNewPost: true,
