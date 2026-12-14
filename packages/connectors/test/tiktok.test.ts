@@ -225,11 +225,26 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     await expect(again).rejects.toMatchObject({ problem: 'took_too_long' });
   });
 
-  it('gives TikTok its grant back when it refuses a connect after the sign-in: no token is left alive', async () => {
+  it('gives TikTok its grant back when it refuses a connect for good after the sign-in', async () => {
     stand.grantScopes = 'user.info.basic';
     await expect(connect()).rejects.toMatchObject({ problem: 'posting_not_allowed' });
+    expect(stand.revoked).toHaveLength(1);
     expect(stand.validAccessTokens.size).toBe(0);
     stand.grantScopes = 'user.info.basic,video.publish';
+    for (const [refusal, problem] of [['spam_risk_user_banned_from_posting', 'account_cannot_post'], ['scope_not_authorized', 'posting_not_allowed']] as const) {
+      stand.creatorRefusal = refusal;
+      stand.revoked = [];
+      await expect(connect()).rejects.toMatchObject({ problem });
+      expect(stand.revoked).toHaveLength(1);
+      expect(stand.validAccessTokens.size).toBe(0);
+    }
+  });
+
+  it('gives nothing back when TikTok did not answer the account read: on a reconnect, that may be the working grant', async () => {
+    stand.creatorRefusal = 'internal_error';
+    await expect(connect()).rejects.toMatchObject({ problem: 'network_unreachable' });
+    expect(stand.revoked).toHaveLength(0);
+    expect(stand.validAccessTokens.size).toBe(1);
   });
 
   it('links no profile for an account whose name TikTok did not give', async () => {

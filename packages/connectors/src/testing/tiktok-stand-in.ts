@@ -66,6 +66,10 @@ export interface TikTokStandIn {
   refreshExpiresIn: number;
   /** The scopes the next sign-in grants (a person can untick posting). */
   grantScopes: string;
+  /** The error code the account read answers with, when set (`spam_risk_user_banned_from_posting`, `internal_error`). */
+  creatorRefusal: string | null;
+  /** Access tokens given back with a revoke. */
+  revoked: string[];
   next(...steps: TikTokCreateStep[]): void;
   /** Sets a post's status as TikTok moves on. */
   finish(publishId: string, status: TikTokCreate['status'], failReason?: string): void;
@@ -83,6 +87,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
   const codes = new Map<string, { scope: string; redirect: string }>();
   const script: TikTokCreateStep[] = [];
   const pending: Array<Promise<void>> = [];
+  const pairs = new Map<string, string>();
   const stand: TikTokStandIn = {
     url: '',
     clientKey: `key${randomBytes(6).toString('hex')}`,
@@ -96,6 +101,8 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
     expiresIn: 86_400,
     refreshExpiresIn: 31_536_000,
     grantScopes: 'user.info.basic,video.publish',
+    creatorRefusal: null,
+    revoked: [],
     next: (...steps) => void script.push(...steps),
     finish(publishId, status, failReason) {
       const create = stand.creates.find((one) => one.publishId === publishId);
@@ -114,6 +121,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
     const refreshToken = `rft.${randomBytes(12).toString('hex')}`;
     stand.validAccessTokens.add(accessToken);
     stand.liveRefreshTokens.add(refreshToken);
+    pairs.set(accessToken, refreshToken);
     return { access_token: accessToken, expires_in: stand.expiresIn, open_id: stand.creator.openId, refresh_expires_in: stand.refreshExpiresIn, refresh_token: refreshToken, scope: stand.grantScopes, token_type: 'Bearer' };
   };
   const apiError = (code: string, message = code) => ({ data: {}, error: { code, message, log_id: `log${randomBytes(4).toString('hex')}` } });
@@ -187,7 +195,12 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
         return send(400, { error: 'unsupported_grant_type' });
       }
       if (request.method === 'POST' && url.pathname === '/v2/oauth/revoke/') {
-        stand.validAccessTokens.delete(new URLSearchParams(raw).get('token') ?? '');
+        const token = new URLSearchParams(raw).get('token') ?? '';
+        stand.revoked.push(token);
+        stand.validAccessTokens.delete(token);
+        // The stricter reading (TikTok's page does not say which): the grant ends, and the refresh token given with it.
+        const paired = pairs.get(token);
+        if (paired) stand.liveRefreshTokens.delete(paired);
         return send(200, {});
       }
       if (request.method !== 'POST' || !url.pathname.startsWith('/v2/post/publish/')) return send(404, apiError('not_found'));
@@ -201,6 +214,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
       const c = stand.creator;
 
       if (url.pathname === '/v2/post/publish/creator_info/query/') {
+        if (stand.creatorRefusal) return send(stand.creatorRefusal.startsWith('spam') ? 200 : 500, apiError(stand.creatorRefusal));
         if (c.capped) return send(200, apiError('spam_risk_too_many_posts', 'The user has reached the daily post cap.'));
         return send(200, ok({ creator_avatar_url: 'https://p16.tiktokcdn.test/avatar.jpeg', creator_username: c.username, creator_nickname: c.nickname, privacy_level_options: c.private ? VISIBILITY_PRIVATE : VISIBILITY_PUBLIC, comment_disabled: c.commentsOff, duet_disabled: c.duetOff, stitch_disabled: c.stitchOff, max_video_post_duration_sec: c.maxVideoSeconds }));
       }

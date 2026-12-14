@@ -203,7 +203,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     };
   }
 
-  /** Gives TikTok's grant back: the access token, and with it the refresh token, stop working. */
+  /** Gives TikTok's grant back (`/v2/oauth/revoke/` with the access token; whether the refresh token ends too, TikTok's page does not say). */
   async function revoke(ctx: BaseContext, secrets: Secrets): Promise<void> {
     await ctx.http.request({
       method: 'POST',
@@ -267,8 +267,10 @@ export function tiktokConnector(config: TikTokConfig): Connector {
         if ((answer.status >= 400 && answer.status < 500) || error === 'invalid_grant') throw new ConnectRefused('took_too_long', `code ${detail(answer)}`);
         throw new ConnectRefused('network_unreachable', `code ${detail(answer)}`);
       }
-      // Refused after TikTok gave its grant: the grant is given back first, so no token Builtiz will not keep stays alive.
-      // Its answer does not change the refusal.
+      // Refused for good after TikTok gave its grant (posting unticked, an account TikTok bars from posting): the grant
+      // is given back first, so TikTok holds no access for Builtiz the person did not end up with. Its answer does not
+      // change the refusal. A refusal that may pass (TikTok not answering) gives nothing back: on a reconnect, the
+      // person's working sign-in may be the same grant.
       const refuse = async (refusal: ConnectRefused): Promise<never> => {
         await revoke(ctx, tokens.secrets).catch(() => undefined);
         throw refusal;
@@ -279,13 +281,14 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       try {
         read = await creatorInfo(ctx, tokens.secrets);
       } catch (error) {
-        return refuse(new ConnectRefused('network_unreachable', `creator info ${failure(error)}`));
+        throw new ConnectRefused('network_unreachable', `creator info ${failure(error)}`);
       }
       if ('answer' in read) {
         const refused = codeOf(read.answer);
         if (refused === 'spam_risk_user_banned_from_posting') return refuse(new ConnectRefused('account_cannot_post', `creator info ${detail(read.answer)}`));
         // An account that cannot post more today still connects: its posts wait at their time.
-        if (refused !== 'spam_risk_too_many_posts') return refuse(new ConnectRefused(refused.startsWith('scope') ? 'posting_not_allowed' : 'network_unreachable', `creator info ${detail(read.answer)}`));
+        if (refused.startsWith('scope')) return refuse(new ConnectRefused('posting_not_allowed', `creator info ${detail(read.answer)}`));
+        if (refused !== 'spam_risk_too_many_posts') throw new ConnectRefused('network_unreachable', `creator info ${detail(read.answer)}`);
       }
       const creator = 'creator' in read ? read.creator : null;
       return {
