@@ -1,8 +1,7 @@
-import { createHmac } from 'node:crypto';
-import { isIP } from 'node:net';
 import { EARLY_ACCESS_CONSENT } from '@builtiz/contracts';
 import { earlyAccessSignups, type Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
+import { addressKey, limitedAddress } from './call-limit.js';
 
 /**
  * "Email me at launch" (before Builtiz opens): the list of email addresses, and the limits that stop a script from
@@ -12,29 +11,7 @@ import { sql } from 'drizzle-orm';
 /** Tries an hour: from one caller's address (every try), and addresses saved from everyone together. */
 export const EARLY_ACCESS_LIMITS = { perAddress: 10, all: 1000 } as const;
 
-/**
- * The part of a caller's address the limit counts: an IPv4 address whole, an IPv6 address by its first 64 bits,
- * since one home or server is handed a whole /64 and could otherwise make up new addresses at will.
- */
-export function limitedAddress(address: string): string {
-  // An IPv4 caller written in IPv6 form (how a dual-stack server names it) is that IPv4 address.
-  const mapped = /^(?:::ffff:|0:0:0:0:0:ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
-  if (mapped) return mapped[1]!;
-  if (isIP(address) !== 6) return address;
-  const [head = '', tail = ''] = address.toLowerCase().split('::');
-  const front = head === '' ? [] : head.split(':');
-  const back = tail === '' ? [] : tail.split(':');
-  const groups = address.includes('::') ? [...front, ...Array(8 - front.length - back.length).fill('0'), ...back] : front;
-  return `${groups
-    .slice(0, 4)
-    .map((group) => group.replace(/^0+(?=.)/, ''))
-    .join(':')}::/64`;
-}
-
-/** A caller's address as the limits keep it: a keyed hash, so a copy of the table alone gives no address back. */
-export function addressKey(address: string, secret: string): string {
-  return `address:${createHmac('sha256', secret).update(limitedAddress(address)).digest('hex')}`;
-}
+export { addressKey, limitedAddress };
 
 export type Counted = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 

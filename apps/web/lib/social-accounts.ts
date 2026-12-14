@@ -619,6 +619,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
         ? { ...none, link, words: `${look} connect ${name} again, then pick a time and schedule it again.`, action: { label: 'Connect again', accountId: account.id } }
         : { ...none, link, words: `${look} reconnect ${name}, then pick a time and schedule it again.`, action: { label: 'Reconnect', accountId: account.id } };
     }
+    if (post.problem === 'limited_too_late' && account.state === 'connected') return { ...none, words: `Builtiz could not post this for 24 hours. ${name} was still asking Builtiz to wait, so Builtiz stopped trying. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.' };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {

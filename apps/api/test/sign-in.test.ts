@@ -246,7 +246,7 @@ describe("the sign-in library's own routes", () => {
     // A forwarded-protocol header with a space in it makes the library fail before it can answer.
     const answer = await api.browser().get('/api/auth/ok').set('x-forwarded-proto', 'a b');
     expect(answer.status).toBe(503);
-    expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+    expect(answer.body.message).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
     // The API still answers afterwards.
     await api.browser().get('/api/healthz').expect(200);
   });

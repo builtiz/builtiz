@@ -50,6 +50,8 @@ export const PROBLEMS = [
   'posting_paused',
   /** Builtiz was more than 24 hours late with the post, so it was not posted (Register 13 Dec 2026, 18). The engine's: it waits on hold for the person. */
   'too_late',
+  /** The network kept asking Builtiz to wait until the post was more than 24 hours late, so it was not posted. The engine's: it waits on hold for the person, like `too_late`, with words that say what happened. */
+  'limited_too_late',
   /** Builtiz could not reach the network for 24 hours of tries, each of which sent nothing. The engine's: the post is failed. */
   'network_unreachable',
 ] as const;

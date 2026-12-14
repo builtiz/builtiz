@@ -13,6 +13,8 @@ import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
+import { callLimitsOf } from './call-limit.js';
+import { ADDRESS_UNNAMED_HEADER, CALLS_PER_MINUTE, RequestLimit, type RequestLimits } from './request-limit.js';
 import { PADDLE_WEBHOOK_PATH, paddleWebhook, type WebhookDeps } from './billing/webhook.js';
 import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
@@ -29,7 +31,7 @@ import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
-import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS } from './tokens.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
 import { errorReportsOn, reportError } from './error-reports.js';
@@ -50,6 +52,10 @@ export interface AppDeps {
   analytics?: SwitchDeps;
   /** Tests: smaller limits on calls to the MCP server. */
   mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
+  /** Calls a minute to the API's own routes (request-limit.ts). Left out: `CALLS_PER_MINUTE`. `'off'`: tests that are not about it. */
+  requestLimits?: RequestLimits | 'off';
+  /** How long the status check's answer is kept, in milliseconds. Left out: every call reads (tests). The real API: 10 seconds. */
+  statusKeptMs?: number;
   /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
   billingWebhook?: WebhookDeps;
 }
@@ -66,6 +72,7 @@ export class AppModule {
         { provide: SIGN_IN, useValue: deps.signIn },
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
         { provide: MAILER, useValue: deps.mailer },
+        { provide: STATUS_KEPT_MS, useValue: deps.statusKeptMs ?? 0 },
         { provide: NETWORKS, useValue: deps.networks },
         { provide: ANALYTICS_SWITCH, useValue: deps.analytics ?? { deleter: { kind: 'off' } } },
       ],
@@ -106,10 +113,18 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     if (!response.headersSent) response.status(status).json({ message });
   };
   app.use((request: Request, response: Response, next: NextFunction) => {
-    // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
-    // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
-    // Behind the proxy, a call with no address named is counted by the connection's address as well.
-    if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
+    // Only a call that carries the proxy's secret is trusted to name the caller's address. Any other (no proxy in
+    // front, or a route the proxy's secret does not guard, such as the status check) gets the connection's own: a
+    // header a caller sent is overwritten, so the limits cannot be dodged, or turned on someone else, by making
+    // addresses up.
+    const throughProxy = secrets.length > 0 && hasProxySecret(secrets, request.headers);
+    const named = throughProxy && Boolean(request.headers[CLIENT_ADDRESS_HEADER]);
+    // Through the proxy with no address named, the connection's address is the proxy's own, the same for every
+    // caller: marked, so the count of calls by address (request-limit.ts) leaves such a call out and one caller
+    // cannot use up everyone's allowance. The mark is the API's own: one a caller sent is removed.
+    if (throughProxy && !named) request.headers[ADDRESS_UNNAMED_HEADER] = '1';
+    else delete request.headers[ADDRESS_UNNAMED_HEADER];
+    if (!named) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     // The payment provider calls the API's own address with no proxy secret and no person: its signature, over the
     // raw body, is checked by the route itself (billing/webhook.ts). Before the body reader, which would rewrite it.
     if (request.path === PADDLE_WEBHOOK_PATH) return paddleRoute(request, response);
@@ -155,7 +170,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
       .then(() => signInRoutes(request, response))
       .catch((error: unknown) => {
         reportError(error, { where: 'api', route: `${request.method} /api/auth` });
-        refuse(response, 503, 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+        refuse(response, 503, "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
       });
   });
   app.use(readBody());
@@ -164,7 +179,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   if (errorReportsOn()) app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.
   if (secrets.length > 0) app.useGlobalGuards(new ProxySecretGuard(secrets));
-  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl));
+  const requestLimit = deps.requestLimits === 'off' ? undefined : new RequestLimit(callLimitsOf(deps.db), deps.requestLimits ?? CALLS_PER_MINUTE, deps.signInConfig.secret);
+  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl, requestLimit));
   // Do not tell callers which server framework answers them.
   (app.getHttpAdapter().getInstance() as { disable(setting: string): void }).disable('x-powered-by');
   return app;
