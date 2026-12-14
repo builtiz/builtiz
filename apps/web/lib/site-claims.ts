@@ -134,6 +134,61 @@ export const PRODUCT_LINES = {
 } as const;
 
 /**
+ * That nobody can make an account yet, said wherever a page leads to one before launch: the home page's and pricing's
+ * email sections, and under the header of every page whose steps need an account (`closedLine`). No date (the founder,
+ * 13 Dec 2026).
+ */
+export const CLOSED_WORDS = 'Builtiz is not open to new accounts yet.';
+
+/**
+ * The line under a page's lead while new accounts are closed (Register 13 Dec, 5, which reverses 12 Dec, 8): that
+ * Builtiz is not open yet, then "Leave your email" to the home page's form while its list is open. Drawn by one piece,
+ * `ClosedLine`, on the AI assistant pages, the network pages, /networks and /assistants (the 13 Dec site audit: their
+ * steps say "In Builtiz, open Social accounts"). Nothing once sign-ups open.
+ */
+export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } | null {
+  return prelaunch ? { words: CLOSED_WORDS, email: emailList } : null;
+}
+
+/**
+ * The home page's own words, here so the copy check reads every sentence and a test can pin the claims (the 13 Dec site
+ * audit found them typed in the page, out of both). Its numbers and network names come from the lists above.
+ */
+export const HOME_WORDS = {
+  headline: 'Write once, shaped for each network.',
+  subline: 'Type a post below. See how each network shows it: what fits, where it folds, and what is too long.',
+  /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
+  freeTool: 'Free tool:',
+  weekTitle: 'See your whole week.',
+  weekCaption: 'The Calendar in Builtiz, with sample posts.',
+  onceTitle: 'It posts once.',
+  promisesTitle: 'What Builtiz will not do',
+  questionsTitle: 'Questions',
+  /** Asked only before launch; the answer offers the form below while the email list is open. */
+  now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.' },
+  networksQ: 'Which networks does Builtiz post on?',
+  asksQ: 'Will Builtiz post without asking?',
+  /** True while the demo sends nothing: it runs on the composer's rules in the browser (site-claims.test.ts reads demo.tsx). */
+  demo: { q: 'Is the demo saved anywhere?', a: 'No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.' },
+  cost: { q: 'What does Builtiz cost?', link: 'See the plans' },
+  launchTitle: 'Get an email when Builtiz opens.',
+  launchLine: CLOSED_WORDS,
+  /** The sample posts beside "It posts once.", shown with the app's own state badges. */
+  sample: {
+    rows: [
+      { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' },
+      { when: 'Today, 4:30 PM', words: 'On Telegram and Discord, Builtiz counts each emoji as 2', state: 'checking' },
+      { when: 'Today, 9:00 AM', words: 'Now one Allow is enough for an AI assistant to schedule', state: 'posted' },
+    ],
+    failedAt: 'Yesterday, 6:15 PM',
+    refused: (network: string) => `${network} refused this post. Nothing was posted.`,
+    tryAgain: (network: string) => `Try again on ${network}`,
+    caption: 'Sample posts.',
+    captionForReaders: 'Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.',
+  },
+} as const;
+
+/**
  * The publishing engine's load test, as measured (docs/load-test.md, "The v1 queue core"): the burst run of 22 Nov
  * 2026, against a stand-in network on one development machine, with no social account. Quoted as measured, with its
  * date and what it did not cover (the doc's "What this test does not prove"); the repeat on the hosted copy is still

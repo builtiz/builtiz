@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * The refund policy (builtiz.com/refunds): a full refund within 14 days of a first payment (decision 5b, 25 Nov

@@ -18,6 +18,27 @@ export const CONSENT_PRIVACY_WORDS = 'privacy policy';
 export const EARLY_ACCESS_ID = 'early-access';
 export const EARLY_ACCESS_FIELD_ID = 'early-access-email';
 
+/**
+ * Whether arriving at the form puts the cursor in its field (the 13 Dec site audit), so a visitor types at once: only
+ * at the form's own address, only while the field is on screen (a reload or Back that left the page elsewhere keeps
+ * its place, and Space still scrolls), and never away from another field the visitor is typing in (the home page's
+ * demo before the code loads: its keys stay there).
+ */
+export function placeCursorOnArrival(at: { hash: string; typingElsewhere: boolean; fieldTop: number; fieldBottom: number; viewportHeight: number }): boolean {
+  return at.hash === `#${EARLY_ACCESS_ID}` && !at.typingElsewhere && at.fieldBottom > 0 && at.fieldTop < at.viewportHeight;
+}
+
+/**
+ * Whether a link leads to the form on the page it is on (`here`, the page's whole address). Pressed when the address
+ * already ends in `#early-access` (pressed twice, or after the bar's button), it changes nothing, so no `hashchange`
+ * comes: the form watches presses of such links too.
+ */
+export function leadsToFormHere(href: string, here: string): boolean {
+  const to = new URL(href, here);
+  const now = new URL(here);
+  return to.hash === `#${EARLY_ACCESS_ID}` && to.origin === now.origin && to.pathname === now.pathname;
+}
+
 export const EARLY_ACCESS_WORDS = {
   label: 'Your email',
   button: 'Email me at launch',

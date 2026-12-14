@@ -16,14 +16,17 @@ export function commandWords(command: string): ReactNode {
  * `codex mcp login builtiz`"), drawn with those parts in the terminal's monospace and the backticks left out
  * (`codeParts` in lib/code-parts.ts; docs/ui-copy.md; `pnpm check:copy` reads a backticked part as code, not as
  * words). A sentence with none is returned as it is. A part that would never be typed (a label, a button) is quoted,
- * never backticked. A short command stays on one line (`keepsWhole`); a longer one wraps at its spaces.
+ * never backticked. A short command stays on one line (`keepsWhole`) except on the narrowest screens; a longer one
+ * wraps at its spaces.
  */
 export function wordsWithCode(text: string): ReactNode {
   if (!text.includes('`')) return text;
   return codeParts(text).map((part, i) =>
     part.code ? (
-      <code key={i} className={`font-mono text-[0.92em] ${keepsWhole(part.text) ? 'whitespace-nowrap' : ''}`}>
-        {keepsWhole(part.text) ? part.text : commandWords(part.text)}
+      // `max-[20rem]` (a phone under 320 px, or a 20 px browser font under 400 px): a short command wraps at its spaces
+      // too, as a longer one does, so it never pushes the page sideways.
+      <code key={i} className={`font-mono text-[0.92em] ${keepsWhole(part.text) ? 'whitespace-nowrap max-[20rem]:whitespace-normal' : ''}`}>
+        {commandWords(part.text)}
       </code>
     ) : (
       part.text

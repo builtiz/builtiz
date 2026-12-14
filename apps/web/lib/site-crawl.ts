@@ -4,10 +4,9 @@
  * `app/(site)/site/sitemap.xml` only send it. They live inside the site's folder, so on the app's host
  * (app.builtiz.com) `/robots.txt` and `/sitemap.xml` answer not-found, and its pages keep `noindex` (lib/site-host.ts).
  */
-import { assistantPaths } from './site-assistants';
-import { networkPaths } from './site-networks';
-import { SITE_PAGES } from './site-pages';
-import { sitePaths } from './site-seo';
+import { sitemapPaths } from './site-map';
+
+export { sitemapPaths };
 
 /**
  * Crawlers named one by one, each allowed everywhere (decided 2 Dec 2026: search bots and AI bots, training bots too).
@@ -55,14 +54,9 @@ export function robotsTxt(origin: string): string {
 }
 
 /**
- * Every public page that exists, by its address on the site's host: what the sitemap lists, and the only addresses
- * the site's analytics counts (lib/site-analytics.ts). Read at build, as both are built.
+ * The sitemap: every public page at its one address on the site's host, and nothing else (`sitemapPaths` in
+ * lib/site-map.ts, read at build, as the sitemap is built; also the only addresses the site's analytics counts).
  */
-export function sitemapPaths(day: Date = new Date()): string[] {
-  return sitePaths(SITE_PAGES, networkPaths(), assistantPaths(day));
-}
-
-/** The sitemap: every public page at its one address on the site's host, and nothing else. */
 export function sitemapXml(origin: string, paths: string[] = sitemapPaths()): string {
   const urls = paths.map((path) => `  <url><loc>${origin}${path === '/' ? '/' : path}</loc></url>`);
   return ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', ...urls, '</urlset>', ''].join('\n');
