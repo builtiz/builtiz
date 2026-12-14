@@ -64,6 +64,22 @@ describe('what the proxy passes on', () => {
     expect([null, '', 'bytes=-500', 'bytes=9-3', 'bytes=0-1,5-9', 'items=0-1'].map(cappedRange)).toEqual([null, null, null, null, null, null]);
   });
 
+  it("passes on a post's image to a network that fetches it, with no sign-in and no page header, and nothing near it", () => {
+    const mark = 'A'.repeat(42) + 'b';
+    const path = `post-images/${ID}/${ID}/${mark}`;
+    // A network's fetcher: no cookie, no origin, no page header, no `sec-fetch-site`.
+    const fetcher = { origin: null, clientHeader: null, fetchSite: null };
+    expect(planCall(call('GET', path, fetcher))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: false, search: 'none', answers: 'post-image' });
+    expect(forwarded('HEAD', path, fetcher)).toBe(`/api/${path}`);
+    expect(forwarded('GET', `post-images/${ID.toUpperCase()}/${ID}/${mark}`, fetcher)).toBe(`/api/${path}`);
+    for (const wrong of [`post-images/${ID}/${ID}`, `post-images/${ID}/${ID}/${mark}/more`, `post-images/${ID}/x/${mark}`, `post-images/${ID}/${ID}/short`, `post-images/${ID}/${ID}/${mark.slice(0, 42)}!`]) {
+      expect(forwarded('GET', wrong, fetcher)).toBe('refused 404');
+    }
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(forwarded(method, path)).toBe('refused 404');
+    // Another site's page may not use it from a browser, like any call.
+    expect(forwarded('GET', path, { origin: 'https://elsewhere.test', host: 'app.builtiz.test' })).toBe('refused 403');
+  });
+
   it('passes back as an image only what is one Builtiz stores', () => {
     expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG', 'video/mp4'].map(isStoredImage)).toEqual([true, true, true, true, true]);
     expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', 'video/webm', 'video/quicktime', null].map(isStoredImage)).toEqual([false, false, false, false, false, false, false]);

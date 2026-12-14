@@ -188,7 +188,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
   async function readImages(postId: string, rules: ImageRules, count: number, signal?: AbortSignal): Promise<ContentMedia[]> {
     if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
     try {
-      return await imagesToSend(db, networks.storage, postId, rules, count, signal);
+      return await imagesToSend(db, networks.storage, postId, rules, count, signal, networks.imageAddress);
     } catch (error) {
       if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
       throw new SendError('not_sent', `an image could not be read: ${text(error)}`);

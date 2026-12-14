@@ -36,6 +36,7 @@ import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
 import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS, STORAGE, VIDEO_PART_BYTES_TOKEN } from './tokens.js';
 import { MediaController } from './media/media.controller.js';
+import { PostImagesController } from './media/post-images.controller.js';
 import type { Storage } from './media/storage.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
@@ -74,7 +75,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController, PostImagesController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

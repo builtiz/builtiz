@@ -53,8 +53,11 @@ export type Plan =
       path: string;
       hasBody: boolean;
       search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
-      /** The one answer that is not JSON: a stored image or video, for its owner's screen (`isStoredImage`). */
-      answers?: 'image';
+      /**
+       * The answers that are not JSON, each a stored file (`isStoredImage`): an image or video for its owner's screen
+       * (`image`), or a post's image for the network fetching it while the post is sent (`post-image`), which nobody keeps.
+       */
+      answers?: 'image' | 'post-image';
     };
 
 /** The types Builtiz stores a file as (the worker converts every upload to one). Nothing else is passed back as a file: never SVG or a page. */
@@ -89,6 +92,8 @@ const draftNotFound = (method: string): Plan => ({
   status: 404,
   message: method === 'GET' || method === 'HEAD' ? "Builtiz couldn't find this draft. It may have been deleted." : "Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.",
 });
+/** The API's own sentence for any miss at a post's image address (media/post-images.controller.ts). */
+const POST_IMAGE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: 'There is no image at this address.' };
 const MEDIA_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this image. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const ASSISTANT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this AI assistant. It may already be disconnected." };
@@ -176,6 +181,14 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (action === 'done' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/done`, hasBody: true, search: 'none' };
     if (action === 'file' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/file`, hasBody: false, search: 'none', answers: 'image' };
     return MEDIA_NOT_FOUND;
+  }
+  // A post's image, for the network that fetches it while the post is sent (Threads): no sign-in, the mark in the
+  // address allows it (the API's media/post-images.ts). Read only, so a HEAD is answered too.
+  if (area === 'post-images') {
+    const [postId, mediaId, mark, ...more] = rest;
+    if (more.length > 0 || !postId || !mediaId || !mark || !UUID.test(postId) || !UUID.test(mediaId) || !/^[A-Za-z0-9_-]{43}$/.test(mark)) return POST_IMAGE_NOT_FOUND;
+    if (method !== 'GET' && method !== 'HEAD') return POST_IMAGE_NOT_FOUND;
+    return { kind: 'forward', path: `/api/post-images/${postId.toLowerCase()}/${mediaId.toLowerCase()}/${mark}`, hasBody: false, search: 'none', answers: 'post-image' };
   }
   if (area === 'posts') {
     const [id, action, ...more] = rest;
@@ -306,7 +319,7 @@ export function planCall(call: Call): Plan {
   if (plan.kind === 'refuse') return plan;
   // A page on another site may not use this proxy. A browser names the calling site in `origin`.
   if (call.origin && call.origin !== call.ownOrigin && call.origin.replace(/^https?:\/\//, '') !== call.host) return OTHER_SITE;
-  if (call.method !== 'GET') {
+  if (call.method !== 'GET' && call.method !== 'HEAD') {
     // A call that changes something must come from this app's own pages: the browser must not call it
     // cross-site, and the page must add the header that a form on another site cannot.
     if (call.fetchSite === 'cross-site') return OTHER_SITE;

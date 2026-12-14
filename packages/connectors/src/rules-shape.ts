@@ -44,6 +44,12 @@ export interface ImageRules {
    * margin. A retry within it uses the saved upload again. Left out: the network states none, so every try uploads again.
    */
   keptSeconds?: number;
+  /**
+   * The network fetches each image from an address Builtiz gives (Threads), instead of taking the file in the call:
+   * the engine reads no file for it (one over `maxBytes` is fitted once to check it can be), and each image's `url`
+   * is set. The address answers only while the post is being sent.
+   */
+  byAddress?: true;
 }
 
 export interface NetworkRules {

@@ -61,6 +61,11 @@ export interface Networks {
   storage?: Storage | null | undefined;
   /** VIDEO_OFFERED "on": people can add videos (with storage set up). Off: uploads take images only; a video already kept stays. */
   video?: boolean;
+  /**
+   * The address a network that fetches images (`ImageRules.byAddress`, Threads) is given for one image of a post
+   * (media/post-images.ts). The worker sets it from APP_URL and TOKEN_KEYS; without it such a post is not sent.
+   */
+  imageAddress?: ((postId: string, mediaId: string) => string) | undefined;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;

@@ -161,12 +161,17 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
     // A stored image, for its owner's screen: passed back as that image and nothing else, kept by this browser only.
-    if (plan.answers === 'image' && (upstream.status === 200 || upstream.status === 206) && isStoredImage(upstream.headers.get('content-type'))) {
-      clearTimeout(timer);
+    // A post's image for the network fetching it: the same, and kept by nobody, so its address ends with the send.
+    const ownScreen = plan.answers === 'image' && (upstream.status === 200 || upstream.status === 206);
+    const forNetwork = plan.answers === 'post-image' && upstream.status === 200;
+    if ((ownScreen || forNetwork) && isStoredImage(upstream.headers.get('content-type'))) {
+      if (ownScreen) clearTimeout(timer);
       passed.set('content-type', upstream.headers.get('content-type')!.trim().toLowerCase());
-      passed.set('cache-control', 'private, max-age=3600');
+      passed.set('cache-control', plan.answers === 'post-image' ? 'no-store' : 'private, max-age=3600');
+      const length = upstream.headers.get('content-length');
+      if (plan.answers === 'post-image' && length && /^\d{1,10}$/.test(length)) passed.set('content-length', length);
       passed.set('content-disposition', 'inline');
-      for (const name of ['accept-ranges', 'content-range', 'content-length']) {
+      if (ownScreen) for (const name of ['accept-ranges', 'content-range', 'content-length']) {
         const value = upstream.headers.get(name);
         if (value) passed.set(name, value);
       }
@@ -186,4 +191,4 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   }
 }
 
-export { forward as GET, forward as POST, forward as PATCH, forward as PUT, forward as DELETE };
+export { forward as GET, forward as HEAD, forward as POST, forward as PATCH, forward as PUT, forward as DELETE };
