@@ -1,5 +1,5 @@
 {
-  "id": "4809348f-e64c-417c-9074-d3e9a6e871c1",
+  "id": "02de6d0f-9b34-492e-9df7-7ef2f721f339",
   "prevId": "2ca9ebd9-af43-4e0c-a2d3-21c894bf46c2",
   "version": "7",
   "dialect": "postgresql",
@@ -3009,12 +3009,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "chosen_by_user_id": {
-          "name": "chosen_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -3030,19 +3024,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "draft_network_details_chosen_by_user_id_auth_users_id_fk": {
-          "name": "draft_network_details_chosen_by_user_id_auth_users_id_fk",
-          "tableFrom": "draft_network_details",
-          "tableTo": "auth_users",
-          "columnsFrom": [
-            "chosen_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

@@ -67,8 +67,12 @@ export interface Claimed {
 /** Minutes to wait after each "not sent" outcome, then hourly (docs/architecture.md, "How a post goes out"). */
 export const BACKOFF_MINUTES = [1, 2, 5, 10, 20, 30, 60] as const;
 
-/** Tries after which a post whose upload in parts keeps stopping partway fails, instead of going back once more. */
-export const MAX_RESUMES = 8;
+/**
+ * Tries after which a post whose upload in parts keeps stopping partway fails, instead of going back once more. A try
+ * sends for up to 290 s, so the largest video (1 GB, `VIDEO_UPLOAD_MAX_BYTES`) finishes within 24 tries at 0.15 MB/s;
+ * a slower link, or an upload cut every time, fails.
+ */
+export const MAX_RESUMES = 24;
 const CHECK_DELAY_MS = 60_000;
 /** How long after its moment a post on a social account can still be claimed. Later, the sweeper gives it a new moment. */
 export const LATE_MINUTES = 10;
@@ -398,6 +402,9 @@ export async function checkPost(
   if (found === 'resume') {
     // A failed post read again: the network has no post of it.
     if (post.status !== 'unconfirmed') return 'absent';
+    // A post back from a restore is the person's to send on, as when it is not found.
+    const held = await holdAfterRestore(deps, post);
+    if (held) return held;
     const unsettled = and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`);
     if (post.attempts >= MAX_RESUMES) {
       const failed = await deps.db
@@ -437,26 +444,8 @@ export async function checkPost(
   // the post to drafts. So it is neither failed nor sent again: it waits on hold, and the person says what happens.
   // Only for the restore's own check: once a try has gone out since, an absent answer means what it always does.
   // Never a post on Builtiz's test network (no social account): it has no line or button for a pause.
-  if (post.restoredAt && post.socialAccountId) {
-    const held = await deps.db
-      .update(posts)
-      .set({ status: 'on_hold', problem: 'posting_paused', notBefore: null, lastError: 'Not found on the network after a restore from a backup.' })
-      .where(
-        and(
-          eq(posts.id, postId),
-          eq(posts.status, 'unconfirmed'),
-          sql`${posts.problem} is distinct from 'unclear'`,
-          // The mark is kept to the millisecond and a try's time to the microsecond: a try armed in the mark's own
-          // millisecond was before the restore, so "since" starts a millisecond after it.
-          sql`not exists (select 1 from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id} and ${publishAttempts.armedAt} > ${posts.restoredAt} + interval '1 millisecond')`,
-        ),
-      )
-      .returning({ id: posts.id, at: sql<Date>`now()` });
-    if (held[0]) {
-      sendEvent(deps.db, post.accountId, 'post_on_hold', { post_id: postId, network: countedNetwork(post.network), reason: 'posting_paused' }, { seed: `restore:${postId}`, at: new Date(held[0].at) });
-      return 'on_hold';
-    }
-  }
+  const held = await holdAfterRestore(deps, post);
+  if (held) return held;
   const failed = await deps.db
     .update(posts)
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })
@@ -467,4 +456,32 @@ export async function checkPost(
     sendEvent(deps.db, post.accountId, 'post_failed', { post_id: postId, network: countedNetwork(post.network), reason: 'not_found_after_check', retryable: true }, { seed: `check:${postId}`, at: new Date(failed[0].at) });
   }
   return failed.length > 0 ? 'failed' : 'skipped';
+}
+
+/**
+ * A post the settle step of a restore sent to be checked, and that is not on the network as the copy knew it: held
+ * for the person (`posting_paused`), since they may have changed its words, key or account after the backup. Only
+ * when no try went out since the restore. Answers 'on_hold' when it held the post, null when it does not apply.
+ */
+async function holdAfterRestore(deps: PublisherDeps, post: Post): Promise<'on_hold' | null> {
+  if (!post.restoredAt || !post.socialAccountId) return null;
+  const held = await deps.db
+    .update(posts)
+    .set({ status: 'on_hold', problem: 'posting_paused', notBefore: null, lastError: 'Not found on the network after a restore from a backup.' })
+    .where(
+      and(
+        eq(posts.id, post.id),
+        eq(posts.status, 'unconfirmed'),
+        sql`${posts.problem} is distinct from 'unclear'`,
+        // The mark is kept to the millisecond and a try's time to the microsecond: a try armed in the mark's own
+        // millisecond was before the restore, so "since" starts a millisecond after it.
+        sql`not exists (select 1 from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id} and ${publishAttempts.armedAt} > ${posts.restoredAt} + interval '1 millisecond')`,
+      ),
+    )
+    .returning({ id: posts.id, at: sql<Date>`now()` });
+  if (held[0]) {
+    sendEvent(deps.db, post.accountId, 'post_on_hold', { post_id: post.id, network: countedNetwork(post.network), reason: 'posting_paused' }, { seed: `restore:${post.id}`, at: new Date(held[0].at) });
+    return 'on_hold';
+  }
+  return null;
 }

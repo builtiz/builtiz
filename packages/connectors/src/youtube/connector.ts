@@ -92,16 +92,22 @@ function detail(step: string, answer: HttpAnswer): string {
 
 /** The next midnight in California, when YouTube's daily quota starts again ("midnight Pacific Time", quota page). */
 export function nextPacificMidnight(now: Date): Date {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-      .formatToParts(now)
-      .map((part) => [part.type, part.value]),
-  ) as Record<string, string>;
-  const pacificNowAsUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
-  const offset = pacificNowAsUtc - Math.floor(now.getTime() / 1000) * 1000;
-  const nextMidnightAsUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + 1);
-  // Midnight is never inside a daylight-saving change in California (those are at 2 a.m.), so today's offset holds.
-  return new Date(nextMidnightAsUtc - offset + 60_000);
+  const wall = (at: Date) =>
+    Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+        .formatToParts(at)
+        .map((part) => [part.type, part.value]),
+    ) as Record<string, string>;
+  // How far Pacific clocks are from UTC at a moment: -8 hours in winter, -7 in summer.
+  const offsetAt = (at: Date) => {
+    const parts = wall(at);
+    return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second)) - Math.floor(at.getTime() / 1000) * 1000;
+  };
+  const today = wall(now);
+  const midnightAsUtc = Date.UTC(Number(today.year), Number(today.month) - 1, Number(today.day) + 1);
+  // The offset at that midnight, not now's: a clock change at 2 a.m. today means tomorrow's midnight has the other one.
+  const guess = new Date(midnightAsUtc - offsetAt(now));
+  return new Date(midnightAsUtc - offsetAt(guess) + 60_000);
 }
 
 /** The address of a video on YouTube. */

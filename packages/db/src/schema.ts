@@ -665,9 +665,8 @@ export const draftNetworkDetails = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     network: text('network').$type<SocialNetwork>().notNull(),
     details: jsonb('details').$type<Record<string, unknown>>().notNull(),
-    /** When the person last chose them, and who (a person on the account, not an assistant). */
+    /** When the person last chose them. */
     chosenAt: timestamp('chosen_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
-    chosenByUserId: uuid('chosen_by_user_id').references(() => authUsers.id, { onDelete: 'set null' }),
   },
   (t) => [primaryKey({ columns: [t.draftId, t.network] }), check('draft_network_details_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`)],
 ).enableRLS();

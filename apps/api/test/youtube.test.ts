@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startYoutubeStandIn, type YoutubeStandIn } from '@builtiz/connectors/testing';
-import { accounts, media, postMedia, posts, type DbHandle, type SocialAccountRow } from '@builtiz/db';
+import { accounts, media, postMedia, posts, publishAttempts, type DbHandle, type SocialAccountRow } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { networkRouter } from '../src/networks/network-router.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, MAX_RESUMES, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { sweep } from '../src/sweeper.js';
 import { freshDb, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
 /**
@@ -98,7 +99,9 @@ describe('YouTube posting, exactly once', () => {
   /** Nothing Builtiz wrote or logged holds the address of an upload: whoever has it can send bytes into it. */
   async function noSessionShown(id: string) {
     const post = await row(id);
+    const tries = await handle.db.select({ error: publishAttempts.error }).from(publishAttempts).where(eq(publishAttempts.postId, id));
     for (const session of yt.sessions()) {
+      for (const one of tries) expect(one.error ?? '').not.toContain(new URL(session).search);
       const path = new URL(session).pathname + new URL(session).search;
       expect(post.lastError ?? '').not.toContain(path);
       expect(post.uploadSessionUrl ?? '').not.toContain(path);
@@ -173,16 +176,46 @@ describe('YouTube posting, exactly once', () => {
     await noSessionShown(id);
   });
 
-  it('finishes the same upload when the worker stopped mid-send and the post was tried again', async () => {
+  it('finishes the same upload after the worker died mid-send, through the sweep and the check', async () => {
     const { id, sha256 } = await videoPost();
     yt.nextBytes('cut');
     expect(await publishPost(deps, id)).toBe('unconfirmed');
-    // As if the worker died before it could record anything: the sweeper hands the armed post to a new try.
-    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null, problem: null }).where(eq(posts.id, id));
+    // What a worker that died mid-send leaves: the post publishing, its try armed with no outcome, 11 minutes ago.
+    await handle.db.update(posts).set({ status: 'publishing', problem: null }).where(eq(posts.id, id));
+    await handle.db.update(publishAttempts).set({ phase: 'sending', outcome: null, finishedAt: null, error: null, armedAt: sql`now() - interval '11 minutes'` }).where(eq(publishAttempts.postId, id));
+    await sweep(deps);
+    expect((await row(id)).status).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('resumed');
     expect(await publishPost(deps, id)).toBe('posted');
     expect(yt.starts).toBe(1);
     expect(yt.videos).toHaveLength(1);
     expect(yt.videos[0]!.sha256).toBe(sha256);
+  });
+
+  it('uses the upload it opened when the worker died before sending a byte', async () => {
+    const { id, sha256 } = await videoPost();
+    yt.nextBytes('cut');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    // As if the worker died after saving the upload and before arming: the try is still preparing, and nothing armed.
+    await handle.db.update(posts).set({ status: 'publishing', problem: null }).where(eq(posts.id, id));
+    await handle.db.update(publishAttempts).set({ phase: 'preparing', outcome: null, finishedAt: null, armedAt: null, claimedAt: sql`now() - interval '11 minutes'` }).where(eq(publishAttempts.postId, id));
+    await sweep(deps);
+    expect((await row(id)).status).toBe('scheduled');
+    expect(await publishPost(deps, id)).toBe('posted');
+    // The saved upload was asked and finished: no second one.
+    expect(yt.starts).toBe(1);
+    expect(yt.videos).toHaveLength(1);
+    expect(yt.videos[0]!.sha256).toBe(sha256);
+  });
+
+  it('holds a post back from a restore for the person, even when its upload waits for the rest', async () => {
+    const { id } = await videoPost();
+    yt.nextBytes('cut');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    await handle.db.update(posts).set({ restoredAt: sql`now() + interval '1 second'` }).where(eq(posts.id, id));
+    expect(await checkPost(deps, id)).toBe('on_hold');
+    expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+    expect(yt.bytePuts).toBe(1);
   });
 
   it('asks the person when the upload has ended and no video with its words is on the channel', async () => {
@@ -241,14 +274,18 @@ describe('YouTube posting, exactly once', () => {
     expect(yt.starts).toBe(2);
     expect(yt.videos).toHaveLength(1);
     expect(yt.videos[0]!.sha256).toBe(sha256);
+    await noSessionShown(id);
   });
 
   it("holds the post until midnight Pacific when Builtiz's uploads for the day are spent", async () => {
     const { id } = await videoPost();
     yt.nextStart('quota');
+    // A fixed clock, a minute before midnight Pacific: the hold ends at that midnight (and a minute), not a day later.
+    networks.base.now = () => new Date('2026-12-15T07:59:00Z');
     await publishPost(deps, id);
     const post = await row(id);
     expect(post.problem).toBe('held_by_builtiz');
+    expect(post.notBefore!.toISOString()).toBe('2026-12-15T08:01:00.000Z');
     expect(yt.videos).toHaveLength(0);
   });
 
