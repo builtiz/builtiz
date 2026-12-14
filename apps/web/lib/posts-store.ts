@@ -8,7 +8,7 @@ import { excerptOf } from './drafts-store';
 import { calendarPostChanged, calendarPostRemoved, calendarPostSaved } from './calendar-store';
 import { listPosts, readPostCounts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
-import { postsSeen } from './posts-seen';
+import { postGone, postsSeen } from './posts-seen';
 
 /** Said over a list or a Calendar range whose last read failed: what is shown may be old. One sentence for both. */
 export const OUT_OF_DATE = "Builtiz couldn't check these posts. They may be out of date.";
@@ -106,9 +106,9 @@ export function mergeFirstPage(list: PostList, view: PostView, page: { posts: Po
 
 /** A post as a row of a list. */
 export function rowOf(post: Post | PostSummary): PostSummary {
-  const { id, draftId, title, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy } = post;
+  const { id, draftId, title, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy, planUntil } = post;
   const excerpt = 'excerpt' in post ? post.excerpt : excerptOf(post.text);
-  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy };
+  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed, scheduledBy, ...(planUntil ? { planUntil } : {}) };
 }
 
 /** Whether a post in this state is in a list: Scheduled holds every post still to post (not posted, not failed), Posted the posted, Failed the failed. */
@@ -318,6 +318,7 @@ export function postChanged(post: Post | PostSummary, isNew = false, forAccount?
 /** A post was moved to drafts: its row goes, and its list has one fewer. Refused for another account than the one signed in now. */
 export function postRemoved(id: string, forAccount?: string | null): void {
   if (!theirs(forAccount)) return;
+  postGone(id);
   calendarPostRemoved(id);
   count(id, null, false);
   for (const view of VIEWS) {

@@ -1,12 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, inTransaction, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, undoEmail, UNDO_EMAIL_WAIT_MS } from '../src/assistant-posting.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, waitFor, type TestApp, type TestPerson } from './helpers.js';
+import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, hashToken, undoEmail, UNDO_EMAIL_WAIT_MS } from '../src/assistant-posting.js';
+import { settlePlanPosts } from '../src/billing/billing-job.js';
+import { readBilling } from '../src/billing/plans.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
@@ -732,7 +735,140 @@ describe('email notices off (the account\'s setting)', () => {
   });
 });
 
+describe('with plans on', () => {
+  it('with plans on, schedule_post that replaces a post in a full plan month frees its place: the post held for the plan goes back to waiting', async () => {
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 }, networks });
+    const { person, social, claude, draft } = await ready();
+    // Free: 15 posts a plan month on networks other than X; this person's month starts at their sign-up, so +1 to +3
+    // hours is in it and 40 days from now is not, whatever the hour this runs at.
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${person.accountId}=free` });
+    const write = async (draftId: string | undefined, hours: number, status: 'scheduled' | 'posted' | 'on_hold') => {
+      const own = draftId ?? (await handle.db.insert(drafts).values({ accountId: person.accountId }).returning())[0]!.id;
+      const [row] = await handle.db
+        .insert(posts)
+        .values({ accountId: person.accountId, draftId: own, text: `post ${hours}`, publishAt: new Date(Date.now() + hours * 3_600_000), socialAccountId: social, network: 'bluesky', status, ...(status === 'on_hold' ? { problem: 'needs_reconnecting' as const } : {}) })
+        .returning();
+      return row!.id;
+    };
+    for (let i = 0; i < 14; i += 1) await write(undefined, 1 + i / 100, 'posted');
+    // The assistant's draft has a post on hold until its account is reconnected: it keeps the month's last place.
+    const first = await write(draft.id, 2, 'on_hold');
+    const next = await write(undefined, 3, 'scheduled');
+    expect(await settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, person.accountId)).toEqual({ released: 0, held: 1 });
+    const state = async (id: string) => (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, id)))[0]!.status;
+    expect([await state(first), await state(next)]).toEqual(['on_hold', 'on_hold']);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 40 * 24 * 3_600_000).toISOString() });
+    expect(done.isError, done.text).toBe(false);
+    expect([await state(first), await state(next)]).toEqual(['canceled', 'scheduled']);
+  });
+
+  it('with plans on, schedule_post answers a post the plan then holds as on hold, says why so the assistant tells the person, and repeats that answer', async () => {
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 }, networks });
+    const { person, social, claude, draft } = await ready();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${person.accountId}=free` });
+    const write = async (draftId: string | undefined, hours: number, status: 'scheduled' | 'posted' | 'on_hold') => {
+      const own = draftId ?? (await handle.db.insert(drafts).values({ accountId: person.accountId }).returning())[0]!.id;
+      const [row] = await handle.db
+        .insert(posts)
+        .values({ accountId: person.accountId, draftId: own, text: `post ${hours}`, publishAt: new Date(Date.now() + hours * 3_600_000), socialAccountId: social, network: 'bluesky', status, ...(status === 'on_hold' ? { problem: 'needs_reconnecting' as const } : {}) })
+        .returning();
+      return row!.id;
+    };
+    for (let i = 0; i < 14; i += 1) await write(undefined, (i + 1) / 1000, 'posted');
+    await write(draft.id, 0.1, 'on_hold');
+    const next = await write(undefined, 0.2, 'scheduled');
+    expect(await settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, person.accountId)).toEqual({ released: 0, held: 1 });
+    // Scheduled again behind the post held for the plan: that one takes the month's last place, and this one waits.
+    // Within the hour, so the person is emailed.
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 30 * 60_000).toISOString() };
+    const done = await tool(claude.token, 'schedule_post', args);
+    expect(done.isError, done.text).toBe(false);
+    const [mine] = await livePosts(draft.id);
+    expect(mine).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect((await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, next)))[0]!.status).toBe('scheduled');
+    const link = `${api.config.appUrl}/drafts/${draft.id}`;
+    expect(done.text.split('\n')[0]).toBe(
+      `Nothing is scheduled to post yet. The post for @ada.test on Bluesky is on hold, because the person's plan does not cover it in its month. Builtiz posts it at its time if the plan covers it by then. Tell the person they can change its time or move it to drafts in Builtiz: ${link}`,
+    );
+    expect(done.data.posts).toEqual([expect.objectContaining({ id: mine!.id, state: 'on_hold' })]);
+    // The email says the plan holds it, never a reconnect, which would not help.
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant asked to post for you');
+    expect(mail?.text).toContain('Nothing is posted yet. It is on hold on @ada.test on Bluesky, because your plan does not cover it in its month. Builtiz posts it at ');
+    expect(mail?.text).toContain(' if your plan covers it by then.');
+    expect(mail?.text).toContain('If you do nothing, it posts only if your plan covers it by then.');
+    expect(mail?.text).not.toContain('reconnect');
+    // The same call again: the same answer, and nothing more is written.
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(again.text).toBe(done.text);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+
+  it('with plans on, a settle that yields is never answered "Scheduled": Builtiz is still checking the plan, and the assistant is told to read the post', async () => {
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 }, networks });
+    const { person, social, claude, draft } = await ready();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${person.accountId}=free` });
+    const [other] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
+    const [waiting] = await handle.db
+      .insert(posts)
+      .values({ accountId: person.accountId, draftId: other!.id, text: 'another post', publishAt: new Date(Date.now() + 2 * 3_600_000), socialAccountId: social, network: 'bluesky', status: 'scheduled' })
+      .returning();
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 4 * 3_600_000).toISOString() };
+    // Another change holds one of the account's posts for as long as the call runs: the settle yields each time.
+    const done = await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select().from(posts).where(eq(posts.id, waiting!.id)).for('update');
+      return tool(claude.token, 'schedule_post', args);
+    });
+    expect(done.isError, done.text).toBe(false);
+    const first = done.text.split('\n')[0]!;
+    expect(first).toMatch(/^Builtiz is still checking the person's plan for this post on @ada\.test on Bluesky\. Its time is .+\. It waits on hold if the plan does not cover it\. Read it with get_post before you tell the person it is scheduled\. The person can unschedule it in Builtiz until then: http:\/\/builtiz\.test\/drafts\/[0-9a-f-]+$/);
+    expect(first.split('. ').every((sentence) => sentence.split(' ').length <= 20)).toBe(true);
+    expect(first).not.toContain('Scheduled for');
+    expect(done.data.planCheck).toBe('pending');
+    expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+});
+
 describe('unschedule_post', () => {
+  it("with plans on, a place an assistant's unschedule or an Undo link frees sends the next post held for the plan back to waiting", async () => {
+    // Its own API, with billing on and this person on Free: 15 posts a plan month on networks other than X.
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 }, networks });
+    const { person, social, claude, draft } = await ready();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${person.accountId}=free` });
+    const write = async (hours: number, status: 'scheduled' | 'posted') => {
+      const [own] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
+      const [row] = await handle.db
+        .insert(posts)
+        .values({ accountId: person.accountId, draftId: own!.id, text: `post ${hours}`, publishAt: new Date(Date.now() + hours * 3_600_000), socialAccountId: social, network: 'bluesky', status })
+        .returning();
+      return row!.id;
+    };
+    for (let i = 0; i < 13; i += 1) await write(1 + i / 100, 'posted');
+    const [a, b, c, d] = [await write(2, 'scheduled'), await write(3, 'scheduled'), await write(4, 'scheduled'), await write(5, 'scheduled')];
+    expect(await settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, person.accountId)).toEqual({ released: 0, held: 2 });
+    const states = async () => Promise.all([a, b, c, d].map(async (id) => (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, id)))[0]!.status));
+    expect(await states()).toEqual(['scheduled', 'scheduled', 'on_hold', 'on_hold']);
+    const done = await tool(claude.token, 'unschedule_post', { id: a });
+    expect(done.isError, done.text).toBe(false);
+    expect(await states()).toEqual(['canceled', 'scheduled', 'scheduled', 'on_hold']);
+    // The Undo link of an email, for the second post.
+    const token = randomBytes(32).toString('base64url');
+    const [link] = await handle.db
+      .insert(undoLinks)
+      .values({ accountId: person.accountId, draftId: draft.id, postIds: [b], tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 3_600_000) })
+      .returning();
+    const undone = await api.browser().post(`/api/undo-links/${link!.id}`).send({ token }).expect(200);
+    expect(undone.body).toMatchObject({ outcome: 'undone', moved: 1 });
+    expect(await states()).toEqual(['canceled', 'canceled', 'scheduled', 'scheduled']);
+  });
+
   it('moves a waiting post on an allowed account back to drafts, and records it', async () => {
     const { claude, draft } = await ready();
     await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });

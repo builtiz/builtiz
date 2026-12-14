@@ -34,6 +34,9 @@ export default defineConfig({
   projects: [
     { name: 'set-up', testMatch: /set-up\.setup\.ts/ },
     { name: 'signed-in', testMatch: /\.spec\.ts/, dependencies: ['set-up'], use: { storageState: '.auth/person.json' } },
+    // With plans on (`*.billing.ts`): scripts/run.mjs starts the API again with the first account on Free, then runs
+    // these alone. The account and its cookie are the ones `set-up` made in the same run.
+    ...(process.env.E2E_BILLING === '1' ? [{ name: 'billing', testMatch: /\.billing\.ts/, use: { storageState: '.auth/person.json' } }] : []),
     // The public pages' pictures of the app, retaken only when asked (`pnpm --filter @builtiz/e2e captures`).
     ...(process.env.E2E_CAPTURES === '1' ? [{ name: 'captures', testMatch: /\.capture\.ts/, dependencies: ['set-up'], use: { storageState: '.auth/person.json' } }] : []),
   ],

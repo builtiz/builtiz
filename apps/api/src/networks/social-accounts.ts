@@ -465,6 +465,8 @@ export async function releasePlanHoldsIn(
     /** Only these posts (the ones the plan in force covers). Left out: every hold for a plan. */
     only?: readonly string[];
     noWait?: boolean;
+    /** Filled with the id of each post whose hold changed: sent back to waiting, or left waiting for its social account. */
+    changed?: string[];
   } = {},
 ): Promise<number> {
   const { only, noWait = false } = options;
@@ -490,7 +492,8 @@ export async function releasePlanHoldsIn(
     if (!place) continue;
     if (place.status !== 'connected') {
       const waitsFor: Problem = place.status === 'disconnected' ? 'disconnected' : place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
-      await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead));
+      const moved = await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead)).returning({ id: posts.id });
+      if (moved.length > 0) options.changed?.push(post.id);
       continue;
     }
     const [back] = await tx
@@ -500,6 +503,7 @@ export async function releasePlanHoldsIn(
       .returning({ id: posts.id, publishAt: posts.publishAt });
     if (!back) continue;
     await queue.schedulePublish(back.id, post.socialAccountId!, back.publishAt, executor);
+    options.changed?.push(back.id);
     again += 1;
   }
   return again;

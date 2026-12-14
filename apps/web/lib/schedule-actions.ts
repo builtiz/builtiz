@@ -14,12 +14,12 @@ import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/cont
 import { linksOver, overLimit, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
 import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
-import { refuseTime, whenWithCity } from './schedule-times';
+import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, wordsFor } from './network-words';
 import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
-import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
+import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, planEnd, POSTS_IF_COVERED, TEST_NETWORK_LINE } from './social-accounts';
 
 export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
 
@@ -153,16 +153,100 @@ export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promis
 export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
 
 /** What a row of the Scheduled list offers in its "…" menu. */
-export function rowActions(postState: Post['state']): MenuAction[] {
-  if (postState === 'scheduled') return ['change_time', 'move_to_drafts'];
-  if (postState === 'failed') return ['schedule_again', 'move_to_drafts'];
-  // A post on hold is opened to see what it waits for; it has no time to change until then.
-  if (postState === 'on_hold') return ['move_to_drafts'];
+export function rowActions(post: Pick<Post, 'state'> & Partial<Pick<Post, 'problem' | 'publishAt' | 'planUntil'>>, now = Date.now()): MenuAction[] {
+  if (post.state === 'scheduled') return ['change_time', 'move_to_drafts'];
+  if (post.state === 'failed') return ['schedule_again', 'move_to_drafts'];
+  // Waiting for the plan ahead of its time: a time with room posts it, so its time can change.
+  if (waitsForPlanAhead(post, now)) return ['change_time', 'move_to_drafts'];
+  // Any other post on hold is opened to see what it waits for; it has no time to change until then.
+  if (post.state === 'on_hold') return ['move_to_drafts'];
   return [];
 }
 
+type MaybeHeld = Partial<Pick<Post, 'state' | 'network' | 'problem' | 'planUntil'>>;
+
+const EACH_POSTS_IF_COVERED = 'Builtiz posts each at its time if your plan covers it by then.';
+
+/**
+ * Why a post a change left waiting for the plan waits (the plan covers a month's earliest posts, and after a new
+ * time or an Undo this one comes after them), without "On hold" before it. Null for any other post. A reconnect never
+ * sends it, so none is named. It promises only what is always true: which count held it (posts, or X posts with
+ * links) and whether an earlier post still waits are not known here, so no count is named and no post is said to
+ * free it by name (so "does not cover this post", never a count: plain X posts may remain when the links' count held
+ * it). With no month from the API (a plan with no X) nothing would free it, and nothing is promised.
+ */
+export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): string | null {
+  if (post.state !== 'on_hold' || post.problem !== 'needs_plan') return null;
+  const name = RULES[post.network ?? 'test'].name;
+  // An X post on a plan with no X is on Free: a plan would cover it, as the API's sentence says too.
+  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts${post.network === 'x' ? ', or choose a plan' : ''}.`;
+  // Where the caller has no time zone to say a day in (the Undo of Move to drafts), the month is not named by its end.
+  const end = zone ? planEnd(post, { zone, now }) : null;
+  return `Your plan does not cover this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.`;
+}
+
+/**
+ * The line Change time shows for a post waiting for the plan: the day from which the plan covers a time, so the
+ * person does not pick another time in the full month. Null for any other post.
+ */
+export function planRoomNote(posts: readonly MaybeHeld[], zone: string, now: number): string | null {
+  const held = posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan' && post.planUntil);
+  const last = held.reduce<MaybeHeld | null>((latest, post) => (!latest || Date.parse(post.planUntil!) > Date.parse(latest.planUntil!) ? post : latest), null);
+  const end = last ? planEnd(last, { zone, now }) : null;
+  if (!last || !end) return null;
+  return `Your plan does not cover more posts in the month ending ${end}. Choose a time after that.`;
+}
+
+/**
+ * Change time for a post none of whose accounts can take a new time, said by why: each started or posted (nothing
+ * is left to do), failed, or is on hold for something a new time does not end. The post's own line says what it
+ * needs, so a post with a step left is sent there.
+ */
+export function noneCanMoveWords(posts: readonly Pick<Post, 'state'>[]): string {
+  const all = (...states: Post['state'][]) => posts.length > 0 && posts.every((post) => states.includes(post.state));
+  if (all('failed')) return "This post failed, so its time can't change. Nothing was changed. Open the post to see what you can do.";
+  if (all('on_hold')) return "This post is on hold, so its time can't change now. Nothing was changed. Open the post to see what it needs.";
+  if (all('posting', 'checking', 'posted')) return 'Builtiz is posting this post or has posted it, so its time can no longer change. Nothing was changed.';
+  return "This post's time can no longer change. Nothing was changed. Open the post to see each account.";
+}
+
+/** The toast after an Undo that left the post waiting for the plan; null for any other post, which needs no words. */
+export function planHoldSentence(post: MaybeHeld, zone: string | null, now: number): string | null {
+  const why = planHoldWhy(post, zone, now);
+  return why ? `On hold. ${why}` : null;
+}
+
+/**
+ * The toast when a change left other posts waiting for the plan (`Post.alsoChanged`: an Undo or a new time took
+ * their place among the month's earliest). Names the one post by its network and time; counts several. Null when
+ * none of them waits for the plan (a post the change sent back to waiting needs no words: its row says it).
+ */
+export function alsoHeldSentence(posts: readonly (Pick<Post, 'publishAt'> & Partial<Pick<Post, 'draftId'>> & MaybeHeld)[], zone: string, now: number): string | null {
+  const held = posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
+  const [one] = held;
+  if (!one) return null;
+  // With no month from the API (a plan with no X) nothing would free it, and nothing is promised (as `planHoldWhy`).
+  const mayPost = held.every((post) => post.planUntil);
+  // A post on several accounts is one post.
+  const several = new Set(held.map((post) => post.draftId ?? post)).size;
+  if (several > 1) {
+    const start = `${several} other posts are now on hold.`;
+    if (mayPost) return `${start} Your plan does not cover them in their month. ${EACH_POSTS_IF_COVERED} You can change their times, or move them to drafts.`;
+    // Some can take a new time and some cannot: none is told its only step is a move to drafts.
+    if (held.some((post) => post.planUntil)) return `${start} Your plan does not cover them. Nothing was posted. You can change the time of some, or move them to drafts.`;
+    return `${start} Your plan does not cover them. Nothing was posted. Move them to drafts.`;
+  }
+  // One post on several accounts is named without a network.
+  const name = held.length > 1 ? '' : `${RULES[one.network ?? 'test'].name} `;
+  const end = one.planUntil ? planEnd(one, { zone, now }) : null;
+  return `${name ? `Your ${name}post` : 'Another post'} for ${whenWithCity(Date.parse(one.publishAt), zone, now)} is now on hold. ${mayPost ? `Your plan does not cover it in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.` : 'Your plan does not cover it. Nothing was posted. Move it to drafts.'}`;
+}
+
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */
-export function scheduledSentence(post: Pick<Post, 'publishAt'> & Partial<Pick<Post, 'state' | 'network' | 'problem'>>, zone: string, now: number): string {
+export function scheduledSentence(post: Pick<Post, 'publishAt'> & MaybeHeld, zone: string, now: number): string {
+  // Left waiting for the plan by this change: the plan is the reason, never a reconnect.
+  const forPlan = planHoldSentence(post, zone, now);
+  if (forPlan) return forPlan;
   // Its network blocks the account: a reconnect would not help, so none is promised.
   if (post.state === 'on_hold' && post.problem === 'account_cannot_post') return `On hold. ${cannotPostWords(post.network ?? 'test').what}`;
   // Its social account needs reconnecting: the post waits for that, and "Scheduled" would promise too much.
@@ -179,7 +263,9 @@ export function heldInsteadOfPosting(post: Pick<Post, 'network'> & Partial<Pick<
 }
 
 /** The toast after a post was moved on the Calendar: its new time, with its city. */
-export function movedSentence(post: Pick<Post, 'publishAt'>, zone: string, now: number): string {
+export function movedSentence(post: Pick<Post, 'publishAt'> & MaybeHeld, zone: string, now: number): string {
+  const why = planHoldWhy(post, zone, now);
+  if (why) return `Moved to ${whenWithCity(Date.parse(post.publishAt), zone, now)}, and on hold. ${why}`;
   return `Moved to ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
 }
 
@@ -201,6 +287,8 @@ export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'n
   leftOut?: string | null;
   /** The account is left out because its posts with links are used up (X's allowance): another version can drop the link. */
   leftOutLinks?: boolean;
+  /** The account is left out by the person's plan (its posts, its posts with links, or no X on it), not by the account's own count. */
+  leftOutPlan?: boolean;
   uses?: string | null;
 };
 
@@ -446,7 +534,7 @@ function networksOf(posts: readonly Pick<Post, 'network'>[]): string {
   return listWords([...new Set(posts.map((post) => RULES[post.network].name))]);
 }
 
-type SaidPost = Pick<Post, 'publishAt' | 'network'> & Partial<Pick<Post, 'state' | 'problem'>>;
+type SaidPost = Pick<Post, 'publishAt' | 'network'> & Partial<Pick<Post, 'state' | 'problem' | 'planUntil'>>;
 
 /**
  * The message after one press of Schedule that made posts on several accounts: one sentence for those that wait for
@@ -463,7 +551,7 @@ export function scheduledAllSentence(posts: readonly SaidPost[], zone: string, n
     parts.push(social.length > 0 ? `Scheduled for ${whenWithCity(Date.parse(first.publishAt), zone, now)} on ${networksOf(social)}.` : scheduledSentence(first, zone, now));
   }
   // Each held post names itself: "It" would have several posts to point at.
-  for (const post of held) parts.push(post.problem === 'account_cannot_post' ? scheduledSentence(post, zone, now) : `The ${RULES[post.network].name} post is on hold until you reconnect ${RULES[post.network].name}. It then posts on ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`);
+  for (const post of held) parts.push(post.problem === 'account_cannot_post' ? scheduledSentence(post, zone, now) : post.problem === 'needs_plan' ? `The ${RULES[post.network].name} post is on hold. ${planHoldWhy(post, zone, now)}` : `The ${RULES[post.network].name} post is on hold until you reconnect ${RULES[post.network].name}. It then posts on ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`);
   return parts.join(' ');
 }
 

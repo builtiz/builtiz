@@ -57,7 +57,7 @@ describe('the post pane, one row per account', () => {
       const held = post({ ...X, state }, { state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-10T12:00:00.000Z' });
       const [row] = postRows([held]);
       expect(row?.next).toBeNull();
-      expect(row?.line).toEqual({ words: "Your plan had no X posts left at this post's time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      expect(row?.line).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
     }
     // Beside a failed post, the failed one still offers it: only the plan's hold does not.
     const rows = postRows([post({ id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' }, { state: 'on_hold', problem: 'needs_plan' }), post(LINKED, { id: 'p-l', state: 'failed', problem: 'refused' })]);
@@ -207,6 +207,15 @@ describe('Update post, for the whole post', () => {
 });
 
 describe('Change time, for the whole post', () => {
+  it('moves every account waiting for the plan ahead of its time too (a time with room posts it); no other hold moves', async () => {
+    const api = deps();
+    const held = { state: 'on_hold' as const, problem: 'needs_plan' as const, planUntil: '2027-01-14T17:30:00.000Z' };
+    const result = await changeWholeTime(api, [post(SKY, held), post(LINKED, held), post(SKY, { id: 'p-paused', state: 'on_hold', problem: 'posting_paused' })], OTHER);
+    expect(api.api.changeTime).toHaveBeenCalledTimes(2);
+    expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky', 'p-linked']);
+    expect(result.stayed.map((stayed) => stayed.id)).toEqual(['p-paused']);
+  });
+
   it('moves every account still waiting, each only from the time the person saw, and names any that stayed', async () => {
     const api = deps();
     const result = await changeWholeTime(api, [post(SKY), post(LINKED, { state: 'posting' })], OTHER);

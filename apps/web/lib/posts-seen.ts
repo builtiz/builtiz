@@ -15,3 +15,14 @@ export function whenPostsSeen(hear: (posts: readonly PostSummary[]) => void): vo
 export function postsSeen(posts: readonly PostSummary[]): void {
   for (const hear of listeners) hear(posts);
 }
+
+/** A post moved to drafts: whoever keeps words about it on screen hears (lib/post-actions.ts, the "now on hold" message). */
+const goneListeners = new Set<(id: string) => void>();
+
+export function whenPostGone(hear: (id: string) => void): void {
+  goneListeners.add(hear);
+}
+
+export function postGone(id: string): void {
+  for (const hear of goneListeners) hear(id);
+}

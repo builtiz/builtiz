@@ -174,7 +174,11 @@ export class DraftsController {
   async read(@Req() request: object, @Param('id') id: string): Promise<Draft> {
     const draft = UUID.test(id) ? await readDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
-    // A post held for a plan says the day its plan month ends (`Post.planUntil`).
+    return this.shown(request, draft);
+  }
+
+  /** The draft as every answer shows it: a post held for a plan says the day its plan month ends (`Post.planUntil`). */
+  private async shown(request: object, draft: Draft): Promise<Draft> {
     return { ...draft, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), draft.posts) };
   }
 
@@ -207,7 +211,7 @@ export class DraftsController {
         'This draft was changed somewhere else after you opened it. Your changes were not saved. Read the draft again, then save.',
       );
     }
-    return result.draft;
+    return this.shown(request, result.draft);
   }
 
   /**
@@ -224,7 +228,7 @@ export class DraftsController {
     const result = await chooseSocialAccounts(this.db, currentAccount(request), id.toLowerCase(), (ids as string[]).map((value) => value.toLowerCase()));
     if (result.kind === 'not_found') throw notFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was saved.'));
-    return result.draft;
+    return this.shown(request, result.draft);
   }
 
   /** Undoes a delete: the draft is back in the list as it was. */
@@ -233,7 +237,7 @@ export class DraftsController {
   async restore(@Req() request: object, @Param('id') id: string): Promise<Draft> {
     const draft = UUID.test(id) ? await restoreDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
-    return draft;
+    return this.shown(request, draft);
   }
 
   @Delete(':id')

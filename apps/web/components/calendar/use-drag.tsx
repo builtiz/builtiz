@@ -8,7 +8,7 @@ import { timeWords } from '../../lib/schedule-times';
 import type { DragControl, Dragged } from './drag';
 
 /** Why a dragged thing cannot move, or null: a post that is posted, posting or failed stays where it is. */
-const blockedOf = (item: Dragged) => (item.kind === 'post' ? cannotMove(item.post) : null);
+const blockedOf = (item: Dragged) => (item.kind === 'post' ? cannotMove(item.post, item.group) : null);
 
 /** The drop place under a point of the screen, by its key. */
 function placeAt(x: number, y: number): string | null {

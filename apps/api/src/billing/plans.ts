@@ -258,7 +258,7 @@ export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: D
  * A failed post that may still turn out posted: a try armed within `LATE_SUCCESS_MINUTES` whose outcome is not one
  * that sent nothing. The plan counts it, so a late success never takes a post past the month's count.
  */
-const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
+export const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
 
 /**
  * A post that is on its way or went (never canceled, nor failed for good), and not held because the plan did not
@@ -385,6 +385,27 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
     if (xLinks(post.text).length > 0 && went.filter((one) => xLinks(one.text).length > 0).length >= plan.limits.xLinkPostsPerMonth) return 'needs_plan';
     return undefined;
   };
+}
+
+/**
+ * Accounts with a post held for the plan and still ahead of its time, a batch a sweep, going round all of them by id
+ * (`after`: where the last batch ended; answered as undefined once the round is done). The worker's sweep settles
+ * each (`settlePlanPosts`), so a place freed where no settle followed at once (a post that failed, a settle that kept
+ * yielding, a process that stopped) sends the next held post back to waiting. Going round, never "the soonest
+ * first": many accounts whose holds stay (Free, with X posts ahead) would otherwise keep the same first batch for
+ * good. Read through `posts_status_publish_at_idx`.
+ */
+export async function accountsWithPlanHoldAhead(db: Reader, billing: Pick<Billing, 'mode' | 'accounts'>, { limit = 50, after }: { limit?: number; after?: string | undefined } = {}): Promise<{ accounts: string[]; after: string | undefined }> {
+  if (billing.accounts && billing.accounts.length === 0) return { accounts: [], after: undefined };
+  const rows = await db
+    .select({ accountId: posts.accountId })
+    .from(posts)
+    .where(and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`, billing.accounts ? inArray(posts.accountId, [...billing.accounts]) : undefined, after ? sql`${posts.accountId} > ${after}` : undefined))
+    .groupBy(posts.accountId)
+    .orderBy(posts.accountId)
+    .limit(limit);
+  const accounts = rows.map((row) => row.accountId);
+  return { accounts, after: accounts.length === limit ? accounts.at(-1) : undefined };
 }
 
 /**
