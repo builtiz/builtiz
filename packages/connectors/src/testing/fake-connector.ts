@@ -1,9 +1,9 @@
-import { SignInEnded, type Connector, type Content, type Found, type Outcome, type PostLookup, type SavedUpload, type ScheduleCheck, type ScheduleInput } from '../contract.js';
+import { SignInEnded, type CheckAnswer, type Connector, type Content, type Found, type Outcome, type PostLookup, type SavedUpload, type ScheduleCheck, type ScheduleInput } from '../contract.js';
 import type { ImageRules, NetworkRules } from '../rules-shape.js';
 
 /** What the next create call on the fake network does. `held`: Builtiz's own account there cannot post (X out of credit). */
-export type FakePrepare = 'held' | 'takedown';
-export type FakeCreate = 'ok' | 'stale_media' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
+export type FakePrepare = 'held' | 'takedown' | 'choice_changed';
+export type FakeCreate = 'processing' | 'processing_lost' | 'ok' | 'stale_media' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
 
 export interface FakeOptions {
   /** A network read by key (`exact`) that can also look for a post by its words (`findPostByWords`), as Bluesky can. */
@@ -26,6 +26,11 @@ export interface FakeOptions {
   images?: ImageRules;
   /** How long one upload takes. */
   uploadMs?: number;
+  /**
+   * The network finishes a post after its create (TikTok): a create scripted `processing` answers the network's own
+   * name for it, and `checkProcessing` reads it by that name. A post under any other key cannot be read.
+   */
+  processing?: boolean;
 }
 
 /**
@@ -60,6 +65,8 @@ export class FakeConnector implements Connector {
   lastLookup: PostLookup | undefined = undefined;
   /** Each connect gives a new pass, as a real network does. */
   connects = 0;
+  /** What a post the network is finishing reads as, by its name (`processing`): set by a test as the network moves on. */
+  readonly finishing = new Map<string, 'pending' | 'done' | Exclude<CheckAnswer, string | { externalId: string }>>();
   private readonly script: FakeCreate[] = [];
   /** What the next `prepare` answers instead of a prepared post: `held`, Builtiz's own account cannot post. */
   private readonly prepareScript: FakePrepare[] = [];
@@ -159,6 +166,8 @@ export class FakeConnector implements Connector {
     if (scripted === 'held') return { kind: 'held_by_builtiz', retryAt: new Date(Date.now() + 3_600_000), detail: 'answered 402 CreditsDepleted' };
     // The network refuses the sign-in at an upload, before any post is made.
     if (scripted === 'takedown') return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: 'upload answered 401 AccountTakedown' };
+    // The person's choice for the network is no longer allowed there: nothing is sent, the post waits for them.
+    if (scripted === 'choice_changed') return { kind: 'held', problem: 'network_choice_changed', detail: 'the chosen visibility is no longer offered' };
     await sleep(this.options.extrasMs ?? 0, signal);
     const images: string[] = [];
     const uploads: SavedUpload[] = [];
@@ -197,6 +206,17 @@ export class FakeConnector implements Connector {
       this.posts.push({ key: postKey, text: String(prepared.text ?? ''), at: new Date(), images: (prepared.images as string[] | undefined) ?? [] });
     };
     switch (this.script.shift() ?? 'ok') {
+      case 'processing': {
+        // Taken, and still being finished: it becomes a post only once the network says so.
+        const name = `net-${this.creates}`;
+        this.finishing.set(name, 'pending');
+        this.posts.push({ key: name, text: String(prepared.text ?? ''), at: new Date() });
+        return { kind: 'processing', postKey: name, detail: 'answered 200 with a publish id' };
+      }
+      case 'processing_lost':
+        // Taken, and the answer that named it was lost: Builtiz never learns its name.
+        this.finishing.set(`net-${this.creates}`, 'pending');
+        return { kind: 'unknown', detail: 'socket hang up' };
       case 'stale_media':
         // The network forgot the uploads it was given, and says so before writing anything.
         return { kind: 'not_sent', detail: 'answered 400: unknown media id', staleMedia: true };
@@ -227,7 +247,33 @@ export class FakeConnector implements Connector {
     }
   }
 
+  /** Only on a network made with `processing`. */
+  get checkProcessing(): ((ctx: unknown, lookup: PostLookup) => Promise<CheckAnswer>) | undefined {
+    if (!this.options.processing) return undefined;
+    return async (_ctx, lookup) => {
+      this.lastLookup = lookup;
+      const state = this.finishing.get(lookup.postKey);
+      // Builtiz's own key: the network never named this post, and lists none of its posts to look in.
+      if (state === undefined) return 'cannot_check';
+      if (state === 'pending') return 'pending';
+      if (state === 'done') return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}` };
+      return state;
+    };
+  }
+
+  /** How many posts the network made public: those it finished. */
+  get finished(): number {
+    return [...this.finishing.values()].filter((state) => state === 'done').length;
+  }
+
   async findPost(_ctx: unknown, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'> {
+    if (this.options.processing) {
+      const state = this.finishing.get(lookup.postKey);
+      if (state === undefined) return 'cannot_check';
+      if (state === 'done') return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}` };
+      if (state === 'pending') throw new Error('still being finished');
+      return 'absent';
+    }
     this.lastLookup = lookup;
     if (this.rules.check === 'none') return 'cannot_check';
     if (this.foundAs !== undefined && this.stored.includes(lookup.postKey)) return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}`, text: this.foundAs };

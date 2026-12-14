@@ -74,6 +74,20 @@ export const PROBLEMS = [
    * could not read), writing nothing; or Builtiz's own check found the same before the send. The post is failed.
    */
   'image_refused',
+  /**
+   * Something the person chose for the network is no longer allowed by it (TikTok: who can see it, an interaction the
+   * account turned off, a video longer than the account may post). Read at posting, before anything is sent: the post
+   * waits on hold until the person chooses again.
+   */
+  'network_choice_changed',
+  /** The network takes posts from Builtiz only from a private account for now (TikTok before its audit), and this one is public. Found before anything is sent: on hold. */
+  'account_not_private',
+  /** The network says the account cannot post more for now (TikTok's daily posts). Found before anything is sent: on hold, for the person to try again. */
+  'cannot_post_now',
+  /** The network took the post, then refused its video (its format, length, frame rate or size). Nothing was posted: failed. */
+  'video_refused',
+  /** The network took the post, then could not fetch its files from Builtiz's address. Nothing was posted: failed, and safe to schedule again. */
+  'fetch_failed',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -205,7 +219,28 @@ export type Outcome =
    * Refused before writing because of Builtiz's own account at the network, not the person's (X: no credit left).
    * The post waits until `retryAt`, and the instance's owner is told once.
    */
-  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string };
+  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string }
+  /**
+   * The network took the post and is still finishing it (TikTok downloads, processes and moderates a video): not yet
+   * posted. `postKey` is the network's own name for the post, the one a check reads; the engine saves it in the same
+   * write that marks the post Checking, and the check (`findPost`) settles it.
+   */
+  | { kind: 'processing'; postKey: string; detail: string }
+  /**
+   * Refused before anything was sent because of a choice only the person can change (`HELD_PROBLEMS`): the post waits
+   * on hold for them. Unlike `auth`, the account's sign-in is fine and is left as it is.
+   */
+  | { kind: 'held'; problem: HeldProblem; detail: string };
+
+/** The problems a connector may answer as `held`. */
+export const HELD_PROBLEMS = ['network_choice_changed', 'account_not_private', 'cannot_post_now'] as const satisfies readonly Problem[];
+export type HeldProblem = (typeof HELD_PROBLEMS)[number];
+
+/**
+ * What a check answers of a post the network took and was still finishing (`processing`): `pending`, not finished yet,
+ * so the post stays Checking and is read again soon; or `failed`, the network says it posted nothing, with why.
+ */
+export type CheckAnswer = Found | 'absent' | 'cannot_check' | 'pending' | { failed: Extract<Problem, 'video_refused' | 'fetch_failed' | 'refused' | 'account_cannot_post'>; detail: string };
 
 /** One HTTP answer, whatever its status. */
 export interface HttpAnswer {
@@ -615,6 +650,11 @@ export interface Connector {
    * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
    */
   findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
+  /**
+   * For a network whose create answers `processing`: reads the post the network is still finishing, by the key it
+   * named. Used by the check in place of `findPost` (`CheckAnswer`). Throws on a read that failed, so it is tried again.
+   */
+  checkProcessing?(ctx: CallContext, lookup: PostLookup): Promise<CheckAnswer>;
   /**
    * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
    * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts

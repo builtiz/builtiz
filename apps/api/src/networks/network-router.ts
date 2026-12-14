@@ -1,4 +1,4 @@
-import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { PassExpired, SignInEnded, type AppContext, type CallContext, type CheckAnswer, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
 import { RULES } from '@builtiz/connectors/rules';
 import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
@@ -163,6 +163,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         return new SendError('limited', outcome.detail, undefined, { problem: 'limited', retryAt: outcome.retryAt });
       case 'held_by_builtiz':
         return new SendError('held_by_builtiz', outcome.detail, undefined, { problem: 'held_by_builtiz', retryAt: outcome.retryAt });
+      // Taken, not yet posted: Checking under the network's own name for it, which the check reads.
+      case 'processing':
+        return new SendError('unknown', outcome.detail, undefined, { postKey: outcome.postKey });
+      // A choice only the person can change: on hold, as a refused sign-in is, without touching the sign-in.
+      case 'held':
+        return new SendError('auth', outcome.detail, undefined, { problem: outcome.problem });
     }
   };
 
@@ -643,8 +649,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       const read = (with_: Secrets) =>
         wordsRead
           ? wordsRead({ ...base, account: asNetworkAccount(account), secrets: with_ }, { text: post.text, sentAfter: post.publishAt, ...withImages })
-          : networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey ?? '', text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}), ...withImages });
-      let found: Awaited<ReturnType<Connector['findPost']>>;
+          : (networks.connectors[account.network].checkProcessing ?? networks.connectors[account.network].findPost).call(networks.connectors[account.network], { ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey ?? '', text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}), ...withImages });
+      let found: CheckAnswer;
       try {
         found = await read(secrets);
       } catch (error) {
@@ -667,7 +673,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       }
       // Words found that another post here already holds are that post's; this one may be further down the list, so
       // the network cannot say, and the person is asked. Never "absent": that would fail a post that may be up.
-      if ((needsSignIn || wordsRead) && typeof found === 'object' && (await heldElsewhere(post, found.externalId))) return 'cannot_check';
+      if ((needsSignIn || wordsRead) && typeof found === 'object' && 'externalId' in found && (await heldElsewhere(post, found.externalId))) return 'cannot_check';
       return found;
     },
   };
