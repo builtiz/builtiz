@@ -187,6 +187,13 @@ test.describe('images on a phone', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(tiles(page)).toHaveCount(1);
+    // The tile is 96 px and its × a 44 px target in the corner; a tap on the × removes the image.
+    expect(Math.round(box.width)).toBe(96);
+    const remove = page.getByRole('button', { name: 'Remove image 1' });
+    const corner = (await remove.boundingBox())!;
+    expect([Math.round(corner.width), Math.round(corner.height)]).toEqual([44, 44]);
+    await page.touchscreen.tap(corner.x + corner.width - 10, corner.y + 10);
+    await expect(tiles(page)).toHaveCount(0);
   });
 });
 

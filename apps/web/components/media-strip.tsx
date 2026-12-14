@@ -57,6 +57,7 @@ export function MediaStrip({
   say: (words: string) => void;
 }) {
   const hintId = useId();
+  const fullId = useId();
   const group = useRef<HTMLDivElement>(null);
   /** The tile that Tab reaches: the last one the keyboard was on. */
   const [current, setCurrent] = useState<string | null>(null);
@@ -97,7 +98,11 @@ export function MediaStrip({
 
   if (media.length === 0 && uploads.length === 0) return null;
 
-  const tile = phone ? 'size-[72px]' : 'size-[88px]';
+  // On a touch screen a tile is 96 px, so its 44 px × keeps to the corner and a tap on the middle opens the image.
+  const tile = phone ? 'size-[72px] pointer-coarse:size-24' : 'size-[88px] pointer-coarse:size-24';
+  const images = ticks ? RULES[network].images : undefined;
+  // Ticked as many as the network takes: the others cannot be ticked, and the reason is written under the strip.
+  const full = ticks && editable && !canTick && images !== undefined && media.some((image) => !going?.has(image.id)) ? `${RULES[network].name} takes ${images.max} images. Untick one first.` : null;
   const addTile =
     editable && !ticks && room > 0 ? (
       <button
@@ -180,7 +185,7 @@ export function MediaStrip({
                     if (!editable || (!goes && !canTick)) return;
                     onTick(image.id, !goes);
                   }}
-                  title={!goes && !canTick && RULES[network].images ? `${RULES[network].name} takes ${RULES[network].images.max} images. Untick one first.` : undefined}
+                  aria-describedby={!goes && full ? fullId : undefined}
                   className="absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <img src={image.url} alt="" draggable={false} className={`size-full object-contain ${goes ? '' : 'opacity-35'}`} />
@@ -203,7 +208,6 @@ export function MediaStrip({
                     data-tile-button={image.id}
                     tabIndex={rove === image.id ? 0 : -1}
                     aria-label={tileName(place, media.length, image.description)}
-                    aria-roledescription={moves ? 'Image you can move' : undefined}
                     onFocus={() => setCurrent(image.id)}
                     onPointerDown={(event) => {
                       if (moves && event.button === 0 && event.pointerType !== 'touch') drag.press(image.id, event.clientX, event.clientY);
@@ -261,14 +265,14 @@ export function MediaStrip({
                   >
                     {place}
                   </span>
-                  {/* The × keeps to its corner (36 px where the pointer is a finger): a press on the tile's middle opens the image, never removes it. */}
+                  {/* The × keeps to its corner (44 px where the pointer is a finger, on a 96 px tile): a press on the tile's middle opens the image, never removes it. */}
                   {editable ? (
                     <button
                       type="button"
                       tabIndex={-1}
                       aria-label={`Remove image ${place}`}
                       onClick={() => onRemove(image.id)}
-                      className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-9"
+                      className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11"
                     >
                       <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card hover:bg-foreground">
                         <X aria-hidden="true" className="size-3" />
@@ -277,12 +281,13 @@ export function MediaStrip({
                   ) : null}
                   {editable || described ? (
                     // Across the foot of the tile: said by the tile's own name to screen readers, a press target for the eyes.
+                    // It opens the image, as the tile does; on a touch screen a tap there is the tile's own, a target of 96 px.
                     <button
                       type="button"
                       tabIndex={-1}
                       aria-hidden="true"
                       onClick={() => onOpen(image.id)}
-                      className={`absolute inset-x-0 bottom-0 truncate rounded-b-[10px] px-1 text-center text-xs leading-5 outline-none pointer-coarse:leading-6 ${described ? 'bg-foreground/80 text-card' : 'border-t border-dashed border-input-edge bg-card/90 text-ink-secondary'}`}
+                      className={`absolute inset-x-0 bottom-0 truncate rounded-b-[10px] px-1 text-center text-xs leading-5 outline-none pointer-coarse:pointer-events-none pointer-coarse:leading-6 ${described ? 'bg-foreground/80 text-card' : 'border-t border-dashed border-input-edge bg-card/90 text-ink-secondary'}`}
                     >
                       {phone ? (described ? 'Described' : '+ Describe') : described ? 'Description' : '+ Description'}
                     </button>
@@ -305,8 +310,9 @@ export function MediaStrip({
                 <Ring part={upload.progress} />
               )}
             </span>
-            <button type="button" tabIndex={-1} aria-label={`Stop adding ${upload.name}`} onClick={() => onDismiss(upload.key)} className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-9">
-              <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card hover:bg-foreground">
+            {/* In the Tab order after the images, so a keyboard can stop an upload too. */}
+            <button type="button" aria-label={`Stop adding ${upload.name}`} onClick={() => onDismiss(upload.key)} className="group/stop absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11">
+              <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card group-focus-visible/stop:ring-2 group-focus-visible/stop:ring-ring hover:bg-foreground">
                 <X aria-hidden="true" className="size-3" />
               </span>
             </button>
@@ -314,6 +320,11 @@ export function MediaStrip({
         ))}
         {phone ? null : addTile}
       </div>
+      {full ? (
+        <p id={fullId} className="text-xs text-ink-secondary">
+          {full}
+        </p>
+      ) : null}
       {/* A file that was not added: the whole sentence, with what to do. The draft saves without it. */}
       {refused.map((upload) => (
         <div key={upload.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-not-posted bg-not-posted/50 px-3 py-2 text-xs">
