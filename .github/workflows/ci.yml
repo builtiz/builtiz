@@ -145,7 +145,7 @@ jobs:
       - run: pnpm e2e
 
   secrets:
-    # Scans every commit on the branch for keys and passwords, because the repo goes public with its history.
+    # Scans every commit on the branch for keys and passwords, because the repo is public with its history.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
