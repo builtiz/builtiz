@@ -557,16 +557,25 @@ async function describeXImage(ctx: CallContext, api: (path: string) => string, i
 /** What each answer to an image's upload or alt text means for the post. Nothing is posted. */
 export function classifyXUpload(answer: HttpAnswer, now: Date, position: number): Exclude<Outcome, { kind: 'posted' }> {
   const text = `image ${position}: ${detail(answer)}`;
+  const json = body(answer);
+  const said = `${json.title ?? ''} ${json.detail ?? ''} ${json.type ?? ''}`.toLowerCase();
   // The pass ended: renewed once, and the post prepared again.
   if (answer.status === 401) return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
   if (answer.status === 402) return { kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };
   if (answer.status === 429) {
+    if (said.includes('usage-capped') || said.includes('usagecap')) return { kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };
     const reset = Number(answer.headers['x-rate-limit-reset']);
     const at = Number.isFinite(reset) && reset * 1000 > now.getTime() ? new Date(reset * 1000 + 1000) : new Date(now.getTime() + LIMIT_WAIT_MS);
     return { kind: 'limited', retryAt: at, detail: text };
   }
-  // The sign-in lacks the media permission, or X refuses the account: the person reconnects.
-  if (answer.status === 403) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  // As the create's 403s: Builtiz's app lacking access is Builtiz's to fix, never each person's sign-in; a suspended
+  // or locked account cannot post; anything else is refused as it is. What X answers for a sign-in without the media
+  // permission is not read yet (to check live).
+  if (answer.status === 403) {
+    if (said.includes('client-forbidden') || said.includes('not enrolled')) return { kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };
+    if (said.includes('suspended') || said.includes('locked')) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
+    return { kind: 'rejected', problem: 'refused', detail: text };
+  }
   // Too large, a type X does not take, or a file it cannot read: refused as it is.
   if (answer.status === 400 || answer.status === 413 || answer.status === 415 || answer.status === 422) return { kind: 'rejected', problem: 'refused', detail: text };
   return { kind: 'not_sent', detail: text };

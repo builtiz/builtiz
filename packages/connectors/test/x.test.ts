@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { classifyXCreate, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, X_DEFAULTS, X_FIRST_WEEK, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { classifyXCreate, classifyXUpload, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, X_DEFAULTS, X_FIRST_WEEK, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
 import { startXStandIn } from '../src/testing/index.js';
 
 /**
@@ -191,6 +191,25 @@ describe("what each of X's answers to a create means", () => {
 
   it("never shows X's own words: they go in `detail` only", () => {
     expect(sent(400, { title: 'Invalid Request', detail: 'One or more parameters to your request was invalid.' })).toMatchObject({ detail: 'answered 400 Invalid Request One or more parameters to your request was invalid.' });
+  });
+});
+
+describe("what each of X's answers to an image's upload or alt text means: nothing was posted", () => {
+  const up = (status: number, json: unknown = {}, headers: Record<string, string> = {}) => classifyXUpload(answer(status, json, headers), now, 2);
+  it('names the image, renews a pass that ended, waits on a limit, and refuses a file X will not take', () => {
+    expect(up(401)).toMatchObject({ kind: 'auth', expired: true, problem: 'needs_reconnecting' });
+    expect(up(429, {}, { 'x-rate-limit-reset': String(now.getTime() / 1000 + 60) })).toMatchObject({ kind: 'limited', retryAt: new Date(now.getTime() + 61_000) });
+    for (const status of [400, 413, 415, 422]) expect(up(status, { detail: 'too big' })).toMatchObject({ kind: 'rejected', problem: 'refused', detail: `image 2: answered ${status} too big` });
+    expect(up(503)).toMatchObject({ kind: 'not_sent' });
+  });
+
+  it("Builtiz's app out of credit, capped or without access is Builtiz's, never each person's sign-in", () => {
+    expect(up(402)).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(429, { title: 'UsageCapExceeded', type: 'https://api.twitter.com/2/problems/usage-capped' })).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(403, { type: 'https://api.twitter.com/2/problems/client-forbidden' })).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(403, { detail: 'This account is suspended.' })).toMatchObject({ kind: 'auth', expired: false, problem: 'account_cannot_post' });
+    // Any other 403 is refused as it is: it never asks every person to reconnect.
+    expect(up(403, { detail: 'Forbidden' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
 });
 
