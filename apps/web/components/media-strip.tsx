@@ -323,7 +323,7 @@ export function MediaStrip({
               data-stop={upload.key}
               aria-label={`Stop adding ${upload.name}`}
               onClick={() => {
-                // The keyboard goes to the next upload's Stop adding, else the last image or Add image, never to the page.
+                // The keyboard goes to the next upload's Stop adding, else Add image (the last image when the post is full), never to the page.
                 const after = shown[at + 1] ?? shown[at - 1];
                 const fallback = order[order.length - 1] ?? 'add';
                 onDismiss(upload.key);

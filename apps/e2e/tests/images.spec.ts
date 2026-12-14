@@ -176,8 +176,9 @@ test.describe('images on a post', () => {
     await stop.focus();
     await page.keyboard.press('Enter');
     await expect(uploading).toHaveCount(0);
-    const focused = await page.evaluate(() => document.activeElement?.closest('[data-media-strip]') !== null && document.activeElement !== document.body);
-    expect(focused).toBe(true);
+    // Moved on the next frame: to Add image, while the post has room for more.
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement?.closest('[data-media-strip]') != null)).toBe(true);
+    await expect(page.getByRole('group', { name: 'Images' }).getByRole('button', { name: 'Add image' })).toBeFocused();
     release();
     await expect(tiles(page)).toHaveCount(1);
   });
