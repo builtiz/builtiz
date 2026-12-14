@@ -476,7 +476,7 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
   // Counted for its images alone: posting it without them is the fix, not removing a link it does not have.
   const forImages = xLinks(text).length === 0 ? { images: true } : {};
   if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth, ...forImages };
-  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan, monthUntil: nextMonth };
+  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance, ...forImages }, ...withPlan, monthUntil: nextMonth };
 }
 
 /**

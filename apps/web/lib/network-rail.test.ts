@@ -313,6 +313,16 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(countLine(marks)).toEqual({ line: '@maya@big.example on Mastodon', leftOut: 2 });
   });
 
+  it('an X post counted among the posts with links for its images alone: the same tag, and posting it without them', () => {
+    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: "@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one. Post it on X without images, or choose a later time.", leftOutImages: true };
+    const x = rail(['x1'], 'a photo', {}, [], [X]).find((one) => one.network === 'x')!;
+    expect(x.problem).toMatchObject({ kind: 'counted', withImages: true });
+    expect(x.tag).toBe('No posts with links left');
+    // With one network or more, the fix is the same: no other words would help.
+    expect(fixesFor(x, 1)).toEqual(['no_images']);
+    expect(fixWords('no_images', 'x')).toBe('Post on X without images');
+  });
+
   it("an X account whose link posts are used up: its own tag, and with another network chosen, an X version to drop the link", () => {
     const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: '@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Remove the link, or choose a later time.', leftOutLinks: true };
     const marks = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, X]);

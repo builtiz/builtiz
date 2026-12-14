@@ -93,7 +93,7 @@ export const chooseSocialAccounts = async (id: string, socialAccountIds: readonl
  * Before Schedule: whether each chosen account of a network that counts its posts (X) can take this post, for the
  * words shown now. Changes nothing.
  */
-export const checkPlaces = async (id: string, places: ReadonlyArray<{ socialAccountId: string; text: string }>, publishAt: Date, account?: string | null) =>
+export const checkPlaces = async (id: string, places: ReadonlyArray<{ socialAccountId: string; text: string; imageCount?: number }>, publishAt: Date, account?: string | null) =>
   readAs(await send(`/${id}/schedule-check`, { method: 'POST', body: JSON.stringify({ places, publishAt: publishAt.toISOString() }) }, account), isScheduleCheckAnswer);
 
 export const deleteDraft = async (id: string, account?: string | null): Promise<void> => void (await send(`/${id}`, { method: 'DELETE' }, account));

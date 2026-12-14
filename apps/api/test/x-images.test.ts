@@ -256,6 +256,11 @@ describe('an X post with images counts as a post with a link', () => {
     expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 } });
     await used(1);
     expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: { problem: 'allowance_used', images: true } });
+    // The screen says what goes there, as it says the words: "Post on X without images" fits before it is saved.
+    const ask = (imageCount: unknown) => me.agent.post(`/api/drafts/${draft.id}/schedule-check`).send({ places: [{ socialAccountId: accountId, text: 'A photo', imageCount }], publishAt: new Date(Date.now() + 3_600_000).toISOString() });
+    expect((await ask(0).expect(200)).body.places[0]).toMatchObject({ leftOut: null, uses: null });
+    expect((await ask(1).expect(200)).body.places[0]).toMatchObject({ leftOut: { images: true } });
+    for (const wrong of [-1, 1.5, 21, '1']) await ask(wrong).expect(400);
   });
 
   it('Update post that adds an image to a waiting post, with 25 used, is refused and changes nothing', async () => {

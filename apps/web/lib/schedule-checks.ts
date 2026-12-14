@@ -9,14 +9,20 @@ import { article } from './network-words';
 import { rowWords } from './schedule-times';
 
 const DAY_MS = 86_400_000;
+/** Said wherever a post with images and no link is counted among X's posts with links. */
+const IMAGES_COUNT = 'A post with images counts as one.';
 
-/** The chosen accounts on a network that counts, each with the words it would post. */
+/**
+ * The chosen accounts on a network that counts, each with the words and the number of images it would post (X counts a
+ * post with images as one with a link): what the screen shows, so a change to either asks again.
+ */
 export function placesToCheck(
   chosen: ReadonlyArray<{ id: string; network: SocialNetwork; state: string }>,
   counted: readonly SocialNetwork[],
   wordsOf: (network: SocialNetwork) => string,
-): Array<{ socialAccountId: string; text: string }> {
-  return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
+  imagesOf: (network: SocialNetwork) => number = () => 0,
+): Array<{ socialAccountId: string; text: string; imageCount: number }> {
+  return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network), imageCount: imagesOf(account.network) }));
 }
 
 /** Whether the person's plan left the account out (its posts, its posts with links, or no X on it), not the account's own count. */
@@ -76,7 +82,8 @@ function said(
     return { fact: `Your plan does not cover more ${what} in this post's month, so ${outcome}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
-    const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
+    // Counted for its images alone (X counts a post with images as one with a link): the fix is posting it without them.
+    const without = leftOut.images ? `${IMAGES_COUNT} Post it on ${name} without images` : withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
     if (leftOut.planCount) {
       const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
       if (from) return { fact: `Your plan does not cover more ${name} posts with links from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
@@ -110,7 +117,7 @@ function againWords(monthUntil: string | undefined, when: { zone: string; now: n
 
 /** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links. The count starts again Thu, Jan 14, 9:00 AM." */
 export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>, monthUntil?: string, when?: { zone: string; now: number }): string {
-  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links.${againWords(monthUntil, when)}`;
+  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links.${uses.images ? ` ${IMAGES_COUNT}` : ''}${againWords(monthUntil, when)}`;
 }
 
 /**
@@ -124,7 +131,8 @@ export function spendWords(network: SocialNetwork, check: Pick<PlaceCheck, 'uses
   if (!plan) return check.uses ? usesWords(network, check.uses, check.monthUntil, when) : null;
   const what = network === 'x' ? `${RULES[network].name} posts` : 'posts';
   const links = check.uses ? `, ${check.uses.used} of your ${check.uses.of} with links` : '';
-  return `Post ${plan.used} of your ${plan.of} ${what}${links}.${againWords(check.monthUntil, when)}`;
+  const pictured = check.uses?.images ? ` A post with images counts as one with a link.` : '';
+  return `Post ${plan.used} of your ${plan.of} ${what}${links}.${pictured}${againWords(check.monthUntil, when)}`;
 }
 
 /**
@@ -145,7 +153,7 @@ export function keepCheckAnswers<T extends { id: string }>(current: readonly T[]
  * What one ask is about: the draft, the places with their words, and the minute the bar shows. A change to any asks
  * again (once typing stops); the same ask is never sent twice in a row. Null when there is nothing to ask.
  */
-export function checkKey(draftId: string | null, places: ReadonlyArray<{ socialAccountId: string; text: string }>, publishAt: number): string | null {
+export function checkKey(draftId: string | null, places: ReadonlyArray<{ socialAccountId: string; text: string; imageCount?: number }>, publishAt: number): string | null {
   if (!draftId || places.length === 0) return null;
   return JSON.stringify([draftId, places, Math.floor(publishAt / 60_000)]);
 }

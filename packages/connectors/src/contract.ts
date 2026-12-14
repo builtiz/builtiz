@@ -347,7 +347,8 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export type ScheduleCheck =
   | {
       kind: 'fits';
-      uses?: { kind: AllowanceKind; used: number; of: number } | undefined;
+      /** `images`: the post is counted for its images alone (no link in its words), so its words can say why. */
+      uses?: { kind: AllowanceKind; used: number; of: number; images?: boolean } | undefined;
       /** What the post uses of the plan's posts that month, when `ScheduleInput.plan` was given. */
       planUses?: { used: number; of: number } | undefined;
       /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words can name it. */

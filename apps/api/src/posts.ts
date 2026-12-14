@@ -477,7 +477,7 @@ export async function checkPlaces(
   db: Database,
   accountId: string,
   draftId: string,
-  places: Array<{ socialAccountId: string; text: string }>,
+  places: Array<{ socialAccountId: string; text: string; imageCount?: number }>,
   publishAt: Date,
   check: CheckPlace,
 ): Promise<{ kind: 'done'; places: PlaceCheck[] } | { kind: 'not_found' }> {
@@ -489,13 +489,13 @@ export async function checkPlaces(
     // month. A place where the draft already has its post adds nothing: that post is read from the table.
     const earlier: SocialNetwork[] = [];
     const live = await readPostsOfDraft(tx, accountId, draftId);
-    // The draft's images as Schedule reads them, so the check before the press and the press agree.
+    // The images the screen shows going there, as it sends the words; else the draft's saved ones, as Schedule reads them.
     const images = await imagesOfDraft(tx, draftId);
-    for (const { socialAccountId, text } of places) {
+    for (const { socialAccountId, text, imageCount } of places) {
       const place = await readForNewPost(tx, accountId, socialAccountId);
       if (!place) continue;
       const pictured = images(place.network, text);
-      const answer = await check(tx, { place, text, imageCount: 'images' in pictured ? pictured.images.length : 0, publishAt, draftId, lock: false, earlier });
+      const answer = await check(tx, { place, text, imageCount: imageCount ?? ('images' in pictured ? pictured.images.length : 0), publishAt, draftId, lock: false, earlier });
       const post = live.find((one) => one.socialAccount?.id === place.id);
       const adds = !post || post.state === 'failed' || (post.state === 'on_hold' && place.status === 'connected');
       if (answer.kind === 'fits' && adds) earlier.push(place.network);
