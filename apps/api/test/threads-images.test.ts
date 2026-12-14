@@ -348,6 +348,16 @@ describe('Threads images, the whole send through the API', () => {
     expect(stand.fetches[0]!.bytes).toBeLessThanOrEqual(8_000_000);
   }, 60_000);
 
+  it('a GIF that reaches the send (the schedule check stops one first) fails as an image Threads cannot take, before any call', async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(200, 200)]);
+    await handle.db.update(media).set({ contentType: 'image/gif' }).where(eq(media.id, post.files[0]!.id));
+    const creates = stand.containerCreates;
+    expect(await publishPost(deps, post.id)).toBe('failed');
+    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'image_refused' });
+    expect([stand.containerCreates - creates, stand.fetches.length]).toEqual([0, 0]);
+  });
+
   it('a lost reply on a post of images alone is settled as posted by the check, never sent twice', async () => {
     const row = await connected();
     const post = await postWith(row, [await jpeg(400, 300)], '');

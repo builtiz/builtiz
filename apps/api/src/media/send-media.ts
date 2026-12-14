@@ -13,7 +13,7 @@ import { ObjectTooLarge, type Storage } from './storage.js';
 /** Why a post's images cannot go: each fails the post in words before any call to the network. */
 export class ImagesRefused extends Error {
   constructor(
-    readonly problem: 'image_changed' | 'image_too_large' | 'images_not_taken',
+    readonly problem: 'image_changed' | 'image_too_large' | 'images_not_taken' | 'image_refused',
     detail: string,
   ) {
     super(detail);
@@ -118,7 +118,7 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
     if (rules.byAddress) {
       // The network fetches the file itself, so it is read here only when over the cap, to check it can be fitted;
       // the address fits it again, the same way, when it is fetched (post-images.ts), and serves only this same file.
-      if (rules.gif === 'no' && contentType === 'image/gif') throw new ImagesRefused('images_not_taken', `image ${row.id} is a GIF, and the network takes none`);
+      if (rules.gif === 'no' && contentType === 'image/gif') throw new ImagesRefused('image_refused', `image ${row.id} is a GIF, and the network takes none`);
       if (bytes <= rules.maxBytes) {
         // Within the cap: storage's own record of the file is compared with what was checked, without its bytes.
         if (signal?.aborted) throw new Error('out of time before every image was read');

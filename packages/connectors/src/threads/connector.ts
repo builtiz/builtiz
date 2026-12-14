@@ -418,7 +418,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (overLimit('threads', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Threads takes' };
       if (threadsLinks(content.text) > THREADS_LINK_MAX) return { kind: 'rejected', problem: 'refused', detail: `more than ${THREADS_LINK_MAX} different links` };
       const media = content.media ?? [];
-      if (media.length > 20) return { kind: 'rejected', problem: 'image_refused', detail: `${media.length} images, and Threads takes 20` };
+      if (media.length > 20) return { kind: 'rejected', problem: 'images_not_taken', detail: `${media.length} images, and Threads takes 20` };
       for (const [at, image] of media.entries()) {
         // The rules stop a GIF before the post is scheduled; one that comes anyway is refused here, never sent.
         if (image.contentType !== 'image/jpeg' && image.contentType !== 'image/png') return { kind: 'rejected', problem: 'image_refused', detail: `image ${at + 1} is ${image.contentType}, and Threads takes JPEG and PNG` };
