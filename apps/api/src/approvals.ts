@@ -1,3 +1,4 @@
+import { RULES } from '@builtiz/connectors/rules';
 import { reportDraftsApproved } from './analytics-events.js';
 import type { ApprovalDraft, Approvals, CanceledMany, Post, PostState, ScheduledOne } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
@@ -169,6 +170,11 @@ export async function cancelMany(db: Database, accountId: string, ids: string[])
     }
     if (result.kind === 'not_yet') {
       answer.kept.push({ id, reason: 'Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.' });
+      continue;
+    }
+    // This Undo does not read the network; Move to drafts on the post does (read-before-new-post.ts).
+    if (result.kind === 'needs_read') {
+      answer.kept.push({ id, reason: `Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was changed. Open Failed and press "Move to drafts" on the post.` });
       continue;
     }
     answer.kept.push({ id, reason: result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.' });

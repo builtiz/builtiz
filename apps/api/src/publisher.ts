@@ -367,12 +367,13 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
  * `includeFailed` lets a later confirmation override a failed status (the read before Schedule again,
  * read-before-new-post.ts); a failed post the network clearly does not have answers `absent`, and stays failed.
  * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
+ * `found_after_change`: the network has the post, and its row was changed meanwhile so that it could not be marked.
  */
 export async function checkPost(
   deps: PublisherDeps,
   postId: string,
   options: { includeFailed?: boolean } = {},
-): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent'> {
+): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change'> {
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -394,7 +395,12 @@ export async function checkPost(
       .where(and(eq(posts.id, postId), inArray(posts.status, allowed)))
       .returning({ postedAt: posts.postedAt });
     if (posted?.postedAt) afterCommit(() => reportPosted(deps.db, post, posted.postedAt!, `check:${postId}`));
-    return 'posted';
+    if (posted) return 'posted';
+    // The network has the post, and this check marked nothing: the row changed while the network was read (another
+    // press set it aside or moved it to drafts, or another check settled it). Only a row that is Posted now answers
+    // "posted"; any other is said as it is, so no caller goes on as if this post were settled (review, 13 Dec).
+    const [now] = await deps.db.select({ status: posts.status }).from(posts).where(eq(posts.id, postId));
+    return now?.status === 'posted' ? 'posted' : 'found_after_change';
   }
   // A failed post read again (`includeFailed`): the network answered, and the post is not there. Nothing changes.
   if (post.status !== 'unconfirmed') return 'absent';

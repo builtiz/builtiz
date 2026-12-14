@@ -21,6 +21,8 @@ export const READ_FIRST_MS = 10_000;
  * - Found: the old post is Posted, and the press then answers it as it is, with nothing new.
  * - Clearly not there: the press goes ahead. The answer names the posts read as not there (`absent`), and `posts.ts`
  *   sets aside only those: a post that failed as not found after this read began was not read, and stays ("not yet").
+ * - Found, but another press changed the post's row while Mastodon was read (two presses at once): the press is
+ *   refused and writes nothing; the sentence sends the person to the draft's posts.
  * - The read fails, or takes too long: the post is handed to the person, as any post Builtiz cannot settle
  *   (`unconfirmed` with `unclear`: the screen asks whether it is there), and the press is refused. "It's there" marks
  *   it Posted; "It's not there" fails it as `not_on_network`, which no read guards, so both presses then go ahead.
@@ -62,6 +64,19 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
       }
       if (result === 'absent') absent.push(post.id);
       if (result === 'posted' || result === 'absent') continue;
+      // The network has the post, and another press changed its row while it was read (set aside by Schedule again,
+      // or moved to drafts): this press writes nothing, so it never adds a post to one that is already there.
+      if (result === 'found_after_change') {
+        return {
+          refusal: {
+            reason: `Builtiz found the post that failed on ${rules.name}, after another press had changed it.`,
+            more:
+              reader === 'assistant'
+                ? `Ask the person to open this draft in Builtiz and look at its posts: if one is scheduled on ${rules.name}, they move it to drafts, so it is not posted twice.`
+                : `Open this draft and look at its posts: if one is scheduled on ${rules.name}, move it to drafts, so it is not posted twice.`,
+          },
+        };
+      }
       // Only a post still failed as not found: one another press settled meanwhile stays as it is, and this press
       // goes on to its own transaction, which answers what is there now.
       const asked = await db

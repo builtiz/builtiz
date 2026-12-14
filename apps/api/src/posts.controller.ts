@@ -1,3 +1,4 @@
+import { RULES } from '@builtiz/connectors/rules';
 import {
   BadRequestException,
   Body,
@@ -356,6 +357,8 @@ export class PostsController {
     const result = await cancel(this.db, currentAccount(request), id, read.absent);
     if (result.kind === 'done') return { draftId: result.draftId };
     if (result.kind === 'not_found') throw postNotFound();
+    // A post that failed as not found after this press's read began: the next press reads it.
+    if (result.kind === 'needs_read') throw new ConflictException(`Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was moved to drafts. Try again.`);
     if (result.kind === 'not_yet') {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
     }

@@ -311,6 +311,55 @@ describe('posting to Mastodon once', () => {
     expect((await handle.db.select().from(posts).where(eq(posts.draftId, there.draftId))).map((row) => row.status)).toEqual(['posted']);
   });
 
+  /**
+   * Two presses at once (review, 13 Dec): the second press reads Mastodon while the first one, which read "not there",
+   * sets the old post aside; then the server shows the old post, and the second read finds it.
+   */
+  async function foundAfterAnotherPress(text: string, first: (failed: Awaited<ReturnType<typeof failedAsNotFound>>) => Promise<{ status: number }>) {
+    const failed = await failedAsNotFound(text);
+    const reads = stand.reads;
+    stand.readDelayMs = 1_500;
+    try {
+      // The second press: it has picked the failed post and waits on Mastodon's answer.
+      const second = failed.again().then((answer) => answer);
+      await expect.poll(() => stand.reads, { timeout: 5_000 }).toBeGreaterThan(reads);
+      stand.readDelayMs = 0;
+      expect((await first(failed)).status).toBeLessThan(300);
+      stand.posts.push(...failed.late);
+      return { failed, second: await second };
+    } finally {
+      stand.readDelayMs = 0;
+    }
+  }
+  const FOUND_AFTER = "Builtiz found the post that failed on Mastodon, after another press had changed it. Nothing was scheduled. Open this draft and look at its posts: if one is scheduled on Mastodon, move it to drafts, so it is not posted twice.";
+
+  it('Move to drafts and Schedule again at once, and the post shows up on Mastodon between their reads: nothing new is written', async () => {
+    const { failed, second } = await foundAfterAnotherPress('Stored late, two presses', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}));
+    expect(second.status).toBe(400);
+    expect(second.body.message).toBe(FOUND_AFTER);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status)).toEqual(['canceled']);
+    expect(stand.postsOf('social.example', 'maya', 'Stored late, two presses')).toBe(1);
+  });
+
+  it('two Schedule again presses at once, and the post shows up between their reads: the second says so, never "scheduled"', async () => {
+    const { failed, second } = await foundAfterAnotherPress('Stored late, pressed twice', (one) => one.again());
+    expect(second.status).toBe(400);
+    expect(second.body.message).toBe(FOUND_AFTER);
+    // Not closed: the first press read "not there" and wrote its new post, which still waits.
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status).sort()).toEqual(['canceled', 'scheduled']);
+  });
+
+  it('a press that names other social accounts reads nothing: the failed post on this one is not its to replace', async () => {
+    const other = await failedAsNotFound('Failed here, pressed elsewhere');
+    const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, other.postId));
+    const reads = stand.reads;
+    expect(await readBeforeNewPost(networks)(handle.db, mine!.accountId, { draftId: other.draftId, socialAccountIds: ['00000000-0000-4000-8000-000000000000'] })).toEqual({ absent: [] });
+    expect(stand.reads).toBe(reads);
+    // Named, it is read.
+    expect(await readBeforeNewPost(networks)(handle.db, mine!.accountId, { draftId: other.draftId })).toEqual({ absent: [other.postId] });
+    expect(stand.reads).toBeGreaterThan(reads);
+  });
+
   it("an AI assistant's refusal says what to ask the person, and names no button", async () => {
     const unread = await failedAsNotFound('Stored late, an assistant schedules');
     const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, unread.postId));
@@ -379,7 +428,7 @@ describe('posting to Mastodon once', () => {
     // other posts, sets nothing aside, by Move to drafts or by Schedule again (the race, made to happen).
     const raced = await failedAsNotFound('Failed after the read began');
     const [mine] = await handle.db.select({ accountId: posts.accountId, socialAccountId: posts.socialAccountId }).from(posts).where(eq(posts.id, raced.postId));
-    expect(await cancel(handle.db, mine!.accountId, raced.postId, [unread.postId])).toEqual({ kind: 'not_yet' });
+    expect(await cancel(handle.db, mine!.accountId, raced.postId, [unread.postId])).toEqual({ kind: 'needs_read', network: 'mastodon' });
     const draft = (await raced.person.agent.get(`/api/drafts/${raced.draftId}`)).body;
     const pressed = await schedule(handle.db, queue, mine!.accountId, raced.draftId, { revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000), socialAccountIds: [mine!.socialAccountId!] }, undefined, undefined, async () => ({ absent: [] }));
     expect(pressed).toEqual({ kind: 'not_yet' });
@@ -388,7 +437,7 @@ describe('posting to Mastodon once', () => {
     // A caller that did not read (an assistant's unschedule, any later one) cannot set such a post aside.
     const unasked = await failedAsNotFound('Not read first');
     const [owner] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, unasked.postId));
-    expect(await cancel(handle.db, owner!.accountId, unasked.postId)).toEqual({ kind: 'not_yet' });
+    expect(await cancel(handle.db, owner!.accountId, unasked.postId)).toEqual({ kind: 'needs_read', network: 'mastodon' });
     expect(await cancelDraft(handle.db, owner!.accountId, unasked.draftId)).toMatchObject({ kind: 'nothing' });
     expect(await postRow(unasked.postId)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
   });

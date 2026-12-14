@@ -250,6 +250,29 @@ describe('24 hours late', () => {
     expect(told[0]).toMatchObject({ tooLate: 1 });
   });
 
+  it('the hand-over of posts read for 24 hours that fails does not lose the tell either', async () => {
+    const place = await socialAccount();
+    await latePost(place, 25 * 60);
+    // Each step asks once whether posting is paused: the stop step first, the hand-over second.
+    let asks = 0;
+    const paused = () => {
+      asks += 1;
+      if (asks === 2) throw new Error('the hand-over failed');
+      return false;
+    };
+    await expect(sweep(deps({ paused }))).rejects.toThrow('the hand-over failed');
+    expect(told).toEqual([{ accountId: place.accountId, tooLate: 1, unreachable: 0, unclear: 0 }]);
+  });
+
+  it('a post on the test network, with no social account, is never handed over: it has no line to answer on', async () => {
+    const post = await seedPost(handle, { text: 'test network, read for a day', publishAt: new Date() });
+    await handle.pool.query(`update posts set status = 'unconfirmed', publish_at = now() - interval '26 hours', requeued_at = now() where id = $1`, [post.id]);
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at, armed_at, finished_at) values ($1, 'done', 'unknown', now() - interval '25 hours', now() - interval '25 hours', now() - interval '25 hours')`, [post.id]);
+    expect((await sweep(deps())).unclear).toBe(0);
+    expect(await read(post.id)).toMatchObject({ status: 'unconfirmed', problem: null });
+    expect(told).toEqual([]);
+  });
+
   // The two orders of the one race, each made to happen with a row lock held on a second connection: the claim and
   // the sweeper read the clock at different moments, so either can reach a post at the 24-hour line first.
   it('the sweeper skips a post a claim holds: the post is taken, never also held', async () => {
@@ -368,6 +391,14 @@ describe('a post still being checked after 24 hours', () => {
     expect((await sweep(deps({ paused: () => true }))).unclear).toBe(0);
     expect(await read(over)).toMatchObject({ status: 'unconfirmed', problem: null });
     expect(told).toEqual([]);
+  });
+
+  it('posts that failed together with posts Builtiz could not read: the email links to Failed and says where to answer for the others', () => {
+    const both = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 2, unclear: 1, appUrl: 'https://app.example' });
+    expect(both.subject).toBe('3 posts need a check or a new time');
+    expect(both.text).toBe(
+      '2 posts failed, because Builtiz could not post them for 24 hours. Builtiz tried for 24 hours and could not see whether 1 post was posted.\n\nOpen Failed to schedule them again, or move them to drafts:\n\nhttps://app.example/?view=failed\n\nFor the post Builtiz could not check, look at your social account, then say under Scheduled whether it is there.',
+    );
   });
 
   it('the email asks the person to look and never says nothing was posted', () => {

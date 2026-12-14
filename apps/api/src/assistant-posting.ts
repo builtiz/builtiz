@@ -414,6 +414,9 @@ export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveA
         return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       case 'not_yet':
         return refused('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes, or the person can do it in Builtiz.');
+      // Only a press in Builtiz reads the network first (read-before-new-post.ts): waiting would never help here.
+      case 'needs_read':
+        return refused(`Builtiz has to check ${RULES[result.network].name} for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post.`);
       case 'too_late':
         return refused(result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.');
       case 'done': {
@@ -518,7 +521,7 @@ export async function undoByLink(db: Database, id: string, token: string): Promi
       if (result.kind === 'done') moved += 1;
       else if (result.kind === 'too_late') kept += 1;
       // A send whose reply was lost: it may still turn out posted, so it is neither moved nor said to have started.
-      else if (result.kind === 'not_yet') checking += 1;
+      else if (result.kind === 'not_yet' || result.kind === 'needs_read') checking += 1;
       // not_found: already moved back in Builtiz, which is what the person wanted.
     }
     const stayed = kept + checking;

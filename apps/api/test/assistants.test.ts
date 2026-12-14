@@ -1083,6 +1083,7 @@ describe('Disconnect', () => {
     // While no assistant is connected, a renewal gives no key at all: one made in the seconds before the next Allow
     // would pass for that Allow's own.
     const refused = await renew().expect(400);
+    expect(refused.body).toMatchObject({ error: 'invalid_grant', error_description: 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.' });
     expect(refused.body.access_token).toBeUndefined();
     // Another app's token is not this Allow's to end.
     const other = await connect(ada, { name: 'Codex' });

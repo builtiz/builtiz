@@ -569,7 +569,9 @@ export type CancelResult =
   | { kind: 'not_found' }
   | { kind: 'too_late'; post: Post }
   /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
-  | { kind: 'not_yet' };
+  | { kind: 'not_yet' }
+  /** Failed as "not found" on a network that is read again first, and this caller did not read it (or not this post). */
+  | { kind: 'needs_read'; network: SocialNetwork };
 
 /**
  * A post that failed as "not found" on a network that can show a post late (`readAgainBeforeNewPost`, Mastodon) is
@@ -594,7 +596,13 @@ export async function cancel(db: Database, accountId: string, id: string, /** Th
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
   if (!post) return { kind: 'not_found' };
-  return post.state === 'failed' || post.state === 'on_hold' ? { kind: 'not_yet' } : { kind: 'too_late', post };
+  if (post.state !== 'failed' && post.state !== 'on_hold') return { kind: 'too_late', post };
+  // Waiting 15 minutes does not help a post that only a read can release: the caller says so in its own words.
+  const [unread] = await db
+    .select({ network: posts.network })
+    .from(posts)
+    .where(and(ownPost(accountId, id), eq(posts.status, 'failed'), nothingCanStillPost, sql`not ${readOrNotNeeded(readAbsent)}`));
+  return unread?.network && unread.network !== 'test' ? { kind: 'needs_read', network: unread.network as SocialNetwork } : { kind: 'not_yet' };
 }
 
 export type SettleResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_unclear'; post: Post };
