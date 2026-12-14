@@ -144,6 +144,13 @@ describe('the webhook and its job', () => {
     expect((await jobs()).n).toBe(0);
   });
 
+  it('refuses a call with no signature before reading its body: a body over the limit is still answered 400, never 413', async () => {
+    const answer = await deliver('x'.repeat(150_000));
+    expect(answer.status).toBe(400);
+    expect(answer.body).toEqual({ message: 'The signature does not match.' });
+    expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+  });
+
   it('refuses, and records nothing for, a wrong secret, a changed body, an old timestamp, no signature, and two signature headers', async () => {
     const sub = standInSubscription(PRICES.builderMonth, null);
     const good = webhook(stand.secret, 'subscription.created', sub);

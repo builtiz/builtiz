@@ -683,6 +683,23 @@ export const earlyAccessSignups = pgTable(
 ).enableRLS();
 
 /**
+ * How many calls one caller made in the window that is open now, so a script cannot flood Builtiz and so the count
+ * outlives a restart and is shared by every copy of the API and the worker (`apps/api/src/call-limit.ts`). `key`
+ * names what is limited and for whom: an account's or an assistant's id, a keyed hash of a caller's address (never
+ * the address itself), or one word for everyone together. A row whose window has passed is started again by the
+ * next call, and rows untouched for two days are deleted.
+ */
+export const callLimits = pgTable(
+  'call_limits',
+  {
+    key: text('key').primaryKey(),
+    windowStartedAt: timestamp('window_started_at', { withTimezone: true, precision: 3 }).notNull(),
+    calls: integer('calls').notNull(),
+  },
+  (t) => [index('call_limits_window_started_at_idx').on(t.windowStartedAt)],
+).enableRLS();
+
+/**
  * How many emails one caller sent to the list in the last hour, so a script cannot fill it. `key` is a hash of the
  * caller's address (never the address itself), or `all` for every caller together. A row whose hour has passed is
  * started again, and old rows are deleted as new ones come.

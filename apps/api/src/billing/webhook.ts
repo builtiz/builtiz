@@ -68,6 +68,14 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
   return (request, response) => {
     if (!deps) return answer(response, 404, 'Billing is not turned on for this copy of Builtiz.');
     if (request.method !== 'POST') return answer(response, 405, 'This address takes only POST.');
+    // No signature at all: refused before the body is read, so a caller who is not Paddle costs nothing but this line.
+    // There is no count of calls here on purpose (docs/architecture.md, "Calls a minute"): a signed event is never
+    // refused for how many came, and a call with a wrong signature costs one hash and reaches no database or queue.
+    const signature = request.headers['paddle-signature'];
+    if (signature === undefined || signature === '') {
+      console.log('[billing] webhook refused: signature missing');
+      return answer(response, 400, 'The signature does not match.');
+    }
     readRaw(request, response, (problem?: unknown) => {
       if (problem) {
         // The body reader's own kind of failure (body-parser's `type`, such as `entity.too.large`), never the body.
