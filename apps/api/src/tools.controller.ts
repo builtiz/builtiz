@@ -1,13 +1,14 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res, UnprocessableEntityException } from '@nestjs/common';
+import { ADDRESS_UNNAMED_HEADER } from './request-limit.js';
+import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { MASTODON_LOOKUP_MAX, type ListedMastodonServers, type MastodonLimit } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
-import { CallLimit } from './call-limit.js';
-import { reportError } from './error-reports.js';
+import { addressKey, callLimitsOf } from './call-limit.js';
+import { outageOver, reportError, reportOutage } from './error-reports.js';
 import { listedServerLimits, mastodonHost, readMastodonLimit, refreshListedServers } from './mastodon-limits.js';
-import { addressKey } from './mcp-server.js';
 import type { Networks } from './networks/social-accounts.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
-import { DB, NETWORKS } from './tokens.js';
+import type { SignInConfig } from './sign-in/config.js';
+import { DB, NETWORKS, SIGN_IN_CONFIG } from './tokens.js';
 
 interface HttpRequest {
   headers: Record<string, string | string[] | undefined>;
@@ -22,6 +23,7 @@ export const LOOKUPS_PER_MINUTE = 20;
 const NOT_AN_ADDRESS =
   "Builtiz couldn't read that Mastodon address. Nothing was saved. Type an address like @name@mastodon.social, or only its end, like mastodon.social.";
 const TOO_MANY = 'Builtiz got many lookups from here in the last minute. Nothing was saved. Try again in 1 minute.';
+const NOT_COUNTED = "Builtiz couldn't answer this right now. Nothing was saved. Try again in 1 minute.";
 const BUSY = 'Builtiz has many lookups to do right now. Nothing was saved. Try again in 1 minute.';
 
 /**
@@ -30,7 +32,6 @@ const BUSY = 'Builtiz has many lookups to do right now. Nothing was saved. Try a
  */
 @Controller('tools')
 export class ToolsController {
-  private readonly lookups = new CallLimit(LOOKUPS_PER_MINUTE);
   /** The refresh of the listed servers in flight, if any: one at a time, started at most once a minute. */
   private refreshing: Promise<void> | undefined;
   private refreshStarted = 0;
@@ -38,6 +39,7 @@ export class ToolsController {
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(NETWORKS) private readonly networks: Networks,
+    @Inject(SIGN_IN_CONFIG) private readonly config: SignInConfig,
   ) {}
 
   /**
@@ -53,9 +55,18 @@ export class ToolsController {
     if (!server) throw new BadRequestException(NOT_AN_ADDRESS);
     // Set for every call before the routes (app.module.ts): the proxy's word for the visitor, else the connection's.
     const address = request.headers[CLIENT_ADDRESS_HEADER];
-    const caller = `address:${addressKey(typeof address === 'string' ? address : '')}`;
-    if (!this.lookups.take(caller)) {
-      response.setHeader('retry-after', '60');
+    const caller = addressKey(typeof address === 'string' ? address : '', this.config.secret);
+    // Counted in Postgres (call-limit.ts), so a restart or a second copy of the API does not start the count again.
+    // Through the proxy with no caller named, the address is the proxy's own and everyone's: not counted (request-limit.ts).
+    const unnamed = request.headers[ADDRESS_UNNAMED_HEADER] !== undefined;
+    const counted = await (unnamed ? Promise.resolve({ allowed: true } as const) : callLimitsOf(this.db).take(`mastodon-limit:${caller}`, LOOKUPS_PER_MINUTE, 60))
+      .catch((error: unknown) => {
+        reportOutage('mastodon-limit-count', error, { where: 'api', route: 'POST /api/tools/mastodon-limit' });
+        throw new ServiceUnavailableException(NOT_COUNTED);
+      });
+    outageOver('mastodon-limit-count');
+    if (!counted.allowed) {
+      response.setHeader('retry-after', String(counted.retryAfterSeconds));
       throw new HttpException({ message: TOO_MANY }, HttpStatus.TOO_MANY_REQUESTS);
     }
     const found = await readMastodonLimit({ http: this.networks.base.http }, server, caller);
