@@ -52,15 +52,24 @@ export function countMastodon(text: string): number {
 export const MASTODON_RULES: NetworkRules = {
   name: 'Mastodon',
   text: { max: 500, count: countMastodon },
+  // Read 13 Dec 2026 from Mastodon's server code, 3.5 to 5.0.1 (docs/research/2026-12-14-media-and-networks/
+  // slice-2-images-gaps.md): every server from 3.5 takes 4 images, each under 10 MB (16 MB from 4.2), with a
+  // description of 1,500 characters (10,000 from 5.0); the lowest of each is used, since servers differ. A GIF is
+  // taken beside photos; the server makes a moving one a looping video, at the upload or after it (202, waited
+  // for). An upload is used again for 50 minutes only, inside the hour the server keeps the post's `Idempotency-Key`:
+  // a retry that reuses one then gets the first post back, on every version. Before 4.3 a server posts without an
+  // upload it no longer holds (no error), so a reuse after the hour could post twice, without its images.
+  images: { max: 4, maxBytes: 10_000_000, descriptionMax: 1500, gif: 'any', keptSeconds: 50 * 60 },
   linkPreview: 'network',
   check: 'words',
   readAgainBeforeNewPost: true,
   signIn: 'network-page-by-address',
   // Mastodon's sign-ins do not end with time and have no renewal: "renewing" checks that the sign-in still works.
   renewal: 'builtiz',
-  // Mastodon's page lists every scope Builtiz asks for (`MASTODON_SCOPES`), reading posts among them; Builtiz reads
-  // the account's newest posts only when a post's reply was lost (`findPost`).
-  beforeLeaving: 'Mastodon\'s page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived.',
+  // Mastodon's page lists every scope Builtiz asks for (`MASTODON_SCOPES`), reading posts and uploading media among
+  // them; Builtiz reads the account's newest posts only when a post's reply was lost (`findPost`), and uploads a
+  // post's images.
+  beforeLeaving: 'Mastodon\'s page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. It uploads only the images you add to a post.',
   // Mastodon's purple, from its brand page.
   color: '#6364FF',
   readOn: '2026-11-27',
