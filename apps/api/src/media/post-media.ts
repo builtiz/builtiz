@@ -24,7 +24,7 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
     case 'video_not_taken':
       return { reason: `Builtiz can't post videos on ${name} yet.`, more: `Post on ${name} without the video, or leave it out.` };
     case 'media_needed':
-      return { reason: `${name} needs a video or images.`, more: `Add a video or images, or leave ${name} out.` };
+      return { reason: `${name} needs a video or images.`, more: `Add images, or leave ${name} out.` };
     case 'images_and_video':
       return { reason: `${name} takes one video, or only images, in a post.`, more: `Choose one video or only images for ${name}.` };
     case 'too_many':

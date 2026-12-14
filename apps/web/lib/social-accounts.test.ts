@@ -650,10 +650,10 @@ describe('a TikTok post', () => {
 
   it('held before anything was sent says what TikTok wants, never that the account was not connected', () => {
     const lines = {
-      network_choice_changed: "This post's TikTok choices don't fit what TikTok allows for this account now. Nothing was posted. Change its TikTok choices, then schedule it again.",
+      network_choice_changed: "This post's TikTok choices are missing or don't fit what TikTok allows for this account now. Nothing was posted. Change its TikTok choices, then schedule it again.",
       video_too_long: 'This video is longer than TikTok lets this account post. Nothing was posted. Use a shorter video, then schedule it again.',
       account_not_private: 'Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Nothing was posted. Turn on "Private account" in the TikTok app, then schedule it again.',
-      cannot_post_now: "TikTok isn't taking more posts from this account for now. Nothing was posted. Pick a later time and schedule it again.",
+      cannot_post_now: "TikTok isn't taking more posts from this account right now. Nothing was posted. Pick a later time and schedule it again.",
     } as const;
     const notes = { network_choice_changed: 'Check TikTok choices', video_too_long: 'Video too long for TikTok', account_not_private: 'Your TikTok account must be private', cannot_post_now: "TikTok isn't taking posts now" } as const;
     for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now'] as const) {
@@ -665,9 +665,12 @@ describe('a TikTok post', () => {
       expect(needsYou(held)).toBe(true);
       // Its account needs reconnecting too: the line still says what TikTok wants, and offers the reconnect.
       const away = tiktok({ state: 'on_hold', problem, socialAccount: { id: 'sa-t', network: 'tiktok', handle: 'maya.builds', name: 'Maya', state: 'needs_reconnecting' } });
-      expect(postLine(away).words).toBe(`${lines[problem]} Reconnect TikTok first.`);
+      expect(postLine(away).words).toBe(`${lines[problem]} Before that, reconnect TikTok.`);
       expect(postLine(away).action?.label).toBe('Reconnect');
       expect(rowNote(away)).toBe(notes[problem]);
+      const gone = tiktok({ state: 'on_hold', problem, socialAccount: { id: 'sa-t', network: 'tiktok', handle: 'maya.builds', name: 'Maya', state: 'disconnected' } });
+      expect(postLine(gone).words).toBe(`${lines[problem]} Before that, connect TikTok again.`);
+      expect(postLine(gone).action?.label).toBe('Connect again');
     }
   });
 

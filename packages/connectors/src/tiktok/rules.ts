@@ -53,7 +53,8 @@ export const TIKTOK_RULES: NetworkRules = {
   renewal: 'builtiz',
   // TikTok's fields (who can see it, interactions, disclosure) belong to one account.
   onePerPost: true,
-  beforeLeaving: 'Until TikTok approves Builtiz, your TikTok account must be private. Your posts from Builtiz are visible only to you. You can change who sees a post in the TikTok app.',
+  // No `beforeLeaving`: the line that the account must be private until TikTok approves Builtiz depends on TIKTOK_AUDITED,
+  // so it is said where the API's answer can say it (Connect TikTok and the TikTok tab, not built yet), never as fixed text.
   // TikTok's mark is black and white; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-12-14',

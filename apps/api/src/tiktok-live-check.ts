@@ -164,7 +164,7 @@ try {
   process.off('SIGINT', whileSending);
   console.log(`\nLook at @${row.handle} in the TikTok app (posts visible only to you) and delete every post starting "Builtiz live check".`);
 } catch (error) {
-  step('the run stopped early', false, error instanceof Error ? error.message : 'unknown');
+  step('the run stopped early', false, error instanceof Error ? error.message : 'no message');
 } finally {
   await pool.end();
 }

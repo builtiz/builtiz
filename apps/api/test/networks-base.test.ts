@@ -834,7 +834,7 @@ describe('the engine, for what the three networks need', () => {
     const status = judge(await readSnapshot(handle.db));
     expect(status.status).toBe('failing');
     expect(status.heldNetworks).toEqual(['bluesky']);
-    expect(status.problems).toContain("Builtiz's own Bluesky account cannot post right now, so posts to Bluesky wait (2 posts wait). Check its credit and limits at Bluesky.");
+    expect(status.problems).toContain("Builtiz's own Bluesky account or app cannot post right now, so posts to Bluesky wait (2 posts wait). Check its credit, limits and settings at Bluesky.");
     // Once a post goes out there again, the hold ends: the status is quiet, and a later hold tells the owner again.
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, one));
     expect(await publishPost(deps, one)).toBe('posted');

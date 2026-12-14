@@ -558,9 +558,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (held) throw ask();
         outcome = { kind: 'posted', externalId: found.externalId, url: found.url };
       }
-      if (outcome.kind === 'posted') {
-        // A post went out: whatever held the network is fixed.
+      // The network took a post (posted, or taken to finish later: TikTok): whatever held the network is fixed.
+      if (outcome.kind === 'posted' || outcome.kind === 'processing') {
         await db.delete(heldNetworks).where(eq(heldNetworks.network, ready.account.network)).catch(() => undefined);
+      }
+      if (outcome.kind === 'posted') {
         // It went out, but not where the person chose (a Discord webhook moved to another channel): the post is
         // posted, and the account asks for a reconnect so nothing more goes there. A failure here never unposts it.
         if (outcome.thenReconnect && networks.keys) {

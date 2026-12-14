@@ -18,7 +18,7 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
@@ -298,8 +298,10 @@ export async function saveConnection(
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
-      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`));
+      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so. Nor one the
+      // network holds until the person changes the post (TikTok's choices, a video too long, a public account): a new
+      // time alone does not send it, and the web app's new times leave it out too (`fixFirst`).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`, or(isNull(posts.problem), notInArray(posts.problem, [...FIX_FIRST_PROBLEMS]))));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, replaced: replaced?.secrets };
   });
@@ -398,6 +400,9 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
 
 /** Not a post held for a plan: a reconnect never releases those. */
 const notPlanHold = or(isNull(posts.problem), ne(posts.problem, 'needs_plan'));
+
+/** Holds the person must fix in the post before a new time sends it (the web app's `fixFirst`). */
+const FIX_FIRST_PROBLEMS = ['network_choice_changed', 'video_too_long', 'account_not_private'] as const;
 
 /**
  * Whether the person's plan refuses connecting this network account (billing on): X on a plan with no X

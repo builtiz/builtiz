@@ -1,6 +1,6 @@
 import { connectors as realConnectors, RULES } from '@builtiz/connectors';
 import { FakeConnector } from '@builtiz/connectors/testing';
-import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, heldNetworks, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -24,11 +24,12 @@ let handle: DbHandle;
 let queue: Queue;
 let deps: PublisherDeps;
 let fake: FakeConnector;
+let routed: Networks;
 
 async function connected() {
   // TikTok's own word on its refusals: they come before it writes anything.
   fake = new FakeConnector('exact', { processing: true, refusesBeforeWriting: RULES.tiktok.refusesBeforeWriting === true });
-  const routed: Networks = {
+  routed = {
     keys: readTokenKeys(TEST_TOKEN_KEYS),
     offered: ['bluesky'],
     connectors: { ...realConnectors(), bluesky: fake },
@@ -152,6 +153,49 @@ describe('a choice the network no longer allows', () => {
     expect(account!.status).toBe('connected');
     expect(fake.creates).toBe(0);
     expect((await tries(post.id)).every((one) => one.armedAt === null)).toBe(true);
+  });
+});
+
+describe('a choice the create itself refuses, before writing (review, 14 Dec)', () => {
+  it('holds the post, never marks the account, and Schedule again sends it without asking', async () => {
+    const row = await connected();
+    const post = await due(row);
+    fake.next('choice_refused');
+    expect(await publishPost(deps, post.id)).toBe('on_hold');
+    expect(await read(post.id)).toMatchObject({ status: 'on_hold', problem: 'network_choice_changed' });
+    const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, row.id));
+    expect(account!.status).toBe('connected');
+    // Schedule again: a new post with the same draft, after the person fixed the choice. It is sent, not read for.
+    await handle.db.update(posts).set({ status: 'canceled' }).where(eq(posts.id, post.id));
+    const [again] = await handle.db.insert(posts).values({ accountId: post.accountId, draftId: post.draftId, socialAccountId: row.id, network: 'bluesky', text: post.text, publishAt: new Date(Date.now() - 1_000) }).returning();
+    fake.next('processing');
+    expect(await publishPost(deps, again!.id)).toBe('unconfirmed');
+    expect(fake.creates).toBe(2);
+  });
+});
+
+describe('a reconnect counts the posts that need a new time (review, 14 Dec)', () => {
+  it('leaves out a post held until the person changes it, which a new time alone would not send', async () => {
+    const row = await connected();
+    const past = new Date(Date.now() - 3_600_000);
+    for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', null] as const) {
+      await seedPost(handle, { text: `held ${problem}`, publishAt: past, accountId: row.accountId, socialAccountId: row.id, network: 'bluesky', status: 'on_hold', problem });
+    }
+    const again = await saveConnection(handle.db, queue, routed, row.accountId, 'bluesky', await fake.connect({ handle: 'fake.test' }));
+    if (again.kind !== 'connected') throw new Error(again.kind);
+    // TikTok's day used up, and a plain hold: a new time sends them. The other three wait for a change to the post.
+    expect(again.stillOnHold).toBe(2);
+  });
+});
+
+describe('a network held for Builtiz, then taking a post to finish later (review, 14 Dec)', () => {
+  it('is no longer held once the network takes a post', async () => {
+    const row = await connected();
+    await handle.db.insert(heldNetworks).values({ network: 'bluesky', retryAt: new Date(Date.now() - 1_000), detail: 'reached_active_user_cap' });
+    const post = await due(row);
+    fake.next('processing');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    expect(await handle.db.select().from(heldNetworks)).toHaveLength(0);
   });
 });
 

@@ -329,6 +329,15 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     expect(stand.creates).toHaveLength(0);
   });
 
+  it('sends no photo TikTok would refuse: only JPEG or WebP, at most 1080 pixels on a side (review, 14 Dec)', async () => {
+    const connection = await connect();
+    expect(await send(connection, [{ ...photo(1), contentType: 'image/png' }])).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(await send(connection, [photo(1), { ...photo(2), width: 1081 }])).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(await send(connection, [{ ...photo(1), height: 4032, width: 3024 }])).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(stand.creates).toHaveLength(0);
+    expect(await send(connection, [{ ...photo(1), contentType: 'image/webp', width: 1080, height: 720 }], { ...chosen, photo_title: 'One' })).toMatchObject({ kind: 'processing' });
+  });
+
   it('a lost answer is unknown, and TikTok\'s name for the post is never learned: the check cannot read it', async () => {
     const connection = await connect();
     stand.next('lost_reply');

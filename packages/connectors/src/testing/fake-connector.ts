@@ -3,7 +3,7 @@ import type { ImageRules, NetworkRules } from '../rules-shape.js';
 
 /** What the next create call on the fake network does. `held`: Builtiz's own account there cannot post (X out of credit). */
 export type FakePrepare = 'held' | 'takedown' | 'choice_changed';
-export type FakeCreate = 'processing' | 'processing_lost' | 'ok' | 'stale_media' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
+export type FakeCreate = 'processing' | 'processing_lost' | 'ok' | 'stale_media' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held' | 'choice_refused';
 
 export interface FakeOptions {
   /** A network read by key (`exact`) that can also look for a post by its words (`findPostByWords`), as Bluesky can. */
@@ -244,6 +244,9 @@ export class FakeConnector implements Connector {
         return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: 'answered 401 AccountTakedown' };
       case 'held':
         return { kind: 'held_by_builtiz', retryAt: new Date(Date.now() + 3_600_000), detail: 'answered 402 CreditsDepleted' };
+      // The create itself refuses a choice before writing (TikTok's privacy_level_option_mismatch).
+      case 'choice_refused':
+        return { kind: 'held', problem: 'network_choice_changed', detail: 'answered 400 privacy_level_option_mismatch' };
     }
   }
 

@@ -630,8 +630,8 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (heldWords) {
       if (account.state === 'connected') return { ...none, words: heldWords };
       return account.state === 'disconnected'
-        ? { ...none, words: `${heldWords} Connect ${name} again first.`, action: { label: 'Connect again', accountId: account.id } }
-        : { ...none, words: `${heldWords} Reconnect ${name} first.`, action: { label: 'Reconnect', accountId: account.id } };
+        ? { ...none, words: `${heldWords} Before that, connect ${name} again.`, action: { label: 'Connect again', accountId: account.id } }
+        : { ...none, words: `${heldWords} Before that, reconnect ${name}.`, action: { label: 'Reconnect', accountId: account.id } };
     }
     if (post.problem === 'limited_too_late' && account.state === 'connected') return { ...none, words: `Builtiz could not post this for 24 hours. ${name} was still asking Builtiz to wait, so Builtiz stopped trying. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.' };
@@ -700,10 +700,10 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
 
 /** What a network wants before it takes a post it held before anything was sent (TikTok). Null for any other hold. */
 function networkHoldWords(problem: Post['problem'], name: string): string | null {
-  if (problem === 'network_choice_changed') return `This post's ${name} choices don't fit what ${name} allows for this account now. Nothing was posted. Change its ${name} choices, then schedule it again.`;
+  if (problem === 'network_choice_changed') return `This post's ${name} choices are missing or don't fit what ${name} allows for this account now. Nothing was posted. Change its ${name} choices, then schedule it again.`;
   if (problem === 'video_too_long') return `This video is longer than ${name} lets this account post. Nothing was posted. Use a shorter video, then schedule it again.`;
   if (problem === 'account_not_private') return `Until ${name} approves Builtiz, Builtiz can post only to a private ${name} account. Nothing was posted. Turn on "Private account" in the ${name} app, then schedule it again.`;
-  if (problem === 'cannot_post_now') return `${name} isn't taking more posts from this account for now. Nothing was posted. Pick a later time and schedule it again.`;
+  if (problem === 'cannot_post_now') return `${name} isn't taking more posts from this account right now. Nothing was posted. Pick a later time and schedule it again.`;
   return null;
 }
 
