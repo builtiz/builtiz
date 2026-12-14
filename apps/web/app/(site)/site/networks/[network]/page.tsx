@@ -32,7 +32,8 @@ export async function generateMetadata({ params }: { params: Promise<{ network: 
 const siteHost = readSiteSettings(process.env).siteHost;
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
-const LEAD = 'text-title leading-7 text-ink-secondary';
+// `break-words`: an address such as @name@mastodon.social breaks rather than push a phone sideways at a 20 px browser font.
+const LEAD = 'text-title leading-7 text-ink-secondary break-words';
 
 export default async function NetworkPage({ params }: { params: Promise<{ network: string }> }) {
   const page = networkPage((await params).network);
