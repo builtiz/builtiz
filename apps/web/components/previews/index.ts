@@ -24,6 +24,8 @@ const PREVIEWS: Record<PostNetwork, PreviewComponent> = {
   threads: ThreadsPreview,
   telegram: TelegramPreview,
   discord: DiscordPreview,
+  // TikTok's 9:16 phone frame comes with its tab (docs/research/2026-12-14-editor/design.md); until then the shared card.
+  tiktok: PreviewCard,
   youtube: YoutubePreview,
 };
 

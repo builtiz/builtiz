@@ -27,6 +27,8 @@
     "telegram-live-check": "node --env-file-if-exists=../../.env dist/telegram-live-check.js",
     "discord-stand-in": "node dist/dev-discord.js",
     "discord-live-check": "node --env-file-if-exists=../../.env dist/discord-live-check.js",
+    "tiktok-stand-in": "node dist/dev-tiktok.js",
+    "tiktok-live-check": "node --env-file-if-exists=../../.env dist/tiktok-live-check.js",
     "youtube-live-check": "node --env-file-if-exists=../../.env dist/youtube-live-check.js",
     "address-network-stand-in": "node dist/dev-address-network.js",
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",

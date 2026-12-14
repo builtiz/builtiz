@@ -326,7 +326,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -342,7 +342,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken', 'image_refused'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken', 'image_refused', 'network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', 'video_refused', 'fetch_failed'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */

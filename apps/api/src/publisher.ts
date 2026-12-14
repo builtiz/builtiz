@@ -22,7 +22,7 @@ export interface NetworkAdapter {
    * A read-back of the post. Found (with its id and address, where the network gives them), absent, or
    * `cannot_check` for a network that cannot say. Throws on a read error, so the check is retried.
    */
-  findPost?(post: Post): Promise<'found' | 'absent' | 'cannot_check' | 'resume' | { externalId: string; url: string; text?: string }>;
+  findPost?(post: Post): Promise<'found' | 'absent' | 'cannot_check' | 'pending' | 'resume' | { externalId: string; url: string; text?: string } | { failed: Problem; detail: string }>;
 }
 
 export interface PublisherDeps {
@@ -233,6 +233,8 @@ interface Recorded {
   text?: string | undefined;
   problem?: string | undefined;
   retryAt?: Date | undefined;
+  /** The network's own name for a post it took and is still finishing: written with the move to Checking. */
+  postKey?: string | undefined;
 }
 
 /** Records the outcome and the post's state together. Safe to repeat. */
@@ -338,7 +340,7 @@ async function record(
       case 'unknown': {
         const [moved] = await db
           .update(posts)
-          .set({ status: 'unconfirmed', problem: more.problem ?? null, lastError: error, requeuedAt: sql`now()` })
+          .set({ status: 'unconfirmed', problem: more.problem ?? null, lastError: error, requeuedAt: sql`now()`, ...(more.postKey ? { postKey: more.postKey } : {}) })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ id: posts.id, at: posts.requeuedAt });
         // A post waiting for the person (`unclear`) was just read, or cannot be: no check is queued to read it again.
@@ -385,7 +387,7 @@ export async function checkPost(
   deps: PublisherDeps,
   postId: string,
   options: { includeFailed?: boolean } = {},
-): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change' | 'resumed'> {
+): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change' | 'pending' | 'resumed'> {
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -398,6 +400,33 @@ export async function checkPost(
   if (found === 'cannot_check') {
     await deps.db.update(posts).set({ problem: 'unclear' }).where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed')));
     return 'skipped';
+  }
+  // The network took the post and is still finishing it (TikTok): it stays Checking, read again soon by its own check,
+  // not the hourly sweep, since the network said it takes minutes. Marked as just read, so the sweep leaves it be.
+  if (found === 'pending') {
+    if (post.status !== 'unconfirmed') return 'pending';
+    await inTransaction(deps.db, async ({ db, executor }) => {
+      const [waiting] = await db
+        .update(posts)
+        .set({ requeuedAt: sql`now()` })
+        .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`))
+        .returning({ id: posts.id });
+      if (waiting) await deps.queue.scheduleCheck(postId, new Date(Date.now() + processingWait(await lastTry(db, postId))), executor);
+    });
+    return 'pending';
+  }
+  // The network says it took the post and then posted nothing, and why: failed with its reason.
+  if (typeof found === 'object' && 'failed' in found) {
+    if (post.status !== 'unconfirmed') return 'absent';
+    const failed = await deps.db
+      .update(posts)
+      .set({ status: 'failed', problem: found.failed, lastError: found.detail.slice(0, 500) })
+      .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`))
+      .returning({ id: posts.id, at: sql<Date>`now()` });
+    if (failed[0]) {
+      sendEvent(deps.db, post.accountId, 'post_failed', { post_id: postId, network: countedNetwork(post.network), reason: found.failed, retryable: retryable(found.failed) }, { seed: `check:${postId}`, at: new Date(failed[0].at) });
+    }
+    return failed.length > 0 ? 'failed' : 'skipped';
   }
   if (found === 'resume') {
     // A failed post read again: the network has no post of it.
@@ -463,6 +492,23 @@ export async function checkPost(
     sendEvent(deps.db, post.accountId, 'post_failed', { post_id: postId, network: countedNetwork(post.network), reason: 'not_found_after_check', retryable: true }, { seed: `check:${postId}`, at: new Date(failed[0].at) });
   }
   return failed.length > 0 ? 'failed' : 'skipped';
+}
+
+/**
+ * How long a post the network is still finishing waits for its next read, by how long ago it went: TikTok says most
+ * posts are through moderation in a minute and some take hours. Its status read allows 30 a minute per person.
+ */
+export function processingWait(sentAt: Date | null, now = Date.now()): number {
+  const age = sentAt ? now - sentAt.getTime() : 0;
+  if (age < 5 * 60_000) return 30_000;
+  if (age < 60 * 60_000) return 2 * 60_000;
+  return 15 * 60_000;
+}
+
+/** When the last try of a post went to the network, or null when none did. */
+async function lastTry(db: Database | TxDatabase, postId: string): Promise<Date | null> {
+  const [row] = await db.select({ at: sql<Date | null>`max(${publishAttempts.armedAt})` }).from(publishAttempts).where(eq(publishAttempts.postId, postId));
+  return row?.at ? new Date(row.at) : null;
 }
 
 /**

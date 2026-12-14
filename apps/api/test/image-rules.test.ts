@@ -114,7 +114,8 @@ describe('a video on a draft (the video base): no network posts one until its ow
   });
 
   it('a network set to post the words alone takes the draft as it is', () => {
-    for (const network of noVideo) expect(imageProblems(network, imagesByChoice(network, [video], { mode: 'none' }), 'Words.')).toEqual([]);
+    // A network that needs a video or images (TikTok) says so rather than taking the words alone.
+    for (const network of noVideo) expect(imageProblems(network, imagesByChoice(network, [video], { mode: 'none' }), 'Words.')).toEqual(RULES[network].needsMedia ? [{ kind: 'media_needed' }] : []);
   });
 
   it('YouTube takes the video and leaves the images, and without a video it is left out', () => {

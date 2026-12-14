@@ -1,0 +1,248 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { RULES } from '@builtiz/connectors/rules';
+import { media, postMedia, posts, publishAttempts, type Database } from '@builtiz/db';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import type { NextFunction, Request, Response } from 'express';
+import type { TokenKeys } from '../networks/secrets.js';
+import type { Storage } from './storage.js';
+
+/**
+ * The media address (founder's choice, 14 Dec 2026; docs/architecture.md, "The media address"): a host of its own on
+ * the API (`MEDIA_HOST`, media.builtiz.com), outside the web app's proxy, from which a network that fetches a post's
+ * files reads them (TikTok's PULL_FROM_URL, on a prefix verified in TikTok's portal). The proxy caps an answer at
+ * 4 MiB and 60 s, and a video is up to 1 GB.
+ *
+ * - **One route, nothing else.** On that host only `GET` or `HEAD /m/<post>/<file>/<expires>/<mark>` is read; every
+ *   other path, method or body answers an empty 404 before anything else in the API sees it: no cookie, no session,
+ *   no CORS, no status check. The host is known from the `Host` header alone, never a forwarded one.
+ * - **Signed, short-lived, one file of one post.** The mark is from `TOKEN_KEYS` (`TokenKeys.sign`, a purpose of its
+ *   own) over the post, the file and the moment the address ends. It is checked first, with nothing read.
+ * - **Only while the post is being sent:** `publishing`, or, for a network that fetches after taking the post
+ *   (`fetchedAfterTake`, TikTok), `unconfirmed` (Checking) within `MEDIA_PULL_WINDOW_MS` of its last try being armed.
+ *   The file is on the post, kept and checked at upload, and the network takes files by address.
+ * - **The file as it was checked:** streamed from storage with the same etag, a range when asked, never a redirect
+ *   (the verified prefix must stay this host), and kept by nobody (`no-store`).
+ *
+ * The mark is in the path, so a request log on the host may hold it: it opens one file of one post, for about an hour.
+ */
+
+const PURPOSE = 'post-media-pull';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PATH = /^\/m\/([^/]+)\/([^/]+)\/(\d{1,12})\/([^/]+)$/;
+
+/**
+ * How long a network may fetch after a try is armed. TikTok's download "times out one hour after the download task is
+ * initiated" (docs/research/2026-12-14-yt-tiktok-ig/tiktok.md); a margin covers the send itself.
+ */
+export const MEDIA_PULL_WINDOW_MS = 70 * 60_000;
+
+/** At most this many reads of one file at once: a network that fetches in parallel gets the rest refused, not queued. */
+const READS_AT_ONCE = 4;
+
+/** How long a read may go on after its address ends. */
+const READ_MARGIN_MS = 10 * 60_000;
+
+const HOST_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** The host's own name, lowercase, with no port and no final dots; null for anything that is not a plain host name. */
+export function hostName(value: string | undefined): string | null {
+  const name = (value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/:\d*$/, '')
+    .replace(/\.+$/, '');
+  return HOST_NAME.test(name) ? name : null;
+}
+
+/** The request's one Host: null when there is none, more than one, or one that is not a plain host name. */
+function requestHost(request: Request): string | null {
+  const hosts = request.rawHeaders.filter((_, index) => index % 2 === 0 && request.rawHeaders[index]!.toLowerCase() === 'host');
+  return hosts.length === 1 ? hostName(request.headers.host) : null;
+}
+
+/**
+ * Reads `MEDIA_HOST`: a host name alone (media.builtiz.com), never an address with a scheme, a port or a path, so
+ * the address it makes is exactly the prefix verified at the network. Empty: off.
+ */
+export function mediaHostFromEnv(value: string | undefined): string | undefined {
+  const name = (value ?? '').trim();
+  if (!name) return undefined;
+  if (!/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(name)) {
+    throw new Error('MEDIA_HOST is a host name alone, such as media.example.com: no https://, port or path.');
+  }
+  return name.toLowerCase();
+}
+
+/** The address a network fetches one file of a post from, valid until `expiresAt` (whole seconds). */
+export function mediaAddress(host: string, keys: TokenKeys): (postId: string, fileId: string, expiresAt: Date) => string {
+  const name = hostName(host);
+  if (!name) throw new Error('The media host is a host name alone.');
+  return (postId, fileId, expiresAt) => {
+    const expires = Math.floor(expiresAt.getTime() / 1000);
+    return `https://${name}/m/${postId}/${fileId}/${expires}/${keys.sign(PURPOSE, `${postId}/${fileId}/${expires}`)}`;
+  };
+}
+
+type RulesOf = Record<string, (typeof RULES)[keyof typeof RULES] | undefined>;
+
+interface Found {
+  storageKey: string;
+  etag: string;
+  bytes: number;
+  contentType: string;
+  /** When the address ends, in milliseconds: a read still going then is stopped. */
+  endsAt: number;
+}
+
+/** The file an address stands for, or null for anything that is not a live address. The mark is checked first. */
+export async function mediaToServe(db: Database, keys: TokenKeys, postId: string, fileId: string, expires: string, mark: string): Promise<Found | null> {
+  if (!UUID.test(postId) || !UUID.test(fileId) || !keys.verify(PURPOSE, `${postId}/${fileId}/${expires}`, mark)) return null;
+  const [row] = await db
+    .select({
+      network: posts.network,
+      status: posts.status,
+      storageKey: media.storageKey,
+      etag: media.etag,
+      bytes: media.bytes,
+      contentType: media.contentType,
+      // The address's own end, and how long ago the post's last try was armed, both by the database's clock.
+      ended: sql<boolean>`to_timestamp(${Number(expires)}) <= now()`,
+      armedWithin: sql<boolean>`coalesce((select max(${publishAttempts.armedAt}) from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id}) > now() - make_interval(secs => ${MEDIA_PULL_WINDOW_MS / 1000}), false)`,
+    })
+    .from(postMedia)
+    .innerJoin(posts, eq(posts.id, postMedia.postId))
+    .innerJoin(media, eq(media.id, postMedia.mediaId))
+    .where(and(eq(postMedia.postId, postId), eq(postMedia.mediaId, fileId), eq(media.accountId, posts.accountId), isNull(media.deletedAt), isNotNull(media.uploadedAt)));
+  if (!row || row.ended) return null;
+  const images = (RULES as RulesOf)[row.network]?.images;
+  if (!images?.byAddress) return null;
+  const live = row.status === 'publishing' || (row.status === 'unconfirmed' && images.fetchedAfterTake === true && row.armedWithin);
+  if (!live || !row.storageKey || !row.etag || !row.contentType || row.bytes === null) return null;
+  return { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType, endsAt: Number(expires) * 1000 };
+}
+
+const unquote = (value: string | null) => (value ?? '').replace(/^W\//, '').replace(/^"|"$/g, '');
+
+/**
+ * The media host's whole answer, first in the API (`createApp`): a request to another host goes on (and an address
+ * path there is a 404 too); a request to the media host never reaches anything else.
+ */
+export function mediaHostRoute(deps: { db: Database; storage: Storage | null; keys: TokenKeys | undefined; host: string | undefined }) {
+  const host = deps.host ? hostName(deps.host) : null;
+  if (deps.host && (!host || !deps.storage || !deps.keys)) {
+    throw new Error('MEDIA_HOST needs the storage settings and TOKEN_KEYS: without them it could serve nothing.');
+  }
+  const reading = new Map<string, number>();
+  const nothing = (response: Response) => {
+    if (response.headersSent) return;
+    response.status(404).setHeader('content-length', '0');
+    response.setHeader('cache-control', 'no-store');
+    response.end();
+  };
+
+  return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+    if (host === null) return next();
+    // Fails closed: a request with no Host, two, or one that is not a plain name never reaches the rest of the API.
+    const asked = requestHost(request);
+    if (asked !== host) {
+      if (asked === null || request.path.toLowerCase().startsWith('/m/')) return nothing(response);
+      return next();
+    }
+    // Nothing a caller sends is read but the path: no cookie, no body.
+    delete request.headers.cookie;
+    const matched = PATH.exec(request.path);
+    const query = request.url.indexOf('?');
+    if ((request.method !== 'GET' && request.method !== 'HEAD') || !matched || query !== -1 || !deps.storage || !deps.keys) return nothing(response);
+    const [, postId, fileId, expires, mark] = matched as unknown as [string, string, string, string, string];
+    // Before the first wait: a caller that leaves during the lookup still stops the read from storage.
+    const stop = new AbortController();
+    response.on('close', () => stop.abort());
+    let found: Found | null;
+    try {
+      found = await mediaToServe(deps.db, deps.keys, postId, fileId, expires, mark);
+    } catch {
+      response.status(503).setHeader('cache-control', 'no-store');
+      response.end();
+      return;
+    }
+    if (!found) return nothing(response);
+    if (response.destroyed) return;
+
+    const count = reading.get(fileId) ?? 0;
+    if (count >= READS_AT_ONCE) {
+      response.status(503).setHeader('retry-after', '5');
+      response.end();
+      return;
+    }
+    reading.set(fileId, count + 1);
+    try {
+      // A read lasts until the address ends (and a little more for the last bytes), however slowly it is read.
+      const ends = AbortSignal.timeout(Math.max(0, found.endsAt - Date.now()) + READ_MARGIN_MS);
+      await send(deps.storage!, request, response, found, AbortSignal.any([stop.signal, ends]));
+    } finally {
+      const left = (reading.get(fileId) ?? 1) - 1;
+      if (left > 0) reading.set(fileId, left);
+      else reading.delete(fileId);
+    }
+  };
+}
+
+async function send(storage: Storage, request: Request, response: Response, found: Found, signal: AbortSignal): Promise<void> {
+  // One range of bytes, as `bytes=a-b` or `bytes=a-`; anything else (several, a suffix, words) gets the whole file.
+  const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+  const range = asked ? { start: Number(asked[1]), ...(asked[2] ? { end: Number(asked[2]) } : {}) } : undefined;
+  if (range && range.start >= found.bytes) {
+    response.status(416).setHeader('content-range', `bytes */${found.bytes}`);
+    response.end();
+    return;
+  }
+  // A HEAD asks storage for one byte, not the whole file, and answers the whole file's size.
+  const head = request.method === 'HEAD';
+  let answer: globalThis.Response | null;
+  try {
+    answer = await storage.read(found.storageKey, head ? { start: 0, end: 0 } : range, signal);
+  } catch {
+    if (!response.headersSent) response.status(503).end();
+    return;
+  }
+  // Only the file that was checked: the same etag, and the size it had.
+  const total = answer?.status === 206 ? Number(answer.headers.get('content-range')?.split('/')[1]) : Number(answer?.headers.get('content-length'));
+  if (!answer || !answer.ok || unquote(answer.headers.get('etag')) !== found.etag || total !== found.bytes || response.destroyed) {
+    await answer?.body?.cancel().catch(() => undefined);
+    return nothingFor(response);
+  }
+  if (head) {
+    await answer.body?.cancel().catch(() => undefined);
+    response.status(range ? 206 : 200);
+    response.setHeader('content-length', String(range ? Math.min(range.end ?? found.bytes - 1, found.bytes - 1) - range.start + 1 : found.bytes));
+    if (range) response.setHeader('content-range', `bytes ${range.start}-${Math.min(range.end ?? found.bytes - 1, found.bytes - 1)}/${found.bytes}`);
+  } else {
+    response.status(answer.status);
+    for (const name of ['content-length', 'content-range']) {
+      const value = answer.headers.get(name);
+      if (value) response.setHeader(name, value);
+    }
+  }
+  response.setHeader('content-type', found.contentType);
+  response.setHeader('accept-ranges', 'bytes');
+  response.setHeader('cache-control', 'private, no-store');
+  response.setHeader('x-content-type-options', 'nosniff');
+  if (!answer.body || head) {
+    await answer.body?.cancel().catch(() => undefined);
+    response.end();
+    return;
+  }
+  // A network that stops reading ends the read from storage too; a pipe that fails before it starts cancels it.
+  const body = answer.body;
+  await pipeline(Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>), response).catch(async () => {
+    await body.cancel().catch(() => undefined);
+  });
+}
+
+function nothingFor(response: Response): void {
+  if (response.headersSent) return;
+  response.status(404).setHeader('content-length', '0');
+  response.setHeader('cache-control', 'no-store');
+  response.end();
+}

@@ -42,7 +42,7 @@ As the editor design settles (13 Dec, 43): an assistant can create and edit TikT
 
 TikTok's guidelines, Technical Considerations, 2d: "If video resources are already on API Clients' servers, do not use FILE_UPLOAD; use PULL_FROM_URL instead." Builtiz keeps media in R2, so **both video and photos go by `PULL_FROM_URL`** from Builtiz's own temporary address (Register 13 Dec, 33; built for Threads in slice 2, session C). This changes plan.md, which planned video as bytes (`FILE_UPLOAD`).
 
-- The address must sit under a **URL prefix verified for the app**: "https:// + host + path + /", proved by a signature file TikTok gives, served at that prefix (`getting-started-create-an-app`; the file's name is not stated). Builtiz's API serves it at the temporary-address route's prefix, so no DNS change is needed. Domain proof by DNS is the other way ("a signature string" in DNS records, record type not named).
+- The address must sit under a **URL prefix verified for the app**: "https:// + host + path + /", proved by a signature file TikTok gives, served at that prefix (`getting-started-create-an-app`; the file's name is not stated). Domain proof by DNS is the other way ("a signature string" in DNS records, record type not named). Since 14 Dec the files come from the media address, a host of its own that answers no other path (docs/architecture.md, "The media address"), so the proof is DNS on `media.builtiz.com`; it serves no signature file.
 - "Redirections are not followed. URLs that return HTTP 3xx are considered invalid": the temporary address answers the bytes itself, no redirect to R2 (as 13 Dec, 33 designed). It stays open for the whole download, which "times out one hour after the download task is initiated".
 - Whether a query string is allowed is not stated: the temporary address is a random path with no query.
 - Postiz keeps its video `PULL_FROM_URL` code switched off "for when the TikTok PULL bug is fixed" (a claim; the bug is not described). The live check posts a video by address first; if it fails there, the build falls back to `FILE_UPLOAD` (chunks of 5 to 64 MB, the last up to 128 MB, in order, within an hour; Closed 14 Dec, 9) and says so in the audit's notes.
@@ -95,7 +95,7 @@ So the inbox is Buffer's and Later's "notification publishing", a fallback for w
 
 `is_aigc` sits in `post_info` for video and at the top of the request for photos (Closed 14 Dec, 12). One TikTok account per post (`onePerPost`, as X), because the fields belong to one account (design.md).
 
-Routes: none new for the person; the fields travel on the draft routes. The temporary-address route from slice 2, session C serves TikTok's signature file at its prefix.
+Routes: none new for the person; the fields travel on the draft routes. TikTok pulls from the media address (`MEDIA_HOST`, 14 Dec), proved to TikTok by DNS.
 
 ## 9. Stress cases
 
@@ -117,7 +117,7 @@ Routes: none new for the person; the fields travel on the draft routes. The temp
 2. **`site-networks.ts` and `/networks`:** "built and opens soon", saying posts stay private until TikTok's audit; live when the audit passes. `site-claims.ts`, `README.md`, `PRODUCT.md` once live.
 3. **MCP tools:** as section 3; the `preview_post` counts; the tools' description lists TikTok.
 4. **Self-host guide, `.env.example`, `render.yaml`:** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_OFFERED`, `TIKTOK_ACCOUNTS`, `TIKTOK_AUDITED`; a self-hosted copy needs its own TikTok app, its own verified prefix and its own audit. "You must not … embed your client_secret in open source projects": the keys only ever live in the environment.
-5. **Platform steps for the founder** (prompts in the session notes): verify the URL prefix (TikTok's portal, a file Builtiz serves); add the hosted return address; the live check's Allow in the sandbox; app review, asked for the day the live check passes (Register 14 Dec, networks 3), with demo videos recorded in the sandbox ("If your app has not been approved before, you are required to use a sandbox environment … to demonstrate the integration"); then the audit form (it asks at least for "usage estimates"; the rest is behind sign-in).
+5. **Platform steps for the founder** (prompts in the session notes): verify `media.builtiz.com` (TikTok's portal, a DNS TXT record); add the hosted return address; the live check's Allow in the sandbox; app review, asked for the day the live check passes (Register 14 Dec, networks 3), with demo videos recorded in the sandbox ("If your app has not been approved before, you are required to use a sandbox environment … to demonstrate the integration"); then the audit form (it asks at least for "usage estimates"; the rest is behind sign-in).
 6. **Commercial use:** TikTok's Developer Terms III.3(c) read again before the audit.
 
 ## 11. Sandbox and live checks

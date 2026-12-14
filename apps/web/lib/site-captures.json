@@ -32,6 +32,7 @@
     "packages/connectors/src/discord/rules.ts",
     "packages/connectors/src/telegram/rules.ts",
     "packages/connectors/src/threads/rules.ts",
+    "packages/connectors/src/tiktok/rules.ts",
     "packages/connectors/src/x/count.ts",
     "packages/connectors/src/x/endings.ts",
     "packages/connectors/src/youtube/details.ts",

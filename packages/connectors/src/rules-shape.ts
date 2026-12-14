@@ -50,6 +50,11 @@ export interface ImageRules {
    * is set. The address answers only while the post is being sent.
    */
   byAddress?: true;
+  /**
+   * The network fetches the files after it has taken the post (TikTok downloads them while the post is Checking), so
+   * the address keeps answering for a while after the try was armed (`MEDIA_PULL_WINDOW_MS`), on the media host only.
+   */
+  fetchedAfterTake?: true;
 }
 
 export interface NetworkRules {
@@ -82,6 +87,15 @@ export interface NetworkRules {
   needsVideo?: boolean;
   /** Characters the network refuses in a post's words (YouTube: `<` and `>`). */
   forbidden?: { characters: string[] };
+  /**
+   * The network posts no words alone: a post needs a video or images (TikTok). Without one the network is left out
+   * of the post before Schedule (`media_needed`).
+   */
+  needsMedia?: true;
+  /**
+   * The network takes a post's images or one video, never both in one post (TikTok: a photo post or a video post).
+   */
+  imagesOrVideo?: true;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */

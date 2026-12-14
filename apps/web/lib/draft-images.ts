@@ -46,6 +46,10 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `Builtiz can't post images on ${name} yet.`;
     case 'video_not_taken':
       return `Builtiz can't post videos on ${name} yet.`;
+    case 'media_needed':
+      return `${name} needs a video or images.`;
+    case 'images_and_video':
+      return `${name} takes one video, or only images, in a post.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
@@ -78,6 +82,8 @@ export function imageTag(problem: ImageProblem): string {
       return 'Images';
     case 'video_not_taken':
       return 'Video';
+    case 'media_needed':
+      return 'No video or images';
     case 'video_needed':
       return 'No video';
     case 'video_too_long':
@@ -102,6 +108,8 @@ export function imageFixesFor(problem: ImageProblem): ImageFix[] {
       return ['no_images'];
     case 'video_not_taken':
       return ['no_video'];
+    // Fixed by adding one with the tools line's "Add image or video", which is always in view.
+    case 'media_needed':
     // No video on the draft: nothing to choose here. Adding one is above, and leaving YouTube out is the chip's.
     case 'video_needed':
       return [];

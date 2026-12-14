@@ -264,6 +264,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     checkedOn: '2026-12-07',
   },
   threads: null,
+  tiktok: null,
   telegram: {
     slug: 'telegram',
     counts: `${number(telegram.text.max)} characters, each emoji counted as 2`,

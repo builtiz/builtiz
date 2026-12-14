@@ -12,7 +12,7 @@ import { canChangeTime, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { imagesDiffer, type Pictured } from './draft-images';
 import { wordsFor } from './network-words';
-import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
+import { fixFirst, heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
 export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'as_planned'; label: string } | null;
@@ -84,7 +84,7 @@ const notPosted = (post: Pick<Post, 'state'>) => post.state === 'failed' || post
 // paused after it went back to a copy of its data: it may be on its network, so the person looks there, then picks a
 // time in the bar below; one press here would post it at once.
 const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem' | 'publishAt'>, now?: number) =>
-  post.socialAccount !== null && post.problem !== 'posting_paused' && ((post.state === 'failed' && post.problem !== 'duplicate') || heldPastItsTime(post, now));
+  post.socialAccount !== null && post.problem !== 'posting_paused' && ((post.state === 'failed' && post.problem !== 'duplicate') || (heldPastItsTime(post, now) && !fixFirst(post)));
 
 /** One row per live post of the draft, oldest first, as the API answers them. */
 export function postRows(posts: readonly Post[], when?: { zone: string; now: number }): AccountRow[] {
