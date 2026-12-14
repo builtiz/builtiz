@@ -4,7 +4,7 @@ import { mastodonServerLimits, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { LISTED_SERVERS, readServerLimit, refreshListedServers } from '../src/mastodon-limits.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -27,6 +27,7 @@ const servers = new Map<string, { status: number; body: unknown } | 'slow'>();
 const called: string[] = [];
 /** While set, every server waits for it before answering: a test holds a read in the background where it wants it. */
 let answersWait: Promise<void> | undefined;
+let letAnswersGo = () => {};
 const fakeHttp: Http = {
   async request(call: HttpRequest) {
     called.push(call.url);
@@ -51,6 +52,13 @@ beforeEach(async () => {
   await handle.db.execute(sql`truncate table ${mastodonServerLimits}`);
   servers.clear();
   called.length = 0;
+  answersWait = undefined;
+});
+
+// A test that fails while it holds the servers' answers must not leave a read hanging: it would time the next step
+// out and hide the real failure.
+afterEach(() => {
+  letAnswersGo();
   answersWait = undefined;
 });
 
@@ -250,14 +258,13 @@ describe("the page's list of servers", () => {
     servers.set(`https://${second}/api/v2/instance`, said(2263));
     // Before any read, the list is empty, and the call starts one. The servers answer only when let, so the read it
     // starts cannot finish before the answer is drawn; the answer never waits for it either.
-    let letAnswer = () => {};
-    answersWait = new Promise((resolve) => (letAnswer = resolve));
+    answersWait = new Promise((resolve) => (letAnswersGo = resolve));
     const empty = await listed();
     expect(empty.status, JSON.stringify(empty.body)).toBe(200);
     expect(empty.body).toEqual({ servers: [] });
     // The read did start: it is waiting at the server (it may first ask the database which servers are due).
     await expect.poll(() => called).toContain(`https://${first}/api/v2/instance`);
-    letAnswer();
+    letAnswersGo();
     // The read the call started, not a new one (one started in the last minute is the one answered).
     const started = api.app.get(ToolsController).refreshListed();
     expect(started).toBeDefined();

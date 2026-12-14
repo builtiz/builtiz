@@ -67,9 +67,9 @@ async function connected(connector: FakeConnector, accountId?: string): Promise<
 
 /**
  * A post as the copy holds it: scheduled, with no key and no try, due `minutes` from the database's now (negative: in
- * the past). A post to be claimed at once is made due a second ago, never at "now": each statement reads the
- * database's clock anew, and two readings a moment apart can come out the wrong way round by under a millisecond
- * (one in 25 runs here), so a post due "now" can read as not yet due to the claim right after.
+ * the past). A post to be claimed at once is made due a second ago, never at "now": `publish_at` keeps
+ * milliseconds and Postgres rounds, so a "now" of .7996 is stored as .800, and a claim 0.3 ms later finds the post
+ * not yet due (2 of 50 runs of this file did).
  */
 async function copied(place: Place, minutes: number, text = `words ${Math.random()}`): Promise<string> {
   const post = await seedPost(handle, { text, publishAt: new Date(), accountId: place.accountId, socialAccountId: place.id, network: 'bluesky' });
