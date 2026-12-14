@@ -75,11 +75,13 @@ const all = connectors(devUrl ? { telegram: { apiUrl: devUrl } } : {});
 const networks: Networks = { keys, offered: ['telegram'], connectors: all, base, localServers: Boolean(devUrl) };
 const connector = all.telegram;
 
-/** The album as the worker prepares it: three pictures and a caption. */
-async function prepareImages(ctx: Parameters<typeof connector.prepare>[0], caption: string) {
+/** The album as the worker prepares it: three pictures and a caption, as the one multipart body `prepare` builds. */
+async function prepareImages(ctx: Parameters<typeof connector.prepare>[0], caption: string): Promise<{ method: string; bytes: Uint8Array; contentType: string }> {
   const prepared = await connector.prepare(ctx, { text: caption, media: await liveCheckImages(['image/jpeg', 'image/png', 'image/jpeg']) });
   if (!('prepared' in prepared)) throw new Error(`prepare was refused: ${prepared.detail}`);
-  return prepared.prepared;
+  const send = prepared.prepared.send as { method: string; bytes: Uint8Array; contentType: string } | undefined;
+  if (!send) throw new Error('prepare built no album');
+  return send;
 }
 
 try {
@@ -167,28 +169,34 @@ try {
 
   if (withImages) {
     const caption = `Builtiz live check ${new Date().toISOString()}: three pictures. They are deleted right away.`;
-    const images = await prepareImages(ctx, caption);
+    // The body the connector builds in prepare, sent here as the connector sends it, so every message id of the
+    // album is read from Telegram's own answer and deleted by it (an album's ids are not guessed).
+    const send = await prepareImages(ctx, caption);
     const whileAlbum = () => {
       console.log('\nStopped while posting the album. Look at the chat and delete the three pictures of "Builtiz live check" if they are there.');
       process.exit(130);
     };
     process.once('SIGINT', whileAlbum);
-    const album = await connector.publish(ctx, images, connector.newPostKey());
+    let answer: HttpAnswer | undefined;
+    try {
+      answer = await base.http.request({ method: 'POST', url: `${apiUrl}/bot${token}/${send.method}`, bytes: send.bytes, headers: { 'content-type': send.contentType }, timeoutMs: 60_000, maxBytes: 1_000_000 });
+    } catch (error) {
+      step('post one album of three pictures, once', false, `no answer: ${error instanceof Error ? error.message : 'unknown'}. Look at the chat and delete the three pictures if they are there`);
+    }
     process.off('SIGINT', whileAlbum);
-    step('post one album of three pictures, once', album.kind === 'posted', said(album));
-    if (album.kind === 'posted') {
-      if (keepSeconds > 0) {
-        console.log(`The album stays ${keepSeconds} seconds before it is deleted: ${album.url || 'in the chat'}`);
+    if (answer) {
+      const album = classifyTelegramSend(answer, asNetworkAccount(row), new Date());
+      const ids = Array.isArray(read(answer).result) ? (read(answer).result as Array<{ message_id?: unknown }>).map((message) => message.message_id).filter((id): id is number => typeof id === 'number') : [];
+      step('post one album of three pictures, once, answered with three messages', album.kind === 'posted' && ids.length === 3, `${said(album)}; ${ids.length} message ids`);
+      if (album.kind === 'unknown') console.log('Telegram gave no clear answer. Look at the chat and delete the three pictures if they are there.');
+      if (keepSeconds > 0 && ids.length > 0) {
+        console.log(`The album stays ${keepSeconds} seconds before it is deleted: ${album.kind === 'posted' ? album.url || 'in the chat' : 'in the chat'}`);
         await sleep(keepSeconds * 1000);
       }
-      // Builtiz names the album by its first message; an album's messages follow it, one id each.
-      const first = Number(album.externalId.split(':').pop());
-      for (const id of [first, first + 1, first + 2]) {
+      for (const id of ids) {
         const gone = await call('deleteMessage', { chat_id: row.networkAccountId, message_id: id }).catch(() => undefined);
         step(`delete picture message ${id}`, gone?.status === 200, gone ? words(gone) : 'no answer: delete it by hand');
       }
-    } else if (album.kind === 'unknown') {
-      console.log('Telegram gave no clear answer. Look at the chat and delete the three pictures if they are there.');
     }
   }
 

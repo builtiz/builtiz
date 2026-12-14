@@ -44,6 +44,8 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `${name} doesn't take GIFs.`;
     case 'gif_not_alone':
       return `On ${name}, a GIF must be the only image.`;
+    case 'shape_not_taken':
+      return `Image ${problem.position} is too long and narrow for ${name}.`;
     case 'too_many':
       return `${name} takes up to ${number(problem.max)} images in a post.`;
     case 'text_too_long': {

@@ -139,6 +139,9 @@ export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAc
     return { kind: 'unknown', detail: `${text}, not a sent message` };
   }
   if (answer.status === 429) return { kind: 'limited', retryAt: retryAt(answer, now), detail: text };
+  // 413: the call's body was too big, refused before Telegram read it (its body may not even be Telegram's): an image
+  // was too large (the words alone are far below any body limit). Nothing was posted.
+  if (answer.status === 413) return { kind: 'rejected', problem: 'image_too_large', detail: text };
   // Something between us and Telegram may have passed the request on: it may have posted.
   if (answer.status >= 500 || answer.status === 408 || answer.status === 409 || answer.status === 425 || body.ok !== false) return { kind: 'unknown', detail: text };
   // 401: the token was replaced in BotFather or the bot deleted, or something between us said so. Nothing was
@@ -158,9 +161,10 @@ export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAc
     return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
   }
   if (words.includes('too long')) return { kind: 'rejected', problem: 'too_long', detail: text };
-  // 413: the call's body was too big for Telegram, so an image was (the words alone are far below any body limit).
-  // Nothing was posted.
-  if (answer.status === 413 || words.includes('too big') || words.includes('too large')) return { kind: 'rejected', problem: 'image_too_large', detail: text };
+  if (words.includes('too big') || words.includes('too large')) return { kind: 'rejected', problem: 'image_too_large', detail: text };
+  // A photo Telegram would not take (`PHOTO_INVALID_DIMENSIONS`, `IMAGE_PROCESS_FAILED`, a part it could not read):
+  // nothing was posted. Telegram does not document these words.
+  if (/photo_|image_process|wrong file|wrong type/.test(words)) return { kind: 'rejected', problem: 'image_refused', detail: text };
   return { kind: 'rejected', problem: 'refused', detail: text };
 }
 
@@ -409,7 +413,7 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
      * The words, and the images as the engine read and fitted them. Telegram takes the files inside the send, so
      * nothing is uploaded here: every check Telegram would make after the arm that Builtiz can make is made now.
      */
-    async prepare(_ctx, content) {
+    async prepare(ctx, content) {
       const media = content.media ?? [];
       if (media.length === 0) {
         if (overLimit('telegram', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Telegram takes' };
@@ -418,24 +422,25 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       }
       // With images the words are a caption, which Telegram takes up to 1,024 long; a post of images alone has none.
       if (telegramCount(content.text) > TELEGRAM_CAPTION_MAX) return { kind: 'rejected', problem: 'too_long', detail: 'over the length of a Telegram caption' };
-      if (media.length > 1 && media.some((image) => image.contentType === 'image/gif')) return { kind: 'rejected', problem: 'images_not_taken', detail: 'a GIF goes alone on Telegram' };
+      if (media.length > 1 && media.some((image) => image.contentType === 'image/gif')) return { kind: 'rejected', problem: 'image_refused', detail: 'a GIF goes alone on Telegram' };
       const images: TelegramImage[] = [];
       for (const [at, image] of media.entries()) {
         // Files go inside the send: an image comes as its bytes, never as an upload kept from an earlier try.
         if (!image.bytes) return { kind: 'not_sent', detail: `image ${at + 1} came without its bytes` };
         const ratio = Math.max(image.width, image.height) / Math.max(1, Math.min(image.width, image.height));
-        if (image.contentType !== 'image/gif' && ratio > TELEGRAM_PHOTO_MAX_RATIO) return { kind: 'rejected', problem: 'refused', detail: `image ${at + 1} is ${image.width} by ${image.height}, longer than Telegram's ratio of 20` };
+        if (image.contentType !== 'image/gif' && ratio > TELEGRAM_PHOTO_MAX_RATIO) return { kind: 'rejected', problem: 'image_refused', detail: `image ${at + 1} is ${image.width} by ${image.height}, longer than Telegram's ratio of 20` };
         images.push({ bytes: image.bytes, contentType: image.contentType });
       }
-      return { prepared: { text: content.text, images } };
+      // The one body the send carries, built now, before the arm: the images themselves are not kept beside it.
+      const send = await imageSend(ctx.account.networkAccountId, content.text, images);
+      return { prepared: { text: content.text, send } };
     },
 
     async publish(ctx: CallContext, prepared, _postKey, signal): Promise<Outcome> {
       let answer: HttpAnswer;
-      const images = (prepared.images ?? []) as TelegramImage[];
+      const send = prepared.send as Awaited<ReturnType<typeof imageSend>> | undefined;
       try {
-        if (images.length > 0) {
-          const send = await imageSend(ctx.account.networkAccountId, String(prepared.text), images);
+        if (send) {
           const timeoutMs = SEND_TIMEOUT_MS + Math.ceil(send.bytes.length * SEND_MS_PER_BYTE);
           // An album's answer holds every message it sent: more to read than a text's.
           answer = await call(ctx, ctx.secrets.botToken ?? '', send.method, undefined, timeoutMs, signal, 1_000_000, send);

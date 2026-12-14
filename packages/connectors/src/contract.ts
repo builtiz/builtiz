@@ -69,6 +69,11 @@ export const PROBLEMS = [
    * behind scheduling, found before any call to the network: the post is failed.
    */
   'images_not_taken',
+  /**
+   * A network that takes the files inside the send refused an image of the post (its type, its shape, a file it
+   * could not read), writing nothing; or Builtiz's own check found the same before the send. The post is failed.
+   */
+  'image_refused',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 

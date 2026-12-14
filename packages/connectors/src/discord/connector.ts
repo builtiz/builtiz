@@ -10,7 +10,7 @@ import {
   type HttpAnswer,
 } from '../contract.js';
 import { overLimit, RULES } from '../rules.js';
-import { executeWebhook, json, readWebhookSecrets, said, scrub, SNOWFLAKE, WEBHOOK_TOKEN, webhookAddress, type WebhookImage, type WebhookSecrets } from './webhook.js';
+import { executeWebhook, imagesBody, json, readWebhookSecrets, said, scrub, SNOWFLAKE, WEBHOOK_TOKEN, webhookAddress, type WebhookImage, type WebhookSecrets } from './webhook.js';
 
 /**
  * Discord, posting to one text or announcement channel of a server through a webhook that Discord's own page makes
@@ -187,11 +187,12 @@ export function discordConnector(config: DiscordConfig): Connector {
         if (!image.bytes) return { kind: 'not_sent', detail: `image ${at + 1} came without its bytes` };
         images.push({ bytes: image.bytes, contentType: image.contentType, description: image.description });
       }
-      return { prepared: { text: content.text, images } };
+      // The one body the send carries, built now, before the arm: the images themselves are not kept beside it.
+      return { prepared: { text: content.text, ...(images.length > 0 ? { form: await imagesBody(content.text, images) } : {}) } };
     },
 
     async publish(ctx, prepared, _postKey, signal) {
-      return executeWebhook(ctx.http, api, secretsOf(ctx), String(prepared.text), ctx.now, signal, (prepared.images ?? []) as WebhookImage[]);
+      return executeWebhook(ctx.http, api, secretsOf(ctx), String(prepared.text), ctx.now, signal, prepared.form as { bytes: Uint8Array; contentType: string } | undefined);
     },
 
     async deletePost(ctx, messageId) {

@@ -494,13 +494,13 @@ describe('Telegram images, against the stand-in', () => {
   it('a photo longer than 20 times its width is refused before anything is sent, saying which image', async () => {
     const before = tg.sends;
     const outcome = await send({ text: 'A strip', media: [await picture(100, 100), await picture(2100, 100)] });
-    expect(outcome).toMatchObject({ kind: 'rejected', problem: 'refused', detail: expect.stringContaining('image 2') });
+    expect(outcome).toMatchObject({ kind: 'rejected', problem: 'image_refused', detail: expect.stringContaining('image 2') });
     expect(tg.sends).toBe(before);
   });
 
   it('a GIF with other images is refused before anything is sent', async () => {
     const before = tg.sends;
-    expect(await send({ text: 'Mixed', media: [await picture(60, 60, 'image/gif'), await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'images_not_taken' });
+    expect(await send({ text: 'Mixed', media: [await picture(60, 60, 'image/gif'), await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
     expect(tg.sends).toBe(before);
   });
 

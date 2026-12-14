@@ -36,7 +36,7 @@ export const TELEGRAM_PHOTO_MAX_RATIO = 20;
 export const TELEGRAM_RULES: NetworkRules = {
   name: 'Telegram',
   text: { max: TELEGRAM_TEXT_MAX, count: telegramCount },
-  images: { max: TELEGRAM_IMAGES_MAX, maxBytes: 5_000_000, descriptionMax: null, textMaxWithImages: TELEGRAM_CAPTION_MAX, gif: 'alone' },
+  images: { max: TELEGRAM_IMAGES_MAX, maxBytes: 5_000_000, descriptionMax: null, textMaxWithImages: TELEGRAM_CAPTION_MAX, maxRatio: TELEGRAM_PHOTO_MAX_RATIO, gif: 'alone' },
   linkPreview: 'network',
   check: 'none',
   signIn: 'app-password',

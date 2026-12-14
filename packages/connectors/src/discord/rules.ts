@@ -21,7 +21,7 @@ export function countDiscord(text: string): number {
  * Images, read 14 Dec 2026 (docs/research/2026-12-14-media-and-networks/2c-telegram-discord-threads.md): the files go
  * inside the send, as `files[n]` parts named in `attachments` with each one's `description` ("max 1024 characters").
  * At most 10 a message (error 30015), "20 MiB" each by default; no total per call is stated. Builtiz fits each image
- * to 8,000,000 bytes, so ten go in one call inside its clock. Discord plays a GIF as it is, beside other images.
+ * to 5,000,000 bytes, as on Telegram: ten go in one call inside its clock, and a worker holds less while it sends. Discord plays a GIF as it is, beside other images.
  * Nothing is uploaded ahead, so nothing is kept for a retry.
  */
 export const DISCORD_IMAGES_MAX = 10;
@@ -30,7 +30,7 @@ export const DISCORD_DESCRIPTION_MAX = 1024;
 export const DISCORD_RULES: NetworkRules = {
   name: 'Discord',
   text: { max: DISCORD_MAX_CHARACTERS, count: countDiscord },
-  images: { max: DISCORD_IMAGES_MAX, maxBytes: 8_000_000, descriptionMax: DISCORD_DESCRIPTION_MAX, gif: 'any' },
+  images: { max: DISCORD_IMAGES_MAX, maxBytes: 5_000_000, descriptionMax: DISCORD_DESCRIPTION_MAX, gif: 'any' },
   linkPreview: 'network',
   check: 'none',
   signIn: 'network-page',

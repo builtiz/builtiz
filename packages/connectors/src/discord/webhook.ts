@@ -22,7 +22,7 @@ export const WEBHOOK_TOKEN = /^[A-Za-z0-9_-]{20,200}$/;
 const SEND_TIMEOUT_MS = 20_000;
 /**
  * A send that carries images gets a second more for every 2,000,000 bytes (2 MB/s at the least), on top of the 20
- * seconds: ten images of the 8,000,000-byte cap get 60 seconds. With the images' own 150 seconds before the arm that
+ * seconds: ten images of the 5,000,000-byte cap get 45 seconds. With the images' own 150 seconds before the arm that
  * ends inside the job's 5 minutes. Past it the send may have reached Discord, and the person is asked, as for any
  * lost reply.
  */
@@ -164,6 +164,8 @@ export function classifyDiscordAnswer(answer: HttpAnswer, hook: Pick<WebhookSecr
     // A send with images that is too large is too large for its files (the words alone are far below any limit):
     // 40005 "Request entity too large", 50045 "File uploaded exceeds the maximum size".
     if (withImages && (answer.status === 413 || has(40005, 50045))) return { kind: 'rejected', problem: 'image_too_large', detail };
+    // 50046 "Invalid file uploaded", 50123 "The provided file type is invalid": an image Discord would not take.
+    if (withImages && has(50046, 50123)) return { kind: 'rejected', problem: 'image_refused', detail };
     if (has('BASE_TYPE_MAX_LENGTH', 40005) || answer.status === 413) return { kind: 'rejected', problem: 'too_long', detail };
     // The server's filters, an empty message, anything else in the form.
     return { kind: 'rejected', problem: 'refused', detail };
@@ -183,11 +185,13 @@ export async function imagesBody(text: string, images: readonly WebhookImage[]):
   return multipart({ payload_json: JSON.stringify({ ...messageBody(text), attachments }) }, files);
 }
 
-/** One send, with the post's images when it has any. Never retries. */
-export async function executeWebhook(http: Http, apiUrl: string, hook: WebhookSecrets, text: string, now: () => Date, signal?: AbortSignal, images: readonly WebhookImage[] = []): Promise<Outcome> {
+/**
+ * One send. Never retries. `form`: the multipart body of a send with images (`imagesBody`), built before the arm;
+ * without it, the words alone as JSON.
+ */
+export async function executeWebhook(http: Http, apiUrl: string, hook: WebhookSecrets, text: string, now: () => Date, signal?: AbortSignal, form?: { bytes: Uint8Array; contentType: string }): Promise<Outcome> {
   let answer: HttpAnswer;
   try {
-    const form = images.length > 0 ? await imagesBody(text, images) : undefined;
     answer = await http.request({
       method: 'POST',
       url: `${webhookAddress(apiUrl, hook)}?wait=true`,
@@ -201,7 +205,7 @@ export async function executeWebhook(http: Http, apiUrl: string, hook: WebhookSe
     const message = scrub(error instanceof Error ? error.message : String(error), hook.webhookToken);
     return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
   }
-  return classifyDiscordAnswer(answer, hook, now(), images.length > 0);
+  return classifyDiscordAnswer(answer, hook, now(), form !== undefined);
 }
 
 /** A message for the log never holds the webhook's token, even when an error names the address it called. */
