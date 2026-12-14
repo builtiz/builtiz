@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/network-mark';
+import { ClosedLine } from '@/components/site/closed-line';
 import { liveNetworkNames, networksAnswer, soonAnswer } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { demoNetworks } from '@/lib/site-demo';
 import { readSiteSettings } from '@/lib/site-host';
 import { networkPages } from '@/lib/site-networks';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networksStructuredData } from '@/lib/site-structured-data';
 import { SiteRow, SiteRows } from '@/components/site/site-row';
 
@@ -37,6 +38,7 @@ export default function NetworksPage() {
         <header className="max-w-[44rem]">
           <h1 className="text-hero-phone font-extrabold sm:text-hero">Where Builtiz posts</h1>
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{networksAnswer(liveNetworkNames())} Each page says how to connect it, and what Builtiz does there.</p>
+          <ClosedLine />
         </header>
 
         <SiteRows className="mt-10 max-w-[48rem] sm:mt-14">

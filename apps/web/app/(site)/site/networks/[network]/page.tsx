@@ -4,10 +4,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
+import { ClosedLine } from '@/components/site/closed-line';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { checkedWords, NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
-import { pageMetadata, type SitePath } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networkPageStructuredData } from '@/lib/site-structured-data';
 import { NETWORK_PICTURES } from './pictures';
 
@@ -25,13 +26,14 @@ export function generateStaticParams(): { network: string }[] {
 
 export async function generateMetadata({ params }: { params: Promise<{ network: string }> }): Promise<Metadata> {
   const page = networkPage((await params).network);
-  return page ? pageMetadata(page.href as SitePath) : {};
+  return page ? pageMetadata(page.href) : {};
 }
 
 const siteHost = readSiteSettings(process.env).siteHost;
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
-const LEAD = 'text-title leading-7 text-ink-secondary';
+// `break-words`: an address such as @name@mastodon.social breaks rather than push a phone sideways at a 20 px browser font.
+const LEAD = 'text-title leading-7 text-ink-secondary break-words';
 
 export default async function NetworkPage({ params }: { params: Promise<{ network: string }> }) {
   const page = networkPage((await params).network);
@@ -52,6 +54,8 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </p>
           <h1 className="mt-3 text-hero-phone font-extrabold sm:text-hero">{page.title}</h1>
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.line}</p>
+          {/* Before launch, that the steps need an account no one can make yet (the 13 Dec site audit). */}
+          <ClosedLine />
           <p className="mt-3 text-body text-muted-foreground">
             {`${page.name}'s own labels last checked `}
             <time dateTime={page.checkedOn}>{checkedWords(page.checkedOn)}</time>.

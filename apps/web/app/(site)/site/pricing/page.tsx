@@ -9,7 +9,7 @@ import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { periodAnnouncement, periodNote, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, xLimitLines, yearlyLabel } from '@/lib/site-pricing';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, pricingStructuredData } from '@/lib/site-structured-data';
 import { TEXT_LINK } from '@/components/site/text-link';
 

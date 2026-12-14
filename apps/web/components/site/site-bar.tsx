@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
-import { barLinks } from '@/lib/site-networks';
+import { barLinks } from '@/lib/site-map';
 import { BarLink } from './bar-link';
 import { LaunchButton } from './launch-button';
 
@@ -8,7 +8,7 @@ const linkClass = 'inline-flex h-11 items-center rounded-lg px-3 font-medium tex
 
 /**
  * The bar at the top of every public page (not the app's `TopBar`, whose title is the page's h1). It stays on top
- * while the page scrolls. The mark and name lead home; at the right, from 768 px, the bar's places (`barLinks`:
+ * while the page scrolls. The mark and name lead home; at the right, from 768 px, the bar's places (`barLinks` in lib/site-map.ts:
  * Networks, AI assistants once one is shown, then the site's own pages), a quiet "Sign in" to the app, and before
  * launch "Email me at launch", which leads to the form on the home page (docs/design-system.md, "Public pages").
  * Narrower, the bar keeps the mark and the button, or "Sign in" while there is no button ("Sign in" beside the button
@@ -20,9 +20,11 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
   return (
     <>
       <header data-site-bar="" className="sticky top-0 z-20 bg-background">
-        <nav aria-label="Builtiz" className="mx-auto flex h-16 w-full max-w-site items-center justify-between gap-4 px-4 sm:h-[4.5rem] sm:px-6">
-          <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 items-center rounded-md">
-            <BrandMark className="h-6 sm:h-7" />
+        {/* `max-[20rem]`: a phone under 320 px, or a larger browser font (20 px: under 400 px), where the mark and the
+            button would push the page sideways. A rem breakpoint follows the browser's font size; pixels would not. */}
+        <nav aria-label="Builtiz" className="mx-auto flex h-16 w-full max-w-site items-center justify-between gap-4 px-4 max-[20rem]:gap-2 max-[20rem]:px-3 sm:h-[4.5rem] sm:px-6">
+          <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 shrink-0 items-center rounded-md">
+            <BrandMark className="h-6 max-[20rem]:h-5 sm:h-7" />
           </Link>
           <ul className="flex items-center gap-1 text-lead">
             {places.map((place) => (
@@ -37,7 +39,7 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
               </a>
             </li>
             {launch ? (
-              <li className="ml-1 sm:ml-2">
+              <li className="ml-1 max-[20rem]:ml-0 sm:ml-2">
                 <LaunchButton />
               </li>
             ) : null}

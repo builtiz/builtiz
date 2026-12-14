@@ -163,7 +163,7 @@ export function MediaStrip({
       >
         {phone ? addTile : null}
         {media.map((image, index) => {
-          const place = index + 1;
+          const position = index + 1;
           const goes = !ticks || (going?.has(image.id) ?? false);
           const lifted = picked?.id === image.id || dragged.id === image.id;
           const over = dragged.id !== null && dragged.over === image.id && dragged.id !== image.id;
@@ -179,7 +179,7 @@ export function MediaStrip({
                   type="button"
                   role="checkbox"
                   aria-checked={goes}
-                  aria-label={tickName(place, network)}
+                  aria-label={tickName(position, network)}
                   aria-disabled={!editable || (!goes && !canTick)}
                   data-tile-button={image.id}
                   onClick={() => {
@@ -208,7 +208,7 @@ export function MediaStrip({
                     type="button"
                     data-tile-button={image.id}
                     tabIndex={rove === image.id ? 0 : -1}
-                    aria-label={tileName(place, media.length, image.description)}
+                    aria-label={tileName(position, media.length, image.description)}
                     onFocus={() => setCurrent(image.id)}
                     onPointerDown={(event) => {
                       if (moves && event.button === 0 && event.pointerType !== 'touch') drag.press(image.id, event.clientX, event.clientY);
@@ -234,7 +234,7 @@ export function MediaStrip({
                         if (picked?.id === image.id) drop();
                         else {
                           setPicked({ id: image.id, from: index });
-                          say(pickedUpSaid(place));
+                          say(pickedUpSaid(position));
                         }
                       } else if (event.key === 'Escape' && picked?.id === image.id) {
                         // Back where it was; the sheet or panel around the strip stays open.
@@ -264,14 +264,14 @@ export function MediaStrip({
                     aria-hidden="true"
                     className={`pointer-events-none absolute top-1 left-1 h-5 min-w-5 items-center justify-center rounded-md bg-foreground px-1 text-xs font-semibold text-card tabular-nums ${lifted ? 'flex' : 'hidden group-focus-within/tile:flex'}`}
                   >
-                    {place}
+                    {position}
                   </span>
                   {/* The × keeps to its corner (44 px where the pointer is a finger, on a 96 px tile): a press on the tile's middle opens the image, never removes it. */}
                   {editable ? (
                     <button
                       type="button"
                       tabIndex={-1}
-                      aria-label={`Remove image ${place}`}
+                      aria-label={`Remove image ${position}`}
                       onClick={() => {
                         // The keyboard goes where Delete would send it, never to the page.
                         const next = order[index + 1] ?? order[index - 1] ?? 'add';
