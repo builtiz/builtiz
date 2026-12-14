@@ -60,6 +60,36 @@ export interface NetworkDetails {
   };
 }
 
+/**
+ * What one social account may choose for a post now, read from its network (TikTok's `creator_info`, for TikTok's
+ * tab): its nickname, the choices of who can see it Builtiz offers, the interactions the account turned off, its
+ * longest video, and whether the account must turn private before TikTok takes its posts.
+ */
+export interface AccountChoices {
+  nickname: string;
+  visibilities: string[];
+  commentsOff: boolean;
+  duetOff: boolean;
+  stitchOff: boolean;
+  maxVideoSeconds: number;
+  mustBePrivate: boolean;
+}
+
+export function isAccountChoices(value: unknown): value is AccountChoices {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.nickname === 'string' &&
+    Array.isArray(v.visibilities) &&
+    v.visibilities.every((one) => typeof one === 'string') &&
+    typeof v.commentsOff === 'boolean' &&
+    typeof v.duetOff === 'boolean' &&
+    typeof v.stitchOff === 'boolean' &&
+    typeof v.maxVideoSeconds === 'number' &&
+    typeof v.mustBePrivate === 'boolean'
+  );
+}
+
 /** The networks that ask for details of their own. */
 export const DETAILED_NETWORKS = ['youtube', 'tiktok'] as const;
 

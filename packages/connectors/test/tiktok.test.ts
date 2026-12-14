@@ -437,6 +437,26 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     await expect(connector.checkProcessing!(ctx, { postKey: (outcome as { postKey: string }).postKey, text: '', sentAfter: now })).rejects.toBeInstanceOf(PassExpired);
   });
 
+  it("reads the account's choices for TikTok's tab: the nickname, what Builtiz offers before the audit, what is turned off", async () => {
+    const connection = await connect();
+    const { ctx } = ctxOf(connection);
+    stand.creator.commentsOff = true;
+    expect(await connector.accountChoices!(ctx)).toEqual({ nickname: 'Builtiz Test', visibilities: ['SELF_ONLY'], commentsOff: true, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false });
+    // A public account before the audit: TikTok takes none of its posts, so nothing is offered and the tab says why.
+    stand.creator.private = false;
+    expect(await connector.accountChoices!(ctx)).toMatchObject({ visibilities: [], mustBePrivate: true });
+  });
+
+  it("asks the engine to renew when TikTok refuses the token at the choices' read, and throws when TikTok fails", async () => {
+    const connection = await connect();
+    const { ctx } = ctxOf(connection);
+    stand.validAccessTokens.clear();
+    await expect(connector.accountChoices!(ctx)).rejects.toBeInstanceOf(PassExpired);
+    const again = await connect();
+    stand.creatorRefusal = 'internal_error';
+    await expect(connector.accountChoices!(ctxOf(again).ctx)).rejects.toThrow(/creator_info/);
+  });
+
   it('never puts a media address or a token in what it answers', async () => {
     const connection = await connect();
     stand.next({ code: 'invalid_params', status: 400 });

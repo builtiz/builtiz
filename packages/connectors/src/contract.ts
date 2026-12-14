@@ -243,6 +243,21 @@ export type HeldProblem = (typeof HELD_PROBLEMS)[number];
  * What a check answers of a post the network took and was still finishing (`processing`): `pending`, not finished yet,
  * so the post stays Checking and is read again soon; or `failed`, the network says it posted nothing, with why.
  */
+/**
+ * What one account may choose for a post now (TikTok's `creator_info`): its nickname, the choices of who can see it
+ * that Builtiz offers (before TikTok's audit only "Only you", and none for a public account), the interactions the
+ * account turned off, and its longest video. `mustBePrivate`: TikTok takes no post of this account until it is private.
+ */
+export interface AccountChoices {
+  nickname: string;
+  visibilities: string[];
+  commentsOff: boolean;
+  duetOff: boolean;
+  stitchOff: boolean;
+  maxVideoSeconds: number;
+  mustBePrivate: boolean;
+}
+
 export type CheckAnswer = Found | 'absent' | 'cannot_check' | 'resume' | 'pending' | { failed: Extract<Problem, 'video_refused' | 'fetch_failed' | 'refused' | 'account_cannot_post'>; detail: string };
 
 /** One HTTP answer, whatever its status. */
@@ -700,6 +715,12 @@ export interface Connector {
    * named. Used by the check in place of `findPost` (`CheckAnswer`). Throws on a read that failed, so it is tried again.
    */
   checkProcessing?(ctx: CallContext, lookup: PostLookup): Promise<CheckAnswer>;
+  /**
+   * For a network whose choices belong to the account (TikTok): what this account may choose now, read from the
+   * network each time, for the network's tab and its Schedule dialog. Throws `PassExpired` when the network refuses
+   * the pass, so the caller renews and reads again; throws on any other failure.
+   */
+  accountChoices?(ctx: CallContext): Promise<AccountChoices>;
   /**
    * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
    * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts

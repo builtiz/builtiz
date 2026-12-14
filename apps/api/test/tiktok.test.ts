@@ -183,6 +183,53 @@ describe('keeping a TikTok sign-in alive', () => {
   });
 });
 
+describe("the account's choices for TikTok's tab", () => {
+  const choicesOf = (person: TestPerson, id: string) => person.agent.get(`/api/social-accounts/${id}/choices`);
+
+  it('answers what this account may choose now, read from TikTok: before the audit, only Only you', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    stand.creator.duetOff = true;
+    const read = expectStatus(await choicesOf(person, id), 200);
+    expect(read.body).toEqual({ nickname: 'Builtiz Test', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: true, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false });
+    stand.creator.duetOff = false;
+  });
+
+  it("answers another person's account, an unknown id and an account of another network as not found", async () => {
+    const person = await api.person();
+    const other = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    expect(expectStatus(await choicesOf(other, id), 404).body.message).toBe("Builtiz couldn't find this social account.");
+    expectStatus(await choicesOf(person, randomUUID()), 404);
+    expectStatus(await choicesOf(person, 'not-an-id'), 404);
+    const [bluesky] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'bluesky', networkAccountId: `did:plc:${person.accountId}`, handle: 'maya.bsky.social' }).returning();
+    expectStatus(await choicesOf(person, bluesky!.id), 404);
+  });
+
+  it("renews a token TikTok refuses, under the account's lock, and reads again", async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const old = await storedSecrets(id);
+    stand.validAccessTokens.clear();
+    expect(expectStatus(await choicesOf(person, id), 200).body.nickname).toBe('Builtiz Test');
+    expect((await storedSecrets(id)).refreshToken).not.toBe(old.refreshToken);
+  });
+
+  it('says in words when TikTok cannot be reached, or the sign-in ended', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    stand.creatorRefusal = 'internal_error';
+    try {
+      expect(expectStatus(await choicesOf(person, id), 503).body.message).toBe("Builtiz couldn't reach TikTok to read this account's choices. Try again in a minute.");
+    } finally {
+      stand.creatorRefusal = null;
+    }
+    stand.validAccessTokens.clear();
+    stand.liveRefreshTokens.clear();
+    expect(expectStatus(await choicesOf(person, id), 409).body.message).toBe("TikTok ended Builtiz's sign-in. Reconnect TikTok, then choose again.");
+  });
+});
+
 describe('a gate per account (TIKTOK_OFFERED=accounts; unset is off)', () => {
   const gated = (accounts: string) => createNetworks({ ...env(), TIKTOK_OFFERED: 'accounts', TIKTOK_ACCOUNTS: accounts });
   /** The same person, signed in to a copy of Builtiz built from `built`. */
