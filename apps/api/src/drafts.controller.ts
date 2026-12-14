@@ -18,10 +18,11 @@ import {
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
-import { DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import { DETAILED_NETWORKS, DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import { YOUTUBE_TITLE_MAX } from '@builtiz/connectors/rules';
 import type { MediaChange, MediaChoiceChange } from './media/draft-media.js';
 import { refusalSentence } from './networks/schedule-checks.js';
-import { chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
+import { type DraftChange, chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
 import { characters, isStorableText } from './draft-input.js';
 import type { Networks } from './networks/social-accounts.js';
 import { withPlanUntil } from './posts.js';
@@ -119,6 +120,31 @@ function parseMediaChoices(value: unknown): MediaChoiceChange | undefined {
   return choices;
 }
 
+/** Reads `networkDetails`: YouTube's title, who can watch, made for kids and made with AI; `null` removes them. */
+function parseNetworkDetails(value: unknown): DraftChange['networkDetails'] {
+  if (value === undefined) return undefined;
+  const send = 'Send `networkDetails` like `{ "youtube": { "videoTitle": "…", "visibility": "public", "madeForKids": false, "madeWithAi": false } }`.';
+  const unread = () => new BadRequestException(`Builtiz couldn't read the network details. ${send} Nothing was saved.`);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw unread();
+  const out: NonNullable<DraftChange['networkDetails']> = {};
+  for (const [network, details] of Object.entries(value)) {
+    if (!(DETAILED_NETWORKS as readonly string[]).includes(network)) throw unread();
+    if (details === null) {
+      out.youtube = null;
+      continue;
+    }
+    if (typeof details !== 'object' || Array.isArray(details)) throw unread();
+    const { videoTitle, visibility, madeForKids, madeWithAi } = details as Record<string, unknown>;
+    if (videoTitle !== undefined && (typeof videoTitle !== 'string' || !isStorableText(videoTitle))) throw unread();
+    if (typeof videoTitle === 'string' && characters(videoTitle) > YOUTUBE_TITLE_MAX * 2) throw new BadRequestException(`The YouTube title is too long to save. Shorten it to ${YOUTUBE_TITLE_MAX} characters. Nothing was saved.`);
+    if (visibility !== undefined && visibility !== 'public' && visibility !== 'unlisted' && visibility !== 'private') throw unread();
+    if (madeForKids !== undefined && typeof madeForKids !== 'boolean') throw unread();
+    if (madeWithAi !== undefined && typeof madeWithAi !== 'boolean') throw unread();
+    out.youtube = { ...(videoTitle !== undefined ? { videoTitle } : {}), ...(visibility !== undefined ? { visibility } : {}), ...(madeForKids !== undefined ? { madeForKids } : {}), ...(madeWithAi !== undefined ? { madeWithAi } : {}) };
+  }
+  return out;
+}
+
 /** Reads `title` and `text` from a request. Both are optional; a wrong type or an over-long value is refused. */
 function parseContent(body: unknown): { fields: Record<string, unknown>; title?: string; text?: string } {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
@@ -209,6 +235,7 @@ export class DraftsController {
     const versions = parseVersions(fields.versions);
     const media = parseMedia(fields.media);
     const mediaChoices = parseMediaChoices(fields.mediaChoices);
+    const networkDetails = parseNetworkDetails(fields.networkDetails);
     const formatted = parseFormatted(fields.formatted);
     const formattedVersions = parseFormattedVersions(fields.formattedVersions);
     const { revision } = fields;
@@ -225,6 +252,7 @@ export class DraftsController {
       ...(versions !== undefined ? { versions } : {}),
       ...(media !== undefined ? { media } : {}),
       ...(mediaChoices !== undefined ? { mediaChoices } : {}),
+      ...(networkDetails !== undefined ? { networkDetails } : {}),
       ...(formatted ? { formatted } : {}),
       ...(formattedVersions !== undefined ? { formattedVersions } : {}),
     });

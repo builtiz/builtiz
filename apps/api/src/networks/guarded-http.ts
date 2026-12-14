@@ -112,7 +112,7 @@ export function guardedHttp(options: GuardedHttpOptions = {}): Http {
       req = (secure ? httpsRequest : httpRequest)(target, {
         method: input.method,
         headers: {
-          ...(payload ? { 'content-length': payload.length } : {}),
+          ...(payload ? { 'content-length': payload.length } : input.stream ? { 'content-length': input.stream.length } : {}),
           ...(input.json !== undefined ? { 'content-type': 'application/json' } : {}),
           ...input.headers,
         },
@@ -174,7 +174,41 @@ export function guardedHttp(options: GuardedHttpOptions = {}): Http {
         res.on('error', fail);
         res.on('end', answer);
       });
-      req.end(payload);
+      if (!input.stream) return void req.end(payload);
+      // A file read as it is sent: each piece waits for the connection to take the last, so at most one piece of it is
+      // held at a time. More or fewer bytes than said fails the call.
+      const { length, body } = input.stream;
+      const writing = req;
+      void (async () => {
+        let sent = 0;
+        for await (const piece of body) {
+          // An answer came before the whole body (a refusal mid-upload): the request is ended, not left half-written.
+          if (settled) {
+            writing.destroy();
+            return;
+          }
+          sent += piece.length;
+          if (sent > length) throw new Error('the file held more bytes than were said');
+          // A connection that closes meanwhile ends the wait too; the call has failed then, and the loop stops.
+          if (!writing.write(piece)) {
+            await new Promise<void>((resume) => {
+              // Whichever comes first ends the wait, and takes the other listener away: a long file pauses thousands of times.
+              const done = () => {
+                writing.off('drain', done);
+                writing.off('close', done);
+                resume();
+              };
+              writing.once('drain', done);
+              writing.once('close', done);
+            });
+          }
+        }
+        if (sent !== length) throw new Error(`the file held ${sent} bytes, not the ${length} said`);
+        writing.end();
+      })().catch((error: unknown) => {
+        fail(error);
+        writing.destroy();
+      });
     });
   }
 

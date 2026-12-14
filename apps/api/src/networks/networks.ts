@@ -29,14 +29,14 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * TELEGRAM_OFFERED: "on" offers Telegram (each person brings their own bot, so it needs no app values of ours). Off
  * by default in code (decided 8 Dec 2026; the hosted copy has it on since its live check passed): off, Connect is not offered, while a Telegram account
  * already connected keeps posting and can still be reconnected.
- * THREADS_OFFERED, THREADS_ACCOUNTS: a gate per account for a network whose own review is still running (decided 14 Dec
- * 2026; YouTube, TikTok and Instagram join `GATED_NETWORKS` as each is built). `on`: offered to every account.
+ * THREADS_OFFERED, THREADS_ACCOUNTS (and YOUTUBE_OFFERED, YOUTUBE_ACCOUNTS): a gate per account for a network whose own review is still running (decided 14 Dec
+ * 2026; TikTok and Instagram join `GATED_NETWORKS` as each is built). `on`: offered to every account.
  * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). `off`: not
- * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for every network added later unset is off.
+ * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for YouTube and every network added later unset is off.
  * Only connecting is gated: an account already connected keeps posting and can be reconnected, listed or not.
  * VIDEO_OFFERED: "on" lets people add videos, on every network that takes them (the video base, 14 Dec 2026). Off by
  * default in code: uploads take images only, and a video already kept stays where it is.
- * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
+ * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL, YOUTUBE_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
  * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
  * so the connect by address can be tried by hand before Mastodon is built (`pnpm --filter @builtiz/api run
@@ -53,10 +53,10 @@ export function onThisMachine(url: string): boolean {
 }
 
 /** Networks that can be offered to listed accounts only while their own review runs (`<NETWORK>_OFFERED=accounts`). */
-export const GATED_NETWORKS = ['threads'] as const satisfies readonly Network[];
+export const GATED_NETWORKS = ['threads', 'youtube'] as const satisfies readonly Network[];
 type GatedNetwork = (typeof GATED_NETWORKS)[number];
-/** What `<NETWORK>_OFFERED` means when unset: Threads was offered to all before the gate, so it stays so. */
-const UNSET_MEANS: Record<GatedNetwork, 'on' | 'off'> = { threads: 'on' };
+/** What `<NETWORK>_OFFERED` means when unset: Threads was offered to all before the gate, so it stays so; a network added later is off. */
+const UNSET_MEANS: Record<GatedNetwork, 'on' | 'off'> = { threads: 'on', youtube: 'off' };
 
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -76,7 +76,7 @@ export function readGate(env: Record<string, string | undefined>, network: Gated
   return ids;
 }
 
-const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
+const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'YOUTUBE_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
 
 /**
  * `createNetworks` for the API and the worker. The made-up address network lives with the test stand-ins, so it is
@@ -103,6 +103,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
   const x = { clientId: value('X_POSTING_CLIENT_ID'), clientSecret: value('X_POSTING_CLIENT_SECRET') };
   const threads = { appId: value('THREADS_APP_ID'), appSecret: value('THREADS_APP_SECRET') };
   const discord = { clientId: value('DISCORD_POSTING_CLIENT_ID'), clientSecret: value('DISCORD_POSTING_CLIENT_SECRET') };
+  const youtube = { clientId: value('YOUTUBE_CLIENT_ID'), clientSecret: value('YOUTUBE_CLIENT_SECRET') };
   const all = connectors({
     ...(dev.BLUESKY_DEV_URL ? { bluesky: { handleLookupUrl: dev.BLUESKY_DEV_URL, plcUrl: `${dev.BLUESKY_DEV_URL}/plc` } } : {}),
     linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
@@ -116,6 +117,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
     // Each person brings their own bot, so Telegram needs no app values of Builtiz's.
     telegram: dev.TELEGRAM_DEV_URL ? { apiUrl: dev.TELEGRAM_DEV_URL } : {},
     discord: { ...discord, ...(dev.DISCORD_DEV_URL ? { authUrl: dev.DISCORD_DEV_URL, apiUrl: dev.DISCORD_DEV_URL } : {}) },
+    youtube: { ...youtube, ...(dev.YOUTUBE_DEV_URL ? { authUrl: dev.YOUTUBE_DEV_URL, tokenUrl: dev.YOUTUBE_DEV_URL, apiUrl: dev.YOUTUBE_DEV_URL } : {}) },
   });
   if (dev.ADDRESS_NETWORK_DEMO_URL) {
     if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
@@ -130,6 +132,8 @@ export function createNetworks(env: Record<string, string | undefined> = process
     threads: Boolean(threads.appId && threads.appSecret),
     telegram: value('TELEGRAM_OFFERED') === 'on',
     discord: Boolean(discord.clientId && discord.clientSecret) && value('DISCORD_OFFERED') === 'on',
+    // Gated (YOUTUBE_OFFERED, off when unset): off until the founder's Google steps and live check, then his own accounts.
+    youtube: Boolean(youtube.clientId && youtube.clientSecret),
   };
   // A gated network with its app values: offered to all, to the listed accounts only, or to none.
   const gates = Object.fromEntries(GATED_NETWORKS.map((network) => [network, readGate(env, network)])) as Record<GatedNetwork, 'on' | 'off' | string[]>;

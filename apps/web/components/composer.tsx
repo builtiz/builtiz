@@ -19,6 +19,7 @@ import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
+import { YoutubeFields } from './youtube-fields';
 import { useComposerImages } from '../lib/use-composer-images';
 import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
 import { isImageFile } from '../lib/image-uploads';
@@ -172,7 +173,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const textId = useId();
   const countId = useId();
   const wordsPaneId = useId();
-  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices, formattedWords } = draft;
+  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices, networkDetails, formattedWords } = draft;
   // Everything this pane schedules belongs to the account that opened it, as its saver does.
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
@@ -254,6 +255,18 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const tabs = tabsWithImages(wordsTabs(networks, words), networks, words) as WordsTab[];
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
+  // The tab line scrolls sideways on a phone: the chosen tab is brought into view, never left cut at the edge.
+  const tabLineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const line = tabLineRef.current;
+    const chosen = line?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!line || !chosen) return;
+    // Only the line moves, never the page: the tab's edges are kept inside the line's own width.
+    const box = line.getBoundingClientRect();
+    const edges = chosen.getBoundingClientRect();
+    if (edges.left < box.left) line.scrollLeft -= box.left - edges.left;
+    else if (edges.right > box.right) line.scrollLeft += edges.right - box.right;
+  }, [activeTab]);
   /** The open tab is a network's that posts the shared words: they are shown there, and changed in "Shared words". */
   const sharedInTab = activeTab !== 'shared' && typeof versions[activeTab] !== 'string';
   // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
@@ -814,8 +827,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (copying) return;
     setActionProblem(null);
     setCopying(true);
-    const { title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices } = saver.snapshot();
-    const id = await copyToNewDraft({ title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices }, owner);
+    const { title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices, networkDetails: details } = saver.snapshot();
+    const id = await copyToNewDraft({ title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices, networkDetails: details }, owner);
     setCopying(false);
     if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
     // Over the Calendar the copy opens in the same panel.
@@ -1124,7 +1137,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const previews: PreviewItem[] = pressed.map((account) => {
     const own = posts.find((post) => post.socialAccount?.id === account.id);
     const formatted = !pane.editable && own ? own.formatted === true : formattedWords.includes(typeof versions[account.network] === 'string' ? account.network : 'shared');
-    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words), formatted };
+    const videoTitle = account.network === 'youtube' ? networkDetails.youtube?.videoTitle : undefined;
+    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words), formatted, ...(videoTitle ? { videoTitle } : {}) };
   });
   /** The images each previewed network posts (once posted, the ones that went). With images a network shows no link card. */
   const previewImages = (network: PostNetwork) => {
@@ -1398,7 +1412,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
     <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
-      <TabsList aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
@@ -1851,6 +1865,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 {wordsField}
                 {strip}
                 {stripNote}
+                {activeTab === 'youtube' ? (
+                  <YoutubeFields
+                    details={networkDetails.youtube ?? {}}
+                    video={imagesOn('youtube', { media, mediaChoices }).find((one) => one.kind === 'video')}
+                    onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
+                  />
+                ) : null}
               </TabsContent>
             </Tabs>
           ) : (

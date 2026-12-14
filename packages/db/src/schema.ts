@@ -84,6 +84,18 @@ export const posts = pgTable(
      * sent again unasked. Empty on every post no restore touched.
      */
     restoredAt: timestamp('restored_at', { withTimezone: true, precision: 3 }),
+    /**
+     * A network's own choices for this post, copied from the draft at approval as `text` is (`draft_network_details`):
+     * on YouTube the video's title, who can see it, made for kids and made with AI. Empty for a network that has none.
+     */
+    networkDetails: jsonb('network_details').$type<Record<string, unknown>>(),
+    /**
+     * Where the network takes this post's file in parts (YouTube's resumable upload session), saved before the first
+     * byte, encrypted with the sign-in keys: anyone holding it can send bytes into that upload, so it is never logged
+     * or answered. A lost answer is settled by asking this address; never a second upload while it may still finish.
+     * Cleared once the post is settled.
+     */
+    uploadSessionUrl: text('upload_session_url'),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
@@ -312,7 +324,7 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 /** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
 export const SIGN_IN_REMINDERS = ['week', 'day'] as const;
@@ -637,6 +649,26 @@ export const draftSocialAccounts = pgTable(
     // Deleting a social account removes its rows here without reading the whole table.
     index('draft_social_accounts_social_account_idx').on(t.socialAccountId),
   ],
+).enableRLS();
+
+/**
+ * A draft's own choices for one network that are not words or files (the editor design, 14 Dec 2026): on YouTube
+ * the video's title, who can see it (`public`, `unlisted`, `private`), made for kids and made with AI. The shape of
+ * `details` is the network's own, checked by the API. Copied to `posts.network_details` at approval. Not words, so
+ * not part of the draft's revision. Reached only through its draft, which carries the account.
+ */
+export const draftNetworkDetails = pgTable(
+  'draft_network_details',
+  {
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull(),
+    /** When the person last chose them. */
+    chosenAt: timestamp('chosen_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.draftId, t.network] }), check('draft_network_details_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`)],
 ).enableRLS();
 
 /** What a stored file is: an image, or a video (the video base, 14 Dec 2026). */

@@ -174,7 +174,8 @@ export type Outcome =
   /** Provably nothing left this machine, or the network answered before writing anything and trying again is safe. */
   /**
    * `staleMedia`: the network refused the create because it no longer knows an upload saved earlier
-   * (`network_media_id`). Nothing was written: the engine forgets the saved uploads, and the next try uploads again.
+   * (`network_media_id`), or an upload in parts (`uploadSession`) that ended before any video came of it. Nothing was
+   * written: the engine forgets the saved uploads and the upload, and the next try uploads again.
    */
   | { kind: 'not_sent'; detail: string; staleMedia?: boolean }
   /** A definite refusal: it will not work unchanged. */
@@ -235,6 +236,11 @@ export interface HttpRequest {
   /** A JSON value, or raw bytes with their own content type in `headers`. */
   json?: unknown;
   bytes?: Uint8Array;
+  /**
+   * Bytes read as they are sent, never held whole (a video of up to 1 GB on a worker with 512 MB): `length` is
+   * sent as the body's size, and the stream must hold exactly that many bytes.
+   */
+  stream?: { length: number; body: AsyncIterable<Uint8Array> };
   timeoutMs: number;
   /** The most bytes of answer to read. More is a failure, unless `cut` is set: then the answer stops there. */
   maxBytes?: number;
@@ -321,6 +327,12 @@ export interface PostLookup {
    * only when it also holds this many images, so the same words posted by hand with other images are never ours.
    */
   imageCount?: number;
+  /** The post's own choices at the network (YouTube's video title), read by a network that matches by them. */
+  networkDetails?: Record<string, unknown>;
+  /** Where the post's file was being sent in parts, when `prepare` named such an address (`Content.uploadSession`). */
+  uploadSession?: string;
+  /** The size of the post's video in bytes, when it has one: asking an upload session names the whole size. */
+  videoBytes?: number;
 }
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
@@ -426,6 +438,19 @@ export interface ContentMedia {
   url?: string;
 }
 
+/**
+ * The video of a post, read from storage as it is sent, never held whole. `open(start)` reads the stored file from
+ * byte `start` to its end (a resumed upload sends only what the network does not have yet).
+ */
+export interface ContentVideo {
+  id: string;
+  contentType: string;
+  bytes: number;
+  width: number;
+  height: number;
+  durationMs: number;
+  open(start: number, signal?: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
+}
 export interface Content {
   text: string;
   /**
@@ -436,6 +461,15 @@ export interface Content {
   formatted?: boolean;
   /** The post's images, when it has any. Only a connector whose rules have `images` is given them. */
   media?: ContentMedia[];
+  /** The post's video, when it has one. Only a connector whose rules have `video` is given it. */
+  video?: ContentVideo;
+  /** The network's own choices for the post (`posts.network_details`), in the network's own shape: YouTube's title. */
+  networkDetails?: Record<string, unknown>;
+  /**
+   * Where an earlier try of this post began sending its file in parts (YouTube's upload session), as `prepare` named
+   * it. A connector given one never opens a new one: the earlier one may still finish.
+   */
+  uploadSession?: string;
 }
 
 /** An upload `prepare` made that the network keeps for a while: saved before the create, and used again by a retry while fresh. */
@@ -586,7 +620,9 @@ export interface Connector {
    * An upload that fails answers `not_sent` (or `limited`, `auth`), never a post without its image. `signal` is the
    * clock of the extras (30 seconds between them); an upload runs on `uploadSignal`, the job's own, so slow extras
    * never cut an upload short. `uploads`: what the network called each new upload, where it keeps them
-   * (`images.keptSeconds`); the engine saves them before the create.
+   * (`images.keptSeconds`); the engine saves them before the create. `uploadSession`: an address where the network
+   * takes the post's file in parts (YouTube), opened here and saved by the engine, encrypted, before anything is sent
+   * to it; given back as `Content.uploadSession` on every later try, so no second one is ever opened.
    */
   prepare(
     ctx: CallContext,
@@ -594,7 +630,7 @@ export interface Connector {
     signal?: AbortSignal,
     postKey?: string,
     uploadSignal?: AbortSignal,
-  ): Promise<{ prepared: Prepared; postKey?: string | undefined; uploads?: SavedUpload[] | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
+  ): Promise<{ prepared: Prepared; postKey?: string | undefined; uploads?: SavedUpload[] | undefined; uploadSession?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
   /**
    * A network that builds the post first and asks Builtiz to wait until it is ready (`publishWaitSeconds`, Threads'
    * container): the wait happens here, after `prepare` and before anything is armed, on a clock of its own, so
@@ -613,8 +649,11 @@ export interface Connector {
   /**
    * Reads the post back: by its key (`check: 'exact'`), or by its words among the account's newest posts sent
    * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
+   * `resume`: the post is not on the network yet, and its file was sent in part to an upload the network still holds
+   * open (`uploadSession`): nothing else can make it appear, and only the same upload may finish it. The engine sends
+   * it again, under a new claim, and the connector sends only the rest of the file to that same upload.
    */
-  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
+  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check' | 'resume'>;
   /**
    * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
    * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts

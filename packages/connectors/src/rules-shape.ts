@@ -78,6 +78,10 @@ export interface NetworkRules {
    * docs/research/2026-12-14-media-and-networks/plan.md).
    */
   video?: { maxBytes: number; maxDurationMs: number; minDurationMs: number };
+  /** A post here is a video (YouTube): a draft with none leaves the network out (`video_needed`), and it takes one. */
+  needsVideo?: boolean;
+  /** Characters the network refuses in a post's words (YouTube: `<` and `>`). */
+  forbidden?: { characters: string[] };
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */

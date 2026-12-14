@@ -36,6 +36,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   telegram: 'live',
   // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
   discord: 'live',
+  // Built on stand-ins; off on the hosted copy until Builtiz's Google project passes its live check.
+  youtube: 'hidden',
 };
 
 /**
@@ -57,7 +59,7 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
  * Every list of networks on the site reads it: the home page's names, rows and demo, /networks, the network pages
  * and the footer.
  */
-export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'discord', 'linkedin', 'threads', 'telegram', 'x'] as const satisfies readonly Network[];
+export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'discord', 'linkedin', 'threads', 'telegram', 'youtube', 'x'] as const satisfies readonly Network[];
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the site's order. */
 export function liveNetworks(): { network: Network; name: string; line: string }[] {

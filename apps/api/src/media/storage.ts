@@ -265,9 +265,10 @@ export function createStorage(config: StorageConfig) {
      * Storage's own answer for a file, to pass on as it streams: all of it, or a range of bytes (a video player
      * asks for ranges, and Safari plays nothing without them). `null` when nothing is there.
      */
-    async read(key: string, range?: { start: number; end?: number }): Promise<Response | null> {
+    async read(key: string, range?: { start: number; end?: number }, signal?: AbortSignal): Promise<Response | null> {
       const headers: Record<string, string> = range ? { range: `bytes=${range.start}-${range.end ?? ''}` } : {};
-      const answer = await client.fetch(address(key), { headers, signal: AbortSignal.timeout(FILE_CALL_MS) });
+      const clock = AbortSignal.timeout(FILE_CALL_MS);
+      const answer = await client.fetch(address(key), { headers, signal: signal ? AbortSignal.any([signal, clock]) : clock });
       if (answer.status === 404) {
         if (/NoSuchBucket/.test(await answer.text().catch(() => ''))) throw new StorageFailure(404, 'read (no such bucket)');
         return null;
