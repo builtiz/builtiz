@@ -9,3 +9,5 @@ export const MAILER = Symbol('MAILER');
 export const STATUS_KEPT_MS = Symbol('STATUS_KEPT_MS');
 export const NETWORKS = Symbol('NETWORKS');
 export const ANALYTICS_SWITCH = Symbol('ANALYTICS_SWITCH');
+/** Where uploaded files are kept, or null on a copy with no storage settings (text only). */
+export const STORAGE = Symbol('STORAGE');

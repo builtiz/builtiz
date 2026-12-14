@@ -11,6 +11,7 @@ import {
   disconnectQuestion,
   emptiesPassword,
   FAILED_LINE,
+  tooManyImages,
   fieldOf,
   formKind,
   formWords,
@@ -618,5 +619,23 @@ describe('a post Builtiz was more than 24 hours late with', () => {
   it('failed after a day of tries, it names the network', () => {
     const failed = post({ network: 'mastodon', state: 'failed', problem: 'network_unreachable', socialAccount: { id: 'm', network: 'mastodon', handle: 'maya@one.example', name: '', state: 'connected' } });
     expect(postLine(failed).words).toBe('Builtiz could not post this on Mastodon for 24 hours. Nothing was posted. Pick a time and schedule it again.');
+  });
+
+  it('failed for an image that changed or is gone, it says so and what to do', () => {
+    const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_changed', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe('An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.');
+  });
+
+  it('failed for an image that cannot be made small enough, it names the network and asks for a smaller one', () => {
+    const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_too_large', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe("Builtiz couldn't make an image small enough for Bluesky. Nothing was posted. Use a smaller image, then schedule it again.");
+  });
+
+  it('failed for images the network does not take, it says Builtiz\'s rule, never that the network refused', () => {
+    const many = post({ network: 'bluesky', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(many).words).toBe('Bluesky takes up to 4 images in a post. Nothing was posted. Remove some, then schedule it again.');
+    expect(tooManyImages('Bluesky', 1)).toBe('Bluesky takes up to 1 image in a post. Nothing was posted. Remove some, then schedule it again.');
+    const none = post({ network: 'x', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' } });
+    expect(postLine(none).words).toBe("Builtiz can't post images on X yet. Nothing was posted. Remove the images, then schedule it again.");
   });
 });

@@ -25,6 +25,9 @@ import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
+import { backUpFiles, removeOldBackups } from './media/backup.js';
+import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
+import { storageFromEnv } from './media/storage.js';
 
 /**
  * The always-on publishing worker. Same image as the API, different command.
@@ -88,6 +91,9 @@ async function main(): Promise<void> {
     if (owner) networks.onHeld = (held, detail) => emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
+  // Read before the first post is taken: a post with images reads its files from here.
+  const storage = storageFromEnv();
+  networks.storage = storage;
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
   // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
@@ -106,6 +112,12 @@ async function main(): Promise<void> {
     const result = await reportedJob('check', () => checkPost(deps, postId), endedByStop);
     console.log(`[worker] check ${postId}: ${result}`);
   });
+  // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.
+  if (storage) {
+    await queue.startMediaWorker(async ({ mediaId }) => {
+      await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);
+    });
+  }
   // The payment provider's webhooks (BILLING on): each recorded event's job reads the provider and applies its state.
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
   const billingDeps = paddle && networks.billing ? { db, queue, billing: networks.billing, provider: paddle.provider } : undefined;
@@ -170,6 +182,24 @@ async function main(): Promise<void> {
         if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'billing' });
+      }
+    }
+    // Files: uploads never finished, images nothing has used for 30 days, then the stored files of what was deleted.
+    if (storage) {
+      try {
+        const files = await sweepMedia({ db, storage });
+        const removed = await removeDeletedFiles({ db, storage });
+        if (files.unfinished > 0 || files.unused > 0 || removed > 0) console.log(`[worker] unfinished uploads removed: ${files.unfinished}, unused images deleted: ${files.unused}, stored files removed: ${removed}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'media' });
+      }
+      // The second copy (STORAGE_BACKUP_BUCKET set): once a night, files not yet copied; and copies whose 7 days ended.
+      try {
+        const copy = await backUpFiles({ db, storage });
+        const ended = await removeOldBackups({ db, storage });
+        if (copy.copied > 0 || copy.missing > 0 || ended > 0) console.log(`[worker] files copied to the backup bucket: ${copy.copied}, not in the main bucket: ${copy.missing}, still to copy: ${copy.finished ? 'none' : 'some'}, old copies removed: ${ended}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'media' });
       }
     }
     const reminded = (await remind?.()) ?? 0;

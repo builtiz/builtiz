@@ -14,6 +14,7 @@ import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
 import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
+import { storageFromEnv } from './media/storage.js';
 
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
@@ -24,6 +25,8 @@ async function main(): Promise<void> {
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const signInConfig = readSignInConfig(process.env);
   const networks = await loadNetworks();
+  // Where uploaded images are kept; none set: this copy runs text only.
+  const storage = storageFromEnv();
   // Live billing's alarms reach a person only through error reports: no start without them.
   liveNeedsErrorReports(networks.billing, errorReportsOn());
   // What accounts do, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
@@ -43,7 +46,7 @@ async function main(): Promise<void> {
   const deleter = deleterFromEnv(process.env);
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
   const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
-  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}) });
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(storage ? { storage } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

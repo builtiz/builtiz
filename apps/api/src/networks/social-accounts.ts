@@ -1,4 +1,5 @@
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
+import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
@@ -50,8 +51,12 @@ export interface Networks {
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
   prepareMs?: number;
+  /** Tests only: how long a post's images may take in all, in place of 150 seconds. */
+  imagesMs?: number;
   /** Plans and their limits (BILLING, `billing/plans.ts`). Undefined: billing is off, and nothing counts a plan. */
   billing?: Billing | undefined;
+  /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */
+  storage?: Storage | null | undefined;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;

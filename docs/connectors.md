@@ -214,6 +214,27 @@ Built 8 Dec 2026 (`packages/connectors/src/discord/`) against a stand-in (`testi
 
 **Still not confirmed on Discord:** whether Discord's page offers forum channels for `webhook.incoming` (a send there is refused and held, as above); that a deleted webhook answers 404 with 10015; that the Developer Terms and Policy (unread here: their pages refused automated reads) allow keeping the webhook as Builtiz does.
 
+## Images (13 Dec 2026)
+
+A network takes images once its `rules.ts` has `images` (how many, the most bytes of one, the description's length, whether a GIF is taken, and `keptSeconds` where the network keeps an upload). Until then a post with images is not scheduled to it. The engine's part (`apps/api/src/media/send-media.ts`, `network-router.ts`) is the same for every network:
+
+- **Before the post is armed** the engine reads each file from storage, compares it with what was checked at its upload (the size and storage's own mark of the bytes) and makes it fit the network's `maxBytes` (a JPEG at a lower quality, then smaller). A file that changed or is gone fails the post (`image_changed`), and one that cannot be made to fit fails it with `image_too_large`, before any call to the network. A post that an earlier try already put on the network reads no file and uploads nothing.
+- **`prepare` uploads.** It is given `content.media`, in the post's order: each image's bytes, or `networkMediaId` when an upload saved earlier is still fresh. An upload that fails answers `not_sent` (or `limited`, `auth`, `rejected`), never a post without the image. Uploads run on `uploadSignal` (the job's clock), not on the extras' 30 seconds. A pass that ended at an upload is renewed once and the post prepared again.
+- **An upload the network keeps** is answered as `uploads` and saved on `post_media` before the create; a retry within `keptSeconds` uses it again. A create refused because the network forgot an upload answers `not_sent` with `staleMedia`: the saved uploads are forgotten and the next try uploads again.
+- **A read-back by words** is given `imageCount`, and takes a post as ours only when it holds as many images.
+
+| Network | Images | What it does |
+|---|---|---|
+| Bluesky | 4, 2,000,000 bytes each, no GIF, description up to 2,000 characters | `com.atproto.repo.uploadBlob` per image in `prepare`, then `app.bsky.embed.images` with each image's `alt` and `aspectRatio`. One embed per post: with images there is no link preview. Nothing is kept for a retry (Bluesky deletes an upload no post uses "within a time window (eg, minutes)"), so every try uploads again, and a create answered `BlobNotFound` is not sent. Read 13 Dec 2026 from Bluesky's schema and published server code; the description's 2,000 is its own app's limit (the schema states none). Not yet checked on real Bluesky. |
+
+**Schedule again.** A post scheduled again is a new post with a key of its own. On a network read by key (`check: 'exact'`), before a post that replaces an earlier one is armed for the first time, the engine reads the network once for each earlier post of the same draft and account that failed or was set aside after a try that may have reached the network, by that post's own key, time and image count. One that is there after all becomes this post: in one step, before anything is armed, the new post takes its key, words and images (`takeEarlier`), so it shows what went out and a stop after the arm is found by the check; nothing is sent again. One the network cannot speak for sends the new post to `unclear` for the person; a read that fails sends nothing and the next try reads again. An earlier post read as absent once nothing of it can still land (`LATE_SUCCESS_MINUTES` after its last try) is marked (`posts.found_absent_at`) and never read for again. An earlier post the person said is not there (`not_on_network`) is settled by their answer and not read for. Posts with or without images get this read; a network read by words does not get it here: on one whose rules ask for it (`readAgainBeforeNewPost`, Mastodon), the network is read when the person presses Schedule again, Move to drafts or Approve all, or an assistant schedules (`read-before-new-post.ts`), so the same post is never read twice; X, read by words with no such rule, is not read for again, as before.
+
+**The test network** takes images by its own rules (`RULES.test`): the files are read and compared before the try is armed, as for a real network, and the stand-in records each image's id, description, type and size. With `FAKE_NETWORK_URL` set, the files are checked but the words alone are sent.
+
+**The shared suite** (`apps/api/test/connector-suite.ts`): `describeConnector(name, makeHarness, { images: true })` with `images` on the harness runs eight image cases against a network (upload then one create in order with descriptions, a failed upload, a lost answer, a post already there, an unclear send, a forgotten upload, a kept upload after a limit, a changed file). A guard fails when the option disagrees with the connector's rules; a network without images shows one skipped case by name and proves a post with images is failed before the network is called. A new network's image work starts by turning the option on.
+
+Tests: `apps/api/test/send-images.test.ts` (the engine, on the fake connector), `bluesky-images.test.ts` (against the stand-in), `test-network-images.test.ts`, `schedule-again-images.test.ts`, and the suite's image cases in `connectors.test.ts`.
+
 ## The contract
 
 `packages/connectors/src/contract.ts`. A connector never touches the database or the queue, and never logs. It is given what it needs (the account, its sign-in, an HTTP client) and answers in the shapes the contract names.
@@ -262,4 +283,4 @@ A 500 on a used key looks the same as a real server fault, so the answer alone n
 
 ## Later, each its own brief
 
-Images (they need object storage first), Bluesky's own sign-in page, results, the clean-up 30 days after a disconnect, LinkedIn Pages (the vetted Community Management API), mentions of LinkedIn people (a self-serve app cannot look people up).
+Images on each network but Bluesky (the section above says how one is added), Bluesky's own sign-in page, results, the clean-up 30 days after a disconnect, LinkedIn Pages (the vetted Community Management API), mentions of LinkedIn people (a self-serve app cannot look people up).

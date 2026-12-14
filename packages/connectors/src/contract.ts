@@ -54,6 +54,18 @@ export const PROBLEMS = [
   'limited_too_late',
   /** Builtiz could not reach the network for 24 hours of tries, each of which sent nothing. The engine's: the post is failed. */
   'network_unreachable',
+  /**
+   * An image of the post is not the file that was checked, or is gone from storage, or cannot be opened. The
+   * engine's, found before any call to the network: the post is failed.
+   */
+  'image_changed',
+  /** An image of the post cannot be made small enough for the network. The engine's, found before any call to the network: the post is failed. */
+  'image_too_large',
+  /**
+   * The post has images the network does not take: none at all, or more than it takes. Builtiz's own rule, a backstop
+   * behind scheduling, found before any call to the network: the post is failed.
+   */
+  'images_not_taken',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -152,7 +164,11 @@ export type Outcome =
    */
   | { kind: 'posted'; externalId: string; url: string; thenReconnect?: boolean }
   /** Provably nothing left this machine, or the network answered before writing anything and trying again is safe. */
-  | { kind: 'not_sent'; detail: string }
+  /**
+   * `staleMedia`: the network refused the create because it no longer knows an upload saved earlier
+   * (`network_media_id`). Nothing was written: the engine forgets the saved uploads, and the next try uploads again.
+   */
+  | { kind: 'not_sent'; detail: string; staleMedia?: boolean }
   /** A definite refusal: it will not work unchanged. */
   | { kind: 'rejected'; problem: Problem; detail: string }
   /**
@@ -292,6 +308,11 @@ export interface PostLookup {
    * Never a reason to look earlier than `sentAfter`.
    */
   triedAt?: Date;
+  /**
+   * How many images the post went out with, when it has any. A network checked by its words takes a post as ours
+   * only when it also holds this many images, so the same words posted by hand with other images are never ours.
+   */
+  imageCount?: number;
 }
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
@@ -374,8 +395,33 @@ export interface PlanCount {
   postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
 }
 
+/**
+ * One image of a post, in the post's order. It comes as its bytes, already checked against what was stored and made
+ * to fit the network's `images.maxBytes`, or as `networkMediaId`: what the network called an earlier upload of it
+ * that is still fresh (`images.keptSeconds`), to be used again without a new upload. Never both.
+ */
+export interface ContentMedia {
+  /** Builtiz's id of the file: what `prepare` names when it answers an upload to save. */
+  id: string;
+  contentType: string;
+  width: number;
+  height: number;
+  /** The image description (the network's "alt text"). May be empty. */
+  description: string;
+  bytes?: Uint8Array;
+  networkMediaId?: string;
+}
+
 export interface Content {
   text: string;
+  /** The post's images, when it has any. Only a connector whose rules have `images` is given them. */
+  media?: ContentMedia[];
+}
+
+/** An upload `prepare` made that the network keeps for a while: saved before the create, and used again by a retry while fresh. */
+export interface SavedUpload {
+  id: string;
+  networkMediaId: string;
 }
 
 /**
@@ -510,13 +556,20 @@ export interface Connector {
    * post. It answers an `Outcome` only to say the post cannot be sent. `postKey`: the network named the post
    * itself (Threads: the container's id); the engine saves it before `publish`, in place of its own key, and it is
    * what a check reads. `postKey` here is the key saved so far.
+   *
+   * Images: an upload that is separate from the create happens here, so nothing is uploaded after the post is armed.
+   * An upload that fails answers `not_sent` (or `limited`, `auth`), never a post without its image. `signal` is the
+   * clock of the extras (30 seconds between them); an upload runs on `uploadSignal`, the job's own, so slow extras
+   * never cut an upload short. `uploads`: what the network called each new upload, where it keeps them
+   * (`images.keptSeconds`); the engine saves them before the create.
    */
   prepare(
     ctx: CallContext,
     content: Content,
     signal?: AbortSignal,
     postKey?: string,
-  ): Promise<{ prepared: Prepared; postKey?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
+    uploadSignal?: AbortSignal,
+  ): Promise<{ prepared: Prepared; postKey?: string | undefined; uploads?: SavedUpload[] | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
   /**
    * A network that builds the post first and asks Builtiz to wait until it is ready (`publishWaitSeconds`, Threads'
    * container): the wait happens here, after `prepare` and before anything is armed, on a clock of its own, so
@@ -544,5 +597,5 @@ export interface Connector {
    * there are more than it reads, `cannot_check`, and the person is asked. A network without it cannot say. Throws on a
    * read that failed.
    */
-  findPostByWords?(ctx: CallContext, lookup: Pick<PostLookup, 'text' | 'sentAfter'>): Promise<Found | 'absent' | 'cannot_check'>;
+  findPostByWords?(ctx: CallContext, lookup: Pick<PostLookup, 'text' | 'sentAfter' | 'imageCount'>): Promise<Found | 'absent' | 'cannot_check'>;
 }

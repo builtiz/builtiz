@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -35,6 +35,29 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', `drafts/${ID}/schedule`)).toBe(`/api/drafts/${ID}/schedule`);
     expect(forwarded('GET', `drafts/${ID}/schedule`)).toBe('refused 404');
     expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
+  });
+
+  it('passes on the image calls: start an upload, say it is done, read it, its file, and delete it', () => {
+    expect(planCall(call('POST', 'media'))).toEqual({ kind: 'forward', path: '/api/media', hasBody: true, search: 'none' });
+    expect(planCall(call('POST', `media/${ID}/done`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/done`, hasBody: true, search: 'none' });
+    expect(planCall(call('GET', `media/${ID}`))).toEqual({ kind: 'forward', path: `/api/media/${ID}`, hasBody: false, search: 'none' });
+    // The file is the one answer that is not JSON: an image, passed back only as an image.
+    expect(planCall(call('GET', `media/${ID}/file`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/file`, hasBody: false, search: 'none', answers: 'image' });
+    expect(planCall(call('DELETE', `media/${ID}`))).toEqual({ kind: 'forward', path: `/api/media/${ID}`, hasBody: false, search: 'none' });
+    expect(forwarded('GET', 'media')).toBe('refused 404');
+    expect(forwarded('GET', 'media/not-an-id')).toBe('refused 404');
+    expect(forwarded('POST', `media/${ID}/file`)).toBe('refused 404');
+    expect(forwarded('GET', `media/${ID}/done`)).toBe('refused 404');
+    expect(forwarded('GET', `media/${ID}/file/more`)).toBe('refused 404');
+    expect(forwarded('PATCH', `media/${ID}`)).toBe('refused 404');
+    // A change: refused from another site or without the page header.
+    expect(forwarded('POST', 'media', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('DELETE', `media/${ID}`, { fetchSite: 'cross-site' })).toBe('refused 403');
+  });
+
+  it('passes back as an image only what is one Builtiz stores', () => {
+    expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG'].map(isStoredImage)).toEqual([true, true, true, true]);
+    expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', null].map(isStoredImage)).toEqual([false, false, false, false, false]);
   });
 
   it("passes on a whole post's calls: where it posts, Move to drafts and Update post, with their bodies", () => {

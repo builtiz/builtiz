@@ -24,6 +24,8 @@ const COLLECTION = 'app.bsky.feed.post';
 /** One create call never waits longer than this. */
 const CREATE_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 10_000;
+/** One image of up to 2,000,000 bytes, on a slow line. */
+const UPLOAD_TIMEOUT_MS = 60_000;
 /** A preview image may be this large (Bluesky's limit for the image of a link preview). */
 const PREVIEW_IMAGE_BYTES = 1_000_000;
 /** The most mentions looked up for one post. */
@@ -201,7 +203,7 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       }
     },
 
-    async prepare(ctx, content, signal) {
+    async prepare(ctx, content, signal, _postKey, uploadSignal) {
       if (overLimit('bluesky', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Bluesky takes' };
       const marks = findMarks(content.text);
       const facets: unknown[] = [];
@@ -219,6 +221,36 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       }
       const record: Record<string, unknown> = { $type: COLLECTION, text: content.text };
       if (facets.length > 0) record.facets = facets;
+
+      // The post's images. A Bluesky post holds one embed, so a post with images has no link preview (its link stays
+      // a link). Each image is uploaded here, before the create; one that does not go up stops the post: it is never
+      // sent without an image the person approved.
+      const images: unknown[] = [];
+      for (const image of content.media ?? []) {
+        if (!image.bytes) return { kind: 'not_sent', detail: 'an image came without its bytes' };
+        let upload: HttpAnswer;
+        try {
+          upload = await ctx.http.request({
+            method: 'POST',
+            url: xrpc(ctx.account, 'com.atproto.repo.uploadBlob'),
+            headers: { ...bearer(ctx.secrets.accessJwt), 'content-type': image.contentType },
+            bytes: image.bytes,
+            timeoutMs: UPLOAD_TIMEOUT_MS,
+            maxBytes: 100_000,
+            ...(uploadSignal ? { signal: uploadSignal } : {}),
+          });
+        } catch (error) {
+          // No post is made by an upload, so a lost answer is safe to try again.
+          return { kind: 'not_sent', detail: `upload: ${error instanceof Error ? error.message : String(error)}` };
+        }
+        const blob = upload.status === 200 ? body(upload).blob : undefined;
+        if (!blob) return classifyUpload(upload, ctx.now());
+        images.push({ alt: image.description, image: blob, aspectRatio: { width: image.width, height: image.height } });
+      }
+      if (images.length > 0) {
+        record.embed = { $type: 'app.bsky.embed.images', images };
+        return { prepared: { record } };
+      }
 
       // The link preview, for the first link. Bluesky builds none itself. A page that gives nothing means no preview.
       const first = marks.find((mark) => mark.kind === 'link');
@@ -301,7 +333,7 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
      * the post's time, every post Builtiz could have made for it has been seen. "Absent" is answered only then, or at
      * the end of the account's records; an answer out of that order, or more records than are read, is "cannot say".
      */
-    async findPostByWords(ctx, { text, sentAfter }): Promise<Found | 'absent' | 'cannot_check'> {
+    async findPostByWords(ctx, { text, sentAfter, imageCount }): Promise<Found | 'absent' | 'cannot_check'> {
       const floor = tidFloor(sentAfter.getTime() - KEY_CLOCK_SLACK_MS);
       let cursor: string | undefined;
       let last: string | undefined;
@@ -318,14 +350,21 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         if (answer.status !== 200) throw new Error(`read ${detail(answer)}`);
         const { records, cursor: next } = body(answer) as { records?: unknown; cursor?: unknown };
         if (!Array.isArray(records)) throw new Error('read answered no list of records');
-        for (const one of records as Array<{ uri?: unknown; value?: { text?: unknown; createdAt?: unknown } }>) {
+        for (const one of records as Array<{ uri?: unknown; value?: { text?: unknown; createdAt?: unknown; embed?: { $type?: unknown; images?: unknown } } }>) {
           const rkey = typeof one.uri === 'string' ? one.uri.split('/').pop() ?? '' : '';
           // Not newest key first: the rule this read stands on does not hold for this answer.
           if (!rkey || (last !== undefined && rkey >= last)) return 'cannot_check';
           last = rkey;
           if (rkey < floor) return 'absent';
           const made = typeof one.value?.createdAt === 'string' ? Date.parse(one.value.createdAt) : NaN;
-          if (one.value?.text === text && Number.isFinite(made) && made >= sentAfter.getTime() - MADE_CLOCK_SLACK_MS) return found(ctx.account, rkey);
+          const embed = one.value?.embed;
+          const held = embed?.$type === 'app.bsky.embed.images' && Array.isArray(embed.images) ? embed.images.length : 0;
+          if (one.value?.text === text && Number.isFinite(made) && made >= sentAfter.getTime() - MADE_CLOCK_SLACK_MS) {
+            // The copy this read stands on may be older than the person's last change to the post's images, so
+            // another count is not proof the post is not ours: the person is asked, never told it is missing.
+            if (held !== (imageCount ?? 0)) return 'cannot_check';
+            return found(ctx.account, rkey);
+          }
         }
         // The end of the account's records.
         if (records.length === 0 || typeof next !== 'string' || !next) return 'absent';
@@ -361,5 +400,25 @@ export function classifyCreate(answer: HttpAnswer, account: NetworkAccount, post
   if (answer.status === 401 || name === 'AuthMissing' || name === 'AuthenticationRequired') {
     return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
   }
+  // An upload this post names is no longer there (read 13 Dec 2026 from Bluesky's published server code: "Could not
+  // find blob", `BlobNotFound`; an upload no post uses is deleted after some minutes). Nothing was written, and the
+  // next try uploads again.
+  if (name === 'BlobNotFound') return { kind: 'not_sent', detail: text, staleMedia: true };
   return { kind: 'rejected', problem: 'refused', detail: text };
+}
+
+/**
+ * What an answer to an upload that gave no file means for the post. An upload makes no post, so nothing here is
+ * ever "maybe sent": a limit waits, a refused sign-in is the account's, a plain refusal of the file fails the post,
+ * and anything else (a server error, an answer without a file) is tried again.
+ */
+export function classifyUpload(answer: HttpAnswer, now: Date): Exclude<Outcome, { kind: 'posted' }> {
+  const name = errorName(answer);
+  const text = `upload: ${detail(answer)}`;
+  if (answer.status === 429) return { kind: 'limited', retryAt: retryAt(answer, now), detail: text };
+  if (name === 'ExpiredToken' || name === 'InvalidToken') return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
+  if (name.startsWith('Account')) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
+  if (answer.status === 401 || name === 'AuthMissing' || name === 'AuthenticationRequired') return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  if (answer.status >= 400 && answer.status < 500 && answer.status !== 408 && answer.status !== 409 && answer.status !== 425) return { kind: 'rejected', problem: 'refused', detail: text };
+  return { kind: 'not_sent', detail: text };
 }

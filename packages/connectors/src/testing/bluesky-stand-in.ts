@@ -20,6 +20,8 @@ export type CreateStep =
   | 'expired'
   | 'limited'
   | 'refused'
+  /** An upload the post names was deleted before the create: refused, and nothing stored. */
+  | 'blob_gone'
   | 'takedown';
 
 export interface StandInAccount {
@@ -37,6 +39,12 @@ export interface BlueskyStandIn {
   creates: number;
   refreshes: number;
   uploads: number;
+  /** Every file uploaded and still kept, by its id: what a post may name. */
+  blobs: Map<string, { size: number; mimeType: string }>;
+  /** The next uploads answer this status and keep nothing. */
+  failUploads(n: number, status?: number): void;
+  /** Every upload no post uses yet is deleted, as Bluesky does after some minutes. */
+  forgetBlobs(): void;
   /** The names of the headers of every call, in order (to check that nothing adds its own, such as a tracing header). */
   headerNames: string[][];
   addAccount(handle: string, appPassword?: string, name?: string): StandInAccount;
@@ -74,6 +82,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
   const live = new Map<string, { did: string; kind: 'access' | 'refresh' }>();
   const script: CreateStep[] = [];
   let failingReads = 0;
+  let failingUploads = { n: 0, status: 502 };
 
   const pass = (did: string, kind: 'access' | 'refresh') => {
     const seconds = kind === 'access' ? (options.accessSeconds ?? 7200) : 90 * 86_400;
@@ -98,6 +107,9 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
     creates: 0,
     refreshes: 0,
     uploads: 0,
+    blobs: new Map(),
+    failUploads: (n, status = 502) => void (failingUploads = { n, status }),
+    forgetBlobs: () => stand.blobs.clear(),
     headerNames: [],
     addAccount(handle, appPassword = 'abcd-efgh-ijkl-mnop', name = '') {
       const account = { handle, did: didFor(handle), appPassword, name };
@@ -195,8 +207,16 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
         }
         case 'com.atproto.repo.uploadBlob': {
           if (!bearer(req, 'access')) return send(res, 400, { error: 'ExpiredToken', message: 'Token has expired' });
+          if (failingUploads.n > 0) {
+            failingUploads.n -= 1;
+            return failingUploads.status === 429
+              ? send(res, 429, { error: 'RateLimitExceeded', message: 'Rate Limit Exceeded' }, { 'ratelimit-reset': String(Math.floor(Date.now() / 1000) + 600), 'retry-after': '600' })
+              : send(res, failingUploads.status, { error: failingUploads.status >= 500 ? 'UpstreamFailure' : 'InvalidRequest', message: 'upload failed' });
+          }
           stand.uploads += 1;
-          return send(res, 200, { blob: { $type: 'blob', ref: { $link: `bafkrei${stand.uploads}` }, mimeType: req.headers['content-type'], size: raw.length } });
+          const link = `bafkrei${stand.uploads}`;
+          stand.blobs.set(link, { size: raw.length, mimeType: String(req.headers['content-type'] ?? '') });
+          return send(res, 200, { blob: { $type: 'blob', ref: { $link: link }, mimeType: req.headers['content-type'], size: raw.length } });
         }
         case 'com.atproto.repo.createRecord': {
           stand.creates += 1;
@@ -207,9 +227,25 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
             return send(res, 429, { error: 'RateLimitExceeded', message: 'Rate Limit Exceeded' }, { 'ratelimit-reset': String(Math.floor(Date.now() / 1000) + 600), 'retry-after': '600' });
           }
           if (step === 'refused') return send(res, 400, { error: 'InvalidRequest', message: 'Record/text must not be longer than 300 graphemes' });
+          if (step === 'blob_gone') return send(res, 400, { error: 'BlobNotFound', message: 'Could not find blob: bafkrei' });
           if (step === 'takedown') return send(res, 401, { error: 'AccountTakedown', message: 'Account has been taken down' });
           if (step === 'error_unsent') return send(res, 502, { error: 'UpstreamFailure', message: 'Upstream Failure' });
           const { repo, rkey, record } = input();
+          // Images are checked when the post names them, as Bluesky does: 4 at most, each an image of at most
+          // 2,000,000 bytes with a description, and each an upload the server still keeps. The first two refusals'
+          // exact words are not read from Bluesky (its documentation does not give them); `BlobNotFound` is, from
+          // its published server code.
+          const embed = (record as { embed?: { $type?: string; images?: Array<{ alt?: unknown; image?: { ref?: { $link?: string } } }> } } | undefined)?.embed;
+          if (embed?.$type === 'app.bsky.embed.images') {
+            const images = Array.isArray(embed.images) ? embed.images : [];
+            if (images.length === 0 || images.length > 4) return send(res, 400, { error: 'InvalidRequest', message: 'Invalid app.bsky.feed.post record: Record/embed/images must not have more than 4 elements' });
+            for (const image of images) {
+              if (typeof image.alt !== 'string') return send(res, 400, { error: 'InvalidRequest', message: 'Invalid app.bsky.feed.post record: Record/embed/images/0 must have the property "alt"' });
+              const blob = stand.blobs.get(image.image?.ref?.$link ?? '');
+              if (!blob) return send(res, 400, { error: 'BlobNotFound', message: `Could not find blob: ${image.image?.ref?.$link ?? ''}` });
+              if (blob.size > 2_000_000 || !blob.mimeType.startsWith('image/')) return send(res, 400, { error: 'InvalidRequest', message: 'This file is too large or not an image' });
+            }
+          }
           // A key already used answers a plain server error and stores nothing, as the published server code does.
           if (stand.recordsOf(String(repo), String(rkey)) > 0) return send(res, 500, { error: 'InternalServerError', message: 'Internal Server Error' });
           stand.records.push({ did: String(repo), rkey: String(rkey), record: record as Record<string, unknown> });

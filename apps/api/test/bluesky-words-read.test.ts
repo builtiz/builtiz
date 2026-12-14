@@ -37,6 +37,15 @@ function record(text: string, at: Date, rkey = tidFloor(at.getTime())) {
 const find = (text: string, sentAfter = due) => connector.findPostByWords!(ctx, { text, sentAfter });
 
 describe("Bluesky's read by words", () => {
+  it('takes the same words as the post only with as many images as the post has; with another number it cannot say', async () => {
+    const withImages = record('Shipped today', new Date(due.getTime() + 2_000));
+    stand.records.at(-1)!.record.embed = { $type: 'app.bsky.embed.images', images: [{ alt: '', image: {} }, { alt: '', image: {} }] };
+    // Never "absent": the restored copy may be older than the person's last change to the images.
+    expect(await find('Shipped today')).toBe('cannot_check');
+    expect(await connector.findPostByWords!(ctx, { text: 'Shipped today', sentAfter: due, imageCount: 1 })).toBe('cannot_check');
+    expect(await connector.findPostByWords!(ctx, { text: 'Shipped today', sentAfter: due, imageCount: 2 })).toMatchObject({ url: `https://bsky.app/profile/${did}/post/${withImages}` });
+  });
+
   it('finds the post made after its time, with its address', async () => {
     record('An older post', new Date(due.getTime() - 5 * HOUR));
     const rkey = record('Shipped today', new Date(due.getTime() + 2_000));

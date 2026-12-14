@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Draft, DraftVersions, Post } from '@builtiz/contracts';
-import { chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, type KeptText, type SaverDeps } from './draft-saver';
+import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, Post, SocialNetwork } from '@builtiz/contracts';
+import { choiceChange, choicesFor, chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, sameChoices, sameMedia, type KeptText, type SaverDeps } from './draft-saver';
+
+/** A checked image, as the API answers one on a draft. */
+const image = (id: string, description = ''): AttachedMedia => ({ id, kind: 'image', url: `/api/media/${id}/file`, description, contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000 });
 
 class Problem extends Error {
   constructor(readonly status: number) {
@@ -13,7 +16,7 @@ function fakeApi() {
   const drafts = new Map<string, Draft>();
   const calls: string[] = [];
   /** What each save sent. */
-  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; revision: number }> = [];
+  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; revision: number }> = [];
   let failNext: { status: number; call?: string } | null = null;
   let hold: Promise<void> | null = null;
   let loseAnswer = false;
@@ -81,7 +84,7 @@ function fakeApi() {
         }
         return { draft: { ...draft }, existed: false };
       },
-      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; revision: number }) {
+      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; revision: number }) {
         calls.push(`save ${id} r${change.revision}`);
         sent.push(change);
         await maybeHold();
@@ -94,7 +97,13 @@ function fakeApi() {
           if (words === null) delete versions[network];
           else versions[network] = words;
         }
-        const next = { ...draft, title: change.title, text: change.text, versions, revision: draft.revision + 1, updatedAt: stamp() };
+        const media = change.media ? change.media.map((one) => image(one.id, one.description)) : draft.media ?? [];
+        const mediaChoices: MediaChoices = { ...(draft.mediaChoices ?? {}) };
+        for (const [network, choice] of Object.entries(change.mediaChoices ?? {}) as Array<[SocialNetwork, MediaChoice | null]>) {
+          if (choice === null) delete mediaChoices[network];
+          else mediaChoices[network] = choice;
+        }
+        const next = { ...draft, title: change.title, text: change.text, versions, media, mediaChoices, revision: draft.revision + 1, updatedAt: stamp() };
         drafts.set(id, next);
         return { ...next };
       },
@@ -1018,5 +1027,117 @@ describe('a draft opened again from what this tab remembers', () => {
     chosenAccountsSaved('d3', ['a', 'b']);
     const again = createDraftSaver({ api: first.server.api, kept: { read: () => null, write: () => undefined, clear: () => undefined }, newId: () => 'x', isNotFound: () => false, isConflict: () => false, storable: (t) => t, storedLength: (t) => t.length, textMax: 50 }, 'd3');
     expect(again.snapshot().socialAccountIds).toEqual(['a', 'b']);
+  });
+});
+
+describe("a draft's images are part of what posts", () => {
+  it('an image added is kept in the browser, saved after the pause as the whole list, and judged saved', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ media: [image('m1')] });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'unsaved', media: [{ id: 'm1' }] });
+    expect(kept.get('a')).toMatchObject({ media: [{ id: 'm1' }], revision: 1 });
+    await settle(800);
+    expect(server.sent).toEqual([{ title: '', text: 'shared', media: [{ id: 'm1', description: '' }], revision: 1 }]);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', revision: 2, media: [{ id: 'm1' }] });
+    expect(kept.size).toBe(0);
+  });
+
+  it('a save that changes no image sends no images, and a description or a new order sends them all', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1'), image('m2')] });
+    await saver.open('a');
+    saver.change({ text: 'shared, more' });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared, more', revision: 1 });
+    saver.change({ media: [image('m1', 'A chart'), image('m2')] });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared, more', media: [{ id: 'm1', description: 'A chart' }, { id: 'm2', description: '' }], revision: 2 });
+    saver.change({ media: [image('m2'), image('m1', 'A chart')] });
+    await settle(800);
+    expect(server.sent.at(-1)?.media?.map((one) => one.id)).toEqual(['m2', 'm1']);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', revision: 4 });
+  });
+
+  it('a new draft with an image and no words is made first, then takes its image', async () => {
+    const { saver, server } = setup();
+    saver.change({ media: [image('m1')] });
+    await settle(800);
+    expect(server.calls).toEqual(['create id-1', 'save id-1 r1']);
+    expect(server.drafts.get('id-1')).toMatchObject({ text: '', media: [{ id: 'm1' }], revision: 2 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', exists: true });
+  });
+
+  it("a network's choice is sent alone when it changes, and as null when it goes back to the first images", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1'), image('m2')] });
+    await saver.open('a');
+    saver.change({ mediaChoices: { x: { mode: 'none' }, bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', mediaChoices: { x: { mode: 'none' }, bluesky: { mode: 'chosen', mediaIds: ['m2'] } }, revision: 1 });
+    saver.change({ mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', mediaChoices: { x: null }, revision: 2 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+  });
+
+  it('removing an image unticks it, and a network with no tick left takes the first images again', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1'), image('m2')], mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] }, x: { mode: 'none' } } });
+    await saver.open('a');
+    saver.change({ media: [image('m1')] });
+    expect(saver.snapshot().mediaChoices).toEqual({ x: { mode: 'none' } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', media: [{ id: 'm1', description: '' }], mediaChoices: { bluesky: null }, revision: 1 });
+    expect(saver.snapshot().saveState).toBe('saved');
+  });
+
+  it('images typed on top of an older save are judged by the API, and kept images differ from the draft read', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1')], revision: 3 });
+    kept.set('a', { id: 'a', title: '', text: 'shared', versions: {}, media: [image('m1', 'Described offline')], mediaChoices: {}, revision: 3 });
+    await saver.open('a');
+    expect(server.sent).toEqual([{ title: '', text: 'shared', media: [{ id: 'm1', description: 'Described offline' }], revision: 3 }]);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', media: [{ description: 'Described offline' }] });
+  });
+
+  it('text kept before images existed says nothing about them: the saved images stay', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1')], revision: 3 });
+    kept.set('a', { id: 'a', title: '', text: 'typed offline', revision: 3 });
+    await saver.open('a');
+    expect(server.sent).toEqual([{ title: '', text: 'typed offline', revision: 3 }]);
+    expect(saver.snapshot().media.map((one) => one.id)).toEqual(['m1']);
+  });
+
+  it('a draft saved elsewhere with other images is not replaced silently', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1')] });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'shared', media: [image('m9')], revision: 2 });
+    saver.change({ media: [image('m1'), image('m2')] });
+    await settle(800);
+    expect(saver.snapshot().saveState).toBe('changed_elsewhere');
+    expect(saver.snapshot().media.map((one) => one.id)).toEqual(['m1', 'm2']);
+    await saver.settle('theirs');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', media: [{ id: 'm9' }] });
+  });
+});
+
+describe('comparing images and choices', () => {
+  it('sameMedia reads order and descriptions; sameChoices reads no choice and `first` as one, and ticks in any order', () => {
+    expect(sameMedia([image('a'), image('b')], [image('a'), image('b')])).toBe(true);
+    expect(sameMedia([image('a'), image('b')], [image('b'), image('a')])).toBe(false);
+    expect(sameMedia([image('a', 'x')], [image('a')])).toBe(false);
+    expect(sameChoices({}, { x: { mode: 'first' } })).toBe(true);
+    expect(sameChoices({ x: { mode: 'chosen', mediaIds: ['a', 'b'] } }, { x: { mode: 'chosen', mediaIds: ['b', 'a'] } })).toBe(true);
+    expect(sameChoices({ x: { mode: 'none' } }, {})).toBe(false);
+  });
+
+  it('choiceChange names only what changed; choicesFor drops ticks of images that are gone', () => {
+    expect(choiceChange({ x: { mode: 'none' } }, { x: { mode: 'none' } })).toBeNull();
+    expect(choiceChange({ x: { mode: 'none' } }, { bluesky: { mode: 'chosen', mediaIds: ['a'] } })).toEqual({ x: null, bluesky: { mode: 'chosen', mediaIds: ['a'] } });
+    expect(choicesFor({ bluesky: { mode: 'chosen', mediaIds: ['a', 'gone'] }, x: { mode: 'chosen', mediaIds: ['gone'] }, mastodon: { mode: 'none' } }, [image('a')])).toEqual({ bluesky: { mode: 'chosen', mediaIds: ['a'] }, mastodon: { mode: 'none' } });
   });
 });
