@@ -411,7 +411,8 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         mediaIds.push(uploaded);
         uploads.push({ id: image.id, networkMediaId: uploaded });
       }
-      return { prepared: { text: content.text, ...(mediaIds.length > 0 ? { mediaIds } : {}) }, ...(uploads.length > 0 ? { uploads } : {}) };
+      const reused = mediaIds.length > uploads.length;
+      return { prepared: { text: content.text, ...(mediaIds.length > 0 ? { mediaIds } : {}), ...(reused ? { reused: true } : {}) }, ...(uploads.length > 0 ? { uploads } : {}) };
     },
 
     async publish(ctx, prepared, postKey, signal): Promise<Outcome> {
@@ -436,7 +437,13 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         if (error instanceof HttpFailure && !error.sent) return { kind: 'not_sent', detail: error.message };
         return { kind: 'unknown', detail: failure(error) };
       }
-      return mastodonOutcome(answer, ctx.now(), ownHosts(hostOf(ctx.account.serverUrl), ctx.account.handle));
+      const outcome = mastodonOutcome(answer, ctx.now(), ownHosts(hostOf(ctx.account.serverUrl), ctx.account.handle));
+      // "Not found or already attached" for an upload saved by an earlier try: the server keeps an unused upload a day
+      // and Builtiz reuses one for 20 hours, so the likelier reason is that an earlier create of ours holds it. That
+      // create may be up (the words read before this try can miss a post the person edited), so this try may have
+      // been sent: never "not sent", which would upload again and post a second time.
+      if (outcome.kind === 'not_sent' && outcome.staleMedia && prepared.reused === true) return { kind: 'unknown', detail: `${outcome.detail} (an upload saved by an earlier try)` };
+      return outcome;
     },
 
     async deletePost(ctx, id) {
@@ -445,8 +452,6 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     },
 
     async findPost(ctx, { text, sentAfter, imageCount }) {
-      // A post of images with no words cannot be told from one the person posted by hand: the person is asked.
-      if (text.trim() === '' && (imageCount ?? 0) > 0) return 'cannot_check';
       const since = sentAfter.getTime() - CLOCK_SLACK_MS;
       const token = ctx.secrets.token ?? '';
       const base = `${ctx.account.serverUrl}/api/v1/accounts/${encodeURIComponent(localId(ctx.account.networkAccountId))}/statuses?limit=40&exclude_reblogs=true`;
@@ -486,6 +491,9 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       // Only a post holding as many images as ours: the same words posted by hand with other images are never ours.
       const images = (status: Record<string, unknown>) => (Array.isArray(status.media_attachments) ? status.media_attachments.length : 0);
       const likely = candidates.filter((status) => images(status) === (imageCount ?? 0) && letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
+      // A post of images with no words cannot be told from one the person posted by hand: with any such post since the
+      // post's time, the person is asked; with none, it is clearly not there.
+      if (text.trim() === '' && (imageCount ?? 0) > 0) return likely.length > 0 ? 'cannot_check' : 'absent';
       if (likely.length > CHECK_SOURCES) throw new Error(`${likely.length} posts with the same words since the post's time: too many to compare`);
       // Then by the post's own words where the server keeps them (`/source`, 3.5 and later).
       const unsure: string[] = [];
@@ -536,14 +544,15 @@ function mediaForm(image: ContentMedia): { body: Uint8Array; contentType: string
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('stopped'));
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => (clearTimeout(timer), reject(new Error('stopped'))), { once: true });
+    const stop = () => (clearTimeout(timer), reject(new Error('stopped')));
+    const timer = setTimeout(() => (signal?.removeEventListener('abort', stop), resolve()), ms);
+    signal?.addEventListener('abort', stop, { once: true });
   });
 
 /**
  * Uploads one image with its description. Answers Mastodon's id for it, or why the post cannot go now. An upload makes
- * no post, so nothing here is ever "maybe sent". A GIF is processed after the answer (202): the server is asked until
- * it is ready, on the job's own clock.
+ * no post, so nothing here is ever "maybe sent". An upload the server processes after its answer (202: a moving GIF
+ * it makes a video, on some servers) is asked about until it is ready, on the job's own clock.
  */
 async function uploadImage(ctx: CallContext, image: ContentMedia, position: number, signal?: AbortSignal): Promise<string | Exclude<Outcome, { kind: 'posted' }>> {
   const form = mediaForm(image);
@@ -612,9 +621,9 @@ export function mastodonOutcome(answer: HttpAnswer, now: Date, own: OwnHosts): O
     return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail };
   }
   if (answer.status === 422) {
-    // An upload this post names is gone (the server deletes one no post uses after a day) or attached elsewhere. The
-    // key is checked before the images, and an earlier create that may have landed is read for before this one, so
-    // nothing of ours holds it: nothing was written, and the next try uploads again (slice-2-images-gaps.md).
+    // An upload this post names is gone (the server deletes one no post uses after a day) or attached elsewhere.
+    // Nothing was written: the next try uploads again. For uploads made in this same try; a create naming one saved
+    // by an earlier try is read for instead (`publish`, slice-2-images-gaps.md).
     if (/not found or already attached/i.test(detail)) return { kind: 'not_sent', detail, staleMedia: true };
     // A GIF the server is still making into a video: tried again in a moment, with the same uploads.
     if (/not finished processing/i.test(detail)) return { kind: 'not_sent', detail };

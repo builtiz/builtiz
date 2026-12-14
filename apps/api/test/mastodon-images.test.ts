@@ -87,6 +87,7 @@ beforeEach(async () => {
   stand.creates = 0;
   stand.uploads = 0;
   stand.forgetRegistrations();
+  stand.advance(-stand.now().getTime() + Date.now());
   me = await api.person();
   accountId = await connect(me);
 });
@@ -168,6 +169,54 @@ describe('a post with images on Mastodon', () => {
     expect(await read(postId(answer))).toMatchObject({ status: 'scheduled', problem: null });
     expect(await send(postId(answer))).toBe('posted');
     expect(held('Old sign-in')).toEqual([['']]);
+  });
+
+  it('a sign-in from before images still posts words; once an image post holds the account, its waiting word posts wait too', async () => {
+    stand.dropScope('write:media');
+    const words = await scheduled('Words only', []);
+    expect(await send(postId(words))).toBe('posted');
+    const later = await scheduled('Words, later', []);
+    const image = await scheduled('With an image', [{ id: await stored(await flat(40, 40), 40, 40), description: '' }]);
+    expect(await send(postId(image))).toBe('on_hold');
+    expect(await read(postId(later))).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+    expect(held('Words only')).toEqual([[]]);
+    expect(stand.posts).toHaveLength(1);
+  });
+
+  it('a lost reply, put back and tried again, is found by its words and images: one post, nothing uploaded again', async () => {
+    const answer = await scheduled('Put back', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
+    stand.next('lost_reply');
+    expect(await send(postId(answer))).toBe('unconfirmed');
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
+    expect(await send(postId(answer))).toBe('posted');
+    expect([stand.creates, stand.uploads]).toEqual([1, 1]);
+    expect(held('Put back')).toEqual([['One']]);
+  });
+
+  it('an upload saved by an earlier try that the server calls "already attached" is never uploaded again: the earlier post may be up', async () => {
+    const answer = await scheduled('Edited by hand', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
+    stand.next('lost_reply');
+    expect(await send(postId(answer))).toBe('unconfirmed');
+    // The post landed; the person then edited its words on Mastodon, and the key's hour passed.
+    stand.posts[0]!.text = 'Edited on Mastodon';
+    stand.advance(2 * 3_600_000);
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
+    // The read finds no post with these words; the create names the saved upload, which the edited post holds.
+    expect(await send(postId(answer))).toBe('unconfirmed');
+    expect([stand.creates, stand.uploads, stand.posts.length]).toEqual([2, 1, 1]);
+    // Not sent again on its own: the post waits for the check, never for a new upload.
+    expect(await read(postId(answer))).toMatchObject({ status: 'unconfirmed' });
+    expect(await send(postId(answer))).not.toBe('posted');
+    expect(stand.posts).toHaveLength(1);
+  });
+
+  it('a post of images with no words that the server limited at the create is read as clearly not there, and posts once', async () => {
+    const answer = await scheduled('', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
+    stand.next('limited');
+    expect(await send(postId(answer))).toBe('limited');
+    expect(await send(postId(answer))).toBe('posted');
+    expect(held('')).toEqual([['One']]);
+    expect(stand.uploads).toBe(1);
   });
 
   it('a limit on an upload makes the post wait, and a file the server refuses fails it: neither posts', async () => {

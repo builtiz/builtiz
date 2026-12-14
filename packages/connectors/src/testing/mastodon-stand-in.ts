@@ -23,7 +23,8 @@ import { countMastodon } from '../mastodon/rules.js';
  * disabled), `expired` (401 until the sign-in is next checked with `verify_credentials`: not something Mastodon does
  * on its own, but the shared suite's "the pass ended"), `media_gone` (every upload no post uses is deleted first, as the
  * server's daily clean-up does). Uploads (`POST /api/v2/media`, `write:media`): a GIF answers 202 and is ready after
- * two asks; `failUploads` scripts failed uploads.
+ * two asks (a real server may instead make a moving GIF a video within the upload and answer 200); `failUploads`
+ * scripts failed uploads.
  */
 
 export type MastodonCreateStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'unavailable' | 'refused' | 'disabled' | 'expired' | 'media_gone';
