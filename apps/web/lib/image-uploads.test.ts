@@ -239,6 +239,17 @@ describe('an image on its way to a draft', () => {
     expect(t.ready.map((one) => one.id)).toEqual(['m1']);
   });
 
+  it('an account that holds the most images Builtiz keeps: the file is not added, said in a sentence, with no "Try again"', async () => {
+    const never = async (): Promise<never> => {
+      throw new Error('not called');
+    };
+    const t = setup({ api: { start: async () => Promise.reject(new Problem(507)), put: never, done: never, read: never, remove: async () => undefined } });
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    const [tile] = t.uploads.snapshot();
+    expect(tile).toMatchObject({ state: 'refused', canRetry: false, problem: "a.jpg wasn't added: your account holds the most images Builtiz keeps, 2,000 or 5 GB. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it." });
+  });
+
   it('sends a few files at once, and the next as each finishes', async () => {
     const t = setup({ atOnce: 2 });
     for (const name of ['a.jpg', 'b.jpg']) t.hold(name);

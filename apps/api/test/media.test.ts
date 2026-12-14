@@ -6,7 +6,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { checkUpload, deleteMedia, OPEN_UPLOADS_MAX, removeDeletedFiles, sweepMedia, uploadKey } from '../src/media/media.js';
+import { checkUpload, deleteMedia, OPEN_UPLOADS_MAX, removeDeletedFiles, STORED_BYTES_MAX, STORED_IMAGES_MAX, sweepMedia, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { saveDraft } from '../src/drafts.js';
@@ -112,6 +112,28 @@ describe('POST /api/media: starting an upload', () => {
     await http().post('/api/media').send({ contentType: 'image/jpeg' }).expect(400);
     await http().post('/api/media').send('nonsense').expect(400);
     expect(await handle.db.select().from(media)).toHaveLength(0);
+  });
+
+  const FULL = "Your account holds the most images Builtiz keeps: 2,000 or 5 GB. Nothing was uploaded. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it.";
+
+  it('keeps at most 2,000 images for one account: a new upload is refused in a sentence, and room comes back as images are deleted', async () => {
+    await handle.db.insert(media).values(Array.from({ length: STORED_IMAGES_MAX }, () => ({ accountId: me.accountId, bytes: 1000, uploadedAt: sql`now()` })));
+    const refused = await http().post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(507);
+    expect(refused.body.message).toBe(FULL);
+    // Nothing was added, and another account is not counted.
+    expect((await handle.db.select().from(media).where(eq(media.accountId, me.accountId))).length).toBe(STORED_IMAGES_MAX);
+    await someoneElse.agent.post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
+    // A refused file holds nothing and is not counted; a deleted one makes room.
+    const [one] = await handle.db.select({ id: media.id }).from(media).where(eq(media.accountId, me.accountId)).limit(1);
+    await handle.db.update(media).set({ deletedAt: sql`now()` }).where(eq(media.id, one!.id));
+    await http().post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
+  });
+
+  it('keeps at most 5 GB of images for one account, counting the new file', async () => {
+    expect(STORED_BYTES_MAX).toBe(5_000_000_000);
+    await handle.db.insert(media).values({ accountId: me.accountId, bytes: STORED_BYTES_MAX - 100, uploadedAt: sql`now()` });
+    expect((await http().post('/api/media').send({ contentType: 'image/png', bytes: 101 }).expect(507)).body.message).toBe(FULL);
+    await http().post('/api/media').send({ contentType: 'image/png', bytes: 100 }).expect(201);
   });
 
   it('lets one account have only so many uploads open at once, and frees room as they finish', async () => {

@@ -352,6 +352,8 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | An image cannot be made small enough for the network | Builtiz couldn't make an image small enough for {Bluesky}. Nothing was posted. Use a smaller image, then schedule it again. |
 | A post has more images than the network takes (a backstop) | {Bluesky} takes {4} images. Nothing was posted. Remove some, then schedule it again. |
 | A post has images where Builtiz sends none (a backstop) | Builtiz can't post images on {X} yet. Nothing was posted. Remove the images, then schedule it again. |
+| Uploading past the most images Builtiz keeps (API) | Your account holds the most images Builtiz keeps: 2,000 or 5 GB. Nothing was uploaded. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it. |
+| … the same, on the file's row in the composer | {name} wasn't added: your account holds the most images Builtiz keeps, 2,000 or 5 GB. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it. |
 | Deleting an image a draft uses | This image is on a draft. Nothing was deleted. Remove it from the draft first. |
 | … one a draft deleted in the last day uses | This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow. |
 | … one a post not yet posted uses | This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first. |

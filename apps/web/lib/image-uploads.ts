@@ -98,6 +98,7 @@ export const notUploaded = (name: string) => `${name} wasn't uploaded. Check you
 export const tooManyAtOnce = (name: string) => `${name} is waiting: too many images are uploading. Try again when they finish.`;
 export const stillChecking = (name: string) => `Builtiz is still checking ${name}. Try again in 1 minute.`;
 export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
+export const storageFull = (name: string) => `${name} wasn't added: your account holds the most images Builtiz keeps, 2,000 or 5 GB. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it.`;
 
 /** Why Builtiz refused a file after checking it, as a sentence with what to do. */
 export function refusedWords(name: string, problem: MediaProblem | null): string {
@@ -246,6 +247,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       if (!current()) return;
       const status = deps.statusOf(problem);
       if (status === 503) refuse(item, NO_STORAGE, false);
+      else if (status === 507) refuse(item, storageFull(item.name), false);
       else if (status === 429) refuse(item, tooManyAtOnce(item.name), true);
       else if (status === 400 || status === 404 || status === 409) {
         // The file never arrived, or Builtiz no longer knows the upload: it is sent again from the start.

@@ -71,23 +71,38 @@ export async function readMedia(db: Reader, accountId: string, id: string): Prom
 export const OPEN_UPLOADS_MAX = 40;
 
 /**
+ * The most images Builtiz keeps for one account, whichever comes first: 2,000 files or 5 GB (coordinator's call, 14
+ * Dec 2026; about $0.08 a month of storage at the cap, far above a solo builder's use). Counted on the account's files
+ * that are not deleted and not refused (a refused file holds nothing). The bytes are those of checked files plus the
+ * new one; an upload still open counts as a file, its size once it is checked.
+ */
+export const STORED_IMAGES_MAX = 2000;
+export const STORED_BYTES_MAX = 5_000_000_000;
+
+/**
  * Starts an upload: a row for the file, and an address the browser can PUT exactly this type and size to.
  * `too_many`: the account already has `OPEN_UPLOADS_MAX` uploads open, so nobody fills storage with files that
  * are never used; the sweep clears unfinished ones after a day. The account's row is locked for the count, so
  * requests sent at once cannot each see room.
  */
-export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType, bytes: number): Promise<MediaUpload | 'too_many'> {
+export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType, bytes: number): Promise<MediaUpload | 'too_many' | 'full'> {
   const row = await inTransaction(db, async ({ db: tx }) => {
     await tx.execute(sql`select 1 from accounts where id = ${accountId} for update`);
-    const [open] = await tx
-      .select({ total: sql<number>`count(*)::int` })
+    const [counts] = await tx
+      .select({
+        open: sql<number>`count(*) filter (where ${media.uploadedAt} is null)::int`,
+        kept: sql<number>`count(*)::int`,
+        bytes: sql<string>`coalesce(sum(${media.bytes}), 0)::text`,
+      })
       .from(media)
-      .where(and(eq(media.accountId, accountId), isNull(media.uploadedAt), isNull(media.deletedAt), isNull(media.problem)));
-    if ((open?.total ?? 0) >= OPEN_UPLOADS_MAX) return undefined;
+      .where(and(eq(media.accountId, accountId), isNull(media.deletedAt), isNull(media.problem)));
+    if ((counts?.kept ?? 0) >= STORED_IMAGES_MAX || Number(counts?.bytes ?? 0) + bytes > STORED_BYTES_MAX) return 'full' as const;
+    if ((counts?.open ?? 0) >= OPEN_UPLOADS_MAX) return undefined;
     const [created] = await tx.insert(media).values({ accountId, kind: 'image' }).returning();
     if (!created) throw new Error('Insert returned no row.');
     return created;
   });
+  if (row === 'full') return 'full';
   if (!row) return 'too_many';
   const uploadUrl = await storage.uploadUrl(uploadKey(row.id), contentType, bytes, UPLOAD_SECONDS);
   return { media: toMedia(row), uploadUrl, contentType, expiresAt: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
