@@ -69,7 +69,7 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
           if (now.length >= DRAFT_IMAGES_MAX) return false;
           const media = [...now, image];
           saverRef.current.change({ media });
-          setSaid(addedSaid(upload.name, media.length, media.length));
+          setSaid(addedSaid(upload.name, media.length, media.length, image.kind));
           return true;
         },
       );
@@ -120,8 +120,8 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
     const image = snap.media[at]!;
     const choices = snap.mediaChoices;
     saverRef.current.change({ media: snap.media.filter((one) => one.id !== id) });
-    setSaid(removedWords(at + 1));
-    say(removedWords(at + 1), {
+    setSaid(removedWords(at + 1, image.kind));
+    say(removedWords(at + 1, image.kind), {
       tone: 'done',
       undo: () => {
         const now = saverRef.current.snapshot();
@@ -138,7 +138,7 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
     const next = movedImage(now, id, to);
     if (from < 0 || next.every((image, index) => image.id === now[index]!.id)) return;
     saverRef.current.change({ media: next });
-    if (!quiet) setSaid(movedSaid(from + 1, to + 1, next.length));
+    if (!quiet) setSaid(movedSaid(from + 1, to + 1, next.length, now[from]!.kind));
   }, []);
 
   const describe = useCallback((id: string, description: string) => {

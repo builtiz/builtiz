@@ -1218,6 +1218,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         phone={phone}
         owner={owner}
         canAdd={imagesOnHere && activeTab === 'shared'}
+        videos={social.videos}
         full={imagesOnHere && activeTab === 'shared' ? fullWords(media.length, DRAFT_IMAGES_MAX) : null}
         onAdd={pickFiles}
         onEmoji={onEmoji}

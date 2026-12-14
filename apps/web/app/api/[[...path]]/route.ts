@@ -92,6 +92,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // A video plays in pieces: the browser asks for a range of the file, and gets that part back (206).
+  const range = plan.answers === 'image' ? request.headers.get('range') : null;
+  if (range && /^bytes=\d*-\d*$/.test(range)) headers.set('range', range);
   // How the browser made the call, in a header of our own: Node's fetch always sends `sec-fetch-mode: cors`, and the
   // sign-in library answers a `cors` call to an assistant's sign-in link with JSON instead of sending the browser on.
   // The API puts the browser's word back (app.module.ts). A browser that says nothing (an older Safari) opens a page.
@@ -133,6 +136,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     return response;
   };
 
+  // The wait covers the answer whole, except a stored file's body: a video may take longer than that to play through.
+  const waited = new AbortController();
+  const timer = setTimeout(() => waited.abort(new DOMException('The operation timed out.', 'TimeoutError')), TIMEOUT_MS);
   try {
     const upstream = await fetch(target, {
       method: request.method,
@@ -141,7 +147,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
       cache: 'no-store',
       // A sign-in at a network ends in a redirect; the browser follows it, not this proxy.
       redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: waited.signal,
     });
     // The browser is told never to guess a type, and only JSON is passed back: nothing answered here can run as a page.
     const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -155,12 +161,18 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
     // A stored image, for its owner's screen: passed back as that image and nothing else, kept by this browser only.
-    if (plan.answers === 'image' && upstream.status === 200 && isStoredImage(upstream.headers.get('content-type'))) {
+    if (plan.answers === 'image' && (upstream.status === 200 || upstream.status === 206) && isStoredImage(upstream.headers.get('content-type'))) {
+      clearTimeout(timer);
       passed.set('content-type', upstream.headers.get('content-type')!.trim().toLowerCase());
       passed.set('cache-control', 'private, max-age=3600');
       passed.set('content-disposition', 'inline');
-      return new Response(upstream.body, { status: 200, headers: passed });
+      for (const name of ['accept-ranges', 'content-range', 'content-length']) {
+        const value = upstream.headers.get(name);
+        if (value) passed.set(name, value);
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: passed });
     }
+    if (plan.answers === 'image' && upstream.status === 416) return new Response(null, { status: 416, headers: passed });
     if (!isJson(upstream.headers.get('content-type'))) return toPage(null) ?? stamped(answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.'));
     const page = toPage(upstream.status);
     if (page) return page;
@@ -168,6 +180,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     return new Response(await upstream.text(), { status: upstream.status, headers: passed });
   } catch (error) {
     return toPage(null) ?? stamped(answer(502, notReachedLine(error)));
+  } finally {
+    // A stored file's body streams on with no wait; every other answer is read whole by now.
+    clearTimeout(timer);
   }
 }
 

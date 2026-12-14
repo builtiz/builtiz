@@ -95,7 +95,7 @@ export function MediaStrip({
   const drop = (quietly = false) => {
     if (!picked) return;
     const now = media.findIndex((image) => image.id === picked.id);
-    if (!quietly && now >= 0 && now !== picked.from) say(movedSaid(picked.from + 1, now + 1, media.length));
+    if (!quietly && now >= 0 && now !== picked.from) say(movedSaid(picked.from + 1, now + 1, media.length, media[now]!.kind));
     setPicked(null);
   };
 
@@ -140,7 +140,7 @@ export function MediaStrip({
       <div
         ref={group}
         role="group"
-        aria-label={ticks ? `Images on ${RULES[network].name}` : 'Images'}
+        aria-label={ticks ? `${videos ? 'Images and videos' : 'Images'} on ${RULES[network].name}` : videos ? 'Images and videos' : 'Images'}
         aria-describedby={hintId}
         className={phone ? 'flex gap-2 overflow-x-auto pb-1' : 'flex flex-wrap gap-2'}
         onBlur={(event) => {
@@ -182,7 +182,7 @@ export function MediaStrip({
                   type="button"
                   role="checkbox"
                   aria-checked={goes}
-                  aria-label={tickName(place, network)}
+                  aria-label={tickName(place, network, image.kind)}
                   aria-disabled={!editable || (!goes && !canTick)}
                   data-tile-button={image.id}
                   onClick={() => {
@@ -211,7 +211,7 @@ export function MediaStrip({
                     type="button"
                     data-tile-button={image.id}
                     tabIndex={rove === image.id ? 0 : -1}
-                    aria-label={tileName(place, media.length, image.description)}
+                    aria-label={tileName(place, media.length, image.description, image.kind)}
                     onFocus={() => setCurrent(image.id)}
                     onPointerDown={(event) => {
                       if (moves && event.button === 0 && event.pointerType !== 'touch') drag.press(image.id, event.clientX, event.clientY);
@@ -237,7 +237,7 @@ export function MediaStrip({
                         if (picked?.id === image.id) drop();
                         else {
                           setPicked({ id: image.id, from: index });
-                          say(pickedUpSaid(place));
+                          say(pickedUpSaid(place, image.kind));
                         }
                       } else if (event.key === 'Escape' && picked?.id === image.id) {
                         // Back where it was; the sheet or panel around the strip stays open.
@@ -245,7 +245,7 @@ export function MediaStrip({
                         event.stopPropagation();
                         keep.current = image.id;
                         onMove(image.id, picked.from, true);
-                        say(putBackSaid(picked.from + 1));
+                        say(putBackSaid(picked.from + 1, image.kind));
                         setPicked(null);
                       } else if ((event.key === 'Delete' || event.key === 'Backspace') && editable) {
                         event.preventDefault();
@@ -394,7 +394,7 @@ function Thumb({ media, className = '' }: { media: AttachedMedia; className?: st
     <>
       <video src={media.url} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
       {typeof media.durationMs === 'number' ? (
-        <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 rounded bg-foreground/80 px-1 text-xs leading-4 text-card tabular-nums group-focus-within/tile:hidden">
+        <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums group-focus-within/tile:hidden">
           {lengthOf(media.durationMs)}
         </span>
       ) : null}

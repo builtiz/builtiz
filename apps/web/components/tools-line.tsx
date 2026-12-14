@@ -17,6 +17,7 @@ export function ToolsLine({
   phone,
   owner,
   canAdd,
+  videos = false,
   full,
   onAdd,
   onEmoji,
@@ -27,6 +28,8 @@ export function ToolsLine({
   owner: string | null;
   /** False where this copy of Builtiz stores no images: the button is not shown. */
   canAdd: boolean;
+  /** This copy of Builtiz takes videos too: the button says so. */
+  videos?: boolean;
   /** Said in place of nothing when the post holds no more: "10 of 10 images". */
   full: string | null;
   onAdd: () => void;
@@ -52,7 +55,7 @@ export function ToolsLine({
       {canAdd ? (
         <Button variant="ghost" size="sm" aria-disabled={full !== null} title={full ?? undefined} className="text-body text-ink-secondary pointer-coarse:h-11 aria-disabled:opacity-50" onClick={() => (full === null ? onAdd() : undefined)}>
           <ImagePlus aria-hidden="true" />
-          <span className={phone ? 'sr-only' : ''}>Add image</span>
+          <span className={phone ? 'sr-only' : ''}>{videos ? 'Add image or video' : 'Add image'}</span>
         </Button>
       ) : null}
       <Popover

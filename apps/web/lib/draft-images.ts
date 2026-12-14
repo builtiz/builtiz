@@ -12,7 +12,7 @@
  */
 
 import { countSeen, imageProblems, imagesByChoice, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
-import type { AttachedMedia, MediaChoices, SocialNetwork } from '@builtiz/contracts';
+import type { AttachedMedia, MediaChoices, MediaKind, SocialNetwork } from '@builtiz/contracts';
 
 /** The part of a draft the image rules read. Missing fields read as no images and no choices. */
 export interface Pictured {
@@ -209,21 +209,24 @@ export function withImageAt<T extends { id: string }>(media: readonly T[], image
 }
 
 /** A tile's name for screen readers: "Image 2 of 4, no description". */
-export function tileName(place: number, total: number, description: string): string {
-  return `Image ${number(place)} of ${number(total)}, ${description.trim() === '' ? 'no description' : `described: ${description.trim()}`}`;
+/** "Image" or "Video": what a tile holds, as its words say it. */
+const Noun = (kind: MediaKind) => (kind === 'video' ? 'Video' : 'Image');
+
+export function tileName(place: number, total: number, description: string, kind: MediaKind = 'image'): string {
+  return `${Noun(kind)} ${number(place)} of ${number(total)}, ${description.trim() === '' ? 'no description' : `described: ${description.trim()}`}`;
 }
 
 /** A tick's name in a network's tab: "Image 2, goes to Bluesky". */
-export const tickName = (place: number, network: SocialNetwork) => `Image ${number(place)}, goes to ${RULES[network].name}`;
+export const tickName = (place: number, network: SocialNetwork, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)}, goes to ${RULES[network].name}`;
 export const notOn = (network: SocialNetwork) => `Not on ${RULES[network].name}`;
 
 /** For screen readers, one line per change of the strip. */
-export const addedSaid = (name: string, place: number, total: number) => `${name} added, image ${number(place)} of ${number(total)}`;
-export const movedSaid = (from: number, to: number, total: number) => `Image ${number(from)} moved to place ${number(to)} of ${number(total)}`;
-export const pickedUpSaid = (place: number) => `Image ${number(place)} picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back.`;
-export const putBackSaid = (place: number) => `Image ${number(place)} is back in place ${number(place)}.`;
-export const removedWords = (place: number) => `Image ${number(place)} removed.`;
-export const sheetTitle = (place: number, total: number) => `Image ${number(place)} of ${number(total)}`;
+export const addedSaid = (name: string, place: number, total: number, kind: MediaKind = 'image') => `${name} added, ${Noun(kind).toLowerCase()} ${number(place)} of ${number(total)}`;
+export const movedSaid = (from: number, to: number, total: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(from)} moved to place ${number(to)} of ${number(total)}`;
+export const pickedUpSaid = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back.`;
+export const putBackSaid = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} is back in place ${number(place)}.`;
+export const removedWords = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} removed.`;
+export const sheetTitle = (place: number, total: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} of ${number(total)}`;
 export const dropWords = (count: number) => (count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images');
 /** The count of the strip once it is full: "10 of 10 images". */
 export const fullWords = (total: number, max: number) => (total >= max ? `${number(total)} of ${number(max)} images` : null);

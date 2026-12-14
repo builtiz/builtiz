@@ -56,8 +56,8 @@ describe('what the proxy passes on', () => {
   });
 
   it('passes back as an image only what is one Builtiz stores', () => {
-    expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG'].map(isStoredImage)).toEqual([true, true, true, true]);
-    expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', null].map(isStoredImage)).toEqual([false, false, false, false, false]);
+    expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG', 'video/mp4'].map(isStoredImage)).toEqual([true, true, true, true, true]);
+    expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', 'video/webm', 'video/quicktime', null].map(isStoredImage)).toEqual([false, false, false, false, false, false, false]);
   });
 
   it("passes on a whole post's calls: where it posts, Move to drafts and Update post, with their bodies", () => {

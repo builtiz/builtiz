@@ -53,12 +53,12 @@ export type Plan =
       path: string;
       hasBody: boolean;
       search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all';
-      /** The one answer that is not JSON: a stored image, for its owner's screen (`isStoredImage`). */
+      /** The one answer that is not JSON: a stored image or video, for its owner's screen (`isStoredImage`). */
       answers?: 'image';
     };
 
-/** The types Builtiz stores an image as (the worker converts every upload to one). Nothing else is passed back as an image: never SVG or a page. */
-const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif']);
+/** The types Builtiz stores a file as (the worker converts every upload to one). Nothing else is passed back as a file: never SVG or a page. */
+const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'video/mp4']);
 export function isStoredImage(contentType: string | null): boolean {
   return contentType !== null && STORED_IMAGE_TYPES.has(contentType.trim().toLowerCase());
 }

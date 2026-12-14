@@ -184,6 +184,15 @@ describe('checking a video on the worker', () => {
     expect([...files().keys()].filter((key) => key.startsWith('videos/'))).toHaveLength(1);
   });
 
+  it('keeps its length on the draft it is added to, read again later', async () => {
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 7_000, width: 1080, height: 1920 }, 2000));
+    await checkVideo(deps(), started.media.id);
+    const draft = (await me.agent.post('/api/drafts').send({}).expect(201)).body as contracts.Draft;
+    await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: started.media.id, description: '' }] }).expect(200);
+    const read = (await me.agent.get(`/api/drafts/${draft.id}`).expect(200)).body as contracts.Draft;
+    expect(read.media).toMatchObject([{ id: started.media.id, kind: 'video', contentType: 'video/mp4', durationMs: 7_000, width: 1080, height: 1920 }]);
+  });
+
   it('refuses what is not a video, one too long and one too short, each with its own reason', async () => {
     const cases: Array<[Buffer, contracts.MediaProblem]> = [
       [Buffer.from('not a video at all'), 'not_a_video'],

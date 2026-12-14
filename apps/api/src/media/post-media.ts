@@ -79,14 +79,14 @@ export async function readPostMedia(db: Reader, postIds: string[]): Promise<Map<
   const answer = new Map<string, AttachedMedia[]>();
   if (postIds.length === 0) return answer;
   const rows = await db
-    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes })
+    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs })
     .from(postMedia)
     .innerJoin(media, eq(media.id, postMedia.mediaId))
     .where(and(inArray(postMedia.postId, postIds), isNull(media.deletedAt)))
     .orderBy(asc(postMedia.position));
   for (const row of rows) {
     const list = answer.get(row.postId) ?? [];
-    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0 });
+    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) });
     answer.set(row.postId, list);
   }
   return answer;
