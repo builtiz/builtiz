@@ -28,6 +28,7 @@ import {
   ASSISTANTS_PROMISE,
   changeAssistant,
   changeLine,
+  choicesFor,
   connectedLine,
   disconnectAssistant,
   disconnectWords,
@@ -196,7 +197,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {disconnectWords(asking.name)}
+                  {disconnectWords(asking.name, asking.address)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -459,7 +460,7 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
             void save();
           }}
         >
-          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} />
+          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(assistant)} />
           {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>

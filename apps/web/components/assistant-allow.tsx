@@ -162,44 +162,8 @@ export function AssistantAllowScreen() {
       {/* Not a form: Enter on a choice must never press Allow. */}
       <div className="flex min-w-0 flex-col gap-4">
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
-        {choice.canPost && emails.ticked !== null ? (
-          <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-4 shrink-0 accent-foreground outline-none pointer-coarse:mt-0"
-              checked={emails.ticked}
-              disabled={waiting !== null}
-              onChange={(event) => setEmails({ read: emails.read, ticked: event.target.checked })}
-            />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-body font-semibold">{EMAIL_SWITCH_LABEL}</span>
-              <span className="text-body text-muted-foreground [overflow-wrap:anywhere]">
-                {emailBoxHint(name)}
-              </span>
-            </span>
-          </label>
-        ) : null}
-        <div className="flex flex-col gap-1.5">
-          <p className="text-body font-semibold">Limits that always apply</p>
-          <ul className="flex flex-col gap-1">
-            {(choice.canPost ? POSTING_LIMITS : [DRAFTS_ONLY_LIMIT]).map((line) => (
-              <li key={line} className="flex items-start gap-2 text-body text-ink-secondary">
-                <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                {line}
-              </li>
-            ))}
-            {noAccountChosen ? (
-              <li className="flex items-start gap-2 text-body text-ink-secondary">
-                <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                It can't post until you choose a social account for it.
-              </li>
-            ) : null}
-            <li className="flex items-start gap-2 text-body text-ink-secondary [overflow-wrap:anywhere]">
-              <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              You can change this or disconnect {name} at any time in Settings, under AI assistants.
-            </li>
-          </ul>
-        </div>
+        <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
+        <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} />
         {message ? <CardMessage tone="problem">{message}</CardMessage> : null}
         <MainButton type="button" waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
           Allow
@@ -209,5 +173,52 @@ export function AssistantAllowScreen() {
         </Button>
       </div>
     </>,
+  );
+}
+
+/** "Email me before an AI assistant posts": the account's setting, shown only with posting chosen and the setting read. */
+export function EmailBeforePostsBox({ name, canPost, emails, onChange, disabled }: { name: string; canPost: boolean; emails: EmailBox; onChange: (box: EmailBox) => void; disabled: boolean }) {
+  if (!canPost || emails.ticked === null) return null;
+  return (
+    <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+      <input
+        type="checkbox"
+        className="mt-0.5 size-4 shrink-0 accent-foreground outline-none pointer-coarse:mt-0"
+        checked={emails.ticked}
+        disabled={disabled}
+        onChange={(event) => onChange({ read: emails.read, ticked: event.target.checked })}
+      />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-body font-semibold">{EMAIL_SWITCH_LABEL}</span>
+        <span className="text-body text-muted-foreground [overflow-wrap:anywhere]">{emailBoxHint(name)}</span>
+      </span>
+    </label>
+  );
+}
+
+/** "Limits that always apply", under the choices of the permission screen and the code screen. */
+export function AllowLimits({ name, canPost, noAccountChosen }: { name: string; canPost: boolean; noAccountChosen: boolean }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-body font-semibold">Limits that always apply</p>
+      <ul className="flex flex-col gap-1">
+        {(canPost ? POSTING_LIMITS : [DRAFTS_ONLY_LIMIT]).map((line) => (
+          <li key={line} className="flex items-start gap-2 text-body text-ink-secondary">
+            <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            {line}
+          </li>
+        ))}
+        {noAccountChosen ? (
+          <li className="flex items-start gap-2 text-body text-ink-secondary">
+            <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            It can't post until you choose a social account for it.
+          </li>
+        ) : null}
+        <li className="flex items-start gap-2 text-body text-ink-secondary [overflow-wrap:anywhere]">
+          <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          You can change this or disconnect {name} at any time in Settings, under AI assistants.
+        </li>
+      </ul>
+    </div>
   );
 }
