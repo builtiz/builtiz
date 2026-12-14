@@ -53,21 +53,24 @@ export interface ProviderTransaction {
   refunded: bigint;
 }
 
+/** An adjustment (a refund, a chargeback, a credit) on a subscription's payment, in Builtiz's words. */
+export interface AdjustmentFacts {
+  subscriptionId: string | null;
+  action: 'refund' | 'credit' | 'chargeback' | 'chargeback_reverse' | 'chargeback_warning' | 'chargeback_warning_reverse' | 'credit_reverse' | 'other';
+  status: 'pending_approval' | 'approved' | 'rejected' | 'reversed' | 'other';
+  /** `full` or `partial`; null when the provider names none. */
+  type: 'full' | 'partial' | null;
+  /** The payment it adjusts, shape-checked; null when the provider names none. */
+  transactionId: string | null;
+}
+
+/** An adjustment as the provider lists it now, with when it last changed there (its approval, for an approved one). */
+export interface ProviderAdjustment extends AdjustmentFacts {
+  at: Date;
+}
+
 /** What an event asks of Builtiz, read from a signed webhook. */
-export type ProviderEvent =
-  | { kind: 'subscription'; subscriptionId: string }
-  /** An adjustment (a refund, a chargeback, a credit) on a subscription's payment. */
-  | {
-      kind: 'adjustment';
-      subscriptionId: string | null;
-      action: 'refund' | 'credit' | 'chargeback' | 'chargeback_reverse' | 'chargeback_warning' | 'chargeback_warning_reverse' | 'credit_reverse' | 'other';
-      status: 'pending_approval' | 'approved' | 'rejected' | 'reversed' | 'other';
-      /** `full` or `partial`; null when the provider names none. */
-      type: 'full' | 'partial' | null;
-      /** The payment it adjusts, shape-checked; null when the provider names none. */
-      transactionId: string | null;
-    }
-  | { kind: 'ignored' };
+export type ProviderEvent = { kind: 'subscription'; subscriptionId: string } | ({ kind: 'adjustment' } & AdjustmentFacts) | { kind: 'ignored' };
 
 /** The envelope of a webhook: its id (each is applied once), type and time. */
 export interface WebhookEnvelope {
@@ -112,6 +115,11 @@ export interface BillingProvider {
   cancelNow(id: string): Promise<ProviderSubscription>;
   /** A payment with its approved refunds. Throws `ProviderError`. */
   transaction(id: string): Promise<ProviderTransaction>;
+  /**
+   * The subscription's approved refunds and chargebacks, the newest first, at most 50 (one answer of the provider's).
+   * Every one names this subscription: an answer wider than what was asked is narrowed here. Throws `ProviderError`.
+   */
+  adjustments(subscriptionId: string): Promise<ProviderAdjustment[]>;
   /** The plan and interval a price stands for, or null for a price Builtiz does not sell. */
   priceOf(priceId: string): { plan: PaidPlan; billingInterval: BillingInterval } | null;
   /** Whether a discount is one of the two founding-member discounts. */
