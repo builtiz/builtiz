@@ -430,9 +430,19 @@ TikTok says "private" for an account only its approved followers see, as the Tik
 | A post with no video or image | TikTok needs a video or images. · Add images, or leave TikTok out (until the engine sends TikTok videos). · Tag: No video or images |
 | A video with images, or two videos | TikTok takes one video, or only images, in a post. · Choose one video or only images for TikTok. |
 
+| TikTok's tab | Posting to TikTok as {nickname} · Photo title (Optional; "{n} of 90") · Who can see it: Everyone, Friends, Followers, Only you (none chosen until the person chooses) · Let people: Comment · Made with AI · Disclose this post, with Your brand (TikTok labels it Promotional content) and Branded content (TikTok labels it Paid partnership) |
+| TikTok's tab, what still stops it | Choose who can see it on TikTok. · Tick Your brand or Branded content to disclose this post. · TikTok doesn't allow branded content that only you can see. · TikTok takes a photo title of up to 90 characters. · On the tab: a dot, read as "TikTok needs a choice" |
+| TikTok's tab, greyed | Comments are off for this account in TikTok. · Branded content can't be seen by you alone on TikTok. · A public account before the approval: Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Turn on "Private account" in the TikTok app, then choose here. |
+| TikTok's tab, the account can't be read | Reading your TikTok account's choices… · Builtiz couldn't read your TikTok account's choices. Try again in a minute. · Try again |
+| The check before Schedule, with TikTok | TikTok's row: {Only you} can see it · Above the button: By posting, you agree to TikTok's Music Usage Confirmation. · With Branded content: By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation. |
+| TikTok scheduled any other way (Approve all, the Calendar, an assistant) | Schedule a TikTok post from the post itself in Builtiz, where TikTok's choices and its declaration are shown. · Open the post in Builtiz and schedule it there. |
+| A scheduled TikTok post changed (Update post, a move to another account) | Builtiz can't change a scheduled TikTok post: TikTok asks you to agree to what it posts. · Move it to drafts, then schedule it again in Builtiz. |
+| "Add to this post" or "Try again" for TikTok | Nothing was scheduled on TikTok. Press Schedule at the foot of the post, where TikTok's declaration is shown. |
+| The account's choices, refused by the API | Builtiz couldn't find this social account. · TikTok ended Builtiz's sign-in. Reconnect TikTok, then choose again. · Builtiz couldn't reach TikTok to read this account's choices. Try again in a minute. |
+
 Each on-hold line above, while the TikTok account needs signing in again, ends "Before that, reconnect TikTok." with a Reconnect button, or, once it is disconnected, "Before that, connect TikTok again." with a Connect again button.
 
-Under the networks to connect, while TikTok has not approved Builtiz (the API's `privateOnly`, from `TIKTOK_AUDITED`): "Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app." It goes away the day `TIKTOK_AUDITED` is on. The TikTok tab says it too, once built.
+Under the networks to connect, while TikTok has not approved Builtiz (the API's `privateOnly`, from `TIKTOK_AUDITED`): "Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app." It goes away the day `TIKTOK_AUDITED` is on. The TikTok tab says it too.
 
 ### Names, tags, bold and italic in the words (13 Dec 2026)
 

@@ -106,14 +106,14 @@ export function TikTokFields({
         </div>
         <Input id={`${ids}-title`} value={title} maxLength={TIKTOK_PHOTO_TITLE_MAX * 2} placeholder="Optional" onChange={(event) => set({ photoTitle: event.target.value })} aria-describedby={`${ids}-count ${ids}-about`} />
         <p id={`${ids}-about`} className="text-xs text-muted-foreground">
-          The words above are the post&apos;s description.
+          {"The words above are the post's description."}
         </p>
       </div>
 
       <fieldset className="flex flex-col gap-1.5">
         <legend className="text-body font-semibold">Who can see it</legend>
         {joined.mustBePrivate ? (
-          <p className="text-xs text-muted-foreground">Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Turn on &quot;Private account&quot; in the TikTok app, then choose here.</p>
+          <p className="text-xs text-muted-foreground">{'Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Turn on "Private account" in the TikTok app, then choose here.'}</p>
         ) : (
           <div className="flex flex-col gap-y-1">
             {offered.map((one) => (
@@ -188,7 +188,7 @@ export function TikTokFields({
                 Branded content <span className="text-xs text-muted-foreground">· TikTok labels it Paid partnership</span>
               </span>
             </label>
-            {details.visibility === 'SELF_ONLY' ? <p className="text-xs text-muted-foreground">Branded content can&apos;t be seen by you alone on TikTok.</p> : null}
+            {details.visibility === 'SELF_ONLY' ? <p className="text-xs text-muted-foreground">{"Branded content can't be seen by you alone on TikTok."}</p> : null}
           </div>
         ) : null}
       </fieldset>
