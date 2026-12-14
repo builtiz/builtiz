@@ -153,3 +153,31 @@ describe('YouTube details on a draft, and at Schedule', () => {
     });
   });
 });
+
+describe("YouTube's gate per account", () => {
+  const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, YOUTUBE_CLIENT_ID: 'id', YOUTUBE_CLIENT_SECRET: 'secret' };
+  const listed = '11111111-1111-4111-8111-111111111111';
+
+  it('is off when unset, even with its Google values: nobody is offered Connect YouTube', () => {
+    const built = createNetworks(values);
+    expect(built.offered).not.toContain('youtube');
+    expect(built.offeredOnlyTo?.youtube).toBeUndefined();
+  });
+
+  it('"accounts" offers it only to the listed accounts, "on" to every account, "off" to none', () => {
+    const gated = createNetworks({ ...values, YOUTUBE_OFFERED: 'accounts', YOUTUBE_ACCOUNTS: ` ${listed.toUpperCase()} ` });
+    expect(gated.offered).not.toContain('youtube');
+    expect(gated.offeredOnlyTo?.youtube).toEqual([listed]);
+    expect(createNetworks({ ...values, YOUTUBE_OFFERED: 'on' }).offered).toContain('youtube');
+    expect(createNetworks({ ...values, YOUTUBE_OFFERED: 'off' }).offered).not.toContain('youtube');
+    // Without its Google values the list offers nothing, and nobody can reconnect.
+    const without = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, YOUTUBE_OFFERED: 'accounts', YOUTUBE_ACCOUNTS: listed });
+    expect(without.offeredOnlyTo?.youtube).toBeUndefined();
+    expect(without.reconnectable ?? []).not.toContain('youtube');
+  });
+
+  it('a mistyped switch or an empty list stops the start with a sentence', () => {
+    expect(() => createNetworks({ ...values, YOUTUBE_OFFERED: 'yes' })).toThrow(/YOUTUBE_OFFERED is on, off or accounts/);
+    expect(() => createNetworks({ ...values, YOUTUBE_OFFERED: 'accounts' })).toThrow(/YOUTUBE_ACCOUNTS is empty/);
+  });
+});

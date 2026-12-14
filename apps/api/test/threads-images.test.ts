@@ -317,9 +317,12 @@ describe('Threads images, the whole send through the API', () => {
     expect(await publishPost(deps, post.id)).toBe('posted');
     expect(stand.posts.filter((one) => one.text === post.text)).toHaveLength(1);
     expect(stand.posts.at(-1)).toMatchObject({ mediaType: 'CAROUSEL_ALBUM', images: ['Image 1', 'Image 2'] });
-    expect(stand.fetches.map((one) => [one.status, one.contentType, one.bytes])).toEqual(post.files.map((file) => [200, 'image/jpeg', Number(file.bytes)]));
+    // Threads fetches the carousel's images at once, so they arrive in either order: each is found by its file.
+    const fetchOf = (file: { id: string }) => stand.fetches.find((one) => one.url.includes(`/${file.id}/`));
+    expect(stand.fetches).toHaveLength(post.files.length);
+    expect(post.files.map((file) => fetchOf(file)).map((one) => one && [one.status, one.contentType, one.bytes])).toEqual(post.files.map((file) => [200, 'image/jpeg', Number(file.bytes)]));
     // The worker held no file: nothing was read from storage but by the address.
-    const address = stand.fetches[0]!.url;
+    const address = fetchOf(post.files[0]!)!.url;
     expect(address).toMatch(new RegExp(`^${apiUrl}/api/post-images/${post.id}/${post.files[0]!.id}/[A-Za-z0-9_-]{43}$`));
     // Sent: the same address now answers what any wrong one does, and nobody keeps it.
     const after = await fetch(address);
