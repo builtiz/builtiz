@@ -28,7 +28,18 @@ export type DiscordSendStep =
   /** 400 220001: the channel is a forum, where a webhook needs a thread. */
   | 'forum'
   /** 403 with no Discord code: something in front of Discord refused it (an edge page). Nothing saved. */
-  | 'edge';
+  | 'edge'
+  /** 413 40005: a file in the send is too large. Nothing saved. */
+  | 'file_too_big';
+
+/** One file a message carries, as the stand-in received it. */
+export interface DiscordFile {
+  filename: string;
+  contentType: string;
+  bytes: number;
+  /** The attachment's description (alt text), when it was given one. */
+  description?: string;
+}
 
 export interface DiscordChannel {
   guildId: string;
@@ -42,6 +53,8 @@ export interface DiscordMessage {
   channelId: string;
   content: string;
   body: Record<string, unknown>;
+  /** The files of the message (`files[n]`, named in `attachments`), in order. */
+  files: DiscordFile[];
 }
 
 export interface DiscordStandIn {
@@ -258,22 +271,47 @@ export async function startDiscordStandIn(options: { port?: number; clientId?: s
           if (step === 'forum') return send(res, 400, { message: 'Webhooks posted to forum channels must have a thread_name or thread_id', code: 220001 });
           if (step === 'refused') return send(res, 400, { message: 'Message was blocked by AutoMod', code: 200000 });
           if (step === 'error_unsent') return send(res, 500, { message: '500: Internal Server Error', code: 0 });
+          if (step === 'file_too_big') return send(res, 413, { message: 'Request entity too large', code: 40005 });
           let body: Record<string, unknown>;
+          const files: DiscordFile[] = [];
           try {
-            body = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
+            const type = req.headers['content-type'] ?? '';
+            if (type.startsWith('multipart/form-data')) {
+              // Files go as `files[n]` parts; every other value in `payload_json`, each file named in its `attachments` by `n`.
+              const form = await new Response(new Uint8Array(raw), { headers: { 'content-type': type } }).formData();
+              body = JSON.parse(String(form.get('payload_json') ?? '{}')) as Record<string, unknown>;
+              const named = Array.isArray(body.attachments) ? (body.attachments as Array<Record<string, unknown>>) : [];
+              for (const attachment of named) {
+                const part = form.get(`files[${String(attachment.id)}]`);
+                if (!part || typeof part === 'string') return send(res, 400, { message: 'Invalid Form Body', code: 50035 });
+                if (typeof attachment.description === 'string' && attachment.description.length > 1024) return send(res, 400, { message: 'Invalid Form Body', code: 50035 });
+                files.push({ filename: part.name, contentType: part.type, bytes: part.size, ...(typeof attachment.description === 'string' ? { description: attachment.description } : {}) });
+              }
+              if (files.length > 10) return send(res, 400, { message: 'Maximum number of attachments in a message reached (10)', code: 30015 });
+              if (files.some((file) => file.bytes > 20 * 1024 * 1024)) return send(res, 413, { message: 'Request entity too large', code: 40005 });
+            } else body = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
           } catch {
             return send(res, 400, { message: 'Cannot send an empty message', code: 50006 });
           }
           const content = typeof body.content === 'string' ? body.content : '';
-          if (content === '') return send(res, 400, { message: 'Cannot send an empty message', code: 50006 });
+          // Words, or a file: "at least one of content, embeds, components, file, or poll".
+          if (content === '' && files.length === 0) return send(res, 400, { message: 'Cannot send an empty message', code: 50006 });
           if (content.length > 2000) {
             return send(res, 400, { message: 'Invalid Form Body', code: 50035, errors: { content: { _errors: [{ code: 'BASE_TYPE_MAX_LENGTH', message: 'Must be 2000 or fewer in length.' }] } } });
           }
-          const message = { id: snowflake(), webhookId: webhookId!, channelId: hook.channel.channelId, content, body };
+          const message = { id: snowflake(), webhookId: webhookId!, channelId: hook.channel.channelId, content, body, files };
           stand.messages.push(message);
           if (step === 'lost_reply') return void req.socket.destroy();
           if (url.searchParams.get('wait') !== 'true') return send(res, 204, '');
-          return send(res, 200, { id: message.id, type: 0, content, channel_id: message.channelId, webhook_id: webhookId, author: { id: webhookId, username: 'Builtiz', bot: true } });
+          return send(res, 200, {
+            id: message.id,
+            type: 0,
+            content,
+            channel_id: message.channelId,
+            webhook_id: webhookId,
+            author: { id: webhookId, username: 'Builtiz', bot: true },
+            attachments: files.map((file, at) => ({ id: snowflake(), filename: file.filename, size: file.bytes, content_type: file.contentType, url: `https://cdn.discordapp.test/${at}/${file.filename}`, ...(file.description ? { description: file.description } : {}) })),
+          });
         }
       }
       return send(res, 404, { message: '404: Not Found', code: 0 });

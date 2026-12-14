@@ -59,7 +59,10 @@ export const PROBLEMS = [
    * engine's, found before any call to the network: the post is failed.
    */
   'image_changed',
-  /** An image of the post cannot be made small enough for the network. The engine's, found before any call to the network: the post is failed. */
+  /**
+   * An image of the post cannot be made small enough for the network: found by the engine before any call, or a
+   * network that takes the files inside the send refused it for its size, writing nothing. The post is failed.
+   */
   'image_too_large',
   /**
    * The post has images the network does not take: none at all, or more than it takes. Builtiz's own rule, a backstop

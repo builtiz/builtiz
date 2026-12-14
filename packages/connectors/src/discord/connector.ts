@@ -10,7 +10,7 @@ import {
   type HttpAnswer,
 } from '../contract.js';
 import { overLimit, RULES } from '../rules.js';
-import { executeWebhook, json, readWebhookSecrets, said, scrub, SNOWFLAKE, WEBHOOK_TOKEN, webhookAddress, type WebhookSecrets } from './webhook.js';
+import { executeWebhook, json, readWebhookSecrets, said, scrub, SNOWFLAKE, WEBHOOK_TOKEN, webhookAddress, type WebhookImage, type WebhookSecrets } from './webhook.js';
 
 /**
  * Discord, posting to one text or announcement channel of a server through a webhook that Discord's own page makes
@@ -181,11 +181,17 @@ export function discordConnector(config: DiscordConfig): Connector {
       // A stored webhook that cannot be read is never sent: the channel is connected again, and nothing was posted.
       if (!readWebhookSecrets(ctx.secrets)) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: 'the stored webhook is not complete' };
       if (overLimit('discord', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Discord takes' };
-      return { prepared: { text: content.text } };
+      // The files go inside the send, after the arm: nothing is uploaded here. Each comes as its bytes, made to fit.
+      const images: WebhookImage[] = [];
+      for (const [at, image] of (content.media ?? []).entries()) {
+        if (!image.bytes) return { kind: 'not_sent', detail: `image ${at + 1} came without its bytes` };
+        images.push({ bytes: image.bytes, contentType: image.contentType, description: image.description });
+      }
+      return { prepared: { text: content.text, images } };
     },
 
     async publish(ctx, prepared, _postKey, signal) {
-      return executeWebhook(ctx.http, api, secretsOf(ctx), String(prepared.text), ctx.now, signal);
+      return executeWebhook(ctx.http, api, secretsOf(ctx), String(prepared.text), ctx.now, signal, (prepared.images ?? []) as WebhookImage[]);
     },
 
     async deletePost(ctx, messageId) {

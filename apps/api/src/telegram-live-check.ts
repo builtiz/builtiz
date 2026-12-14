@@ -2,6 +2,7 @@ import { classifyTelegramSend, connectors, hideBotToken, type HttpAnswer, type O
 import { createDb, socialAccounts } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { liveCheckImages } from './live-check-images.js';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
 import { onThisMachine } from './networks/networks.js';
 import { readTokenKeys } from './networks/secrets.js';
@@ -20,6 +21,8 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * sent, looks for it among the bot's own updates (does a bot see its own posts? that decides whether a lost reply can
  * ever be settled by its words), then deletes it and deletes it again to record that answer. --length also posts two
  * long posts, 4,096 UTF-16 units of emoji and 4,096 characters with emoji, and deletes both: how Telegram counts.
+ * --images, with --post, also posts ONE album of three pictures made on the spot, with a caption, as the worker sends a post with
+ * images, then deletes each of its three messages.
  * --keep-seconds 60 waits a minute before deleting. SOCIAL_ACCOUNT_ID names the Telegram account to use, always: the
  * check never picks one by itself, so it cannot post in a chat nobody chose. With TELEGRAM_DEV_URL set it runs against
  * the stand-in instead.
@@ -27,6 +30,7 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
 const args = process.argv.slice(2);
 const posting = args.includes('--post');
 const lengths = args.includes('--length');
+const withImages = args.includes('--images');
 const keepAt = args.indexOf('--keep-seconds');
 const keepSeconds = keepAt >= 0 ? Math.min(Math.max(Number(args[keepAt + 1]) || 0, 0), 600) : 0;
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, TELEGRAM_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen } = process.env;
@@ -70,6 +74,13 @@ const base = { http: guardedHttp({ allowLocal: Boolean(devUrl) }), resolveTxt, n
 const all = connectors(devUrl ? { telegram: { apiUrl: devUrl } } : {});
 const networks: Networks = { keys, offered: ['telegram'], connectors: all, base, localServers: Boolean(devUrl) };
 const connector = all.telegram;
+
+/** The album as the worker prepares it: three pictures and a caption. */
+async function prepareImages(ctx: Parameters<typeof connector.prepare>[0], caption: string) {
+  const prepared = await connector.prepare(ctx, { text: caption, media: await liveCheckImages(['image/jpeg', 'image/png', 'image/jpeg']) });
+  if (!('prepared' in prepared)) throw new Error(`prepare was refused: ${prepared.detail}`);
+  return prepared.prepared;
+}
 
 try {
   const rows = await db
@@ -152,6 +163,33 @@ try {
     }
     const again = await call('deleteMessage', { chat_id: row.networkAccountId, message_id: messageId });
     info('delete it again', words(again));
+  }
+
+  if (withImages) {
+    const caption = `Builtiz live check ${new Date().toISOString()}: three pictures. They are deleted right away.`;
+    const images = await prepareImages(ctx, caption);
+    const whileAlbum = () => {
+      console.log('\nStopped while posting the album. Look at the chat and delete the three pictures of "Builtiz live check" if they are there.');
+      process.exit(130);
+    };
+    process.once('SIGINT', whileAlbum);
+    const album = await connector.publish(ctx, images, connector.newPostKey());
+    process.off('SIGINT', whileAlbum);
+    step('post one album of three pictures, once', album.kind === 'posted', said(album));
+    if (album.kind === 'posted') {
+      if (keepSeconds > 0) {
+        console.log(`The album stays ${keepSeconds} seconds before it is deleted: ${album.url || 'in the chat'}`);
+        await sleep(keepSeconds * 1000);
+      }
+      // Builtiz names the album by its first message; an album's messages follow it, one id each.
+      const first = Number(album.externalId.split(':').pop());
+      for (const id of [first, first + 1, first + 2]) {
+        const gone = await call('deleteMessage', { chat_id: row.networkAccountId, message_id: id }).catch(() => undefined);
+        step(`delete picture message ${id}`, gone?.status === 200, gone ? words(gone) : 'no answer: delete it by hand');
+      }
+    } else if (album.kind === 'unknown') {
+      console.log('Telegram gave no clear answer. Look at the chat and delete the three pictures if they are there.');
+    }
   }
 
   if (lengths) {
