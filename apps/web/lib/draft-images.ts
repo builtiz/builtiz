@@ -102,6 +102,12 @@ export function withoutImages(choices: MediaChoices, network: SocialNetwork): Me
   return { ...choices, [network]: { mode: 'none' } };
 }
 
+/** The choices with one network posting what it posts now, less the videos: its images stay, or the words alone. */
+export function withoutVideos(draft: Pictured, network: SocialNetwork): MediaChoices {
+  const kept = imagesOn(network, draft).filter((one) => one.kind !== 'video').map((one) => one.id);
+  return { ...(draft.mediaChoices ?? {}), [network]: kept.length === 0 ? { mode: 'none' } : { mode: 'chosen', mediaIds: kept } };
+}
+
 /** The choices with one network back to the first images it can take. */
 export function withFirstImages(choices: MediaChoices, network: SocialNetwork): MediaChoices {
   const next = { ...choices };
@@ -227,6 +233,7 @@ export const pickedUpSaid = (place: number, kind: MediaKind = 'image') => `${Nou
 export const putBackSaid = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} is back in place ${number(place)}.`;
 export const removedWords = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} removed.`;
 export const sheetTitle = (place: number, total: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} of ${number(total)}`;
-export const dropWords = (count: number) => (count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images');
+export const dropWords = (count: number, videos = false) =>
+  videos ? (count === 1 ? 'Drop to add 1 file' : count > 1 ? `Drop to add ${number(count)} files` : 'Drop to add files') : count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images';
 /** The count of the strip once it is full: "10 of 10 images". */
 export const fullWords = (total: number, max: number) => (total >= max ? `${number(total)} of ${number(max)} images` : null);

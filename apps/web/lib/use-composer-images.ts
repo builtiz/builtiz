@@ -3,7 +3,7 @@
 import { DRAFT_IMAGES_MAX } from '@builtiz/connectors/rules';
 import type { AttachedMedia, SocialNetwork } from '@builtiz/contracts';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { addedSaid, movedImage, movedSaid, removedWords, withFirstImages, withImageAt, withoutImages, withTick } from './draft-images';
+import { addedSaid, movedImage, movedSaid, removedWords, withFirstImages, withImageAt, withoutImages, withoutVideos, withTick } from './draft-images';
 import type { DraftSaver } from './draft-saver';
 import { ApiProblem } from './drafts-api';
 import { createImageUploads, isImageFile, notAddedSaid, uploadingSaid, type ImageUploads, type Upload } from './image-uploads';
@@ -29,6 +29,8 @@ export interface ComposerImages {
   describe(id: string, description: string): void;
   tick(network: SocialNetwork, id: string, on: boolean): void;
   withoutImages(network: SocialNetwork): void;
+  /** The network posts its images without the videos (a network that takes no video yet). */
+  withoutVideos(network: SocialNetwork): void;
   firstImages(network: SocialNetwork): void;
   say(words: string): void;
 }
@@ -108,7 +110,7 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
         const takes = videosRef.current ? 'Builtiz takes images and videos here.' : 'Builtiz takes images here.';
         say(`${takes} ${others === 1 ? 'That file was not added.' : 'Those files were not added.'}`, { tone: 'news' });
       }
-      if (images.length > 0 && !capped) setSaid(images.length === 1 ? uploadingSaid(images[0]!.name) : `${images.length} files, uploading`);
+      if (images.length > 0 && !capped) setSaid(images.length === 1 ? uploadingSaid(images[0]!.name) : `${images.length} ${videosRef.current ? 'files' : 'images'}, uploading`);
     },
     [store],
   );
@@ -154,5 +156,6 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
 
   const retry = useCallback((key: string) => store?.retry(key), [store]);
   const dismiss = useCallback((key: string) => store?.remove(key), [store]);
-  return { uploads, said, room, add, retry, dismiss, remove, move, describe, tick, withoutImages: without, firstImages: first, say: setSaid };
+  const withoutVideo = useCallback((network: SocialNetwork) => saverRef.current.change({ mediaChoices: withoutVideos(saverRef.current.snapshot(), network) }), []);
+  return { uploads, said, room, add, retry, dismiss, remove, move, describe, tick, withoutImages: without, withoutVideos: withoutVideo, firstImages: first, say: setSaid };
 }

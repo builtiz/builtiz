@@ -114,10 +114,19 @@ describe('POST /api/media with a video: an upload in parts', () => {
     expect(await handle.db.select().from(media)).toHaveLength(0);
   });
 
+  it('a start storage refuses holds no place among the 3 videos uploading', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      // The storage client tries a 500 three times in all.
+      stand.failNext(/^POST /, 500, 3);
+      await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(500);
+    }
+    await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(201);
+  });
+
   it('lets one account have at most 3 videos uploading at once', async () => {
     for (let i = 0; i < 3; i += 1) await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(201);
     const refused = await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(429);
-    expect(refused.body.message).toBe('Too many videos are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.');
+    expect(refused.body.message).toBe('Builtiz takes 3 videos at a time. Nothing was uploaded. Try again in a few minutes.');
     // Images still upload.
     await me.agent.post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
   });
@@ -222,6 +231,33 @@ describe('checking a video on the worker', () => {
     expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'account_full' });
     await removeDeletedFiles({ db: handle.db, storage }, 0);
     expect([...files().keys()].filter((key) => key.startsWith('videos/'))).toHaveLength(0);
+  });
+
+  it('a video whose every try failed is refused after 4 hours, never left getting ready until the sweep deletes it', async () => {
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 3000, width: 640, height: 360, failConvert: true }));
+    await expect(checkVideo(deps(), started.media.id)).rejects.toThrow();
+    await sweepMedia({ db: handle.db, storage });
+    expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body.state).toBe('checking');
+    await handle.db.update(media).set({ receivedAt: sql`now() - interval '5 hours'` }).where(eq(media.id, started.media.id));
+    await sweepMedia({ db: handle.db, storage });
+    expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'video_too_slow' });
+  });
+
+  it('the stored file is not swept while it is still being written to storage', async () => {
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 3000, width: 640, height: 360 }));
+    // A slow write: 16 minutes go by while the file goes to storage, and the sweep runs meanwhile.
+    const slow: Storage = {
+      ...storage,
+      async putFile(key, path, contentType) {
+        await handle.db.update(storageDeletions).set({ createdAt: sql`${storageDeletions.createdAt} - interval '16 minutes'` }).where(eq(storageDeletions.storageKey, key));
+        await removeDeletedFiles({ db: handle.db, storage });
+        return storage.putFile(key, path, contentType);
+      },
+    };
+    await checkVideo({ ...deps(), storage: slow }, started.media.id);
+    const [row] = await handle.db.select().from(media).where(eq(media.id, started.media.id));
+    expect(row?.uploadedAt).not.toBeNull();
+    expect(files().has(row!.storageKey!)).toBe(true);
   });
 
   it('a converter that fails part way leaves nothing behind and the queue tries again', async () => {

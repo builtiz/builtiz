@@ -53,6 +53,11 @@ function setup(overrides: Partial<UploadDeps> = {}) {
         const id = parts[0]!.url.split('/').pop()!.split('?')[0]!;
         names.set(id, picked.name);
         calls.push(`put ${picked.name} in ${parts.map((part) => part.bytes).join('+')}`);
+        if (fail.has(picked.name)) {
+          const status = fail.get(picked.name)!;
+          fail.delete(picked.name);
+          throw status === null ? new Error('no answer') : new Problem(status);
+        }
         onProgress(1);
       },
       async put(uploadUrl, picked, _contentType, onProgress, signal) {
@@ -389,7 +394,7 @@ describe('a video on its way to a draft', () => {
     t.uploads.add([video('big.mov', 1_000_000_001, 'video/quicktime'), video('ok.mov', 30_000_000, 'video/quicktime'), file('a.jpg', 'image/jpeg', 30_000_000)], 10);
     await settle();
     expect(t.uploads.snapshot().filter((one) => one.state === 'refused').map((one) => one.problem)).toEqual([
-      'big.mov is over 1 GB. Export it smaller or shorter and add it again.',
+      'big.mov is over 1 GB. Make it smaller or shorter and add it again.',
       'a.jpg is over 25 MB. Make it smaller and add it again.',
     ]);
     expect(t.calls).toContain('start video/quicktime 30000000');
@@ -400,7 +405,19 @@ describe('a video on its way to a draft', () => {
     t.check('long.mp4', ['refused'], 'video_too_long');
     t.uploads.add([video('long.mp4')], 10);
     await settle();
-    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', problem: 'long.mp4 is longer than 10 minutes. Trim it and add it again.' });
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', problem: 'long.mp4 is longer than 10 minutes. Make it shorter and add it again.' });
+  });
+
+  it('"Try again" after a lost connection deletes the upload that did not arrive before starting a new one', async () => {
+    const t = setup({ videos: () => true });
+    t.failPut('clip.mp4', 0);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true });
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'delete m1', 'start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'done clip.mp4 3 parts']);
+    expect(t.ready.map((one) => one.id)).toEqual(['m2']);
   });
 
   it('too many videos uploading at once is said as videos', async () => {
@@ -410,7 +427,7 @@ describe('a video on its way to a draft', () => {
     const t = setup({ videos: () => true, api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
     t.uploads.add([video('a.mp4')], 10);
     await settle();
-    expect(t.uploads.snapshot()[0]).toMatchObject({ problem: "a.mp4 wasn't uploaded. Too many videos are uploading. Try again when they finish." });
+    expect(t.uploads.snapshot()[0]).toMatchObject({ problem: "a.mp4 wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes." });
   });
 });
 

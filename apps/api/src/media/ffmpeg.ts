@@ -23,7 +23,7 @@ const FPS_MAX = 60;
 /** Reading facts takes well under a second; a file that keeps ffprobe busy longer is not one Builtiz takes. */
 const PROBE_MS = 30_000;
 /** Stays under the video queue's one-hour ceiling, so the run ends here, in words, rather than being cut. */
-const CONVERT_MS = 55 * 60_000;
+const CONVERT_MS = 40 * 60_000;
 /**
  * The most pixels a picture of a video may have: a phone's 4K (3,840 by 2,160) and a little more. Larger is refused
  * before anything is decoded, so a crafted file cannot take the worker's memory or hours of its time.

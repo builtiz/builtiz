@@ -120,6 +120,7 @@ Every message about a post uses one of these, word for word:
 | Webhook, server, SMTP, setting names | The self-host guide and self-host pages | Written for the person running the server, still in plain sentences |
 | Names of services Builtiz runs on | The data and privacy page. The payment partner also on billing screens | "Who processes your data, and why", one line each |
 | HEIC, JPEG, GIF, MB | The image errors that need them | "This browser can't open photo.heic, an iPhone photo format." |
+| MP4, MOV, WebM, GB | The video errors that need them (videos on) | "big.mov is over 1 GB. Make it smaller or shorter and add it again." |
 | Raw error text and codes | Builtiz support's own view, and the details a problem report sends | Never on the person's screens or in emails |
 
 ## Patterns
@@ -394,6 +395,23 @@ Builtiz says "image", never "media", "attachment" or "photo", and "description" 
 | A network left out for its images | Builtiz can't post images on {X} yet. · On {Bluesky}, a GIF must be the only image. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
 | The check before Schedule | 2 images have no description · Link: Add (it opens the first of them) |
 | An assistant reads a draft with images | Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed. |
+
+### Videos in the composer (14 Dec 2026; only where this copy takes videos)
+
+The words for images stay as they are where videos are off. Where they are on, "video" is said for a video and "file" where either is meant ("2 files, uploading"). The storage cap says "files" in both cases, since videos count in it.
+
+| Case | Words |
+|---|---|
+| Labels | Add image or video · The strip: Images and videos (in a tab: Images and videos on {Bluesky}) · Video 2 of 4, no description · Video 2 of 4, described: {the description} · Video 2, goes to {Bluesky} · Remove video 2 · Next video · Its length on the tile: 0:07 |
+| The video's own panel | Title: Video 2 of 4 · Hint: Say what the video shows, for people who can't see it. · Enter goes to the next video. Shift with Enter makes a new line. |
+| Said to a screen reader | clip.mp4 added, video 2 of 2 · Video 2 moved to place 1 of 2 · Video 2 picked up. … · Video 2 is back in place 2. · Video 2 removed. · The arrow keys move between images and videos. … |
+| Dropping files | Drop to add 1 file · Drop to add 3 files |
+| While it gets ready | Getting it ready… · Under the strip: Getting a video ready can take a few minutes. Keep this page open. |
+| Added with other files | Builtiz takes images and videos here. That file was not added. · 3 files, uploading |
+| Refused in the composer | {clip.avi} isn't an image or video Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC, or an MP4, MOV or WebM. · {big.mov} is over 1 GB. Make it smaller or shorter and add it again. · Builtiz can't open {clip.mp4} as a video. Export it as an MP4 and add it again. · {clip.mp4} is longer than 10 minutes. Make it shorter and add it again. · {clip.mp4} is shorter than 1 second. Add a longer video. · Builtiz took too long to get {clip.mp4} ready. Make it shorter or smaller and add it again. · {clip.mp4} wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes. |
+| A network left out for a video | Builtiz can't post videos on {Bluesky} yet. · Tag: Video · Fix: Post on {Bluesky} without the video (its images stay) |
+| API refusals | This copy of Builtiz doesn't take videos yet. Nothing was uploaded. · A video can be at most 1 GB. Nothing was uploaded. · Builtiz takes 3 videos at a time. Nothing was uploaded. Try again in a few minutes. · Builtiz couldn't tell how many parts of the video were sent. Send `parts` as a whole number. Nothing was saved. · This video is on a draft. Nothing was deleted. Remove it from the draft first. (and the other "in use" sentences, with "video") |
+| An assistant reads a draft with a video | Here is the draft. It has 2 images and 1 video, which only the person can add or change in Builtiz. Nothing was changed. |
 
 ### Posting from the chat (4 Dec 2026, pull request 3)
 

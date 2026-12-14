@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
-import { createStorage, ObjectTooLarge, StorageFailure, type Storage } from '../src/media/storage.js';
+import { createStorage, listedParts, ObjectTooLarge, StorageFailure, type Storage } from '../src/media/storage.js';
 
 /**
  * Videos go to storage in parts, straight from the browser (docs/research/2026-12-14-media-and-networks/
@@ -124,5 +124,15 @@ describe('files on disk', () => {
     expect(all?.status).toBe(200);
     expect(Buffer.from(await all!.arrayBuffer()).equals(body)).toBe(true);
     expect(await storage.read('videos/none.mp4')).toBeNull();
+  });
+});
+
+describe('reading which parts arrived', () => {
+  it('reads each part from its own block, whichever field a storage writes first', () => {
+    const awsOrder = '<ListPartsResult><Part><PartNumber>1</PartNumber><LastModified>x</LastModified><ETag>&quot;a&quot;</ETag><Size>5</Size></Part><Part><PartNumber>2</PartNumber><ETag>&quot;b&quot;</ETag></Part></ListPartsResult>';
+    const etagFirst = '<ListPartsResult><Part><ETag>"a"</ETag><PartNumber>1</PartNumber></Part><Part><ETag>"b"</ETag><Size>5</Size><PartNumber>2</PartNumber></Part></ListPartsResult>';
+    const want = [{ number: 1, etag: '"a"' }, { number: 2, etag: '"b"' }];
+    expect(listedParts(awsOrder)).toEqual(want);
+    expect(listedParts(etagFirst)).toEqual(want);
   });
 });

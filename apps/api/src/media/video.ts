@@ -6,7 +6,7 @@ import { VIDEO_MAX_DURATION_MS, VIDEO_MIN_DURATION_MS, VIDEO_UPLOAD_MAX_BYTES, t
 import { inTransaction, media, storageDeletions, type Database } from '@builtiz/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { fitsInAccount, refuse, uploadKey } from './media.js';
-import { ObjectTooLarge, type Storage } from './storage.js';
+import { FILE_CALL_MS, ObjectTooLarge, type Storage } from './storage.js';
 import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
 /**
@@ -68,9 +68,14 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
     const after = videoRefusal(stored);
     if (after) return refuse(db, storage, id, after);
     const { size } = await stat(output);
+    // Deleted while it was converting (Remove, or the composer closed): nothing is written to storage.
+    const [still] = await db.select({ deletedAt: media.deletedAt }).from(media).where(eq(media.id, id));
+    if (!still || still.deletedAt) return;
 
     const storageKey = `videos/${randomUUID()}.mp4`;
-    await db.insert(storageDeletions).values({ storageKey });
+    // Not due until the write to storage has had all its time (`FILE_CALL_MS`), so the sweep never removes the key
+    // before the file is there and leaves the file with nothing pointing at it.
+    await db.insert(storageDeletions).values({ storageKey, createdAt: sql`now() + make_interval(secs => ${FILE_CALL_MS / 1000})` });
     const etag = await storage.putFile(storageKey, output, 'video/mp4');
     const kept = await inTransaction(db, async ({ db: tx }) => {
       // The account's 5 GB counts what is kept, and several videos can be checked at once: the stored file must fit.
@@ -88,8 +93,12 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
       if (taken.length === 0) throw new Error('the stored video was swept while it was being checked');
       return true;
     });
-    if (kept === 'full') return refuse(db, storage, id, 'account_full');
-    if (!kept) return;
+    if (kept !== true) {
+      // Not kept (the account is full, or the file was refused or deleted meanwhile): the stored copy can go now.
+      await db.update(storageDeletions).set({ createdAt: sql`now()` }).where(and(eq(storageDeletions.storageKey, storageKey), isNull(storageDeletions.removedAt)));
+      if (kept === 'full') return refuse(db, storage, id, 'account_full');
+      return;
+    }
     // A finished upload in parts cannot be written again, so its file can go now.
     await db.insert(storageDeletions).values({ storageKey: uploadKey(id) });
     await storage.remove(uploadKey(id));

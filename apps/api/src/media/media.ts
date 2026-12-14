@@ -28,6 +28,8 @@ export const UNUSED_DAYS = 30;
  * died in between leaves no file behind. The wait keeps the sweep away from a check still at work.
  */
 export const DELETION_WAIT_MINUTES = 15;
+/** After this long getting ready, a video is refused: longer than all of the video queue's tries together. */
+export const VIDEO_GIVE_UP_HOURS = 4;
 /** How many files one sweep deletes or removes at most; the next sweep takes the rest. */
 const SWEEP_BATCH = 200;
 
@@ -137,11 +139,18 @@ export async function startUpload(db: Database, storage: Storage, accountId: str
   if (row === 'full') return 'full';
   if (!row) return 'too_many';
   if (video) {
-    // The upload in parts is started after the row exists: a start that fails leaves an open row the sweep removes.
-    const uploadId = await storage.startParts(uploadKey(row.id), contentType);
-    await db.update(media).set({ uploadId }).where(eq(media.id, row.id));
+    // The upload in parts is started after the row exists. A start storage refuses deletes the row, so it holds no
+    // place among the videos uploading; an upload it did start is stopped by the sweep, as for any deleted video.
+    let urls: string[];
     const parts = partsOf(bytes, partBytes);
-    const urls = await storage.partUrls(uploadKey(row.id), uploadId, parts.map((part) => part.bytes), VIDEO_UPLOAD_SECONDS);
+    try {
+      const uploadId = await storage.startParts(uploadKey(row.id), contentType);
+      await db.update(media).set({ uploadId }).where(eq(media.id, row.id));
+      urls = await storage.partUrls(uploadKey(row.id), uploadId, parts.map((part) => part.bytes), VIDEO_UPLOAD_SECONDS);
+    } catch (error) {
+      await db.update(media).set({ deletedAt: sql`now()` }).where(eq(media.id, row.id));
+      throw error;
+    }
     const sent: UploadPart[] = parts.map((part, index) => ({ ...part, url: urls[index]! }));
     return { media: toMedia(row), uploadUrl: null, parts: sent, contentType, expiresAt: new Date(Date.now() + VIDEO_UPLOAD_SECONDS * 1000).toISOString() };
   }
@@ -332,6 +341,14 @@ export async function lockReadyMedia(tx: TxDatabase, accountId: string, ids: str
  * used for 30 days. Each goes by the same locked, conditional delete as a person's own.
  */
 export async function sweepMedia({ db, storage }: MediaDeps): Promise<{ unfinished: number; unused: number }> {
+  // A video the worker could not get ready in all its tries (3 runs of at most an hour, with waits between) is
+  // refused, so its tile says so instead of "getting it ready" until the row is deleted a day later.
+  const stuck = await db
+    .select({ id: media.id })
+    .from(media)
+    .where(and(eq(media.kind, 'video'), isNull(media.uploadedAt), isNull(media.deletedAt), isNull(media.problem), lt(media.receivedAt, sql`now() - make_interval(hours => ${VIDEO_GIVE_UP_HOURS})`)))
+    .limit(SWEEP_BATCH);
+  for (const { id } of stuck) await refuse(db, storage, id, 'video_too_slow');
   const stale = await db
     .select({ id: media.id })
     .from(media)

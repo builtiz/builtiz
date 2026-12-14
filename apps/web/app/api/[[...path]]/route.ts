@@ -1,6 +1,6 @@
 import { commitOf } from '@builtiz/contracts';
 import type { NextRequest } from 'next/server';
-import { authorizeFallback, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { authorizeFallback, cappedRange, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
 import { isPageLoad } from '../../../lib/signed-out';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
@@ -93,8 +93,8 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     if (value) headers.set(name, value);
   }
   // A video plays in pieces: the browser asks for a range of the file, and gets that part back (206).
-  const range = plan.answers === 'image' ? request.headers.get('range') : null;
-  if (range && /^bytes=\d*-\d*$/.test(range)) headers.set('range', range);
+  const range = plan.answers === 'image' ? cappedRange(request.headers.get('range')) : null;
+  if (range) headers.set('range', range);
   // How the browser made the call, in a header of our own: Node's fetch always sends `sec-fetch-mode: cors`, and the
   // sign-in library answers a `cors` call to an assistant's sign-in link with JSON instead of sending the browser on.
   // The API puts the browser's word back (app.module.ts). A browser that says nothing (an older Safari) opens a page.

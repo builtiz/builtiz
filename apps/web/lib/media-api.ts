@@ -55,13 +55,32 @@ export function putFile(uploadUrl: string, file: Blob, contentType: string | nul
 
 /**
  * Sends a video in its parts, one after another, each the exact bytes the API named to its own address (a part is
- * signed for its length and carries no type). `onProgress` is told the part of the whole file sent, 0 to 1.
+ * signed for its length and carries no type). A part that fails on the way (no answer, or storage's own fault) is
+ * sent again up to 3 times, so one blip near the end does not throw the whole file away. `onProgress` is told the
+ * part of the whole file sent, 0 to 1.
  */
-export async function putParts(parts: readonly UploadPart[], file: Blob, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void> {
+export async function putParts(
+  parts: readonly UploadPart[],
+  file: Blob,
+  onProgress: (part: number) => void,
+  signal?: AbortSignal,
+  send: typeof putFile = putFile,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<void> {
   const total = file.size || 1;
   for (const part of parts) {
-    if (signal?.aborted) throw new ApiProblem(0);
-    await putFile(part.url, file.slice(part.start, part.start + part.bytes), null, (sent) => onProgress((part.start + sent * part.bytes) / total), signal);
+    for (let tries = 1; ; tries += 1) {
+      if (signal?.aborted) throw new ApiProblem(0);
+      try {
+        await send(part.url, file.slice(part.start, part.start + part.bytes), null, (sent) => onProgress((part.start + sent * part.bytes) / total), signal);
+        break;
+      } catch (problem) {
+        const status = problem instanceof ApiProblem ? problem.status : 0;
+        if (signal?.aborted || tries >= PART_TRIES || (status !== 0 && status < 500)) throw problem;
+        await wait(1000 * tries);
+      }
+    }
   }
   onProgress(1);
 }
+const PART_TRIES = 4;

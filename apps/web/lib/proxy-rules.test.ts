@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, cappedRange, RANGE_MAX_BYTES, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -53,6 +53,15 @@ describe('what the proxy passes on', () => {
     // A change: refused from another site or without the page header.
     expect(forwarded('POST', 'media', { clientHeader: null })).toBe('refused 403');
     expect(forwarded('DELETE', `media/${ID}`, { fetchSite: 'cross-site' })).toBe('refused 403');
+  });
+
+  it('cuts a player\'s open or large range to a part that passes in time, and passes no other kind', () => {
+    const last = RANGE_MAX_BYTES - 1;
+    expect(cappedRange('bytes=0-')).toBe(`bytes=0-${last}`);
+    expect(cappedRange('bytes=100-')).toBe(`bytes=100-${100 + last}`);
+    expect(cappedRange('bytes=0-1')).toBe('bytes=0-1');
+    expect(cappedRange(`bytes=5-${RANGE_MAX_BYTES * 3}`)).toBe(`bytes=5-${5 + last}`);
+    expect([null, '', 'bytes=-500', 'bytes=9-3', 'bytes=0-1,5-9', 'items=0-1'].map(cappedRange)).toEqual([null, null, null, null, null, null]);
   });
 
   it('passes back as an image only what is one Builtiz stores', () => {

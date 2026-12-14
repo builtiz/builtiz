@@ -113,10 +113,11 @@ const MB = IMAGE_UPLOAD_MAX_BYTES / 1_000_000;
 export const wrongType = (name: string, videos = false) =>
   videos ? `${name} isn't an image or video Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC, or an MP4, MOV or WebM.` : `${name} isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC.`;
 export const tooLarge = (name: string) => `${name} is over ${MB} MB. Make it smaller and add it again.`;
-export const videoTooLarge = (name: string) => `${name} is over ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB. Export it smaller or shorter and add it again.`;
+export const videoTooLarge = (name: string) => `${name} is over ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB. Make it smaller or shorter and add it again.`;
 const MINUTES = VIDEO_MAX_DURATION_MS / 60_000;
 export const notUploaded = (name: string) => `${name} wasn't uploaded. Check your connection, then try again.`;
-export const tooManyAtOnce = (name: string, video = false) => `${name} wasn't uploaded. Too many ${video ? 'videos' : 'images'} are uploading. Try again when they finish.`;
+export const tooManyAtOnce = (name: string, video = false) =>
+  video ? `${name} wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes.` : `${name} wasn't uploaded. Too many images are uploading. Try again when they finish.`;
 export const stillChecking = (name: string) => `Builtiz is still checking ${name}. Try again in 1 minute.`;
 export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
 export const storageFull = (name: string) => `${name} wasn't added. Your account has 2,000 files or 5 GB, the most Builtiz keeps. Builtiz deletes a file 30 days after nothing uses it.`;
@@ -135,11 +136,11 @@ export function refusedWords(name: string, problem: MediaProblem | null): string
     case 'not_a_video':
       return `Builtiz can't open ${name} as a video. Export it as an MP4 and add it again.`;
     case 'video_too_long':
-      return `${name} is longer than ${MINUTES} minutes. Trim it and add it again.`;
+      return `${name} is longer than ${MINUTES} minutes. Make it shorter and add it again.`;
     case 'video_too_short':
       return `${name} is shorter than 1 second. Add a longer video.`;
     case 'video_too_slow':
-      return `${name} took too long to get ready. Export it shorter or smaller and add it again.`;
+      return `Builtiz took too long to get ${name} ready. Make it shorter or smaller and add it again.`;
     case 'account_full':
       return storageFull(name);
     default:
@@ -240,6 +241,12 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
         item.state = 'uploading';
         item.progress = 0;
         show();
+        // An upload that did not arrive (a lost connection) is deleted before a new one starts: otherwise it holds a
+        // place among the uploads open at once (3 for videos) until the sweep, a day later.
+        if (item.mediaId) {
+          forget(item.mediaId);
+          item.mediaId = null;
+        }
         const started = await deps.api.start(item.contentType!, item.file.size);
         // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
         if (!items.includes(item)) return forget(started.media.id);

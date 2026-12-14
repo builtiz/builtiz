@@ -876,7 +876,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (fix: Fix, network: SocialNetwork) => {
       if (fix === 'write') return onWriteVersion(network);
       if (fix === 'shared') return onUseShared(network);
-      if (fix === 'no_images' || fix === 'no_video') return images.withoutImages(network);
+      if (fix === 'no_images') return images.withoutImages(network);
+      if (fix === 'no_video') return images.withoutVideos(network);
       if (fix === 'shorten') {
         // The image whose description is too long for this network, else its first.
         const going = imagesOn(network, saver.snapshot());
@@ -1649,7 +1650,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         >
           {dropping !== null ? (
             <p aria-hidden="true" className="pointer-events-none sticky top-2 z-10 mx-auto -mb-7 w-fit rounded-full bg-foreground px-3 py-1 text-xs font-medium text-card">
-              {dropWords(dropping)}
+              {dropWords(dropping, social.videos)}
             </p>
           ) : null}
           {/* One comfortable column of writing (680 px, decided 25 Nov), whatever the window: lines stay readable

@@ -71,7 +71,7 @@ export function readStorageConfig(env: Record<string, string | undefined>): Stor
 
 const CALL_MS = 20_000;
 /** Reading or writing a whole video can take minutes on a small machine; a call still ends if storage stops answering. */
-const FILE_CALL_MS = 15 * 60_000;
+export const FILE_CALL_MS = 15 * 60_000;
 /** The most parts one upload may have; Builtiz's own part size keeps far below it (S3 and R2 allow 10,000). */
 const PARTS_MAX = 10_000;
 const xmlEscape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -186,11 +186,11 @@ export function createStorage(config: StorageConfig) {
      * twice: once storage has made the file, the upload is gone and the file there answers `done`.
      */
     async finishParts(key: string, uploadId: string, count: number): Promise<'done' | 'missing'> {
-      const listed = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}&max-parts=${PARTS_MAX}`);
+      const listed = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}&max-parts=1000`);
       const said = await listed.text().catch(() => '');
       if (listed.status === 404 && /NoSuchUpload/.test(said)) return (await headOf(key)) ? 'done' : 'missing';
       if (!listed.ok || /<IsTruncated>true<\/IsTruncated>/.test(said)) throw new StorageFailure(listed.status, 'list parts');
-      const parts = [...said.matchAll(/<Part>[\s\S]*?<PartNumber>(\d+)<\/PartNumber>[\s\S]*?<ETag>([^<]+)<\/ETag>[\s\S]*?<\/Part>/g)].map((m) => ({ number: Number(m[1]), etag: m[2]!.replace(/&quot;/g, '"') }));
+      const parts = listedParts(said);
       for (let number = 1; number <= count; number += 1) if (!parts.some((part) => part.number === number)) return 'missing';
       const body = `<CompleteMultipartUpload>${parts
         .filter((part) => part.number <= count)
@@ -306,4 +306,13 @@ export function storageFromEnv(env: Record<string, string | undefined> = process
   if (config === null) return null;
   if ('missing' in config) throw new Error(`Image storage is half set up. Set ${config.missing.join(', ')}, or remove every STORAGE_ value to run without images.`);
   return createStorage(config);
+}
+
+/** The parts a ListParts answer names, each read from its own `<Part>` block, whatever order its fields come in. */
+export function listedParts(xml: string): Array<{ number: number; etag: string }> {
+  return [...xml.matchAll(/<Part>([\s\S]*?)<\/Part>/g)].flatMap((block) => {
+    const number = /<PartNumber>(\d+)<\/PartNumber>/.exec(block[1]!)?.[1];
+    const etag = /<ETag>([^<]+)<\/ETag>/.exec(block[1]!)?.[1];
+    return number && etag ? [{ number: Number(number), etag: etag.replace(/&quot;/g, '"') }] : [];
+  });
 }

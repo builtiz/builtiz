@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, QUEUE, STORAGE, VIDEO_PART_BYTES_TOKEN } from '../tokens.js';
-import { deleteMedia, isVideoType, readMedia, startUpload, uploadDone, whyInUse, type InUse } from './media.js';
+import { deleteMedia, isVideoType, OPEN_VIDEOS_MAX, readMedia, startUpload, uploadDone, whyInUse, type InUse } from './media.js';
 import type { Storage } from './storage.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,12 +24,12 @@ export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
  * not the account's answers "not found".
  */
 /** Why a file was not deleted, and what to do. */
-const IN_USE: Record<InUse, string> = {
-  draft: 'This image is on a draft. Nothing was deleted. Remove it from the draft first.',
-  deleted_draft: 'This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow.',
-  post: 'This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first.',
-  failed_post: "This image is on a post that didn't post. Nothing was deleted. Move that post to drafts, then remove the image there.",
-};
+const IN_USE = (noun: 'image' | 'video'): Record<InUse, string> => ({
+  draft: `This ${noun} is on a draft. Nothing was deleted. Remove it from the draft first.`,
+  deleted_draft: `This ${noun} is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow.`,
+  post: `This ${noun} is on a post that has not posted yet. Nothing was deleted. Remove it from that post first.`,
+  failed_post: `This ${noun} is on a post that didn't post. Nothing was deleted. Move that post to drafts, then remove the ${noun} there.`,
+});
 
 @Controller('media')
 export class MediaController {
@@ -66,7 +66,9 @@ export class MediaController {
     if (started === 'full') {
       throw new HttpException('Your account has 2,000 files or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes a file 30 days after nothing uses it.', 507);
     }
-    if (started === 'too_many') throw new HttpException(`Too many ${video ? 'videos' : 'images'} are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.`, 429);
+    if (started === 'too_many') {
+      throw new HttpException(video ? `Builtiz takes ${OPEN_VIDEOS_MAX} videos at a time. Nothing was uploaded. Try again in a few minutes.` : 'Too many images are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.', 429);
+    }
     return started;
   }
 
@@ -127,6 +129,16 @@ export class MediaController {
     const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
     const answer = await this.storage!.read(storageKey, asked ? { start: Number(asked[1]), ...(asked[2] ? { end: Number(asked[2]) } : {}) } : undefined);
     if (!answer) throw notFound();
+    if (answer.status === 416 || request.method === 'HEAD') {
+      // Storage's own words about a range it cannot answer are not passed on, and a HEAD reads no body.
+      await answer.body?.cancel().catch(() => undefined);
+      if (answer.status === 416) {
+        const size = answer.headers.get('content-range');
+        if (size) response.setHeader('content-range', size);
+        response.status(416).end();
+        return;
+      }
+    }
     response.status(answer.status);
     for (const name of ['content-length', 'content-range']) {
       const value = answer.headers.get(name);
@@ -150,6 +162,9 @@ export class MediaController {
   async remove(@Req() request: object, @Param('id') id: string): Promise<void> {
     const result = UUID.test(id) ? await deleteMedia(this.db, currentAccount(request), id) : 'not_found';
     if (result === 'not_found') throw notFound();
-    if (result === 'in_use') throw new ConflictException(IN_USE[await whyInUse(this.db, currentAccount(request), id)]);
+    if (result === 'in_use') {
+      const kind = (await readMedia(this.db, currentAccount(request), id))?.kind === 'video' ? 'video' : 'image';
+      throw new ConflictException(IN_USE(kind)[await whyInUse(this.db, currentAccount(request), id)]);
+    }
   }
 }

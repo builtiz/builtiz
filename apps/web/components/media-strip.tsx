@@ -134,7 +134,7 @@ export function MediaStrip({
         {ticks
           ? `Tick the images ${RULES[network].name} posts.`
           : editable
-            ? 'The arrow keys move between images. Enter opens one. Space picks one up to move it. Delete removes it.'
+            ? `The arrow keys move between ${videos ? 'images and videos' : 'images'}. Enter opens one. Space picks one up to move it. Delete removes it.`
             : 'Enter opens an image.'}
       </span>
       <div
@@ -351,6 +351,10 @@ export function MediaStrip({
         ))}
         {phone ? null : addTile}
       </div>
+      {shown.some((upload) => upload.video && upload.state === 'checking') ? (
+        // A video takes minutes to get ready, and joins the draft only while the composer is open.
+        <p className="text-xs text-ink-secondary">Getting a video ready can take a few minutes. Keep this page open.</p>
+      ) : null}
       {full ? (
         <p id={fullId} className="text-xs text-ink-secondary">
           {full}

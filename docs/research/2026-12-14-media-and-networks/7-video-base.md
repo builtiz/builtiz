@@ -45,7 +45,7 @@ A person's video is an untrusted file read by a large C program. What `ffmpeg.ts
 
 - FFmpeg gets **no environment but `PATH`**: the worker's `TOKEN_KEYS` and storage keys never reach it (a test puts a stand-in `ffprobe` on the `PATH` that writes down what it was given).
 - **Local files only, known containers only** (`-protocol_whitelist file`, `-format_whitelist mov,mp4,…,matroska,webm`): a playlist dressed as an `.mp4` that points at another file is refused (tested).
-- **Bounds:** a picture larger than 4096×2304 is refused before decoding; the output is cut at 10 minutes and 1.5 GB whatever the container claims; a run past 55 minutes is refused, not retried; a stop ends FFmpeg at once.
+- **Bounds:** a picture larger than 4096×2304 is refused before decoding; the output is cut at 10 minutes and 1.5 GB whatever the container claims; a run past 40 minutes is refused, not retried (a 10-minute phone video took about 36 minutes at 1 CPU, measured as 215 s a minute), so download, converting and storing fit the queue's hour; a stop ends FFmpeg at once.
 - **Isolation, not built:** FFmpeg still runs in the same container as the worker that holds the keys. Running videos in a worker service of their own, without `TOKEN_KEYS`, is option B in the question below.
 
 ## Streaming from storage, and the upload
@@ -96,7 +96,7 @@ So moving the bytes fits the job down to about 5 MB/s even for the largest file 
 
 ## The brief: what a person can do when slice 3 is done (behind `VIDEO_OFFERED`)
 
-Add a video to a draft (Add, drop or paste, as images), watch it upload with a ring that fills, see "Getting it ready…" while the worker converts it, then a tile with its first frame and its length; play it in the image sheet; remove it or move it like an image. A video too large, too long, unreadable or that takes too long is refused on its tile in one sentence with "Try again" or "Remove". **No network posts a video in this slice**: a draft with a video leaves every network out with "{Network} doesn't post videos yet" and "Post on {network} without it" as the fix (slice 4 opens each network).
+Add a video to a draft (Add, drop or paste, as images), watch it upload with a ring that fills, see "Getting it ready…" while the worker converts it, then a tile with its first frame and its length; play it in the image sheet; remove it or move it like an image. A video too large, too long, unreadable or that takes too long is refused on its tile in one sentence with "Try again" or "Remove". **No network posts a video in this slice**: a draft with a video leaves every network out with "Builtiz can't post videos on {name} yet." and "Post on {name} without the video" as the fix (it keeps the network's images) (slice 4 opens each network).
 
 **Data:** `media.kind` `video`; `media.duration_ms`; `media.upload_id` (storage's id for an upload in parts, while open); index `media_open_parts_idx`. Migration `0031_video`. From the editor design's "Video base" rows, `draft_media_choices.kind` and the cover columns wait for slice 4 and YouTube, where a network first takes a video.
 

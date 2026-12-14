@@ -120,7 +120,8 @@ async function main(): Promise<void> {
       await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);
     });
   }
-  // Videos (VIDEO_OFFERED on, with storage): each on its own queue, one at a time, converted by FFmpeg.
+  // Videos (VIDEO_OFFERED on, with storage): each on its own queue, one at a time, converted by FFmpeg. Where a video
+  // worker of its own runs (video-worker.ts), VIDEO_OFFERED stays unset here and this worker converts none.
   if (storage && networks.video) {
     const converter = await videoConverterFromEnv(process.env);
     await queue.startVideoWorker(async ({ mediaId }, signal) => {
