@@ -4,11 +4,10 @@ import type { AttachedMedia, NetworkDetails } from '@builtiz/contracts';
 import { isShort, YOUTUBE_TITLE_MAX, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/connectors/rules';
 import { useId } from 'react';
 import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
 
 type Details = NonNullable<NetworkDetails['youtube']>;
 
-/** The people who can watch, in YouTube's own words and order. */
+/** Who can watch, in YouTube's own words. */
 const WHO_CAN_WATCH = [
   { value: 'public', label: 'Public: anyone can find it' },
   { value: 'unlisted', label: 'Unlisted: only people with the link' },
@@ -19,6 +18,7 @@ const WHO_CAN_WATCH = [
  * YouTube's own fields, in its tab under the words: the video's title, who can watch it, made for kids and made with
  * AI. YouTube asks for all but the last before it takes a video, so each says so until it is chosen; the words above
  * are the video's description. An upright video of 3 minutes or less posts as a Short, said here so it is no surprise.
+ * Every video form people know shows a cover; Builtiz sets none yet, so the tab says YouTube picks it.
  */
 export function YoutubeFields({ details, video, onChange }: { details: Details; video: AttachedMedia | undefined; onChange: (next: Details) => void }) {
   const ids = useId();
@@ -42,21 +42,17 @@ export function YoutubeFields({ details, video, onChange }: { details: Details; 
         </p>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={`${ids}-who`} className="text-body font-semibold">
-          Who can watch
-        </label>
-        <NativeSelect id={`${ids}-who`} value={details.visibility ?? ''} onChange={(event) => set({ visibility: event.target.value as Details['visibility'] })}>
-          <option value="" disabled>
-            Choose who can watch
-          </option>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="text-body font-semibold">Who can watch</legend>
+        <div className="flex flex-col gap-y-1">
           {WHO_CAN_WATCH.map((one) => (
-            <option key={one.value} value={one.value}>
+            <label key={one.value} className="flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring rounded-md">
+              <input type="radio" name={`${ids}-who`} value={one.value} className="size-4 accent-foreground outline-none" checked={details.visibility === one.value} onChange={() => set({ visibility: one.value })} />
               {one.label}
-            </option>
+            </label>
           ))}
-        </NativeSelect>
-      </div>
+        </div>
+      </fieldset>
 
       <fieldset className="flex flex-col gap-1.5">
         <legend className="text-body font-semibold">Made for kids?</legend>
@@ -82,6 +78,7 @@ export function YoutubeFields({ details, video, onChange }: { details: Details; 
         </span>
       </label>
 
+      <p className="text-xs text-muted-foreground">YouTube picks the cover from the video. You can change it later in YouTube Studio.</p>
       {short ? <p className="text-xs text-muted-foreground">This video is upright and 3 minutes or shorter, so it posts as a Short.</p> : null}
       {problem ? <p className="text-xs text-muted-foreground">{youtubeDetailsSentence(problem).reason}</p> : null}
     </div>
