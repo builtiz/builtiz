@@ -141,7 +141,7 @@ export function detailsChange(saved: NetworkDetails, typed: NetworkDetails): Det
   const change: DetailsChange = {};
   for (const network of new Set([...Object.keys(saved), ...Object.keys(typed)] as Array<keyof NetworkDetails>)) {
     if (sameDetails({ [network]: saved[network] }, { [network]: typed[network] })) continue;
-    change[network] = typed[network] ?? null;
+    (change as Record<string, unknown>)[network] = typed[network] ?? null;
   }
   return Object.keys(change).length > 0 ? change : null;
 }
@@ -499,7 +499,12 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     const sentVersions: DraftVersions = Object.fromEntries(Object.entries(typed.versions).map(([network, words]) => [network, deps.storable(words as string)]));
     // A title is sent as the API stores it, as the words are: a pasted NUL or half an emoji never refuses the save.
     const sentDetails: NetworkDetails = Object.fromEntries(
-      Object.entries(typed.networkDetails).map(([network, one]) => [network, one && typeof one.videoTitle === 'string' ? { ...one, videoTitle: deps.storable(one.videoTitle) } : one]),
+      Object.entries(typed.networkDetails).map(([network, one]) => {
+        if (!one) return [network, one];
+        const titled: Record<string, unknown> = { ...one };
+        for (const field of ['videoTitle', 'photoTitle']) if (typeof titled[field] === 'string') titled[field] = deps.storable(titled[field] as string);
+        return [network, titled];
+      }),
     );
     try {
       let answer: Draft;

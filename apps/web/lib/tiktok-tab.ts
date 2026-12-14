@@ -1,0 +1,84 @@
+/**
+ * TikTok's tab, as plain rules the tab only shows: who can see it in TikTok's words, what the chosen accounts offer
+ * now (read from TikTok each time the tab opens), the choices kept true to that, and the Schedule dialog's TikTok row
+ * and declaration (TikTok's Content Sharing Guidelines: no default, the creator's nickname, the declaration before
+ * the press).
+ */
+import type { AccountChoices, NetworkDetails, SocialNetwork } from '@builtiz/contracts';
+import { TIKTOK_VISIBILITIES, tiktokConsentLine, tiktokDetailsProblem, youtubeDetailsProblem, type TikTokVisibility } from '@builtiz/connectors/rules';
+
+type TikTokDraft = NonNullable<NetworkDetails['tiktok']>;
+
+const WHO: Record<TikTokVisibility, string> = {
+  PUBLIC_TO_EVERYONE: 'Everyone',
+  MUTUAL_FOLLOW_FRIENDS: 'Friends',
+  FOLLOWER_OF_CREATOR: 'Followers',
+  SELF_ONLY: 'Only you',
+};
+
+export const tiktokWhoLabel = (visibility: TikTokVisibility): string => WHO[visibility];
+
+/** What every chosen TikTok account allows now. Null before any is read. */
+export interface JoinedChoices {
+  nicknames: string[];
+  visibilities: TikTokVisibility[];
+  commentsOff: boolean;
+  duetOff: boolean;
+  stitchOff: boolean;
+  mustBePrivate: boolean;
+}
+
+/** One post on several TikTok accounts goes with one set of choices: only what all of them offer. */
+export function joinChoices(accounts: readonly AccountChoices[]): JoinedChoices | null {
+  if (accounts.length === 0) return null;
+  const known = (one: string): one is TikTokVisibility => (TIKTOK_VISIBILITIES as readonly string[]).includes(one);
+  return {
+    nicknames: accounts.map((one) => one.nickname),
+    visibilities: TIKTOK_VISIBILITIES.filter((one) => accounts.every((account) => account.visibilities.filter(known).includes(one))),
+    commentsOff: accounts.some((one) => one.commentsOff),
+    duetOff: accounts.some((one) => one.duetOff),
+    stitchOff: accounts.some((one) => one.stitchOff),
+    mustBePrivate: accounts.some((one) => one.mustBePrivate),
+  };
+}
+
+/**
+ * The choices kept true to the accounts as TikTok describes them now: who can see it, cleared when no longer offered
+ * (never moved to another); an interaction the account turned off, unticked; the nicknames the tab showed, kept.
+ */
+export function withChoices(details: TikTokDraft, joined: JoinedChoices): TikTokDraft {
+  const next: TikTokDraft = { ...details, nicknameSeen: joined.nicknames.join(', ') };
+  if (next.visibility && !joined.visibilities.includes(next.visibility)) delete next.visibility;
+  if (joined.commentsOff && next.allowComments) next.allowComments = false;
+  if (joined.duetOff && next.allowDuet) next.allowDuet = false;
+  if (joined.stitchOff && next.allowStitch) next.allowStitch = false;
+  return next;
+}
+
+/** The same choices, field by field (a field left out is the same as one not set). */
+export function sameTikTok(a: TikTokDraft, b: TikTokDraft): boolean {
+  const fields = new Set([...Object.keys(a), ...Object.keys(b)] as Array<keyof TikTokDraft>);
+  return [...fields].every((field) => a[field] === b[field]);
+}
+
+/** True when a network's own fields still stop the post: its tab shows a dot. */
+export function detailsMissing(network: SocialNetwork, details: NetworkDetails): boolean {
+  if (network === 'tiktok') return tiktokDetailsProblem(details.tiktok) !== null;
+  if (network === 'youtube') return youtubeDetailsProblem(details.youtube) !== null;
+  return false;
+}
+
+/** TikTok's row in the Schedule dialog, and the declaration said right above its button. */
+export function checkLine(details: TikTokDraft): { who: string; consent: string } {
+  const who = details.visibility ? `${WHO[details.visibility]} can see it` : '';
+  return { who, consent: tiktokConsentLine(details.discloseBranded === true) };
+}
+
+/** Said by "Add to this post" or "Try again" for a TikTok account: TikTok's declaration is in the check before Schedule. */
+export const TIKTOK_FROM_CHECK = "Nothing was scheduled on TikTok. Press Schedule at the foot of the post, where TikTok's declaration is shown.";
+
+/** A copy is a new draft: TikTok's choices are made again there, never carried over as a default. */
+export function withoutTikTok(details: NetworkDetails): NetworkDetails {
+  const { tiktok: _left, ...rest } = details;
+  return rest;
+}

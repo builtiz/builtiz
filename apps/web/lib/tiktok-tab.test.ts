@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import type { AccountChoices } from '@builtiz/contracts';
+import { checkLine, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
+
+const account = (over: Partial<AccountChoices> = {}): AccountChoices => ({ nickname: 'Maya', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false, ...over });
+
+describe("TikTok's tab", () => {
+  it('names who can see it in TikTok\'s own words', () => {
+    expect(tiktokWhoLabel('PUBLIC_TO_EVERYONE')).toBe('Everyone');
+    expect(tiktokWhoLabel('MUTUAL_FOLLOW_FRIENDS')).toBe('Friends');
+    expect(tiktokWhoLabel('FOLLOWER_OF_CREATOR')).toBe('Followers');
+    expect(tiktokWhoLabel('SELF_ONLY')).toBe('Only you');
+  });
+
+  it('joins two accounts: only what both offer, an interaction off on either is off, both names', () => {
+    const joined = joinChoices([account({ visibilities: ['SELF_ONLY', 'MUTUAL_FOLLOW_FRIENDS'] }), account({ nickname: 'Studio', visibilities: ['SELF_ONLY'], commentsOff: true })]);
+    expect(joined).toEqual({ nicknames: ['Maya', 'Studio'], visibilities: ['SELF_ONLY'], commentsOff: true, duetOff: false, stitchOff: false, mustBePrivate: false });
+    expect(joinChoices([])).toBeNull();
+    expect(joinChoices([account({ mustBePrivate: true, visibilities: [] })])?.mustBePrivate).toBe(true);
+  });
+
+  it('keeps the choices true to the account: a choice no longer offered is cleared, a turned-off one unticked, the nickname kept', () => {
+    const joined = joinChoices([account({ commentsOff: true })])!;
+    expect(withChoices({ visibility: 'PUBLIC_TO_EVERYONE', allowComments: true, madeWithAi: true }, joined)).toEqual({ allowComments: false, madeWithAi: true, nicknameSeen: 'Maya' });
+    expect(withChoices({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya' }, joinChoices([account()])!)).toEqual({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya' });
+  });
+
+  it('tells the same choices from changed ones, so the tab writes only a real change', () => {
+    expect(sameTikTok({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya' }, { nicknameSeen: 'Maya', visibility: 'SELF_ONLY' })).toBe(true);
+    expect(sameTikTok({ visibility: 'SELF_ONLY' }, { visibility: 'SELF_ONLY', nicknameSeen: 'Maya' })).toBe(false);
+  });
+
+  it('says a choice is missing only when TikTok is chosen and something stops it', () => {
+    expect(detailsMissing('tiktok', {})).toBe(true);
+    expect(detailsMissing('tiktok', { tiktok: { visibility: 'SELF_ONLY' } })).toBe(false);
+    expect(detailsMissing('tiktok', { tiktok: { visibility: 'SELF_ONLY', discloseBranded: true } })).toBe(true);
+    expect(detailsMissing('youtube', {})).toBe(true);
+    expect(detailsMissing('youtube', { youtube: { videoTitle: 'A', visibility: 'public', madeForKids: false } })).toBe(false);
+    expect(detailsMissing('bluesky', {})).toBe(false);
+  });
+
+  it("gives the Schedule dialog TikTok's row and its declaration, Branded Content's when ticked", () => {
+    expect(checkLine({ visibility: 'SELF_ONLY' })).toEqual({ who: 'Only you can see it', consent: "By posting, you agree to TikTok's Music Usage Confirmation." });
+    expect(checkLine({ visibility: 'FOLLOWER_OF_CREATOR', discloseBranded: true }).consent).toBe("By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.");
+    expect(checkLine({ visibility: 'PUBLIC_TO_EVERYONE' }).who).toBe('Everyone can see it');
+  });
+
+  it('leaves TikTok\'s choices out of a copy: they are made again for the post', () => {
+    expect(withoutTikTok({ youtube: { videoTitle: 'A' }, tiktok: { visibility: 'SELF_ONLY' } })).toEqual({ youtube: { videoTitle: 'A' } });
+    expect(withoutTikTok({ tiktok: { visibility: 'SELF_ONLY' } })).toEqual({});
+  });
+});

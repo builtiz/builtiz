@@ -133,6 +133,9 @@ describe('what the proxy passes on', () => {
     expect(planCall(call('POST', 'social-accounts/telegram/chats'))).toEqual({ kind: 'forward', path: '/api/social-accounts/telegram/chats', hasBody: true, search: 'none' });
     expect(planCall(call('DELETE', `social-accounts/${ID}`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}`, hasBody: false, search: 'none' });
     expect(planCall(call('POST', `social-accounts/${ID}/test-network-posts`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}/test-network-posts`, hasBody: true, search: 'none' });
+    // TikTok's tab reads the account's choices; nothing else goes there.
+    expect(planCall(call('GET', `social-accounts/${ID}/choices`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}/choices`, hasBody: false, search: 'none' });
+    expect(planCall(call('POST', `social-accounts/${ID}/choices`)).kind).toBe('refuse');
     for (const [method, path] of [
       ['POST', 'social-accounts'],
       ['DELETE', 'social-accounts'],

@@ -499,7 +499,10 @@ export function CheckDialog({
   onClose,
   onSeeFixes,
   images,
+  tiktok = null,
 }: {
+  /** TikTok going: who can see it, said in its row, and TikTok's declaration, said right above the button that agrees. */
+  tiktok?: { who: string; consent: string } | null;
   open: boolean;
   plan: CheckPlan;
   at: number | 'now';
@@ -569,6 +572,7 @@ export function CheckDialog({
                     {/* Wraps, never cut: this is the one place that says where the post goes. */}
                     <span className="order-last basis-full pl-[30px] text-xs break-words text-muted-foreground sm:order-none sm:min-w-0 sm:flex-1 sm:basis-auto sm:pl-0">{one.accounts.map(shownName).join(', ')}</span>
                     {one.own ? <span className="flex-none text-xs text-muted-foreground">own words</span> : null}
+                    {one.network === 'tiktok' && tiktok?.who ? <span className="flex-none text-xs text-muted-foreground">{tiktok.who}</span> : null}
                   </li>
                 ))}
               </ul>
@@ -603,6 +607,11 @@ export function CheckDialog({
             <QuietLink onClick={images.onAdd}>Add</QuietLink>
           </p>
         ) : null}
+        {tiktok && plan.goes.some((one) => one.network === 'tiktok') ? (
+          <p id="check-consent" className="flex-none border-t px-5 pt-3 text-xs text-ink-secondary" data-check-consent>
+            {tiktok.consent}
+          </p>
+        ) : null}
         <div className="flex flex-none flex-col-reverse gap-2 px-5 pt-4 pb-5 sm:flex-row sm:justify-end">
           <Button variant="ghost" className="h-11 text-ink-secondary sm:h-10" onClick={() => (busy ? undefined : onClose())} aria-disabled={busy || undefined}>
             Keep editing
@@ -613,6 +622,7 @@ export function CheckDialog({
             aria-disabled={busy || undefined}
             aria-busy={busy || undefined}
             aria-keyshortcuts={keys.shortcutConfirms ? 'Control+Enter Meta+Enter' : undefined}
+            aria-describedby={tiktok && plan.goes.some((one) => one.network === 'tiktok') ? 'check-consent' : undefined}
             onClick={() => (busy ? undefined : onConfirm())}
           >
             {busy ? (at === 'now' ? 'Posting…' : 'Scheduling…') : words.button}

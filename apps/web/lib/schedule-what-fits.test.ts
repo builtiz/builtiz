@@ -199,6 +199,13 @@ describe('Schedule sends only what fits', () => {
     expect(calls).toEqual([{ draftId: 'd1', revision: 5, now: true, socialAccountIds: ['sky', 'linked'] }]);
   });
 
+  it("carries TikTok's consent to the API only when the press gives it", async () => {
+    const { deps, calls } = setUp();
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 6 }), LATER, { chosen: [SKY], connected: 1, consent: ['tiktok'] });
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 7 }), LATER, { chosen: [SKY], connected: 1 });
+    expect(calls.map((call) => (call as { consent?: unknown }).consent)).toEqual([['tiktok'], undefined]);
+  });
+
   it('sends nothing when nothing fits, in the API’s words', async () => {
     const { deps, calls } = setUp();
     expect(await scheduleWhatFits(deps, saver({ text: 'x'.repeat(320) }), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'Cut 20 characters to post this on Bluesky. Nothing was scheduled.' });

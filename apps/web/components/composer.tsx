@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
+import { UNDO_SECONDS, type NetworkDetails, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
@@ -20,6 +20,8 @@ import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { YoutubeFields } from './youtube-fields';
+import { TikTokFields } from './tiktok-fields';
+import { checkLine, detailsMissing, TIKTOK_FROM_CHECK } from '../lib/tiktok-tab';
 import { useComposerImages } from '../lib/use-composer-images';
 import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
 import { isImageFile } from '../lib/image-uploads';
@@ -218,6 +220,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
+  /** The chosen TikTok accounts: its tab reads what each allows now, and the dialog carries TikTok's declaration. */
+  const tiktokIds = useMemo(() => pressed.filter((account) => account.network === 'tiktok').map((account) => account.id), [pressed]);
   const connected = connectedOf(social.accounts).length;
   const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords }), [text, versions, media, mediaChoices, formattedWords]);
   const networks = chosenNetworks(pressed);
@@ -608,6 +612,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
    * this pane did not name: the social accounts are read again, and when they are not what the chips showed, nothing
    * is sent and the chips show what is true. Answers a sentence when nothing was sent.
    */
+  /** TikTok's choices, written as the tab changes them (one function, so the tab's own effect runs only on a change). */
+  const changeTikTok = useCallback((next: NonNullable<NetworkDetails['tiktok']>) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, tiktok: next } }), [saver]);
+
   const press = useCallback(
     async (at: number | 'now', only: TargetAccount | null = null): Promise<string | null> => {
       const now = at === 'now';
@@ -628,7 +635,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown });
+      // TikTok's declaration is said in the check before Schedule: only that press agrees to it for TikTok.
+      const tiktok = current.some((account) => account.network === 'tiktok');
+      if (tiktok && only) return TIKTOK_FROM_CHECK;
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, ...(tiktok ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -1427,6 +1437,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   <NetworkIcon network={name} className="size-4" />
                   {RULES[name].name}
                   {mine && mine.over > 0 ? <span className="text-xs font-normal text-not-posted-foreground">{`${mine.over.toLocaleString('en-US')} over`}</span> : null}
+                  {/* A network whose own choices still stop the post: a dot, and its name says so to a screen reader. */}
+                  {pane.editable && detailsMissing(name, networkDetails) ? (
+                    <span data-tab-missing className="size-1.5 rounded-full bg-not-posted-foreground">
+                      <span className="sr-only">{`, ${RULES[name].name} needs a choice`}</span>
+                    </span>
+                  ) : null}
                 </>
               )}
             </TabsTrigger>
@@ -1872,6 +1888,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
                   />
                 ) : null}
+                {activeTab === 'tiktok' ? (
+                  <TikTokFields
+                    details={networkDetails.tiktok ?? {}}
+                    accountIds={tiktokIds}
+                    owner={owner}
+                    privateOnly={social.privateOnly.includes('tiktok')}
+                    onChange={changeTikTok}
+                  />
+                ) : null}
               </TabsContent>
             </Tabs>
           ) : (
@@ -2035,6 +2060,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       <CheckDialog
         open={check !== null}
         plan={checkPlan(plan.targets, rail)}
+        tiktok={tiktokIds.length > 0 ? checkLine(networkDetails.tiktok ?? {}) : null}
         at={check?.at ?? 'now'}
         zone={zone.shown}
         busy={scheduling}
