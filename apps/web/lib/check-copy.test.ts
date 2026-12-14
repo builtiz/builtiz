@@ -85,6 +85,30 @@ describe("Telegram's words in the copy check", () => {
   });
 });
 
+describe('an assistant whose name holds a barred word, in the copy check (14 Dec 2026)', () => {
+  const GROK_BOT = "export const words = 'Ask Grok Bot to save a draft in Builtiz.';\n";
+
+  it('reads "Grok Bot" as a name on the assistant pages and in the steps Settings shows', () => {
+    // The copy holds lib/site-assistants.ts as the repo has it, whose steps name Grok Bot and are read with both keys.
+    const result = check({ 'apps/web/lib/site-assistant-pages.ts': GROK_BOT });
+    expect(result.errors).toEqual([]);
+    expect(result.failed).toBe(false);
+  });
+
+  it('still refuses "bot" alone on an assistant page, and "Grok Bot" in any other file', () => {
+    const result = check({
+      'apps/web/lib/site-assistant-pages.ts': "export const words = 'Ask the bot to save a draft in Builtiz.';\n",
+      'apps/web/lib/approvals-words.ts': GROK_BOT,
+      'apps/web/components/assistant-row.tsx': 'export const R = () => <p>Grok Bot can save drafts for you.</p>;\n',
+    });
+    expect(result.failed).toBe(true);
+    const errors = result.errors.join('\n');
+    expect(errors).toMatch(/site-assistant-pages\.ts:1: "bot"/);
+    expect(errors).toMatch(/approvals-words\.ts:1: "Bot"/);
+    expect(errors).toMatch(/assistant-row\.tsx:1: "Bot"/);
+  });
+});
+
 describe("Discord's words in the copy check", () => {
   it('refuses a place sentence that names no network, written with the place as a placeholder', () => {
     const result = check({ 'apps/web/lib/place-words.ts': 'export const empty = (place: string) => `Type a name for this ${place}.`;\n' });
