@@ -7,6 +7,7 @@ import { inTransaction, media, storageDeletions, type Database } from '@builtiz/
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { fitsInAccount, refuse, uploadKey } from './media.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
+import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
 /**
  * A person's video, from upload to the one file Builtiz stores (the video base,
@@ -16,31 +17,7 @@ import { ObjectTooLarge, type Storage } from './storage.js';
  * removes the upload. The original is not kept.
  */
 
-/** What a video is, read from the file itself. */
-export interface VideoFacts {
-  durationMs: number;
-  width: number;
-  height: number;
-}
-
-/** A video Builtiz will not keep, for a reason trying again cannot change. */
-export class VideoRefused extends Error {
-  constructor(readonly problem: MediaProblem) {
-    super(`the video was refused: ${problem}`);
-  }
-}
-
-/** What reads and converts videos: FFmpeg on the worker, or the stand-in in tests and local runs. */
-export interface VideoConverter {
-  name: string;
-  /** The facts of a file, or null when it is not a video Builtiz can read; `VideoRefused` when it is one Builtiz will not take. */
-  probe(path: string, signal?: AbortSignal): Promise<VideoFacts | null>;
-  /**
-   * Converts `input` to the stored MP4 at `output`, and answers the stored file's facts. `VideoRefused` when the
-   * video cannot be kept (trying again would not help); any other error is a failure the queue tries again.
-   */
-  convert(input: string, output: string, facts: VideoFacts, signal?: AbortSignal): Promise<VideoFacts>;
-}
+export { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
 export interface VideoDeps {
   db: Database;

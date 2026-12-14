@@ -125,7 +125,11 @@ export async function startUpload(db: Database, storage: Storage, accountId: str
       .from(media)
       .where(and(eq(media.accountId, accountId), isNull(media.deletedAt), isNull(media.problem)));
     if ((counts?.kept ?? 0) >= STORED_IMAGES_MAX || Number(counts?.bytes ?? 0) + bytes > STORED_BYTES_MAX) return 'full' as const;
-    if ((counts?.open ?? 0) >= OPEN_UPLOADS_MAX || (video && (counts?.openVideos ?? 0) >= OPEN_VIDEOS_MAX)) return undefined;
+    // A video deleted while uploading still holds its parts in storage until the sweep stops it: it still counts.
+    const [held] = video
+      ? await tx.select({ count: sql<number>`count(*)::int` }).from(media).where(and(eq(media.accountId, accountId), isNotNull(media.deletedAt), isNotNull(media.uploadId)))
+      : [];
+    if ((counts?.open ?? 0) >= OPEN_UPLOADS_MAX || (video && (counts?.openVideos ?? 0) + (held?.count ?? 0) >= OPEN_VIDEOS_MAX)) return undefined;
     const [created] = await tx.insert(media).values({ accountId, kind: video ? 'video' : 'image' }).returning();
     if (!created) throw new Error('Insert returned no row.');
     return created;

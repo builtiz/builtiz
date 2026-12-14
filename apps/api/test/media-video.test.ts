@@ -122,6 +122,15 @@ describe('POST /api/media with a video: an upload in parts', () => {
     await me.agent.post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
   });
 
+  it('a video deleted while uploading counts until its parts are stopped in storage, so deleting does not open more', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) ids.push((await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(201)).body.media.id);
+    for (const id of ids) await me.agent.delete(`/api/media/${id}`).expect(204);
+    await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(429);
+    await sweepMedia({ db: handle.db, storage });
+    await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(201);
+  });
+
   it('counts a video in the account’s 5 GB', async () => {
     await handle.db.insert(media).values({ accountId: me.accountId, bytes: 5_000_000_000 - 1000, uploadedAt: sql`now()` });
     await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 1001 }).expect(507);

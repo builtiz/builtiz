@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { VIDEO_MAX_DURATION_MS } from '@builtiz/contracts';
-import { VideoRefused, type VideoConverter, type VideoFacts } from './video.js';
+import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
 /**
  * FFmpeg on the worker (Register 13 Dec 2026, 12): reads a video's facts with `ffprobe` and converts it with
@@ -151,7 +151,7 @@ export function ffmpegConverter(): VideoConverter {
             ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-profile:v', 'high', '-threads', '1'],
             ...['-c:a', 'aac', '-b:a', '128k', '-ac', '2'],
           ];
-      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-i', input, ...keep, ...convert, '-t', String(OUTPUT_SECONDS_MAX), '-fs', String(OUTPUT_BYTES_MAX), '-movflags', '+faststart', '-f', 'mp4', output], CONVERT_MS, signal);
+      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', input, ...keep, ...convert, '-t', String(OUTPUT_SECONDS_MAX), '-fs', String(OUTPUT_BYTES_MAX), '-movflags', '+faststart', '-f', 'mp4', output], CONVERT_MS, signal);
       // Converting it would take longer than Builtiz gives one video: trying again would take as long.
       if (result.timedOut) throw new VideoRefused('video_too_slow');
       if (result.code !== 0) throw new Error(`ffmpeg stopped (${result.code ?? 'killed'}): ${result.err.trim().slice(0, 300)}`);

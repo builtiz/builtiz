@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import type { MediaProblem } from '@builtiz/contracts';
-import { VideoRefused, type VideoConverter, type VideoFacts } from './video.js';
+import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
 /**
  * A stand-in for FFmpeg, for tests and local runs without it: a "video" is a file that starts with `BUILTIZ-VIDEO `
