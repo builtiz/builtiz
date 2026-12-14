@@ -39,8 +39,11 @@ jobs:
             exit 0
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          echo "$files"
-          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then docs=true; else docs=false; fi
+          # Each name indented, so a file named like a runner command (::stop-commands::) is printed, never obeyed.
+          printf '%s\n' "$files" | sed 's/^/  /'
+          # GitHub lists at most 3,000 files: a longer list may hide code, so it never counts as Markdown only.
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          if [ -n "$files" ] && [ "$count" -lt 3000 ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then docs=true; else docs=false; fi
           echo "Only Markdown files: $docs"
           echo "docs-only=$docs" >> "$GITHUB_OUTPUT"
 
