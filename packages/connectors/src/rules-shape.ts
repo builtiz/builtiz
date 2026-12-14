@@ -109,9 +109,10 @@ export interface NetworkRules {
   /**
    * The network can show a post some time after it stored it (a Mastodon server that is behind): a read a minute
    * after a lost answer may say "not there" of a post that is. Before a post failed as not found is replaced by a new
-   * one, with a new key, the network is read once more (Register 13 Dec 2026, 27).
+   * one, with a new key, the network is read once more (Register 13 Dec 2026, 27). `'with_images'`: only a post that
+   * went with images (X, whose listing of a post with images is not read yet; coordinator's call, 14 Dec 2026).
    */
-  readAgainBeforeNewPost?: boolean;
+  readAgainBeforeNewPost?: true | 'with_images';
   /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
   signInWaitMinutes?: number;
   /**

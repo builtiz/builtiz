@@ -610,10 +610,14 @@ export type CancelResult =
  * post stays: "not yet". By id, never a yes for the whole press: a post that failed as not found after the read
  * began was not read.
  */
-const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost);
+const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost === true);
+/** Read again only for a post that went with images (X). */
+const READ_AGAIN_WITH_IMAGES = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost === 'with_images');
 const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
-  if (READ_AGAIN_NETWORKS.length === 0) return sql`true`;
-  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+  if (READ_AGAIN_NETWORKS.length === 0 && READ_AGAIN_WITH_IMAGES.length === 0) return sql`true`;
+  const always = READ_AGAIN_NETWORKS.length > 0 ? inArray(posts.network, READ_AGAIN_NETWORKS) : sql`false`;
+  const pictured = READ_AGAIN_WITH_IMAGES.length > 0 ? sql`(${inArray(posts.network, READ_AGAIN_WITH_IMAGES)} and exists (select 1 from ${postMedia} where ${postMedia.postId} = ${posts.id}))` : sql`false`;
+  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and (${always} or ${pictured}))`;
   return readAbsent.length > 0 ? sql`(not ${unread} or ${inArray(posts.id, [...readAbsent])})` : sql`not ${unread}`;
 };
 

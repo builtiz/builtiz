@@ -33,6 +33,8 @@ export const X_RULES: NetworkRules = {
   images: { max: 4, maxBytes: 5_000_000, descriptionMax: 1000, gif: 'alone' },
   // X processes a GIF after it arrives: waited for, a minute at most (`waitUntilReady`).
   publishWaitSeconds: 60,
+  // A post with images may be listed late, as a busy Mastodon server's is: read once more before it is replaced.
+  readAgainBeforeNewPost: 'with_images',
   check: 'words',
   signIn: 'network-page',
   renewal: 'builtiz',

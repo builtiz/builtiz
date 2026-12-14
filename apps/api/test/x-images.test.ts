@@ -275,3 +275,41 @@ describe('an X post with images counts as a post with a link', () => {
   });
 });
 
+// Coordinator's call, 14 Dec 2026 (founder to confirm): X with images is read once more before a post that failed as
+// not found is replaced (`readAgainBeforeNewPost: 'with_images'`), as Mastodon is: a post of images may be listed late.
+describe('a post with images that failed as not found on X', () => {
+  async function failedAsNotFound(text: string, list: Array<{ id: string; description: string }>) {
+    const draft = (await me.agent.post('/api/drafts').send({ text }).expect(201)).body;
+    const saved = list.length > 0 ? (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: list }).expect(200)).body : draft;
+    const id = postId(await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: saved.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    // X has it, but does not list it yet: the read finds nothing.
+    const late = stand.posts.splice(0);
+    expect(await checkPost(deps, id)).toBe('failed');
+    expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [id]);
+    const again = async () => {
+      const now = (await me.agent.get(`/api/drafts/${draft.id}`)).body;
+      return me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: now.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] });
+    };
+    return { id, draftId: draft.id as string, late, again };
+  }
+
+  it('Schedule again reads X once more: a post X listed late is Posted, and nothing new is sent', async () => {
+    const { id, late, again } = await failedAsNotFound('Listed late', await images(2));
+    stand.posts.push(...late);
+    const creates = stand.creates;
+    const answer = await again();
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.posts).toEqual([expect.objectContaining({ id, state: 'posted' })]);
+    expect(stand.creates).toBe(creates);
+  });
+
+  it('words alone on X are not read again: Schedule again goes ahead, as before', async () => {
+    const { late, again } = await failedAsNotFound('Words alone, listed late', []);
+    stand.posts.push(...late);
+    expect((await again()).status).toBe(201);
+  });
+});
+
