@@ -114,6 +114,13 @@ describe('Discord images, against the stand-in', () => {
     expect(last().files).toEqual([expect.not.objectContaining({ description: expect.anything() })]);
   });
 
+  it('a file Discord calls invalid fails the post saying an image was not taken, not as words refused', async () => {
+    const count = dc.messages.length;
+    dc.next('file_invalid');
+    expect(await send({ text: 'Odd', media: [await picture('Odd')] })).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(dc.messages.length).toBe(count);
+  });
+
   it('an image Discord refuses for its size fails the post as too large, not as words too long', async () => {
     const count = dc.messages.length;
     dc.next('file_too_big');

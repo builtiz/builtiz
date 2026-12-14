@@ -19,16 +19,17 @@ import type { AddressInfo } from 'node:net';
  *
  * Images (read 14 Dec 2026, Bot API 10.5): `sendPhoto` (one photo, caption 0 to 1,024), `sendAnimation` (one GIF) and
  * `sendMediaGroup` (2 to 10 photos, each item's `media` an `attach://<name>` part of a multipart body; no animation in
- * an album; one message per item, answered as an array), each a send like sendMessage. A photo over 10 MB, or with a
- * ratio over 20, is refused with the words the API answers today.
+ * an album; one message per item, answered as an array), each a send like sendMessage. A photo over 10 MB is refused as
+ * Telegram's front refuses it (413); its shape is not checked here: `photo_invalid` plays that refusal.
  *
  * Faults, scripted with `next` for the following sends (any of them): `lost_reply` (stored, then the connection is
  * cut), `error_after` (stored, then 500), `error_unsent` (500, nothing stored), `limited` (429 with `retry_after`),
  * `refused` (400), `kicked` (403, the bot was removed: nothing stored), `expired` (401 once, then the token works:
- * the shared suite's "the pass ended"), `photo_too_big` (413, an image refused: nothing stored).
+ * the shared suite's "the pass ended"), `photo_too_big` (413, an image refused: nothing stored), `photo_invalid` (400 PHOTO_INVALID_DIMENSIONS, Telegram's answer
+ * for a photo of a shape it will not take: nothing stored).
  */
 
-export type TelegramSendStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'refused' | 'kicked' | 'expired' | 'photo_too_big';
+export type TelegramSendStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'refused' | 'kicked' | 'expired' | 'photo_too_big' | 'photo_invalid';
 
 /** One file a send carried, as the stand-in received it. */
 export interface TelegramStandInFile {
@@ -370,6 +371,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         if (step === 'refused') return fail(response, 400, 'Bad Request: message text is empty');
         if (step === 'error_unsent') return fail(response, 500, 'Internal Server Error');
         if (step === 'photo_too_big') return fail(response, 413, 'Request Entity Too Large');
+        if (step === 'photo_invalid') return fail(response, 400, 'Bad Request: PHOTO_INVALID_DIMENSIONS');
         if (chat.type === 'channel' && !member.canPost) return fail(response, 400, 'Bad Request: need administrator rights in the channel chat');
         if (member.member && !member.canPost) return fail(response, 400, 'Bad Request: not enough rights to send text messages to the chat');
         const items = sendItems(name, body, files);

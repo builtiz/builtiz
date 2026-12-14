@@ -504,6 +504,13 @@ describe('Telegram images, against the stand-in', () => {
     expect(tg.sends).toBe(before);
   });
 
+  it('an image Telegram refuses for its kind or shape fails the post saying so, never as words refused', async () => {
+    const count = tg.messages.length;
+    tg.next('photo_invalid');
+    expect(await send({ text: 'Odd shape', media: [await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(tg.messages.length).toBe(count);
+  });
+
   it('an image Telegram refuses for its size fails the post as too large, with nothing stored', async () => {
     const count = tg.messages.length;
     tg.next('photo_too_big');

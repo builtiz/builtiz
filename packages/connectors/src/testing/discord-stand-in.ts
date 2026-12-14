@@ -30,7 +30,9 @@ export type DiscordSendStep =
   /** 403 with no Discord code: something in front of Discord refused it (an edge page). Nothing saved. */
   | 'edge'
   /** 413 40005: a file in the send is too large. Nothing saved. */
-  | 'file_too_big';
+  | 'file_too_big'
+  /** 400 50046: a file in the send is not one Discord takes. Nothing saved. */
+  | 'file_invalid';
 
 /** One file a message carries, as the stand-in received it. */
 export interface DiscordFile {
@@ -272,6 +274,7 @@ export async function startDiscordStandIn(options: { port?: number; clientId?: s
           if (step === 'refused') return send(res, 400, { message: 'Message was blocked by AutoMod', code: 200000 });
           if (step === 'error_unsent') return send(res, 500, { message: '500: Internal Server Error', code: 0 });
           if (step === 'file_too_big') return send(res, 413, { message: 'Request entity too large', code: 40005 });
+          if (step === 'file_invalid') return send(res, 400, { message: 'Invalid file uploaded', code: 50046 });
           let body: Record<string, unknown>;
           const files: DiscordFile[] = [];
           try {
