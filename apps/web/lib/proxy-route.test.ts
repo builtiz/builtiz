@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET } from '../app/api/[[...path]]/route';
+import { GET, HEAD } from '../app/api/[[...path]]/route';
 
 /**
  * The proxy route itself, end to end, for an assistant's sign-in link opened in a browser (failure audit and code
@@ -137,5 +137,42 @@ describe('the health check, through the web app', () => {
     const me = await GET(new NextRequest('https://app.builtiz.test/api/me', { method: 'GET', headers: { accept: 'application/json' } }), { params: Promise.resolve({ path: ['me'] }) });
     expect(me.status).toBe(200);
     expect(me.headers.get('x-builtiz-web-commit')).toBeNull();
+  });
+});
+
+describe("a post's image, fetched by a network while the post is sent", () => {
+  const POST = '7a3ede54-63b9-4772-81ee-767425408f9b';
+  const MEDIA = '7d8d551a-432b-4cc2-a531-4c9641905c7f';
+  const MARK = 'a'.repeat(43);
+  function fetchImage(method: 'GET' | 'HEAD'): Promise<Response> {
+    const request = new NextRequest(`https://app.builtiz.test/api/post-images/${POST}/${MEDIA}/${MARK}`, { method, headers: { 'user-agent': 'facebookexternalhit/1.1' } });
+    return (method === 'GET' ? GET : HEAD)(request, { params: Promise.resolve({ path: ['post-images', POST, MEDIA, MARK] }) });
+  }
+
+  it('passes the image on, never kept by a cache, with its length; HEAD too', async () => {
+    const seen: string[] = [];
+    await standIn((request, response) => {
+      seen.push(`${request.method} ${request.url}`);
+      response.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': '4', 'cache-control': 'private, max-age=3600' }).end(request.method === 'HEAD' ? undefined : 'jpeg');
+    });
+    const got = await fetchImage('GET');
+    expect(got.status).toBe(200);
+    expect(got.headers.get('cache-control')).toBe('no-store');
+    expect(got.headers.get('content-type')).toBe('image/jpeg');
+    expect(got.headers.get('content-length')).toBe('4');
+    expect(await got.text()).toBe('jpeg');
+    const head = await fetchImage('HEAD');
+    expect(head.status).toBe(200);
+    expect(head.headers.get('cache-control')).toBe('no-store');
+    expect(seen).toEqual([`GET /api/post-images/${POST}/${MEDIA}/${MARK}`, `HEAD /api/post-images/${POST}/${MEDIA}/${MARK}`]);
+  });
+
+  it("answers the API's miss as it is, a 404 nobody keeps", async () => {
+    await standIn((_request, response) => {
+      response.writeHead(404, { 'content-type': 'application/json' }).end('{"message":"There is no image at this address."}');
+    });
+    const got = await fetchImage('GET');
+    expect(got.status).toBe(404);
+    expect(got.headers.get('cache-control')).toBe('no-store');
   });
 });

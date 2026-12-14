@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { classifyThreadsAnswer, connectors as realConnectors, type CallContext, type Connector, type Content, type ContentMedia, type Outcome } from '@builtiz/connectors';
@@ -368,6 +368,26 @@ describe('Threads images, the whole send through the API', () => {
     expect(stand.fetches[0]!.bytes).toBeLessThanOrEqual(8_000_000);
   }, 60_000);
 
+  it("a fetch that fails fails the post naming the image, and the post's row never holds the address, even when Threads repeats it", async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(400, 300)]);
+    const real = networks.imageAddress!;
+    // A mark that does not open the file: the route answers its 404, and Threads repeats the address in its words.
+    networks.imageAddress = (postId, mediaId) => real(postId, mediaId).replace(/.$/, (last) => (last === 'A' ? 'B' : 'A'));
+    stand.echoAddress = true;
+    try {
+      expect(await publishPost(deps, post.id)).toBe('failed');
+    } finally {
+      networks.imageAddress = real;
+      stand.echoAddress = false;
+    }
+    const after = await read(post.id);
+    expect(after).toMatchObject({ status: 'failed', problem: 'image_refused' });
+    expect(after.lastError).toMatch(/image 1/);
+    expect(after.lastError).not.toMatch(/post-images|http/);
+    expect(stand.fetches.map((one) => one.status)).toEqual([404]);
+  });
+
   it('a GIF that reaches the send (the schedule check stops one first) fails as an image Threads cannot take, before any call', async () => {
     const row = await connected();
     const post = await postWith(row, [await jpeg(200, 200)]);
@@ -377,6 +397,27 @@ describe('Threads images, the whole send through the API', () => {
     expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'image_refused' });
     expect([stand.containerCreates - creates, stand.fetches.length]).toEqual([0, 0]);
   });
+
+  it('the worst case: ten files over the cap fetched at once are fitted one at a time, the last well inside the proxy\'s 15 seconds', async () => {
+    const row = await connected();
+    // A draft holds at most 10 images, so a post never has more (Threads would take 20).
+    // The largest a stored image is (4,096 px a side), with nothing to compress: the slowest to fit.
+    const noise = sharp(randomBytes(4096 * 3072 * 3), { raw: { width: 4096, height: 3072, channels: 3 } });
+    const big = new Uint8Array(await noise.jpeg({ quality: 92 }).toBuffer());
+    expect(big.length).toBeGreaterThan(8_000_000);
+    const post = await postWith(row, Array.from({ length: 10 }, () => big));
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const started = Date.now();
+    const done = await Promise.all(post.files.map(async (file) => {
+      const answer = await fetch(networks.imageAddress!(post.id, file.id));
+      const bytes = (await answer.arrayBuffer()).byteLength;
+      return { status: answer.status, bytes, at: Date.now() - started };
+    }));
+    const last = Math.max(...done.map((one) => one.at));
+    expect(done.every((one) => one.status === 200 && one.bytes <= 8_000_000)).toBe(true);
+    console.log(`[measure] ten ${big.length}-byte JPEGs fetched at once: first ${Math.min(...done.map((one) => one.at))} ms, last ${last} ms`);
+    expect(last).toBeLessThan(15_000);
+  }, 120_000);
 
   it('a lost reply on a post of images alone is settled as posted by the check, never sent twice', async () => {
     const row = await connected();

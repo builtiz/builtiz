@@ -46,9 +46,9 @@ export async function postImage(db: Database, storage: Storage | null, keys: Tok
   const rules = row ? (RULES as Record<string, (typeof RULES)[keyof typeof RULES] | undefined>)[row.network]?.images : undefined;
   if (!row || !rules?.byAddress || !row.storageKey || !row.etag || !row.contentType || row.bytes === null || !row.width || !row.height) return null;
   const { storageKey, etag, contentType, width, height } = row;
-  // One file at a time in this process, as everywhere a picture is opened (convert.ts): a network fetches a carousel's
-  // twenty images at once, and an opened picture can take far more memory than its file.
-  return oneAtATime(async () => {
+  // A file over the cap is opened and fitted: one at a time in this process, as everywhere a picture is opened
+  // (convert.ts), since a network fetches a carousel's images at once. A file within it is only read, never waits.
+  const serve = async () => {
     let stored: Awaited<ReturnType<Storage['get']>>;
     try {
       stored = await storage.get(storageKey, IMAGE_MAX_BYTES);
@@ -60,5 +60,6 @@ export async function postImage(db: Database, storage: Storage | null, keys: Tok
     if (!stored || stored.object.etag !== etag || stored.body.length !== Number(row.bytes)) return null;
     const fitted = await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes);
     return fitted ? { bytes: fitted.bytes, contentType: fitted.contentType } : null;
-  });
+  };
+  return Number(row.bytes) > rules.maxBytes ? oneAtATime(serve) : serve();
 }
