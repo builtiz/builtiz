@@ -97,6 +97,10 @@ export interface MastodonStandIn {
   failUploads(count: number, status: number): void;
   /** Deletes every upload no post uses, as the server's daily clean-up does. */
   forgetUploads(): void;
+  /** Forgets every `Idempotency-Key`, as a server whose store of them was emptied (a restart). */
+  forgetKeys(): void;
+  /** A server before 4.3: a create naming an upload it does not hold posts without it, with no error. */
+  before43: boolean;
   /** Live posts of one account (`host`, `username`), with these words when given. */
   postsOf(host: string, username: string, text?: string): number;
   close(): Promise<void>;
@@ -269,6 +273,8 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
     forgetUploads: () => {
       for (const [id, one] of stand.media) if (!one.statusId) stand.media.delete(id);
     },
+    forgetKeys: () => keys.clear(),
+    before43: false,
     postsOf: (host, username, text) => {
       const account = accountOf(host, username);
       return stand.posts.filter((post) => post.accountId === account.id && !post.deleted && (text === undefined || post.text === text)).length;
@@ -470,10 +476,12 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
         if (step === 'media_gone') stand.forgetUploads();
         // The images, after the key and before anything is stored, as Mastodon's `validate_media!` checks them.
         const named: unknown = (body as Record<string, unknown>).media_ids;
-        const wanted = Array.isArray(named) ? named.map(String) : [];
-        if (wanted.length > 4) return json(response, 422, { error: 'Cannot attach more than 4 files' });
-        const missing = wanted.filter((id) => { const one = stand.media.get(id); return !one || one.accountId !== who.id || one.statusId !== null; });
-        if (missing.length > 0) return json(response, 422, { error: `Media ${missing.join(', ')} not found or already attached to another post` });
+        const asked = Array.isArray(named) ? named.map(String) : [];
+        if (asked.length > 4) return json(response, 422, { error: 'Cannot attach more than 4 files' });
+        const missing = asked.filter((id) => { const one = stand.media.get(id); return !one || one.accountId !== who.id || one.statusId !== null; });
+        // Before 4.3 (`where(status_id: nil)` and nothing more), an upload it does not hold is left out without a word.
+        const wanted = stand.before43 ? asked.filter((id) => !missing.includes(id)) : asked;
+        if (missing.length > 0 && !stand.before43) return json(response, 422, { error: `Media ${missing.join(', ')} not found or already attached to another post` });
         if (wanted.some((id) => stand.media.get(id)!.processing > 0)) return json(response, 422, { error: 'Cannot attach files that have not finished processing. Try again in a moment!' });
         if (step === 'refused') return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });
         if (text.trim() === '' && wanted.length === 0) return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });

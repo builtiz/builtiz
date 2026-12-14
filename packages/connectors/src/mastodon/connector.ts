@@ -438,10 +438,10 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         return { kind: 'unknown', detail: failure(error) };
       }
       const outcome = mastodonOutcome(answer, ctx.now(), ownHosts(hostOf(ctx.account.serverUrl), ctx.account.handle));
-      // "Not found or already attached" for an upload saved by an earlier try: the server keeps an unused upload a day
-      // and Builtiz reuses one for 20 hours, so the likelier reason is that an earlier create of ours holds it. That
-      // create may be up (the words read before this try can miss a post the person edited), so this try may have
-      // been sent: never "not sent", which would upload again and post a second time.
+      // "Not found or already attached" (4.3 and later) for an upload saved by an earlier try: Builtiz reuses one for
+      // 50 minutes, inside the key's hour, so this comes only when the server lost the key (a restart), and an earlier
+      // create of ours likely holds the upload. That create may be up (the words read before this try can miss a post
+      // the person edited): never "not sent", which would upload again and post a second time.
       if (outcome.kind === 'not_sent' && outcome.staleMedia && prepared.reused === true) return { kind: 'unknown', detail: `${outcome.detail} (an upload saved by an earlier try)` };
       return outcome;
     },
@@ -488,9 +488,12 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       // First by the letters and digits of the words as the server shows them (HTML: a mention without its server,
       // a link split in parts), loose enough that the server's formatting never hides the post.
       const wanted = letters(withoutServers(text));
-      // Only a post holding as many images as ours: the same words posted by hand with other images are never ours.
+      // Only a post holding as many images as ours is compared. The same words with another number of images may be
+      // ours with an image removed on Mastodon since, or the person's own post: that one goes to the person.
       const images = (status: Record<string, unknown>) => (Array.isArray(status.media_attachments) ? status.media_attachments.length : 0);
-      const likely = candidates.filter((status) => images(status) === (imageCount ?? 0) && letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
+      const sameWords = candidates.filter((status) => letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
+      const likely = sameWords.filter((status) => images(status) === (imageCount ?? 0));
+      const otherImages = sameWords.length > likely.length;
       // A post of images with no words cannot be told from one the person posted by hand: with any such post since the
       // post's time, the person is asked; with none, it is clearly not there.
       if (text.trim() === '' && (imageCount ?? 0) > 0) return likely.length > 0 ? 'cannot_check' : 'absent';
@@ -517,7 +520,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       // Neither "found" nor "absent" can be said: the check is tried again later. Never "absent", which would fail a
       // post that may be up, or send it twice.
       if (unsure.length > 0) throw new Error(`posts ${unsure.join(', ')} have the same letters, but their source cannot be read`);
-      return 'absent';
+      return otherImages ? 'cannot_check' : 'absent';
     },
   };
   return connector;

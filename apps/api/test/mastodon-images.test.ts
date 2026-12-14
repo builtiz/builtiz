@@ -87,6 +87,7 @@ beforeEach(async () => {
   stand.creates = 0;
   stand.uploads = 0;
   stand.forgetRegistrations();
+  stand.before43 = false;
   stand.advance(-stand.now().getTime() + Date.now());
   me = await api.person();
   accountId = await connect(me);
@@ -193,13 +194,37 @@ describe('a post with images on Mastodon', () => {
     expect(held('Put back')).toEqual([['One']]);
   });
 
+  it('a retry inside 50 minutes uses the saved uploads and gets the first post back by its key, also on a server before 4.3 whose words were edited', async () => {
+    stand.before43 = true;
+    const answer = await scheduled('Edited by hand', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
+    stand.next('lost_reply');
+    expect(await send(postId(answer))).toBe('unconfirmed');
+    // The post landed; the person edited its words on Mastodon, so the read by words cannot find it.
+    stand.posts[0]!.text = 'Edited on Mastodon';
+    stand.advance(45 * 60_000);
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
+    expect(await send(postId(answer))).toBe('posted');
+    expect([stand.uploads, stand.posts.length, stand.posts[0]!.mediaIds.length]).toEqual([1, 1, 1]);
+  });
+
+  it('an upload saved more than 50 minutes ago is not used again: the image is uploaded again', async () => {
+    const answer = await scheduled('Later', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
+    stand.next('limited');
+    expect(await send(postId(answer))).toBe('limited');
+    await handle.db.execute(sql`update post_media set network_media_saved_at = now() - interval '51 minutes' where post_id = ${postId(answer)}`);
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
+    expect(await send(postId(answer))).toBe('posted');
+    expect([stand.uploads, stand.posts.length]).toEqual([2, 1]);
+  });
+
   it('an upload saved by an earlier try that the server calls "already attached" is never uploaded again: the earlier post may be up', async () => {
     const answer = await scheduled('Edited by hand', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
     stand.next('lost_reply');
     expect(await send(postId(answer))).toBe('unconfirmed');
-    // The post landed; the person then edited its words on Mastodon, and the key's hour passed.
+    // The post landed; the person then edited its words on Mastodon, and the server lost its keys (a restart).
     stand.posts[0]!.text = 'Edited on Mastodon';
-    stand.advance(2 * 3_600_000);
+    stand.advance(30 * 60_000);
+    stand.forgetKeys();
     await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
     // The read finds no post with these words; the create names the saved upload, which the edited post holds.
     expect(await send(postId(answer))).toBe('unconfirmed');
@@ -231,7 +256,7 @@ describe('a post with images on Mastodon', () => {
     expect(stand.creates).toBe(0);
   });
 
-  it('a lost reply is settled by the words and the number of images: the same words posted by hand with other images are not ours', async () => {
+  it('a lost reply is settled by the words and the number of images: the same words with other images go to the person', async () => {
     const answer = await scheduled('Same words', [
       { id: await stored(await flat(40, 40), 40, 40), description: 'One' },
       { id: await stored(await flat(41, 40), 41, 40), description: 'Two' },
@@ -243,8 +268,9 @@ describe('a post with images on Mastodon', () => {
     for (const id of ours[0]!.mediaIds) stand.media.get(id)!.statusId = null;
     const token = [...stand.media.values()][0]!;
     stand.posts.push({ ...ours[0]!, id: '9', mediaIds: [token.id], key: null });
-    expect(await checkPost(deps, postId(answer))).toBe('failed');
-    expect(await read(postId(answer))).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    // Ours with an image removed on Mastodon since, or the person's own: never "not there", which could post twice.
+    expect(await checkPost(deps, postId(answer))).toBe('skipped');
+    expect(await read(postId(answer))).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
     // With ours back on the server, the read finds it by its two images.
     stand.posts.push(...ours);
     const again = await scheduled('Same words', [
