@@ -19,7 +19,7 @@ import {
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
 import { DETAILED_NETWORKS, DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
-import { YOUTUBE_TITLE_MAX } from '@builtiz/connectors/rules';
+import { TIKTOK_PHOTO_TITLE_MAX, TIKTOK_VISIBILITIES, YOUTUBE_TITLE_MAX } from '@builtiz/connectors/rules';
 import type { MediaChange, MediaChoiceChange } from './media/draft-media.js';
 import { refusalSentence } from './networks/schedule-checks.js';
 import { type DraftChange, chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
@@ -120,7 +120,10 @@ function parseMediaChoices(value: unknown): MediaChoiceChange | undefined {
   return choices;
 }
 
-/** Reads `networkDetails`: YouTube's title, who can watch, made for kids and made with AI; `null` removes them. */
+/**
+ * Reads `networkDetails`, each network in its own shape: YouTube's title, who can watch, made for kids and made with
+ * AI; TikTok's who can see it, interactions, disclosure, made with AI and photo title. `null` removes a network's.
+ */
 function parseNetworkDetails(value: unknown): DraftChange['networkDetails'] {
   if (value === undefined) return undefined;
   const send = 'Send `networkDetails` like `{ "youtube": { "videoTitle": "…", "visibility": "public", "madeForKids": false, "madeWithAi": false } }`.';
@@ -130,10 +133,14 @@ function parseNetworkDetails(value: unknown): DraftChange['networkDetails'] {
   for (const [network, details] of Object.entries(value)) {
     if (!(DETAILED_NETWORKS as readonly string[]).includes(network)) throw unread();
     if (details === null) {
-      out.youtube = null;
+      out[network as (typeof DETAILED_NETWORKS)[number]] = null;
       continue;
     }
     if (typeof details !== 'object' || Array.isArray(details)) throw unread();
+    if (network === 'tiktok') {
+      out.tiktok = parseTikTokDetails(details as Record<string, unknown>, unread);
+      continue;
+    }
     const { videoTitle, visibility, madeForKids, madeWithAi } = details as Record<string, unknown>;
     if (videoTitle !== undefined && (typeof videoTitle !== 'string' || !isStorableText(videoTitle))) throw unread();
     if (typeof videoTitle === 'string' && characters(videoTitle) > YOUTUBE_TITLE_MAX * 2) throw new BadRequestException(`The YouTube title is too long to save. Shorten it to ${YOUTUBE_TITLE_MAX} characters. Nothing was saved.`);
@@ -141,6 +148,32 @@ function parseNetworkDetails(value: unknown): DraftChange['networkDetails'] {
     if (madeForKids !== undefined && typeof madeForKids !== 'boolean') throw unread();
     if (madeWithAi !== undefined && typeof madeWithAi !== 'boolean') throw unread();
     out.youtube = { ...(videoTitle !== undefined ? { videoTitle } : {}), ...(visibility !== undefined ? { visibility } : {}), ...(madeForKids !== undefined ? { madeForKids } : {}), ...(madeWithAi !== undefined ? { madeWithAi } : {}) };
+  }
+  return out;
+}
+
+/** TikTok's choices as the composer sends them: known fields of the right type, anything else left out. */
+function parseTikTokDetails(details: Record<string, unknown>, unread: () => BadRequestException): NonNullable<NonNullable<DraftChange['networkDetails']>['tiktok']> {
+  const out: NonNullable<NonNullable<DraftChange['networkDetails']>['tiktok']> = {};
+  const { visibility, photoTitle, nicknameSeen } = details;
+  if (visibility !== undefined) {
+    if (typeof visibility !== 'string' || !(TIKTOK_VISIBILITIES as readonly string[]).includes(visibility)) throw unread();
+    out.visibility = visibility as (typeof TIKTOK_VISIBILITIES)[number];
+  }
+  for (const flag of ['allowComments', 'allowDuet', 'allowStitch', 'discloseYourBrand', 'discloseBranded', 'madeWithAi'] as const) {
+    if (details[flag] === undefined) continue;
+    if (typeof details[flag] !== 'boolean') throw unread();
+    out[flag] = details[flag];
+  }
+  if (photoTitle !== undefined) {
+    if (typeof photoTitle !== 'string' || !isStorableText(photoTitle)) throw unread();
+    // Room past TikTok's 90 to see the count go over, never a whole page.
+    if (photoTitle.length > TIKTOK_PHOTO_TITLE_MAX * 2) throw new BadRequestException(`The TikTok photo title is too long to save. Shorten it to ${TIKTOK_PHOTO_TITLE_MAX} characters. Nothing was saved.`);
+    out.photoTitle = photoTitle;
+  }
+  if (nicknameSeen !== undefined) {
+    if (typeof nicknameSeen !== 'string' || !isStorableText(nicknameSeen) || nicknameSeen.length > 200) throw unread();
+    out.nicknameSeen = nicknameSeen;
   }
   return out;
 }

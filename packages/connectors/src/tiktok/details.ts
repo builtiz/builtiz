@@ -6,6 +6,7 @@
  * Kept in `draft_network_details.details` and copied to `posts.network_details` at approval, with the names below
  * (docs/research/2026-12-14-editor/design.md, "Data, in plain words").
  */
+import { TIKTOK_PHOTO_TITLE_MAX } from './rules.js';
 
 /** TikTok's own values for who can see a post. */
 export const TIKTOK_VISIBILITIES = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'] as const;
@@ -98,4 +99,92 @@ export function tiktokChoiceProblem(
   // "Branded content visibility cannot be set to private."
   if (details.disclose_branded && details.visibility === 'SELF_ONLY') return 'network_choice_changed';
   return null;
+}
+
+
+/**
+ * TikTok's choices as the draft holds them while the person is still choosing, in the names the composer and the API
+ * use; any field may be missing. `tiktokDetailsToSend` turns them into the post's names above.
+ */
+export interface TikTokDetailsDraft {
+  visibility?: TikTokVisibility;
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
+  discloseYourBrand?: boolean;
+  discloseBranded?: boolean;
+  madeWithAi?: boolean;
+  photoTitle?: string;
+  nicknameSeen?: string;
+}
+
+/** Why TikTok's choices cannot go as they are, before the account is asked. Each has one sentence a person sees. */
+export type TikTokDetailsProblem = 'visibility_missing' | 'disclosure_unticked' | 'branded_only_you' | 'photo_title_too_long';
+
+const FLAGS = ['allowComments', 'allowDuet', 'allowStitch', 'discloseYourBrand', 'discloseBranded', 'madeWithAi'] as const;
+
+/**
+ * Reads what a client sent as TikTok's choices, keeping only known fields of the right type: anything else is left
+ * out, never stored. Null when the value is not an object.
+ */
+export function readTikTokDraft(value: unknown): TikTokDetailsDraft | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const out: TikTokDetailsDraft = {};
+  if (isVisibility(input.visibility)) out.visibility = input.visibility;
+  for (const flag of FLAGS) if (typeof input[flag] === 'boolean') out[flag] = input[flag];
+  if (typeof input.photoTitle === 'string') out.photoTitle = input.photoTitle.slice(0, 1_000);
+  if (typeof input.nicknameSeen === 'string') out.nicknameSeen = input.nicknameSeen.slice(0, 200);
+  return out;
+}
+
+/**
+ * The first thing that stops these choices from going to TikTok, read without the account; null when they can go.
+ * What the account allows today is checked against it in the tab and again at posting (`tiktokChoiceProblem`).
+ * "Disclose this post" is on when either of its two is ticked: the tab keeps the switch, and a switch on with
+ * nothing ticked stays on screen only (`disclosure_unticked` is the tab's, never stored).
+ */
+export function tiktokDetailsProblem(details: TikTokDetailsDraft | null | undefined, disclosing = false): TikTokDetailsProblem | null {
+  if (!details?.visibility || !isVisibility(details.visibility)) return 'visibility_missing';
+  if (disclosing && !details.discloseYourBrand && !details.discloseBranded) return 'disclosure_unticked';
+  // "Branded content visibility cannot be set to private."
+  if (details.discloseBranded && details.visibility === 'SELF_ONLY') return 'branded_only_you';
+  if ((details.photoTitle ?? '').length > TIKTOK_PHOTO_TITLE_MAX) return 'photo_title_too_long';
+  return null;
+}
+
+/** The sentence for a problem, and what to do (`docs/ui-copy.md`). */
+export function tiktokDetailsSentence(problem: TikTokDetailsProblem): { reason: string; more: string } {
+  switch (problem) {
+    case 'visibility_missing':
+      return { reason: 'Choose who can see it on TikTok.', more: "Choose it in TikTok's tab, then schedule the post." };
+    case 'disclosure_unticked':
+      return { reason: 'Tick Your brand or Branded content to disclose this post.', more: 'Or turn Disclose this post off.' };
+    case 'branded_only_you':
+      return { reason: "TikTok doesn't allow branded content that only you can see.", more: 'Choose who else can see it, or untick Branded content.' };
+    case 'photo_title_too_long':
+      return { reason: `TikTok takes a photo title of up to ${TIKTOK_PHOTO_TITLE_MAX} characters.`, more: 'Shorten the title.' };
+  }
+}
+
+/** Choices that can go (`tiktokDetailsProblem` is null), in the post's names; null when they cannot. */
+export function tiktokDetailsToSend(value: unknown): TikTokDetails | null {
+  const details = readTikTokDraft(value);
+  if (!details || tiktokDetailsProblem(details) !== null) return null;
+  return {
+    visibility: details.visibility!,
+    allow_comments: details.allowComments === true,
+    allow_duet: details.allowDuet === true,
+    allow_stitch: details.allowStitch === true,
+    disclose_your_brand: details.discloseYourBrand === true,
+    disclose_branded: details.discloseBranded === true,
+    made_with_ai: details.madeWithAi === true,
+    photo_title: details.photoTitle ?? '',
+    nickname_seen: details.nicknameSeen ?? '',
+  };
+}
+
+/** TikTok's declaration, in its own words, shown before the button that sends while TikTok is chosen. */
+export function tiktokConsentLine(branded: boolean): string {
+  return branded ? "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation." : "By posting, you agree to TikTok's Music Usage Confirmation.";
 }

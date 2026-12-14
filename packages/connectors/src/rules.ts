@@ -30,6 +30,8 @@ export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules
 export { X_FIRST_WEEK } from './x/rules.ts';
 export { isShort, YOUTUBE_SHORT_MAX_MS, YOUTUBE_TITLE_MAX } from './youtube/rules.ts';
 export * from './youtube/details.ts';
+export * from './tiktok/details.ts';
+export { TIKTOK_PHOTO_TITLE_MAX } from './tiktok/rules.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
 export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;

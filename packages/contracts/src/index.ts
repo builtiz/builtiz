@@ -38,7 +38,7 @@ export interface Draft {
   mediaChoices?: MediaChoices;
   /**
    * What a network asks of a post besides its words: for YouTube the video's title, who can watch it, made for kids
-   * and made with AI. Part of the revision. Missing: none chosen.
+   * and made with AI; for TikTok who can see it, its interactions and disclosure. Part of the revision. Missing: none chosen.
    */
   networkDetails?: NetworkDetails;
 }
@@ -46,10 +46,22 @@ export interface Draft {
 /** A network's own choices for a post, as the draft holds them: each field may still be unchosen. */
 export interface NetworkDetails {
   youtube?: { videoTitle?: string; visibility?: 'public' | 'unlisted' | 'private'; madeForKids?: boolean; madeWithAi?: boolean };
+  /** TikTok's choices (`tiktokDetailsProblem` in `@builtiz/connectors/rules` says what is still missing). */
+  tiktok?: {
+    visibility?: 'PUBLIC_TO_EVERYONE' | 'MUTUAL_FOLLOW_FRIENDS' | 'FOLLOWER_OF_CREATOR' | 'SELF_ONLY';
+    allowComments?: boolean;
+    allowDuet?: boolean;
+    allowStitch?: boolean;
+    discloseYourBrand?: boolean;
+    discloseBranded?: boolean;
+    madeWithAi?: boolean;
+    photoTitle?: string;
+    nicknameSeen?: string;
+  };
 }
 
 /** The networks that ask for details of their own. */
-export const DETAILED_NETWORKS = ['youtube'] as const;
+export const DETAILED_NETWORKS = ['youtube', 'tiktok'] as const;
 
 function isNetworkDetails(value: unknown): value is NetworkDetails {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
