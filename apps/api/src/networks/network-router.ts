@@ -347,7 +347,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // A post with images goes only where Builtiz sends images. Scheduling already refuses the others; this holds
       // even if a row got past it, so a post never goes out without the images the person approved.
       const imageCount = await countPostImages(db, post.id);
-      if (imageCount > 0 && !connector.rules.images) throw new SendError('rejected', 'the post has images and Builtiz sends none to this network', undefined, { problem: 'refused' });
+      if (imageCount > 0 && !connector.rules.images) throw new SendError('rejected', 'the post has images and Builtiz sends none to this network', undefined, { problem: 'images_not_taken' });
       const withImages = imageCount > 0 ? { imageCount } : {};
       const unprepared: Ready = { account, connector, secrets, base, prepared: {}, postKey, imageCount };
       // An earlier try may have reached the network (a send that was put back after a limit, a run that was

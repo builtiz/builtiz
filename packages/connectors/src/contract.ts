@@ -61,6 +61,11 @@ export const PROBLEMS = [
   'image_changed',
   /** An image of the post cannot be made small enough for the network. The engine's, found before any call to the network: the post is failed. */
   'image_too_large',
+  /**
+   * The post has images the network does not take: none at all, or more than it takes. Builtiz's own rule, a backstop
+   * behind scheduling, found before any call to the network: the post is failed.
+   */
+  'images_not_taken',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 

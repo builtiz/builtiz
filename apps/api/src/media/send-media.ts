@@ -13,7 +13,7 @@ import { ObjectTooLarge, type Storage } from './storage.js';
 /** Why a post's images cannot go: each fails the post in words before any call to the network. */
 export class ImagesRefused extends Error {
   constructor(
-    readonly problem: 'image_changed' | 'image_too_large' | 'refused',
+    readonly problem: 'image_changed' | 'image_too_large' | 'images_not_taken',
     detail: string,
   ) {
     super(detail);
@@ -102,7 +102,7 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
     .orderBy(asc(postMedia.position));
   // Fewer rows than the post was counted with (a file's row is gone): never a post with some of its images.
   if (rows.length !== expected) throw new ImagesRefused('image_changed', `the post has ${expected} images and ${rows.length} could be read`);
-  if (rows.length > rules.max) throw new ImagesRefused('refused', `the post has ${rows.length} images and the network takes ${rules.max}`);
+  if (rows.length > rules.max) throw new ImagesRefused('images_not_taken', `the post has ${rows.length} images and the network takes ${rules.max}`);
   const images: ContentMedia[] = [];
   for (const row of rows) {
     if (row.deletedAt || !row.storageKey || !row.contentType || !row.etag || row.bytes === null || !row.width || !row.height) throw new ImagesRefused('image_changed', `image ${row.id} is gone`);

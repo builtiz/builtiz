@@ -210,8 +210,17 @@ describe('a post with images', () => {
     const row = await connected('exact', {});
     const post = await postWith(row, 1);
     expect(await publishPost(deps, post.id)).toBe('failed');
-    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'refused' });
+    // Builtiz's own rule, not the network's refusal: said as such.
+    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'images_not_taken' });
     expect([fake.prepares, fake.creates, reads()]).toEqual([0, 0, 0]);
+  });
+
+  it('never goes with more images than the network takes, even if a row got that far', async () => {
+    const row = await connected('exact', { images: { ...TAKES, max: 1 } });
+    const post = await postWith(row, 2);
+    expect(await publishPost(deps, post.id)).toBe('failed');
+    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'images_not_taken' });
+    expect([fake.prepares, fake.creates]).toEqual([0, 0]);
   });
 
   it('with more images than the network takes, nothing is sent', async () => {
