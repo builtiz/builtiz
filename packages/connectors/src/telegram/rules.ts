@@ -20,9 +20,23 @@ export function telegramCount(text: string): number {
   return text.length;
 }
 
+/**
+ * Images, read 14 Dec 2026 from the Bot API reference (10.5; docs/research/2026-12-14-media-and-networks/
+ * 2c-telegram-discord-threads.md): one photo is `sendPhoto`, 2 to 10 an album (`sendMediaGroup`), the files inside the
+ * call. A caption is "0-1024 characters after entities parsing". An album takes no animation, so a GIF goes alone
+ * (`sendAnimation`). No media type has a description. Telegram takes a photo of up to 10 MB and shows its own smaller
+ * copy; Builtiz fits each to 5,000,000 bytes, so ten of them go in one call well inside its clock. Nothing is uploaded
+ * ahead, so nothing is kept for a retry.
+ */
+export const TELEGRAM_CAPTION_MAX = 1024;
+export const TELEGRAM_IMAGES_MAX = 10;
+/** "Width and height ratio must be at most 20." */
+export const TELEGRAM_PHOTO_MAX_RATIO = 20;
+
 export const TELEGRAM_RULES: NetworkRules = {
   name: 'Telegram',
   text: { max: TELEGRAM_TEXT_MAX, count: telegramCount },
+  images: { max: TELEGRAM_IMAGES_MAX, maxBytes: 5_000_000, descriptionMax: null, textMaxWithImages: TELEGRAM_CAPTION_MAX, maxRatio: TELEGRAM_PHOTO_MAX_RATIO, gif: 'alone' },
   linkPreview: 'network',
   check: 'none',
   signIn: 'app-password',
