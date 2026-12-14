@@ -10,7 +10,7 @@ export interface Email {
   /**
    * An email anyone can make Builtiz send to any address, with no sign-in. A stranger can cause them at
    * will, so they have a budget of their own that no other email shares, and one address gets only a few an hour
-   * (`cappedMailer`). `link`:
+   * (`cappedMailer`). Nobody can sign in without them, so they pass that budget's cap when it is reached. `link`:
    * it carries the link the person needs (confirm, reset). `notice`: it only tells them ("you already have an
    * account"). One address's 5 an hour are counted apart for the two, so a stranger who sends notices to an address
    * cannot use up that person's links. Both kinds share the sign-in emails' budget.
@@ -111,7 +111,8 @@ export class EmailRecipientCapReached extends Error {
  * other way round.
  *
  * - An email anyone can ask for (`Email.anyoneCanAsk`) counts under `email-sign-in-hour` and `email-sign-in-day`,
- *   against `caps.signInPerHour` and `caps.signInPerDay`. Before that, one address gets
+ *   against `caps.signInPerHour` and `caps.signInPerDay`, and passes them when reached: sent, counted until the cap
+ *   is reached, reported. The cap tells a person a flood is on; it never spends the other emails' budget. Before that, one address gets
  *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour of each kind (links, notices), counted under `recipientKey`: the ones
  *   over it are logged, count nowhere else and are not reported, since a stranger can cause them at will. Without
  *   `recipientKey` (the worker, which sends none of these) that count is not made.
@@ -173,6 +174,12 @@ export function cappedMailer(
         const reached = new EmailCapReached(window, cap, budget);
         const which = `the cap of ${cap} ${budget === 'sign-in' ? 'sign-in ' : ''}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`;
         if (!told) alarm(reached);
+        // Nobody can sign in without these, and one address already gets only a few an hour (above): sent past
+        // their own cap, which is there to report a flood, not to lock everyone out (Register 13 Dec).
+        if (email.anyoneCanAsk) {
+          past ??= which;
+          continue;
+        }
         if (email.security && recipientKey) {
           // Asked once per email, at the first cap it passes.
           passes ??= await limits.take(recipientKey(email.to, 'security'), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS).then((taken) => taken.allowed, () => true);
@@ -184,7 +191,7 @@ export function cappedMailer(
         log(`[mail] NOT SENT, ${which}: "${email.subject}"`);
         throw reached;
       }
-      if (past) log(`[mail] sent past the cap, a security email; ${past}: "${email.subject}"`);
+      if (past) log(`[mail] sent past the cap, ${email.security ? 'a security email' : 'a person cannot sign in without it'}; ${past}: "${email.subject}"`);
       await inner.send(email);
     },
   };

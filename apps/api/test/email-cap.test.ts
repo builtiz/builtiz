@@ -96,7 +96,7 @@ describe('The cap on emails', () => {
     await expect(cappedMailer(failing, callLimits(handle.db), { perHour: 5, perDay: 5, signInPerHour: 5, signInPerDay: 5 }, () => undefined).send(email(0))).rejects.toThrow('smtp down');
   });
 
-  it('sign-in emails have a budget of their own: a stranger who spends it holds no other email, and a full cap holds no sign-in email', async () => {
+  it('sign-in emails have a budget of their own and pass it when reached: sent, counted, reported once; any other email over its cap is not sent', async () => {
     const api = process_({ perHour: 2, perDay: 4, signInPerHour: 3, signInPerDay: 4 });
     // Every other email's cap is reached: confirm, reset and "you already have an account" still go, and count apart.
     await api.mailer.send(email(0));
@@ -106,22 +106,22 @@ describe('The cap on emails', () => {
     await api.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
     await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test/sign-in'));
     expect(await counts()).toMatchObject({ 'email-hour': 3, 'email-day': 2, 'email-sign-in-hour': 3, 'email-sign-in-day': 3 });
-    // Their own hour is spent: the next is not sent, logged, and reported once under its own code.
-    await expect(api.mailer.send(emails.confirm('dee@builtiz.test', 'https://app.builtiz.test/c'))).rejects.toMatchObject({ code: 'EMAIL_CAP_SIGN_IN_HOUR', window: 'hour', cap: 3 });
-    await expect(api.mailer.send(emails.confirm('eve@builtiz.test', 'https://app.builtiz.test/c'))).rejects.toBeInstanceOf(EmailCapReached);
-    expect(api.inner.sent).toHaveLength(5);
-    expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR', 'EMAIL_CAP_SIGN_IN_HOUR']);
-    // And the other way round: with the sign-in budget spent, a person's own emails still go when their hour has room.
-    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key = 'email-hour'`);
-    const later = process_({ perHour: 2, perDay: 4, signInPerHour: 3, signInPerDay: 4 });
-    await later.mailer.send(email(3));
-    expect(later.inner.sent).toHaveLength(1);
-    // The day's sign-in cap: 3, then 1 in the next hour, then refused under the day's code.
-    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key = 'email-sign-in-hour'`);
-    const next = process_({ perHour: 2, perDay: 4, signInPerHour: 3, signInPerDay: 4 });
-    await next.mailer.send(emails.confirm('fay@builtiz.test', 'https://app.builtiz.test/c'));
-    await expect(next.mailer.send(emails.confirm('gus@builtiz.test', 'https://app.builtiz.test/c'))).rejects.toMatchObject({ code: 'EMAIL_CAP_SIGN_IN_DAY' });
-    expect([...api.lines, ...later.lines, ...next.lines].join(' ')).not.toContain('@builtiz.test');
+    expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR']);
+    // Their own hour is reached: nobody can sign in without them, so they are still sent, and the cap is reported
+    // once under its own code. Then the day's cap, the same way.
+    await api.mailer.send(emails.confirm('dee@builtiz.test', 'https://app.builtiz.test/c'));
+    await api.mailer.send(emails.resetPassword('eve@builtiz.test', 'https://app.builtiz.test/r'));
+    await api.mailer.send(emails.confirm('fay@builtiz.test', 'https://app.builtiz.test/c'));
+    expect(api.inner.sent).toHaveLength(8);
+    expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR', 'EMAIL_CAP_SIGN_IN_HOUR', 'EMAIL_CAP_SIGN_IN_DAY']);
+    expect(api.alarms[1]).toMatchObject({ window: 'hour', cap: 3 });
+    expect(api.lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(1);
+    expect(api.lines.filter((line) => line.includes('sent past the cap'))).toHaveLength(3);
+    // Passing their own cap never spends the other budget, and any other email over its cap is still not sent.
+    expect(await counts()).toMatchObject({ 'email-hour': 3, 'email-day': 2 });
+    await expect(api.mailer.send(email(3))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    expect(api.inner.sent).toHaveLength(8);
+    expect(api.lines.join(' ')).not.toContain('@builtiz.test');
   });
 
   it('the security emails pass a reached cap: sent, counted, reported once, never logged as not sent', async () => {
