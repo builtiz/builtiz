@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, heldNetworks, media, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, heldNetworks, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
@@ -219,3 +219,54 @@ describe('images on X', () => {
     expect([...stand.media.values()][0]!.bytes).toBeLessThanOrEqual(5_000_000);
   });
 });
+
+// Until X's price for a post with images is read, X counts it as a post with a link (coordinator's call, 14 Dec 2026,
+// founder to confirm): the 25 a month without a plan, and a plan's posts with links.
+describe('an X post with images counts as a post with a link', () => {
+  let seeded = 0;
+  beforeEach(() => {
+    seeded = 0;
+  });
+  /** `n` posts with one image each and no link, scheduled on the account this month, one a day from the day after tomorrow (no day is full). */
+  async function used(n: number) {
+    const file = await stored(await flat(10, 10), 10, 10);
+    for (let at = 0; at < n; at += 1) {
+      const [other] = await handle.db.insert(drafts).values({ accountId: me.accountId }).returning();
+      const [made] = await handle.db.insert(posts).values({ accountId: me.accountId, draftId: other!.id, text: `photo ${at}`, publishAt: new Date(Date.now() + (2 + (seeded += 1)) * 86_400_000), socialAccountId: accountId, network: 'x', status: 'scheduled' }).returning();
+      await handle.db.insert(postMedia).values({ postId: made!.id, mediaId: file, position: 0 });
+    }
+  }
+  const sent = (draftId: string, revision: number, text: string) => me.agent.post(`/api/drafts/${draftId}/schedule-check`).send({ places: [{ socialAccountId: accountId, text }], publishAt: new Date(Date.now() + 3_600_000).toISOString() });
+
+  it('with 25 used, Schedule leaves out a post with images and no link, saying to post it without them; words alone still go', async () => {
+    await used(25);
+    const refused = await scheduled('One more photo', await images(1));
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toContain('A post with images counts as one.');
+    expect(refused.body.message).toContain('Post it on X without images');
+    expect(refused.body.message).not.toContain('Remove the link');
+    const draft = (await me.agent.post('/api/drafts').send({ text: 'Words alone' }).expect(201)).body;
+    await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201);
+  });
+
+  it('the check before the press reads the draft\'s images as Schedule does', async () => {
+    await used(24);
+    const draft = (await me.agent.post('/api/drafts').send({ text: 'A photo' }).expect(201)).body;
+    const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
+    expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 } });
+    await used(1);
+    expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: { problem: 'allowance_used', images: true } });
+  });
+
+  it('Update post that adds an image to a waiting post, with 25 used, is refused and changes nothing', async () => {
+    const draft = (await me.agent.post('/api/drafts').send({ text: 'Words first' }).expect(201)).body;
+    const [post] = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201)).body.posts;
+    await used(25);
+    const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
+    const refused = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: pictured.revision });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.message).toContain('without images');
+    expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);
+  });
+});
+

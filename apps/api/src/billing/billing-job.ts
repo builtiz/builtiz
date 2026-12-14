@@ -1,4 +1,4 @@
-import { xLinks } from '@builtiz/connectors';
+import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, billingEvents, inTransaction, posts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
 import { and, asc, eq, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
@@ -6,7 +6,7 @@ import { afterCommit } from '../analytics-events.js';
 import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
 import { releasePlanHoldsIn } from '../networks/social-accounts.js';
-import { accountsWithPlanHoldAhead, graceEndedWithPostsWaiting, lockPlan, mayStillPost, planMonth, type Billing, type PlanInForce } from './plans.js';
+import { accountsWithPlanHoldAhead, graceEndedWithPostsWaiting, lockPlan, mayStillPost, planMonth, postImageCount, type Billing, type PlanInForce } from './plans.js';
 import { ProviderError, type BillingProvider, type ProviderSubscription, type ProviderTransaction } from './provider.js';
 import { reportRevenue, type RevenueChange } from './revenue-events.js';
 
@@ -999,7 +999,7 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
   // From the start of the plan's month running now (`planMonth`): earlier months are settled.
   const monthStart = planMonth(plan, now).start;
   const rows = await tx
-    .select({ id: posts.id, text: posts.text, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
+    .select({ id: posts.id, text: posts.text, publishAt: posts.publishAt, status: posts.status, problem: posts.problem, imageCount: postImageCount })
     .from(posts)
     .where(and(eq(posts.accountId, accountId), eq(posts.network, 'x'), gte(posts.publishAt, monthStart), or(inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold']), mayStillPost)))
     .orderBy(asc(posts.publishAt), asc(posts.id));
@@ -1017,7 +1017,8 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
     const month = planMonth(plan, row.publishAt).start.toISOString();
     const count = used.get(month) ?? { all: 0, links: 0 };
     used.set(month, count);
-    const linked = xLinks(row.text).length > 0;
+    // A post with images counts among the posts with links, as at Schedule and at the claim (`xCountsAsLinkPost`).
+    const linked = xCountsAsLinkPost(row.text, row.imageCount);
     const fits = count.all < plan.limits.xPostsPerMonth && (!linked || count.links < plan.limits.xLinkPostsPerMonth);
     const heldForPlan = row.status === 'on_hold' && row.problem === 'needs_plan';
     if (fits || went(row.status)) {

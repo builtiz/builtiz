@@ -487,6 +487,22 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
     expect(await check('no link', new Date('2026-11-30T23:59:00Z'), used.slice(0, 0))).toEqual({ kind: 'fits' });
   });
 
+  it('a post with images counts as a post with a link, until X\'s price for one is read: in the count and as the post checked', async () => {
+    const asked = (text: string, imageCount: number, posts: Array<{ text: string; publishAt: Date; imageCount?: number }>) =>
+      xScheduleCheck(limits, { account, connectedAt: new Date('2026-01-01T00:00:00Z'), text, imageCount, publishAt: now, now, month: utcMonth, postsSince: async (since) => posts.filter((post) => post.publishAt >= since) });
+    const pictured = many(3, 'a photo', new Date('2026-11-02T10:00:00Z')).map((post) => ({ ...post, imageCount: 2 }));
+    // Three earlier posts with images and no link are three of the 25.
+    expect(await asked('see builtiz.com', 0, pictured)).toMatchObject({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    expect(await asked('a photo', 1, pictured)).toMatchObject({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    // Words alone, beside them, use nothing.
+    expect(await asked('plain words', 0, pictured)).toEqual({ kind: 'fits' });
+    const used = many(25, 'a photo', new Date('2026-11-01T00:00:00Z')).map((post) => ({ ...post, imageCount: 1 }));
+    // Left out for its images alone: said, so the fix offered is posting it without them.
+    expect(await asked('a photo', 1, used)).toMatchObject({ kind: 'left_out', problem: 'allowance_used', images: true });
+    expect(await asked('a photo and builtiz.com', 1, used)).not.toHaveProperty('images');
+    expect(await asked('words alone', 0, used)).toEqual({ kind: 'fits' });
+  });
+
   it('the 26th post of a day is left out until the next day; just before midnight UTC is still that day', async () => {
     const day = many(25, 'post', new Date('2026-11-25T00:00:00Z'));
     expect(await check('one more', new Date('2026-11-25T23:59:00Z'), day)).toEqual({ kind: 'left_out', problem: 'daily_cap', until: new Date('2026-11-26T00:00:00Z') });

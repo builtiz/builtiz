@@ -14,7 +14,7 @@ import {
 } from '../contract.js';
 import { imageFilename, multipart } from '../multipart.js';
 import { overLimit } from '../rules.js';
-import { xLinks } from './count.js';
+import { xCountsAsLinkPost, xLinks } from './count.js';
 import { X_FIRST_WEEK, X_RULES } from './rules.js';
 
 /**
@@ -449,7 +449,7 @@ const dayStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCM
  * day stay, per account, with or without a plan (`X_FIRST_WEEK`).
  */
 export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' | 'postsPerDay' | 'postsPerDayFirstWeek'>, input: ScheduleInput): Promise<ScheduleCheck> {
-  const { text, publishAt, postsSince, plan } = input;
+  const { text, publishAt, postsSince, plan, imageCount = 0 } = input;
   const day = dayStart(publishAt);
   const nextDay = new Date(day.getTime() + 86_400_000);
   const { start: month, next: nextMonth } = input.month(publishAt);
@@ -470,10 +470,12 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
     planUses = { used: monthPosts.length + 1, of: plan.postsPerMonth };
   }
   const withPlan = planUses ? { planUses, monthUntil: nextMonth } : {};
-  if (xLinks(text).length === 0) return { kind: 'fits', ...withPlan };
+  if (!xCountsAsLinkPost(text, imageCount)) return { kind: 'fits', ...withPlan };
   const allowance = plan ? plan.linkPostsPerMonth : config.linkPostsPerMonth;
-  const linked = monthPosts.filter((post) => xLinks(post.text).length > 0).length;
-  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth };
+  const linked = monthPosts.filter((post) => xCountsAsLinkPost(post.text, post.imageCount)).length;
+  // Counted for its images alone: posting it without them is the fix, not removing a link it does not have.
+  const forImages = xLinks(text).length === 0 ? { images: true } : {};
+  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth, ...forImages };
   return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan, monthUntil: nextMonth };
 }
 

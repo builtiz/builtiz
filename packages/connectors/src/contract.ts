@@ -363,6 +363,8 @@ export type ScheduleCheck =
       firstWeekPerDay?: number;
       /** `allowance_used` counted by the person's plan (billing on), not by the account's own count: said as the plan's. */
       planCount?: boolean;
+      /** `allowance_used` for a post counted for its images alone (no link in its words): the fix is posting it without them. */
+      images?: boolean;
     };
 
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
@@ -371,14 +373,16 @@ export interface ScheduleInput {
   /** When the account was connected to Builtiz (again, after a disconnect): a count may be smaller in its first days (X: 10 a day for 7 days). */
   connectedAt: Date;
   text: string;
+  /** The images the post goes with there (none: left out). X counts a post with images as a post with a link. */
+  imageCount?: number;
   /** When the post would go. */
   publishAt: Date;
   now: Date;
   /**
    * The account's live posts (scheduled, on their way, or posted) with a time from `since` on, the post being
-   * checked not among them. Read by the engine; the connector counts them its own way.
+   * checked not among them, each with its images. Read by the engine; the connector counts them its own way.
    */
-  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date; imageCount?: number }>>;
   /**
    * The person's month that holds an instant, for every count by the month (X's posts with links, a plan's posts):
    * the plan's month, or without a plan the months from the person's sign-up (Register 11 Dec 2026, 8 and 12). The
@@ -399,8 +403,8 @@ export interface PlanCount {
   postsPerMonth: number;
   /** Of those, posts with a link (X). */
   linkPostsPerMonth: number;
-  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them. */
-  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them, each with its images. */
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date; imageCount?: number }>>;
 }
 
 /**
