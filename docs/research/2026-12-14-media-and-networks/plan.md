@@ -125,6 +125,8 @@ Bluesky (its video service and daily per-account limits), Mastodon (async, 99 Mi
 
 ## Slices 5 to 7: the new networks
 
+**Researched 14 Dec:** the briefs are in `docs/research/2026-12-14-yt-tiktok-ig/` (`youtube.md`, `tiktok.md`, `instagram.md`, `shared.md`, and three founder questions in `questions.md`). They change three lines below: TikTok sends video by address too (TikTok's guidelines: "If video resources are already on API Clients' servers, do not use FILE_UPLOAD"); a new Meta app may not be able to use Instagram's own sign-in (Meta's pages disagree, question 2 there); YouTube uploads at the post's time, not early with YouTube's own scheduling. The gate per account in "Switches" above is question 3 there.
+
 Each is a connector on the shared base with its own stand-in, live check, network page, `/networks` row, privacy and deletion lines, and its own Register row; each opens on the site only once its platform lets the public use it.
 
 - **YouTube (slice 5):** resumable upload with the session address saved first; the uploads playlist read back (1 unit) to check a lost reply; `youtube.upload` plus `youtube.readonly`; title (100 characters), description, privacy (public, unlisted, private), "made for kids" asked of the person (not required by the API, but the channel owner is legally responsible for it), the YouTube terms and Google privacy links beside the connect and upload buttons, a revoke link, and YouTube's data rules (data refreshed or deleted within 30 days, deleted when access is revoked). Until Google's check passes: an "unverified app" screen and at most 100 new users. 100 uploads a day for all of Builtiz until the quota audit; a held-network message covers the 101st. The sensitive-scope check starts the day the demo exists.
