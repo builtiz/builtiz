@@ -298,6 +298,16 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
   if (words[0] === 'gh' && words[1] === 'api' && ghApiWrites(words.slice(2))) {
     asks.push('`gh api` with a method or fields can change or delete things on GitHub.');
   }
+  if (words[0] === 'gh' && words[1] !== 'api') {
+    // A body file posts a file's text under the founder's name. A name the shell fills in (`.e?v`, `"$F"`) can be
+    // .env, which the deny rules cannot see, so a person decides.
+    for (let i = 2; i < words.length; i++) {
+      const flag = /^(--body-file|-F)(?:=(.*))?$/.exec(words[i]);
+      if (!flag) continue;
+      const file = flag[2] ?? words[i + 1] ?? '';
+      if (/[*?[$`]/.test(file)) asks.push(`\`${words[i]}\` names its file through the shell (${file}), so it could be a secret.`);
+    }
+  }
   if (words[0] !== 'git') continue;
 
   let gitDir = dir;
