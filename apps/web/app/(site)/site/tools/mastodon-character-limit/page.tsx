@@ -7,7 +7,7 @@ import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { networkPage } from '@/lib/site-networks';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, toolStructuredData } from '@/lib/site-structured-data';
 import { dayWords, exampleOf, MASTODON_TOOL_HREF, MASTODON_TOOL_WORDS as WORDS, readListedServers } from '@/lib/site-tools';
 

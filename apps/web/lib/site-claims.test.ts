@@ -1,6 +1,9 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { emailListOpen, FEATURES, PRIVACY_HREF, PRODUCT_LINES, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { CLOSED_WORDS, closedLine, emailListOpen, FEATURES, HOME_WORDS, PRIVACY_HREF, PRODUCT_LINES, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -140,5 +143,79 @@ describe('the home page promise', () => {
     expect(PRODUCT_LINES.asks).toMatch(/^No\. /);
     expect(PRODUCT_LINES.asks).toContain('an AI assistant you allowed');
     expect(PRODUCT_LINES.asks).toContain('You can unschedule anything before it posts.');
+  });
+});
+
+describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
+  const web = join(__dirname, '..');
+  const home = readFileSync(join(web, 'app/(site)/site/page.tsx'), 'utf8');
+
+  it('are all in lib, where the copy check reads them: the page types no sentence of its own', () => {
+    // No question, answer or sentence in quotes in the page; its words come from HOME_WORDS and the lists beside it.
+    // Read as JSX, so code (`=>`) is never taken for text: a sentence is words ending in . ? or !, whatever its case,
+    // typed between tags, as a string in braces, or as a `q`; a heading's few words ("Where Builtiz posts") are not one.
+    const sentence = (text: string) => /\p{L}{2,}/u.test(text) && /[.?!]\s*$/.test(text.trim());
+    const typed: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxText(node) && sentence(node.text)) typed.push(node.text.trim());
+      if (ts.isJsxAttribute(node) && node.name.getText() === 'q' && node.initializer) {
+        const init = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
+        if (init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init))) typed.push(`q=${init.getText()}`);
+      }
+      if (ts.isJsxExpression(node) && node.expression && (ts.isStringLiteral(node.expression) || ts.isNoSubstitutionTemplateLiteral(node.expression)) && sentence(node.expression.text)) typed.push(node.expression.text);
+      ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile('page.tsx', home, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    expect(typed).toEqual([]);
+    expect(home).toContain('HOME_WORDS.demo.a');
+  });
+
+  it('keeps the home page\'s headline, titles and questions as written, so a change to them is a choice someone sees', () => {
+    const { headline, subline, weekTitle, onceTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
+    expect({ headline, subline, weekTitle, onceTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
+      headline: 'Write once, shaped for each network.',
+      subline: 'Type a post below. See how each network shows it: what fits, where it folds, and what is too long.',
+      weekTitle: 'See your whole week.',
+      onceTitle: 'It posts once.',
+      promisesTitle: 'What Builtiz will not do',
+      questionsTitle: 'Questions',
+      launchTitle: 'Get an email when Builtiz opens.',
+      questions: ['Can I use Builtiz now?', 'Which networks does Builtiz post on?', 'Will Builtiz post without asking?', 'Is the demo saved anywhere?', 'What does Builtiz cost?'],
+    });
+  });
+
+  it('says the demo sends nothing you type, which stays true while the demo calls no address and counts only that it was used', () => {
+    expect(HOME_WORDS.demo.a).toBe('No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.');
+    for (const file of ['components/site/demo.tsx', 'lib/site-demo.ts']) {
+      const code = readFileSync(join(web, file), 'utf8');
+      expect(code, file).not.toMatch(/\bfetch\(|sendBeacon|XMLHttpRequest|localStorage|sessionStorage|WebSocket/);
+      // An event names what happened, with no fields: never what was typed (lib/site-analytics.ts holds the allowlist).
+      for (const call of code.match(/siteEvent\([^)]*\)/g) ?? []) expect(call, file).toMatch(/^siteEvent\(SITE_EVENTS\.\w+\)$/);
+    }
+  });
+
+  it('asks "Can I use Builtiz now?" with the form below while the list is open, and with launch alone when it is not', () => {
+    expect(HOME_WORDS.now.withList).toContain('Leave your email below');
+    expect(HOME_WORDS.now.withoutList).not.toMatch(/email/i);
+    for (const line of [HOME_WORDS.now.withList, HOME_WORDS.now.withoutList, CLOSED_WORDS]) expect(line).not.toMatch(/\d|January|February|soon|week/i);
+  });
+
+  it('says "not open yet" in one sentence everywhere: the home and pricing email sections and the line under a page\'s lead', () => {
+    // Its words by value, as the Register (13 Dec, 5) settled them.
+    expect(CLOSED_WORDS).toBe('Builtiz is not open to new accounts yet.');
+    expect(HOME_WORDS.launchLine).toBe(CLOSED_WORDS);
+    expect(closedLine({ prelaunch: true, emailList: true })).toEqual({ words: CLOSED_WORDS, email: true });
+    expect(closedLine({ prelaunch: false, emailList: true })).toBeNull();
+    const pricing = readFileSync(join(web, 'lib/site-pricing.ts'), 'utf8');
+    expect(pricing).toContain('launchLine: CLOSED_WORDS');
+    expect(readFileSync(join(web, 'lib/site-assistant-pages.ts'), 'utf8')).toContain('closed: CLOSED_WORDS');
+  });
+
+  it('draws the line under the header of every page whose steps need an account, from one piece', () => {
+    for (const page of ['networks/page.tsx', 'networks/[network]/page.tsx', 'assistants/page.tsx', 'assistants/[assistant]/page.tsx']) {
+      const code = readFileSync(join(web, 'app/(site)/site', page), 'utf8');
+      expect(code, page).toContain('<ClosedLine />');
+      expect(code, page).not.toContain('closedLine(');
+    }
   });
 });

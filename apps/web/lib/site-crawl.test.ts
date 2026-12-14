@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NAMED_CRAWLERS, robotsTxt, siteOrigin, sitemapPaths, sitemapXml } from './site-crawl';
-import { assistantPaths } from './site-assistants';
-import { networkPaths } from './site-networks';
-import { SITE_PAGES } from './site-pages';
+import { siteMap } from './site-map';
 
 const ORIGIN = siteOrigin('builtiz.com');
 
@@ -32,7 +30,8 @@ describe('sitemap.xml', () => {
   const locs = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
 
   it('lists the home page and every page that exists, and nothing else', () => {
-    expect(locs).toEqual(['https://builtiz.com/', ...[...networkPaths(), ...assistantPaths(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
+    expect(locs).toEqual(siteMap().map((page) => `https://builtiz.com${page.href}`));
+    expect(locs[0]).toBe('https://builtiz.com/');
   });
 
   it('lists the assistants tested within 90 days: ChatGPT tested 10 Dec 2026, Codex 11 Dec, Claude Code and Claude 12 Dec, none once every test lapsed', () => {

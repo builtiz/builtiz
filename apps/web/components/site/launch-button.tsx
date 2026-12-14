@@ -58,7 +58,7 @@ export function LaunchButton() {
       onClick={go}
       className={cn(
         buttonVariants({ variant: quiet ? 'outline' : 'default', size: 'default' }),
-        'h-10 rounded-[10px] px-3.5 text-lead font-semibold transition-colors duration-150 pointer-coarse:h-11 sm:px-4',
+        'h-10 rounded-[10px] px-3.5 text-lead font-semibold transition-colors duration-150 max-[20rem]:px-2.5 pointer-coarse:h-11 sm:px-4',
         quiet ? 'border-input-edge/60 bg-card text-foreground' : 'shadow-main',
       )}
     >
