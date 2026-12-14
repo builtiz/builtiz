@@ -65,6 +65,7 @@ A test that fails now and then because of time or order is fixed, never retried.
 |---|---|---|
 | "the one-off fill meets a post's row held for a moment: its settle is tried again at once, never left for a second run that would skip it" | `apps/api/test/billing-webhook.test.ts` | The billing session |
 | "when the search fails, no list shows and the keys stay the words'" (failed once on 14 Dec in CI run 49283314446, attempt 1: its wait for the search's answer ran past 60 s; the rerun passed) | `apps/e2e/tests/rich-words.spec.ts` | The composer session (names, tags, bold and italic, #167) |
+| "a post with two images goes out once; Threads fetched each from the API while it was sent…" (failed once on 14 Dec in CI run 49307238454: `stand.fetches[0]` was the second image; the two fetches can finish in either order, and the test reads the first as image 1) | `apps/api/test/threads-images.test.ts` | The Threads images session (#172) |
 
 Fixed (13 Dec 2026), and what each taught:
 
