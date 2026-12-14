@@ -230,8 +230,11 @@ describe('the webhook and its job', () => {
         return request(clocked.app.getHttpServer()).post('/api/billing/webhook/paddle').set('content-type', 'application/json').set('paddle-signature', signature).send(body);
       };
       // Not Paddle's: a stranger can write any time into the header, so an old time under a wrong signature is a
-      // mismatch, however many come.
-      for (let n = 0; n < 3; n += 1) expect((await send('pdl_ntfset_not_the_secret', 90)).status).toBe(400);
+      // mismatch, however many come, each signed at a second of its own (were it counted, these would be enough).
+      for (let n = 0; n < 3; n += 1) {
+        expect((await send('pdl_ntfset_not_the_secret', 90)).status).toBe(400);
+        clock += 1_000;
+      }
       expect(said).toEqual([]);
       // Paddle's own, 90 seconds old: one alone may have been slow on its way.
       expect((await send(stand.secret, 90)).status).toBe(400);

@@ -15,7 +15,7 @@ As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the c
 
 ## Check 1: a retried delivery's signing time (audit item 9)
 
-**Why:** Builtiz refused a signature whose `ts` was more than 300 seconds from now (60 since this answer) (`SIGNATURE_TOLERANCE_SECONDS`, `apps/api/src/billing/paddle-signature.ts`). If a retry keeps its first `ts`, every live retry after 5 minutes is refused, and an event that failed once is lost. The sweep's read of Paddle then repairs a stored plan within a day and reports `BILLING_EVENT_MISSED`, but not everything: a first event (no row yet to read) and a refund or chargeback event are not repaired by it.
+**Why:** Builtiz refused a signature whose `ts` was more than 300 seconds from now (60 since this answer) (`SIGNATURE_TOLERANCE_SECONDS`, `apps/api/src/billing/paddle-signature.ts`). If a retry keeps its first `ts`, every live retry after 5 minutes is refused (written for the 300-second window; at 60 seconds, every retry after a minute), and an event that failed once is lost. The sweep's read of Paddle then repairs a stored plan within a day and reports `BILLING_EVENT_MISSED`, but not everything: a first event (no row yet to read) and a refund or chargeback event are not repaired by it.
 
 **How:** a refused delivery's log line says how long before it came it was signed: `[billing] webhook refused: signature mismatch (signed 45 s before it came)`.
 
@@ -34,7 +34,7 @@ As of 13 Dec 2026. Three facts about Paddle that its docs do not state and the c
 | Second | 22:08:02.933 | 0 s |
 | Third | 22:08:45.236 | 0 s |
 
-The two retries came about 43 seconds apart, each with a signing time of its own. So a retry is never refused for its age, whatever the window, and the case in "Why" above (every live retry after 5 minutes refused) does not happen.
+The two retries came about 43 seconds apart, each with a signing time of its own. So a retry is never refused for its age, whatever the window, and the case in "Why" above (every live retry past the window refused) does not happen.
 
 What it means for the code: nothing had to change. The window is narrowed from 300 seconds to 60, which shortens the time a captured delivery could be sent again (replays are already applied once by event id) and keeps room for the API's and Paddle's clocks to differ. A delivery that was slow on its way comes again signed anew, so it costs a retry. A server clock steadily more than 60 seconds from Paddle's refuses every delivery until it is set right (`docs/architecture.md`, Known gaps); two such refusals within an hour are reported (`BILLING_WEBHOOK_CLOCK`). The three deliveries above, each signed 0 seconds before it came, say the two clocks agreed to about a second that evening; nothing more. Not checked: live (the sandbox makes 3 attempts in about two minutes, live up to 60 over about two days; that live signs each anew is taken from the sandbox, not seen).
 
