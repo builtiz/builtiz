@@ -31,8 +31,8 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * already connected keeps posting and can still be reconnected.
  * THREADS_OFFERED, THREADS_ACCOUNTS: a gate per account for a network whose own review is still running (decided 14 Dec
  * 2026; YouTube, TikTok and Instagram join `GATED_NETWORKS` as each is built). `on`: offered to every account.
- * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). Anything else: not
- * offered. Unset is `on` for Threads only, as it was before the gate; for every network added later unset is off.
+ * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). `off`: not
+ * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for every network added later unset is off.
  * Only connecting is gated: an account already connected keeps posting and can be reconnected, listed or not.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
@@ -64,8 +64,10 @@ const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 export function readGate(env: Record<string, string | undefined>, network: GatedNetwork): 'on' | 'off' | string[] {
   const name = network.toUpperCase();
-  const switched = env[`${name}_OFFERED`]?.trim() || UNSET_MEANS[network];
-  if (switched !== 'accounts') return switched === 'on' ? 'on' : 'off';
+  const switched = env[`${name}_OFFERED`]?.trim().toLowerCase() || UNSET_MEANS[network];
+  if (switched === 'on' || switched === 'off') return switched;
+  // A mistyped switch would quietly take the network away from everyone: it stops the start instead.
+  if (switched !== 'accounts') throw new Error(`${name}_OFFERED is on, off or accounts. "${switched}" is none of them.`);
   const ids = (env[`${name}_ACCOUNTS`] ?? '').split(',').map((part) => part.trim().toLowerCase()).filter(Boolean);
   if (ids.length === 0) throw new Error(`${name}_ACCOUNTS is empty. List the account ids it is offered to, separated by commas, or set ${name}_OFFERED to on or off.`);
   for (const id of ids) if (!ACCOUNT_ID.test(id)) throw new Error(`${name}_ACCOUNTS holds account ids, separated by commas. "${id}" is not one.`);

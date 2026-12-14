@@ -142,7 +142,7 @@ export class SocialAccountsController {
    */
   private async telegramChatOf(accountId: string, socialAccountId: string): Promise<string | undefined> {
     if (!UUID.test(socialAccountId)) return undefined;
-    const offered = this.networks.offered.includes('telegram');
+    const offered = offeredTo(this.networks, accountId).includes('telegram');
     const [row] = await this.db
       .select({ chat: socialAccounts.networkAccountId })
       .from(socialAccounts)
@@ -162,7 +162,7 @@ export class SocialAccountsController {
     await this.countTry(currentAccount(request));
     if (!this.networks.keys) throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     const connector = this.networks.connectors.telegram;
-    if (!this.networks.offered.includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
+    if (!offeredTo(this.networks, currentAccount(request)).includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     try {
       return { chats: await connector.findChats(token, this.networks.base) };
     } catch (error) {
@@ -182,7 +182,7 @@ export class SocialAccountsController {
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     // A network not offered here takes no new account; one already connected can still be reconnected (Telegram, until
     // its live check passes: TELEGRAM_OFFERED).
-    if (network === 'telegram' && !this.networks.offered.includes('telegram') && typeof input.socialAccountId !== 'string') {
+    if (network === 'telegram' && !offeredTo(this.networks, currentAccount(request)).includes('telegram') && typeof input.socialAccountId !== 'string') {
       throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     }
     // Telegram's form sends the chat and the bot's token; every other network here, a handle and an app password.

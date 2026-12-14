@@ -260,10 +260,13 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
     expect(without.offeredOnlyTo?.threads).toBeUndefined();
   });
 
-  it('a value that is not an account id, or an empty list, stops the start with a sentence', () => {
+  it('a value that is not an account id, an empty list or a mistyped switch stops the start with a sentence', () => {
     expect(() => gated('not-an-id')).toThrow(/THREADS_ACCOUNTS holds account ids/);
     expect(() => gated(`${randomUUID()},nope`)).toThrow(/"nope" is not one/);
     expect(() => gated(' , ')).toThrow(/THREADS_ACCOUNTS is empty/);
+    // A mistyped switch would take Threads from everyone without a word: it stops the start too. Capitals are read.
+    expect(() => createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_OFFERED: 'yes' })).toThrow(/THREADS_OFFERED is on, off or accounts/);
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', THREADS_OFFERED: 'ON' }).offered).toContain('threads');
   });
 });
 
