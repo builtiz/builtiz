@@ -29,6 +29,8 @@ import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
 import { postImageAddress } from './media/post-images.js';
 import { storageFromEnv } from './media/storage.js';
+import { videoConverterFromEnv } from './media/video-converter.js';
+import { checkVideo } from './media/video.js';
 
 /**
  * The always-on publishing worker. Same image as the API, different command.
@@ -120,6 +122,14 @@ async function main(): Promise<void> {
   if (storage) {
     await queue.startMediaWorker(async ({ mediaId }) => {
       await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);
+    });
+  }
+  // Videos (VIDEO_OFFERED on, with storage): each on its own queue, one at a time, converted by FFmpeg. Where a video
+  // worker of its own runs (video-worker.ts), VIDEO_OFFERED stays unset here and this worker converts none.
+  if (storage && networks.video) {
+    const converter = await videoConverterFromEnv(process.env);
+    await queue.startVideoWorker(async ({ mediaId }, signal) => {
+      await reportedJob('video', () => checkVideo({ db, storage, converter }, mediaId, signal), (error) => isStopAbort(stopping, error, signal));
     });
   }
   // The payment provider's webhooks (BILLING on): each recorded event's job reads the provider and applies its state.

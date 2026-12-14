@@ -54,14 +54,14 @@ export type Plan =
       hasBody: boolean;
       search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
       /**
-       * The answers that are not JSON, each a stored image (`isStoredImage`): for its owner's screen (`image`), or a
-       * post's image for the network fetching it while the post is sent (`post-image`), which nobody keeps.
+       * The answers that are not JSON, each a stored file (`isStoredImage`): an image or video for its owner's screen
+       * (`image`), or a post's image for the network fetching it while the post is sent (`post-image`), which nobody keeps.
        */
       answers?: 'image' | 'post-image';
     };
 
-/** The types Builtiz stores an image as (the worker converts every upload to one). Nothing else is passed back as an image: never SVG or a page. */
-const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif']);
+/** The types Builtiz stores a file as (the worker converts every upload to one). Nothing else is passed back as a file: never SVG or a page. */
+const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'video/mp4']);
 export function isStoredImage(contentType: string | null): boolean {
   return contentType !== null && STORED_IMAGE_TYPES.has(contentType.trim().toLowerCase());
 }
@@ -494,4 +494,24 @@ export function authorizeAgain(search: string): string | null {
 export function notReachedLine(error: unknown): string {
   const late = error instanceof DOMException && error.name === 'TimeoutError';
   return late ? 'Builtiz did not answer in time. Try again in 1 minute.' : 'Builtiz is not answering right now. Try again in 1 minute.';
+}
+
+/**
+ * The most of a stored file one answer carries: inside the host's 4.5 MB for a function's answer, and well inside
+ * its 60 seconds.
+ */
+export const RANGE_MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * The range passed on for a stored file, or null for none. A player asks for `bytes=0-` and reads on as it plays;
+ * answered whole, a long video would be cut at the host's time limit. So an open or large range is cut to
+ * `RANGE_MAX_BYTES`, and the player asks for the next part itself (a 206 says where this one ends). A range from
+ * the end (`bytes=-500`) and anything else that is not one plain range is not passed on.
+ */
+export function cappedRange(range: string | null): string | null {
+  const asked = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
+  if (!asked) return null;
+  const start = Number(asked[1]);
+  const last = start + RANGE_MAX_BYTES - 1;
+  const end = asked[2] ? Math.min(Number(asked[2]), last) : last;
+  return end < start ? null : `bytes=${start}-${end}`;
 }

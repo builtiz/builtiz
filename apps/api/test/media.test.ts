@@ -114,7 +114,7 @@ describe('POST /api/media: starting an upload', () => {
     expect(await handle.db.select().from(media)).toHaveLength(0);
   });
 
-  const FULL = 'Your account has 2,000 images or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes an image 30 days after nothing uses it.';
+  const FULL = 'Your account has 2,000 files or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes a file 30 days after nothing uses it.';
 
   it('keeps at most 2,000 images for one account: a new upload is refused in a sentence, and room comes back as images are deleted', async () => {
     await handle.db.insert(media).values(Array.from({ length: STORED_IMAGES_MAX }, () => ({ accountId: me.accountId, bytes: 1000, uploadedAt: sql`now()` })));
@@ -541,5 +541,16 @@ describe('images on a draft', () => {
     await save(draft, { media: [{ id: image.id, description: 'Mine' }] }).expect(200);
     await someoneElse.agent.get(`/api/drafts/${draft.id}`).expect(404);
     await someoneElse.agent.get(`/api/media/${image.id}/file`).expect(404);
+  });
+});
+
+describe('the account’s 5 GB, when the check stores a file', () => {
+  it('refuses an image that no longer fits once converted, because others were kept meanwhile, and keeps no file of it', async () => {
+    const sent = await upload(me, await photo());
+    await handle.db.insert(media).values({ accountId: me.accountId, bytes: STORED_BYTES_MAX - 10, uploadedAt: sql`now()` });
+    await checkUpload({ db: handle.db, storage }, sent.id);
+    expect((await http().get(`/api/media/${sent.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'account_full' });
+    await removeDeletedFiles({ db: handle.db, storage }, 0);
+    expect([...files().keys()].filter((key) => key.startsWith('images/'))).toHaveLength(0);
   });
 });
