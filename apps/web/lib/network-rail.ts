@@ -34,6 +34,8 @@ export interface NetworkProblem {
   by: number;
   /** For `counted`: the posts with links are used up, not the day's posts, so words without the link would go. */
   links?: boolean;
+  /** `counted` by the person's plan, not by the account's own count: said in the plan's words. */
+  plan?: boolean;
   /** True when the post will not go there (the count leaves it out). */
   leftOut: boolean;
   /** The whole sentence, as the main button and the left-out list say it. */
@@ -90,7 +92,7 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
     // Each account left out for a reason of its own says it: one sentence per reason.
     const sentence = [...new Set(left.map((row) => row.reason))].join(' ');
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}) };
+    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -103,7 +105,8 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   over: (problem) => `${number(problem.by)} over`,
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
-  counted: (problem) => (problem.links ? 'No posts with links left' : 'No posts left'),
+  // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
+  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links ? 'No posts with links left' : 'No posts left'),
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
@@ -136,7 +139,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 }
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.links ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 

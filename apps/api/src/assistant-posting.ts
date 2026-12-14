@@ -53,6 +53,10 @@ export interface PostingDeps {
   readFirst?: ReadFirst;
   /** Where a mail failure is written. It never stops the post's wait. */
   log?: (message: string) => void;
+  /** After a change to the account's waiting posts has committed: the plan's settle (`settleAfterChange`). Never throws. */
+  changed?: (accountId: string) => Promise<unknown>;
+  /** The same settle for schedule_post and post_now, which answer what they know: false when it did not run to its end in the request. */
+  settled?: (accountId: string) => Promise<boolean>;
 }
 
 export interface ToolAnswer {
@@ -219,6 +223,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   let emails = now;
   let stored: ToolAnswer | undefined;
   let writtenPosts: Post[] = [];
+  let writtenLeftOut: ScheduleLeftOut[] = [];
+  let storedAs: string | undefined;
   const by: ScheduledBy = {
     assistantId: assistant.id,
     postNowSeconds: ASSISTANT_POST_NOW_MINUTES * 60,
@@ -283,8 +289,9 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // In the order the assistant named the social accounts, as the answer and the email say them.
       written = [...written].sort((a, b) => targets.indexOf(a.socialAccount?.id ?? '') - targets.indexOf(b.socialAccount?.id ?? ''));
       writtenPosts = written;
+      writtenLeftOut = leftOut;
       stored = postedAnswer(written, leftOut, now, emails, timeZone, appUrl);
-      await tx.insert(assistantActions).values({
+      const [action] = await tx.insert(assistantActions).values({
         accountId: assistant.accountId,
         assistantId: assistant.id,
         tool,
@@ -293,13 +300,28 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         postId: written[0]?.id ?? null,
         outcome: now ? 'posting_soon' : 'scheduled',
         answer: stored,
-      });
+      }).returning({ id: assistantActions.id });
+      storedAs = action!.id;
     },
   };
 
   const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, deps.readFirst);
   switch (result.kind) {
     case 'created': {
+      // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
+      const ran = deps.settled ? await deps.settled(assistant.accountId) : (await deps.changed?.(assistant.accountId), true);
+      // The settle may have put one of these posts on hold for the plan, or sent a held one back to waiting: the
+      // answer, and the one kept for the same call again, say the posts as they stand after it. A settle that did
+      // not run to its end proves nothing: the answer then says the plan is still being checked, never "Scheduled".
+      if (deps.settled || deps.changed) {
+        const after = await readPostsOfDraft(db, assistant.accountId, draft.id);
+        const settled = writtenPosts.map((post) => after.find((one) => one.id === post.id) ?? post);
+        if (!ran || settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
+          writtenPosts = settled;
+          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, !ran);
+          if (storedAs) await db.update(assistantActions).set({ answer: stored }).where(eq(assistantActions.id, storedAs));
+        }
+      }
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
       // web app's 15 seconds, and it would be told to try again for a post that is already going.
       if (undo) await Promise.race([emailUndo(deps, assistant, writtenPosts, undo, timeZone, now), new Promise((resolve) => setTimeout(resolve, UNDO_EMAIL_WAIT_MS).unref())]);
@@ -329,7 +351,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
 }
 
 /** The answer for posts just written: when, where, and what waits on hold or was left out. */
-function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string): ToolAnswer {
+function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string, planUnchecked = false): ToolAnswer {
   const going = written.filter((post) => post.state === 'scheduled');
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
@@ -337,7 +359,12 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)));
   const parts: string[] = [];
   const draftLink = `${appUrl}/drafts/${first.draftId}`;
-  if (going.length > 0) {
+  if (going.length > 0 && planUnchecked) {
+    // The plan's settle yielded to another change: whether the plan covers these posts is not known yet.
+    const undo = emails ? 'Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then' : 'The person can unschedule it in Builtiz until then';
+    const start = `Builtiz is still checking the person's plan for this post on ${where(going)}. Its time is ${now ? cityClock(at, timeZone) : cityTime(at, timeZone)}. It waits on hold if the plan does not cover it.`;
+    parts.push(now ? `${start} Nothing is posted yet. Read it with get_post before you tell the person it will post. ${undo}: ${draftLink}` : `${start} Read it with get_post before you tell the person it is scheduled. ${undo}: ${draftLink}`);
+  } else if (going.length > 0) {
     // Said before the email is sent: "is emailing", never "emailed", and the way to stop it in Builtiz too.
     parts.push(
       now
@@ -353,6 +380,12 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   }
   // Each account on hold by its own name, with what reconnecting does: it posts at its time only if that is still ahead.
   for (const post of held) {
+    // Held for the plan: why, what Builtiz does, and the steps for the assistant to tell the person. No way the plan
+    // comes to cover it is named (docs/ui-copy.md).
+    if (post.problem === 'needs_plan') {
+      parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because the person's plan does not cover it in its month. Builtiz posts it at its time if the plan covers it by then. Tell the person they can change its time or move it to drafts in Builtiz: ${draftLink}`);
+      continue;
+    }
     const network = post.network === 'test' ? 'This network' : RULES[post.network].name;
     parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}/social-accounts`);
   }
@@ -362,6 +395,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
     data: {
       posts: written.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
       leftOut: leftOut.map((left) => ({ socialAccountId: left.socialAccountId, reason: left.reason })),
+      ...(planUnchecked && going.length > 0 ? { planCheck: 'pending' } : {}),
       link: `${appUrl}/drafts/${first.draftId}`,
     },
   };
@@ -388,10 +422,16 @@ async function refuseAccounts(db: Database | TxDatabase, assistant: LiveAssistan
  * same conditional update the claim races against. Only a post on a social account this assistant may post to.
  */
 export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: { id: string }): Promise<ToolAnswer> {
-  const { db, appUrl } = deps;
   const id = args.id.toLowerCase();
   if (!assistant.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
   const gone = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
+  const answer = await unscheduleInOne(deps, assistant, args, id, gone);
+  // The place it freed in a plan month: the next post held for the plan goes back to waiting.
+  if (!answer.refused) await deps.changed?.(assistant.accountId);
+  return answer;
+}
+
+async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssistant, args: { id: string }, id: string, gone: string): Promise<ToolAnswer> {
   return inTransaction(db, async ({ db: tx }) => {
     const [live] = await tx
       .select({ canPost: assistants.canPost })
@@ -449,17 +489,30 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
   const at = cityTime(new Date(first.publishAt), input.timeZone, input.now);
   // A network with its own words posts those: the email shows the first, and says when others differ.
   const ownWords = input.posts.some((post) => post.text !== first.text) ? '\n\nSome networks post their own words. Builtiz shows them in the post.' : '';
-  const held = input.posts.filter((post) => post.state === 'on_hold');
+  // On hold for two reasons, each in its own words: a reconnect does nothing for a post the plan does not cover.
+  const names = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
+  const forPlan = input.posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
+  const held = input.posts.filter((post) => post.state === 'on_hold' && post.problem !== 'needs_plan');
   const going = input.posts.filter((post) => post.state !== 'on_hold');
-  const heldWhere = list(held.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
+  const heldWhere = names(held);
   const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
-  const where = list(going.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
-  // Every account on hold: nothing posts at the time unless the person reconnects first, and the email says so.
+  const planWords = forPlan.length > 0 ? ` On ${names(forPlan)} it is on hold, because your plan does not cover it in its month. Builtiz posts it at its time if your plan covers it by then.` : '';
+  const where = names(going);
+  // Every account on hold: nothing posts at the time unless the person reconnects first, or the plan covers it by
+  // then, and the email says so.
   const posting = going.length > 0;
   const opening = posting
-    ? `${asked} Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}`
-    : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.`;
-  const closing = posting ? `If you do nothing, it posts at ${at}.` : 'If you do nothing and do not reconnect, it does not post.';
+    ? `${asked} Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}${planWords}`
+    : held.length === 0
+      ? `${asked} Nothing is posted yet. It is on hold on ${names(forPlan)}, because your plan does not cover it in its month. Builtiz posts it at ${at} if your plan covers it by then.`
+      : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.${planWords}`;
+  const closing = posting
+    ? `If you do nothing, it posts at ${at}.`
+    : forPlan.length === 0
+      ? 'If you do nothing and do not reconnect, it does not post.'
+      : held.length === 0
+        ? 'If you do nothing, it posts only if your plan covers it by then.'
+        : 'If you do nothing and do not reconnect, it posts only where your plan covers it by then.';
   const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
   return {
     to: input.to,
@@ -498,7 +551,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * by a conditional update (so two presses at once make one Undo), then each of its posts is moved back to drafts by
  * the same conditional update as Move to drafts, so the claim and the Undo never both win.
  */
-export async function undoByLink(db: Database, id: string, token: string): Promise<UndoLinkAnswer> {
+export async function undoByLink(db: Database, id: string, token: string, changed?: (accountId: string) => Promise<unknown>): Promise<UndoLinkAnswer> {
+  let account: string | undefined;
+  const answer = await undoInOne(db, id, token, (accountId) => void (account = accountId));
+  // Places it freed in a plan month: the next posts held for the plan go back to waiting.
+  if (account && answer.moved > 0) await changed?.(account);
+  return answer;
+}
+
+async function undoInOne(db: Database, id: string, token: string, of: (accountId: string) => void): Promise<UndoLinkAnswer> {
   const none: UndoLinkAnswer = { outcome: 'unknown', moved: 0, kept: 0, checking: 0 };
   if (!UUID.test(id) || token.length < 20 || token.length > 100) return none;
   const tokenHash = hashToken(token);
@@ -513,6 +574,7 @@ export async function undoByLink(db: Database, id: string, token: string): Promi
       if (!row) return none;
       return { outcome: row.usedAt ? 'used' : 'ended', moved: 0, kept: 0, checking: 0 };
     }
+    of(used.accountId);
     let moved = 0;
     let kept = 0;
     let checking = 0;

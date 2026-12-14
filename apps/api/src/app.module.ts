@@ -22,6 +22,7 @@ import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
 import { READ_FIRST_MS, readBeforeNewPost } from './read-before-new-post.js';
 import { UndoLinksController } from './undo-links.controller.js';
+import { settleAfterChange, settleAfterChangeKnown } from './billing/billing-job.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -97,7 +98,14 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     signIn: deps.signIn,
     config: deps.signInConfig,
     http: deps.networks.base.http,
-    posting: { queue: deps.queue, mailer: deps.mailer, check: placeChecker(deps.networks), readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant') },
+    posting: {
+      queue: deps.queue,
+      mailer: deps.mailer,
+      check: placeChecker(deps.networks),
+      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant'),
+      changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
+      settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
+    },
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const paddleRoute = paddleWebhook(deps.billingWebhook);

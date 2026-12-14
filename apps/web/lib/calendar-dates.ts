@@ -10,7 +10,7 @@
 
 import type { PostSummary } from '@builtiz/contracts';
 import { AHEAD_MS, DEFAULT_TIMES, LOOK_DAYS, nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
-import { addDays, fromLocal, refuseTime, toLocal } from './schedule-times';
+import { addDays, canChangeTime, fromLocal, refuseTime, toLocal } from './schedule-times';
 
 export const CALENDAR_VIEWS = ['day', 'week', 'month'] as const;
 export type CalendarView = (typeof CALENDAR_VIEWS)[number];
@@ -222,8 +222,11 @@ export function addPostTime(date: string, zone: string, now: number, taken: read
 /** True when a day is before today: it is drawn quieter and takes no new posts. */
 export const isPastDay = (date: string, today: string) => date < today;
 
-/** Only a post that is waiting for its time can be moved. One that is posting, posted, checking or failed cannot. */
-export const canMove = (post: Pick<PostSummary, 'state'>) => post.state === 'scheduled';
+/**
+ * Only a post that is waiting for its time can be moved, and one waiting for the plan ahead of its time (a time with
+ * room posts it). One that is posting, posted, checking, failed or on hold for anything else cannot.
+ */
+export const canMove = (post: Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt' | 'planUntil'>>, now = Date.now()) => canChangeTime(post, now);
 
 export type Drop = { kind: 'day'; date: string } | { kind: 'time'; at: number };
 
@@ -240,8 +243,8 @@ export function dropTime(publishAt: number, drop: Drop, zone: string): number | 
  * What a drop of a post does: nothing (same moment, or a post that cannot move), a refusal sentence (a time that
  * has passed), or the new moment to send.
  */
-export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'>, drop: Drop, zone: string, now: number): { kind: 'none' } | { kind: 'refuse'; message: string } | { kind: 'move'; at: number } {
-  if (!canMove(post)) return { kind: 'none' };
+export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'> & Partial<Pick<PostSummary, 'problem' | 'planUntil'>>, drop: Drop, zone: string, now: number): { kind: 'none' } | { kind: 'refuse'; message: string } | { kind: 'move'; at: number } {
+  if (!canMove(post, now)) return { kind: 'none' };
   const at = dropTime(Date.parse(post.publishAt), drop, zone);
   // Dropped on its own day it keeps its time: said, so the drag does not end in silence.
   if (at === Date.parse(post.publishAt) && drop.kind === 'day') return { kind: 'refuse', message: SAME_DAY };
@@ -324,10 +327,14 @@ export function emptyWords(view: CalendarView, days: readonly string[], today: s
 
 /**
  * Why a picked-up post cannot move, as a sentence, or null when it can. Every post can be picked up, so a drag
- * always answers: a post that is posted, posting, failed or on hold says why it stays.
+ * always answers: a post that is posted, posting, failed or on hold says why it stays. One waiting for the plan
+ * ahead of its time can move, as its menu offers (`canChangeTime`); in a block of several accounts (`group`), one
+ * account that can move is enough, and the move names the ones that stayed.
  */
-export function cannotMove(post: Pick<PostSummary, 'state'>): string | null {
-  return post.state === 'scheduled' ? null : CANNOT_MOVE[post.state];
+type Movable = Pick<PostSummary, 'state'> & Partial<Pick<PostSummary, 'problem' | 'publishAt' | 'planUntil'>>;
+export function cannotMove(post: Movable, group: readonly Movable[] = [], now = Date.now()): string | null {
+  if (post.state === 'scheduled' || [post, ...group].some((row) => canChangeTime(row, now))) return null;
+  return CANNOT_MOVE[post.state];
 }
 
 /**

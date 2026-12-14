@@ -367,7 +367,7 @@ export async function schedule(
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOnce() });
           firstRefusal ??= refusal;
-          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
         if (due.length === 0 && firstRefusal) {
@@ -476,7 +476,7 @@ export async function checkPlaces(
       if (answer.kind === 'fits' && adds) earlier.push(place.network);
       answers.push({
         socialAccountId,
-        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
         ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
         ...(answer.kind === 'fits' && answer.monthUntil ? { monthUntil: answer.monthUntil.toISOString() } : {}),
@@ -536,26 +536,31 @@ export async function changeTime(
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<TimeChangeResult> => {
     const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
-    // The time it had, under the row's lock: the check decides, from the one plan read under the plan's lock, whether
-    // the new time is in the same plan month and so adds nothing to a plan's count.
-    const [before] = await tx.select({ publishAt: posts.publishAt }).from(posts).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still)).for('update');
+    // A waiting post, or one held ahead of its time for the plan: that hold is only the plan's count, which a new
+    // time may change (and the toast's Undo must be able to move back a post its move left held).
+    const heldForPlan = and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`);
+    const movable = and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), heldForPlan), still);
+    await tx.select({ id: posts.id }).from(posts).where(movable).for('update');
     const [row] = await tx
       .update(posts)
-      // A back-off wait from an earlier "not sent" belongs to the old time.
-      // A back-off wait, and a wait a network asked for, belong to the old time.
-      .set({ publishAt, notBefore: null, problem: null })
-      .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still))
-      .returning({ id: posts.id });
+      // A back-off wait, and a wait a network asked for, belong to the old time. A hold for the plan stays a hold:
+      // the settle after this change releases it if the plan covers it at its new time.
+      .set({ publishAt, notBefore: null, problem: sql`case when ${posts.status} = 'on_hold' then ${posts.problem} else null end` })
+      .where(movable)
+      .returning({ id: posts.id, status: posts.status });
     if (!row) {
       const post = await readPost(tx, accountId, id);
       if (!post) return { kind: 'not_found' };
-      if (ifPublishAt && post.state === 'scheduled') return { kind: 'changed_elsewhere', post };
+      if (ifPublishAt && (post.state === 'scheduled' || (post.state === 'on_hold' && post.problem === 'needs_plan' && new Date(post.publishAt).getTime() > Date.now()))) return { kind: 'changed_elsewhere', post };
       return { kind: 'too_late', post };
     }
-    const over = await overCount(tx, check, [id], false, undefined, before ? new Map([[id, before.publishAt]]) : undefined);
+    // Never refused for the plan's count of posts (decided 13 Dec 2026): after the change the plan covers the month's
+    // earliest posts, so a post moved past it waits for the plan (`settleAfterChange`). A network's own count of a
+    // day (X's daily cap) is still asked.
+    const over = await overCount(tx, check, [id], true);
     if (over) throw new Undone<TimeChangeResult>({ kind: 'refused', ...over });
     const post = (await readPost(tx, accountId, id))!;
-    await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
+    if (row.status === 'scheduled') await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
     return { kind: 'done', post };
   }));
 }
@@ -727,7 +732,9 @@ export async function restore(
       .update(posts)
       .set({ status: waits || paused ? 'on_hold' : 'scheduled', problem: paused ? 'posting_paused' : waits ? held : null, canceledAt: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
-    const over = await overCount(tx, check, [id]);
+    // Undo never refuses for the plan's count of posts (decided 13 Dec 2026): the post is back, and the settle after
+    // it decides which posts the plan covers (`settleAfterChange`), which may leave this one waiting for the plan.
+    const over = await overCount(tx, check, [id], true);
     if (over) throw new Undone<RestoreResult>({ kind: 'refused', ...over });
     if (!waits && !paused) await queue.schedulePublish(id, laneOf({ socialAccountId: canceled.socialAccountId, accountId }), canceled.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };

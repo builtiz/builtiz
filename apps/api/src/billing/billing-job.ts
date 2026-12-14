@@ -1,12 +1,12 @@
 import { xLinks } from '@builtiz/connectors';
 import { accounts, billingEvents, inTransaction, posts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { afterCommit } from '../analytics-events.js';
 import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
 import { releasePlanHoldsIn } from '../networks/social-accounts.js';
-import { lockPlan, planMonth, type Billing, type PlanInForce } from './plans.js';
+import { accountsWithPlanHoldAhead, graceEndedWithPostsWaiting, lockPlan, mayStillPost, planMonth, type Billing, type PlanInForce } from './plans.js';
 import { ProviderError, type BillingProvider, type ProviderSubscription, type ProviderTransaction } from './provider.js';
 import { reportRevenue, type RevenueChange } from './revenue-events.js';
 
@@ -828,6 +828,12 @@ export async function fillPlanMonths(deps: BillingDeps, { confirm }: { confirm: 
  * for a post's row (see below), so it cannot be one of two changes that wait on each other.
  */
 export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number }> {
+  const { released, held } = await settleChanges(deps, accountId);
+  return { released, held };
+}
+
+/** `settlePlanPosts`, also answering the ids of the posts it changed: put on hold for the plan, or no longer held for it. */
+async function settleChanges(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number; changed: string[] }> {
   return settleIn(deps, accountId).catch((error: unknown) => {
     // A row or the plan's lock held past the lock's timeout: tried again, as when a row is held.
     if (codeOf(error) === '55P03') throw new ProviderError('retry', "an account's post was being changed while its plan was settled");
@@ -835,7 +841,7 @@ export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | '
   });
 }
 
-function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number }> {
+function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number; changed: string[] }> {
   return inTransaction(deps.db, async ({ db: tx, executor }) => {
     await lockPlan(tx, accountId);
     // The plan's lock first, then the posts' rows without waiting: a claim or an edit holds a post's row and then asks
@@ -848,15 +854,124 @@ function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId
       .orderBy(asc(posts.id))
       .for('update', { noWait: true });
     const plan = await deps.billing.planOf(tx, accountId);
-    if (!plan) return { released: 0, held: 0 };
+    if (!plan) return { released: 0, held: 0, changed: [] };
     const onX = await planOfPosts(tx, plan, accountId);
     const offX = await planOfOtherPosts(tx, plan, accountId);
     const release = [...onX.release, ...offX.release];
     const hold = [...onX.hold, ...offX.hold];
-    const released = await releasePlanHoldsIn(tx, executor as SqlExecutor, deps.queue, accountId, { only: release, noWait: true });
+    const changed: string[] = [];
+    const released = await releasePlanHoldsIn(tx, executor as SqlExecutor, deps.queue, accountId, { only: release, noWait: true, changed });
     const held = await holdAhead(tx, hold);
-    return { released, held: held.length };
+    return { released, held: held.length, changed: [...changed, ...held] };
   });
+}
+
+/**
+ * Accounts whose settle after a change yielded each time and has a later try waiting, so no second one is started.
+ * The value says a further change came meanwhile: the try in flight may have read before it, so one more follows.
+ */
+const settlingLater = new Map<string, { again: boolean }>();
+
+/**
+ * One rule after every change a person or an assistant makes to a post (decided 13 Dec 2026): the plan covers a
+ * month's earliest posts. The account's posts are settled at once (`settlePlanPosts`), so a place freed by Move to
+ * drafts or a new time sends the next held post back to waiting, and a post put back by Undo, or moved behind the
+ * others, in a full month leaves the last in line waiting for the plan, which may be that post. Schedule still
+ * refuses a new post past the plan; Undo and Change time never do (their check skips the plan's counts), since this
+ * decides.
+ *
+ * Called after the change has committed, never inside its transaction (the settle takes the plan's lock first, the
+ * change a post's row first). It never fails the request. A post's row busy each time (the settle yields, never
+ * waits) leaves the settle to a few later tries in this process (a line in the log says when they ran out); past those, or if the process stops first, a post
+ * left waiting past the plan is held by its claim (`planHold`), and a hold with a place free is released by the
+ * worker's sweep (`accountsWithPlanHoldAhead`). An account billing does not count costs nothing.
+ *
+ * Answers the ids of the posts this settle changed, for the change's own answer (`alsoChanged`); none when it
+ * yielded to a later try, whose changes show when the lists are next read.
+ */
+/**
+ * The worker's sweep of plan settles: accounts past a failed payment's 7 days with X posts still waiting, and a batch
+ * of the accounts with a post held for the plan ahead of its time (a place freed with no settle right after it: a post
+ * that failed, a settle that kept yielding). The sweep it answers keeps where its last batch ended and goes on from
+ * there (from the start again once the round is done), so every account is reached, never the same first batch.
+ * One account's failure never stops the others: a post being changed meanwhile waits for the next sweep, anything
+ * else goes to `report`.
+ */
+export function planSettleSweep(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, report: (error: unknown) => void, limit?: number): () => Promise<void> {
+  let after: string | undefined;
+  return async () => {
+    const holds = await accountsWithPlanHoldAhead(deps.db, deps.billing, { after, ...(limit !== undefined ? { limit } : {}) });
+    after = holds.after;
+    const toSettle = new Set([...(await graceEndedWithPostsWaiting(deps.db, deps.billing)), ...holds.accounts]);
+    for (const accountId of toSettle) {
+      await settlePlanPosts(deps, accountId).catch((error: unknown) => {
+        if (!(error instanceof ProviderError && error.kind === 'retry')) report(error);
+      });
+    }
+  };
+}
+
+export async function settleAfterChange(
+  deps: { db: Database; queue: Pick<Queue, 'schedulePublish'>; billing: Billing | undefined },
+  accountId: string,
+  later: { tries: number; everyMs: number } = { tries: 5, everyMs: 2_000 },
+): Promise<string[]> {
+  return (await settleAfterChangeKnown(deps, accountId, later)).changed;
+}
+
+/**
+ * `settleAfterChange`, for a caller that must not say more than it knows: `settled` is false when the settle did not
+ * run to its end in the request (it yielded to another change and a later try has it, or it failed), so the posts as
+ * read may still be put on hold.
+ */
+export async function settleAfterChangeKnown(
+  deps: { db: Database; queue: Pick<Queue, 'schedulePublish'>; billing: Billing | undefined },
+  accountId: string,
+  later: { tries: number; everyMs: number } = { tries: 5, everyMs: 2_000 },
+): Promise<{ changed: string[]; settled: boolean }> {
+  const { billing } = deps;
+  if (!billing || (billing.accounts && !billing.accounts.includes(accountId))) return { changed: [], settled: true };
+  const settle = () => settleChanges({ db: deps.db, queue: deps.queue, billing }, accountId);
+  const yielded = (error: unknown) => error instanceof ProviderError && error.kind === 'retry';
+  try {
+    return { changed: (await overAMoment({}, settle)).changed, settled: true };
+  } catch (error) {
+    if (!yielded(error)) {
+      reportError(error, { where: 'api', route: 'billing' });
+      return { changed: [], settled: false };
+    }
+    const waiting = settlingLater.get(accountId);
+    // A later try is on its way: it must run after this change too.
+    if (waiting) {
+      waiting.again = true;
+      return { changed: [], settled: false };
+    }
+    const mine = { again: false };
+    settlingLater.set(accountId, mine);
+    let left = later.tries;
+    const again = () => {
+      const timer = setTimeout(() => {
+        mine.again = false;
+        settle().then(
+          () => {
+            // A change that came while this try ran may not be in what it read: once more.
+            if (mine.again) return again();
+            settlingLater.delete(accountId);
+          },
+          (failure: unknown) => {
+            if (yielded(failure) && (left -= 1) > 0) return again();
+            settlingLater.delete(accountId);
+            if (yielded(failure)) console.log(`[billing] the settle after a change kept yielding for one account: left to the claim and the sweep`);
+            else reportError(failure, { where: 'api', route: 'billing' });
+          },
+        );
+      }, later.everyMs);
+      // Never a reason for the process to stay up.
+      timer.unref();
+    };
+    again();
+    return { changed: [], settled: false };
+  }
 }
 
 async function holdAhead(tx: TxDatabase, ids: string[]): Promise<string[]> {
@@ -884,9 +999,11 @@ async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string)
   const rows = await tx
     .select({ id: posts.id, text: posts.text, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
     .from(posts)
-    .where(and(eq(posts.accountId, accountId), eq(posts.network, 'x'), gte(posts.publishAt, monthStart), inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold'])))
+    .where(and(eq(posts.accountId, accountId), eq(posts.network, 'x'), gte(posts.publishAt, monthStart), or(inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold']), mayStillPost)))
     .orderBy(asc(posts.publishAt), asc(posts.id));
-  const went = (status: string) => status === 'posted' || status === 'publishing' || status === 'unconfirmed';
+  // A failed post is read only while it may still turn out posted (`mayStillPost`): it keeps its place, as the claim
+  // counts it (`planHold`), so no post is sent back to waiting only to be held at its time.
+  const went = (status: string) => status === 'posted' || status === 'publishing' || status === 'unconfirmed' || status === 'failed';
   const ahead = (row: (typeof rows)[number]) => row.publishAt.getTime() > now.getTime();
   // A hold for a plan whose time passed waits for the person: it takes no place.
   const placed = rows.filter((row) => !(row.status === 'on_hold' && row.problem === 'needs_plan' && !ahead(row)));
@@ -934,11 +1051,13 @@ async function planOfOtherPosts(tx: TxDatabase, plan: PlanInForce, accountId: st
         ne(posts.network, 'fake'),
         isNotNull(posts.socialAccountId),
         gte(posts.publishAt, monthStart),
-        inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold']),
+        or(inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold']), mayStillPost),
       ),
     )
     .orderBy(asc(posts.publishAt), asc(posts.id));
-  const went = (status: string) => status === 'posted' || status === 'publishing' || status === 'unconfirmed';
+  // A failed post is read only while it may still turn out posted (`mayStillPost`): it keeps its place, as the claim
+  // counts it (`planHold`), so no post is sent back to waiting only to be held at its time.
+  const went = (status: string) => status === 'posted' || status === 'publishing' || status === 'unconfirmed' || status === 'failed';
   const ahead = (row: (typeof rows)[number]) => row.publishAt.getTime() > now.getTime();
   const heldForPlan = (row: (typeof rows)[number]) => row.status === 'on_hold' && row.problem === 'needs_plan';
   const of = plan.limits.postsPerMonth;
