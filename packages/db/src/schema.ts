@@ -43,6 +43,12 @@ export const posts = pgTable(
      * reply was lost is found again by exactly this key. Bluesky: the record key.
      */
     postKey: text('post_key'),
+    /**
+     * When a read made after nothing of this post could still land (`LATE_SUCCESS_MINUTES` after its last try) found
+     * it absent from the network: it can never appear there, so a post that replaces it (Schedule again) does not read
+     * for it again. Empty: never read so, or read while a late answer was still possible.
+     */
+    foundAbsentAt: timestamp('found_absent_at', { withTimezone: true, precision: 3 }),
     /** The address of the post on the network, once it is posted. */
     url: text('url'),
     /** Why the post failed or is on hold, as one of our own codes (`PROBLEMS` in packages/connectors). The person sees our sentence for it. */

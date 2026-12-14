@@ -1,5 +1,5 @@
 {
-  "id": "835f8584-8c0b-426e-9b49-d004f26d9d67",
+  "id": "e84ab46c-c6bc-4bb7-97e9-5d0b9761f009",
   "prevId": "8999ad03-ef41-4c67-ad36-562da1e883ba",
   "version": "7",
   "dialect": "postgresql",
@@ -3936,6 +3936,12 @@
         "post_key": {
           "name": "post_key",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "found_absent_at": {
+          "name": "found_absent_at",
+          "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
         },

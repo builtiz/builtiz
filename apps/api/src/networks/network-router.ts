@@ -7,6 +7,7 @@ import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, saveUpload
 import type { NetworkAdapter } from '../publisher.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
+import { nothingCanStillPost } from '../late-success.js';
 import { asNetworkAccount, freshSecrets, markNeedsReconnecting, PLACE_MOVED, readForPosting, readStoredSecrets, UNREADABLE, type Networks } from './social-accounts.js';
 
 /** What `prepare` hands to `publish` for one post. */
@@ -261,7 +262,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     const siblings = await db
       .select({ id: posts.id, postKey: posts.postKey, text: posts.text, publishAt: posts.publishAt })
       .from(posts)
-      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey)))
+      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey), isNull(posts.foundAbsentAt)))
       .orderBy(desc(posts.createdAt));
     const reached = [];
     for (const sibling of siblings) {
@@ -378,14 +379,16 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (found === 'cannot_check') throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
         if (typeof found === 'object') return { ...unprepared, already: found } satisfies Ready;
       }
-      // "Schedule again" with images: the post that failed (or was moved to drafts) was set aside and this one written
-      // in its place, with a key of its own and no try, so the look above finds nothing to ask about. Before its
-      // images go out, the network is read once for each post it replaces whose try may have reached it, by that
-      // post's own key, words, time and number of images. One that is there after all (a create that landed after the
-      // check called it absent, a post stored and still answered with a limit) is this post: nothing is sent again.
-      // Only until this post has an armed try of its own; from then on the look above asks about its own key. A read
-      // that fails sends nothing, and the next try reads again.
-      if (imageCount > 0 && connector.rules.check !== 'none' && !(await lastArmed(db, post.id))) {
+      // "Schedule again": the post that failed (or was moved to drafts) was set aside and this one written in its
+      // place, with a key of its own and no try, so the look above finds nothing to ask about. Before it goes out, the
+      // network is read once for each post it replaces whose try may have reached it, by that post's own key, time
+      // and number of images. One that is there after all (a create that landed after the check called it absent, a
+      // post stored and still answered with a limit) is this post: nothing is sent again. Only until this post has an
+      // armed try of its own; from then on the look above asks about its own key. A read that fails sends nothing,
+      // and the next try reads again.
+      // Only on a network read by key, which answers for exactly that post. A network read by words is read when the
+      // person presses Schedule again instead, so a "cannot say" there never comes back at every try.
+      if (connector.rules.check === 'exact' && !(await lastArmed(db, post.id))) {
         for (const earlier of await replacedPosts(post, connector)) {
           const earlierImages = await countPostImages(db, earlier.id);
           const triedAt = await lastArmed(db, earlier.id);
@@ -400,6 +403,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           // sent and the person is asked to look, as for a lost reply.
           if (typeof found === 'object' && (await heldElsewhere(post, found.externalId))) found = 'cannot_check';
           if (found === 'cannot_check') throw new SendError('unknown', 'the post this one replaces may have posted, and the network cannot say', undefined, { problem: 'unclear' });
+          // Absent, once nothing of it can still land: it never will, so no later post reads for it again.
+          if (found === 'absent') await db.update(posts).set({ foundAbsentAt: sql`now()` }).where(and(eq(posts.id, earlier.id), nothingCanStillPost));
           // The post on the network is the earlier one: this post takes its key, words and images, so it shows what
           // went out, never words or images the person changed since and that were not sent. Saved before anything
           // is armed, in one step and only while this post still has its own key: if this run stops after arming, the

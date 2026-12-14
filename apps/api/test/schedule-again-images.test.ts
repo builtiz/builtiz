@@ -278,19 +278,13 @@ describe('the read before an image post goes again', () => {
     expect(fake.posts[0]!.images).toHaveLength(2);
   });
 
-  it('on a network read by its words, looks for the earlier post\'s words from its time, with as many images', async () => {
+  it('on a network read by its words, nothing is read here: the read at the press covers it, and no "cannot say" can loop', async () => {
     await connected('words');
     const earlier = await tried('unknown_unsent');
     expect(earlier).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
-    landsLate(earlier);
-    // The person changed the words before pressing Schedule again: what is on the network has the earlier ones.
-    const again = await scheduledAgain(earlier, 'Shipped today, at last.');
+    const again = await scheduledAgain(earlier);
     expect(await publishPost(deps, again)).toBe('posted');
-    expect(fake.lastLookup).toMatchObject({ text: 'Shipped today.', imageCount: 2 });
-    expect(fake.lastLookup!.sentAfter.getTime()).toBe(earlier.publishAt.getTime());
-    expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
-    // The post says the words the network holds.
-    expect(await read(again)).toMatchObject({ status: 'posted', text: 'Shipped today.', externalId: `fake:${earlier.postKey}` });
+    expect(fake.lastLookup).toBeUndefined();
   });
 
   it('finds a post the network stored and still answered with a limit, after Move to drafts and Schedule', async () => {
@@ -333,19 +327,19 @@ describe('the read before an image post goes again', () => {
   });
 
   it('on a network that refuses before it writes, reads only for a try that may have reached it', async () => {
-    await connected('words', { refusesBeforeWriting: true });
+    await connected('exact', { refusesBeforeWriting: true });
     const refused = await tried('refused');
     expect(refused).toMatchObject({ status: 'failed', problem: 'refused' });
     const second = await scheduledAgain(refused);
     expect(await publishPost(deps, second)).toBe('posted');
     // A refusal wrote nothing there: no read (on X each one is paid).
     expect(fake.lastLookup).toBeUndefined();
-    await connected('words', { refusesBeforeWriting: true });
+    await connected('exact', { refusesBeforeWriting: true });
     const unclear = await tried('unknown_unsent', 2, 'Another one.');
     landsLate(unclear);
     const third = await scheduledAgain(unclear);
     expect(await publishPost(deps, third)).toBe('posted');
-    expect(fake.lastLookup).toMatchObject({ text: 'Another one.', imageCount: 2 });
+    expect(fake.lastLookup).toMatchObject({ postKey: unclear.postKey, text: 'Another one.', imageCount: 2 });
     expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
   });
 
@@ -363,11 +357,46 @@ describe('the read before an image post goes again', () => {
     expect(fake.posts).toHaveLength(1);
   });
 
-  it('a post with no images is sent as before, with no read', async () => {
+  it('a post with no images is read for too: words alone are never posted twice', async () => {
     await connected('exact');
     const earlier = await tried('unknown_unsent', 0);
+    landsLate(earlier, 0);
     const again = await scheduledAgain(earlier);
     expect(await publishPost(deps, again)).toBe('posted');
-    expect(fake.lastLookup).toBeUndefined();
+    expect(fake.lastLookup).toMatchObject({ postKey: earlier.postKey });
+    expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
+    expect(await read(again)).toMatchObject({ status: 'posted', postKey: earlier.postKey });
+  });
+
+  it('an earlier post read as absent after its last try could still land is not read for again', async () => {
+    await connected('exact');
+    const first = await tried('unknown_unsent');
+    // Long after its try: nothing of it can land any more (as Schedule again requires before setting it aside).
+    await longAgo(first.id);
+    const second = await scheduledAgain(first);
+    fake.next('unknown_unsent');
+    expect(await publishPost(deps, second)).toBe('unconfirmed');
+    expect(await checkPost(deps, second)).toBe('failed');
+    expect((await read(first.id)).foundAbsentAt).not.toBeNull();
+    await longAgo(second);
+    const asked: string[] = [];
+    const find = fake.findPost.bind(fake);
+    fake.findPost = async (ctx, lookup) => {
+      asked.push(lookup.postKey);
+      return find(ctx, lookup);
+    };
+    const third = await scheduledAgain(await read(second));
+    expect(await publishPost(deps, third)).toBe('posted');
+    // Only the second post is read for; the first was found absent once, when nothing of it could still land.
+    expect(asked).toEqual([(await read(second)).postKey]);
+  });
+
+  it('an earlier post read as absent while its try could still land is read for again', async () => {
+    await connected('exact');
+    const first = await tried('unknown_unsent');
+    const second = await scheduledAgain(first);
+    fake.next('limited');
+    expect(await publishPost(deps, second)).toBe('limited');
+    expect((await read(first.id)).foundAbsentAt).toBeNull();
   });
 });
