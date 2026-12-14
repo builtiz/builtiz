@@ -55,6 +55,11 @@ export interface ImageRules {
    * the address keeps answering for a while after the try was armed (`MEDIA_PULL_WINDOW_MS`), on the media host only.
    */
   fetchedAfterTake?: true;
+  /**
+   * The only photos the network takes, where it limits more than bytes (TikTok: JPEG or WebP, at most 1080 on the longer
+   * side). A stored photo that is another type or larger is fitted: made a JPEG within `maxSide` and `maxBytes`.
+   */
+  fit?: { maxSide: number; types: readonly string[] };
 }
 
 export interface NetworkRules {

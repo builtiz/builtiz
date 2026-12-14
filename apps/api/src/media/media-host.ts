@@ -5,7 +5,9 @@ import { media, postMedia, posts, publishAttempts, type Database } from '@builti
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import type { TokenKeys } from '../networks/secrets.js';
-import type { Storage } from './storage.js';
+import { IMAGE_MAX_BYTES, oneAtATime } from './convert.js';
+import { fitImage, needsFitting } from './send-media.js';
+import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
  * The media address (founder's choice, 14 Dec 2026; docs/architecture.md, "The media address"): a host of its own on
@@ -93,7 +95,11 @@ interface Found {
   contentType: string;
   /** When the address ends, in milliseconds: a read still going then is stopped. */
   endsAt: number;
+  /** A photo the network takes only fitted (TikTok's JPEG or WebP within 1080): served fitted, made as the worker made it. */
+  fit?: { width: number; height: number; maxBytes: number; rules: NonNullable<ImageRulesOf['fit']> };
 }
+
+type ImageRulesOf = NonNullable<NonNullable<RulesOf[string]>['images']>;
 
 /** The file an address stands for, or null for anything that is not a live address. The mark is checked first. */
 export async function mediaToServe(db: Database, keys: TokenKeys, postId: string, fileId: string, expires: string, mark: string): Promise<Found | null> {
@@ -106,6 +112,8 @@ export async function mediaToServe(db: Database, keys: TokenKeys, postId: string
       etag: media.etag,
       bytes: media.bytes,
       contentType: media.contentType,
+      width: media.width,
+      height: media.height,
       // The address's own end, and how long ago the post's last try was armed, both by the database's clock.
       ended: sql<boolean>`to_timestamp(${Number(expires)}) <= now()`,
       armedWithin: sql<boolean>`coalesce((select max(${publishAttempts.armedAt}) from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id}) > now() - make_interval(secs => ${MEDIA_PULL_WINDOW_MS / 1000}), false)`,
@@ -119,7 +127,12 @@ export async function mediaToServe(db: Database, keys: TokenKeys, postId: string
   if (!images?.byAddress) return null;
   const live = row.status === 'publishing' || (row.status === 'unconfirmed' && images.fetchedAfterTake === true && row.armedWithin);
   if (!live || !row.storageKey || !row.etag || !row.contentType || row.bytes === null) return null;
-  return { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType, endsAt: Number(expires) * 1000 };
+  const found: Found = { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType, endsAt: Number(expires) * 1000 };
+  if (images.fit && row.contentType.startsWith('image/')) {
+    if (!row.width || !row.height) return null;
+    if (needsFitting({ contentType: row.contentType, width: row.width, height: row.height, bytes: found.bytes }, images)) found.fit = { width: row.width, height: row.height, maxBytes: images.maxBytes, rules: images.fit };
+  }
+  return found;
 }
 
 const unquote = (value: string | null) => (value ?? '').replace(/^W\//, '').replace(/^"|"$/g, '');
@@ -179,7 +192,8 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     try {
       // A read lasts until the address ends (and a little more for the last bytes), however slowly it is read.
       const ends = AbortSignal.timeout(Math.max(0, found.endsAt - Date.now()) + READ_MARGIN_MS);
-      await send(deps.storage!, request, response, found, AbortSignal.any([stop.signal, ends]));
+      if (found.fit) await sendFitted(deps.storage!, request, response, found, found.fit);
+      else await send(deps.storage!, request, response, found, AbortSignal.any([stop.signal, ends]));
     } finally {
       const left = (reading.get(fileId) ?? 1) - 1;
       if (left > 0) reading.set(fileId, left);
@@ -238,6 +252,47 @@ async function send(storage: Storage, request: Request, response: Response, foun
   await pipeline(Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>), response).catch(async () => {
     await body.cancel().catch(() => undefined);
   });
+}
+
+/**
+ * A photo served fitted: the checked file read whole (one picture at a time in this process, as everywhere one is
+ * opened), made a JPEG the same way the worker did, and answered from memory, a range of it too. Made again for each
+ * fetch: the same file gives the same bytes, so ranges of two fetches agree.
+ */
+async function sendFitted(storage: Storage, request: Request, response: Response, found: Found, fit: NonNullable<Found['fit']>): Promise<void> {
+  let fitted: Uint8Array | null;
+  try {
+    fitted = await oneAtATime(async () => {
+      if (response.destroyed) return null;
+      const stored = await storage.get(found.storageKey, IMAGE_MAX_BYTES).catch((error: unknown) => (error instanceof ObjectTooLarge ? null : Promise.reject(error)));
+      // Only the file that was checked: the same mark of its bytes and the same size.
+      if (!stored || stored.object.etag !== found.etag || stored.body.length !== found.bytes) return null;
+      const made = await fitImage({ bytes: stored.body, contentType: found.contentType, width: fit.width, height: fit.height }, fit.maxBytes, fit.rules).catch(() => null);
+      return made?.bytes ?? null;
+    });
+  } catch {
+    if (!response.headersSent) response.status(503).end();
+    return;
+  }
+  if (!fitted) return nothingFor(response);
+  if (response.destroyed) return;
+  const total = fitted.length;
+  const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
+  const range = asked ? { start: Number(asked[1]), end: Math.min(asked[2] ? Number(asked[2]) : total - 1, total - 1) } : undefined;
+  if (range && (range.start >= total || range.end < range.start)) {
+    response.status(416).setHeader('content-range', `bytes */${total}`);
+    response.end();
+    return;
+  }
+  response.status(range ? 206 : 200);
+  response.setHeader('content-length', String(range ? range.end - range.start + 1 : total));
+  if (range) response.setHeader('content-range', `bytes ${range.start}-${range.end}/${total}`);
+  response.setHeader('content-type', 'image/jpeg');
+  response.setHeader('accept-ranges', 'bytes');
+  response.setHeader('cache-control', 'private, no-store');
+  response.setHeader('x-content-type-options', 'nosniff');
+  if (request.method === 'HEAD') return void response.end();
+  response.end(Buffer.from(fitted.buffer, fitted.byteOffset, fitted.length).subarray(range?.start ?? 0, (range?.end ?? total - 1) + 1));
 }
 
 function nothingFor(response: Response): void {

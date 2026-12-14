@@ -39,7 +39,9 @@ export const TIKTOK_VIDEO = { maxBytes: 1_000_000_000, maxDurationMs: 600_000, m
 export const TIKTOK_RULES: NetworkRules = {
   name: 'TikTok',
   text: { max: TIKTOK_TEXT_MAX, count: tiktokCount },
-  images: { max: TIKTOK_PHOTOS_MAX, maxBytes: 20_000_000, descriptionMax: null, gif: 'no', byAddress: true, fetchedAfterTake: true },
+  // "WebP or JPEG", "Maximum 1080p", "Maximum of 20MB for each image". Whether 1080p is the longer or the shorter side
+  // TikTok does not say (not checked on the live account): the longer side fits either reading.
+  images: { max: TIKTOK_PHOTOS_MAX, maxBytes: 20_000_000, descriptionMax: null, gif: 'no', byAddress: true, fetchedAfterTake: true, fit: { maxSide: 1080, types: ['image/jpeg', 'image/webp'] } },
   // No `video` yet: nothing in the engine hands a post's video to a network, so a TikTok post with a video is left
   // out ("Builtiz can't post videos on TikTok yet") until it does. The connector already posts one (TIKTOK_VIDEO).
   needsMedia: true,

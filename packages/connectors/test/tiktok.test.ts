@@ -27,7 +27,15 @@ import {
   type TikTokCreator,
   type TikTokDetails,
 } from '../src/index.js';
-import { startTikTokStandIn, type TikTokStandIn } from '../src/testing/index.js';
+import { startTikTokStandIn, tiktokTakesPhoto, type TikTokStandIn } from '../src/testing/index.js';
+
+/** A JPEG as far as its frame header: enough for a size to be read from its bytes. */
+function jpegOf(height: number, width: number): Buffer {
+  const out = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0, 0, 0, 0, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+  out.writeUInt16BE(height, 7);
+  out.writeUInt16BE(width, 9);
+  return out;
+}
 
 const answer = (status: number, json: unknown = {}): HttpAnswer => ({ status, headers: {}, body: Buffer.from(JSON.stringify(json)) });
 const refusal = (status: number, code: string) => answer(status, { data: {}, error: { code, message: 'words', log_id: 'log1' } });
@@ -182,6 +190,9 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
       // A missing file is a 404, never a redirect: TikTok follows none.
       if (request.url?.includes('missing')) return void response.writeHead(404).end();
       response.writeHead(200, { 'content-type': request.url?.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg' });
+      // A photo is a JPEG's frame header: 1080 on a side, or the size the name gives (`tall.jpg`: 1080 by 1920).
+      if (request.url?.endsWith('.jpg')) return void response.end(jpegOf(1080, request.url.includes('tall') ? 1920 : 1080));
+      if (request.url?.endsWith('.png')) return void response.end(Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
       response.end(Buffer.alloc(1024, 7));
     });
     await new Promise<void>((resolve) => files.listen(0, '127.0.0.1', resolve));
@@ -315,6 +326,31 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
       media_type: 'PHOTO',
       is_aigc: false,
     });
+  });
+
+  it('a photo TikTok fetches and would not take (over 1080p, or not JPEG or WebP) fails the post as TikTok says', async () => {
+    const connection = await connect();
+    const { ctx } = ctxOf(connection);
+    const tall = { ...photo(1), url: `${filesUrl}/tall.jpg` };
+    const png = { ...photo(2), url: `${filesUrl}/photo.png` };
+    for (const [file, failed] of [[tall, 'picture_size_check_failed'], [png, 'file_format_check_failed']] as const) {
+      const outcome = await send(connection, [file], { ...chosen, photo_title: 'One' });
+      await stand.fetches();
+      expect(stand.creates.at(-1)!.failReason).toBe(failed);
+      expect(await connector.checkProcessing!(ctx, { postKey: (outcome as { postKey: string }).postKey, text: '', sentAfter: now })).toMatchObject({ failed: 'video_refused' });
+    }
+  });
+
+  it('reads a photo the way TikTok checks it: JPEG and WebP sizes from their bytes', () => {
+    expect(tiktokTakesPhoto(jpegOf(1080, 720))).toEqual({ ok: true, width: 720, height: 1080 });
+    expect(tiktokTakesPhoto(jpegOf(1081, 10))).toEqual({ ok: false, reason: 'picture_size_check_failed' });
+    const webp = Buffer.alloc(40);
+    webp.write('RIFF', 0, 'latin1');
+    webp.write('WEBPVP8X', 8, 'latin1');
+    webp.writeUIntLE(1079, 24, 3);
+    webp.writeUIntLE(607, 27, 3);
+    expect(tiktokTakesPhoto(webp)).toEqual({ ok: true, width: 1080, height: 608 });
+    expect(tiktokTakesPhoto(Buffer.from('89504e470d0a1a0a', 'hex'))).toEqual({ ok: false, reason: 'file_format_check_failed' });
   });
 
   it('a file TikTok could not fetch fails the post as nothing posted', async () => {

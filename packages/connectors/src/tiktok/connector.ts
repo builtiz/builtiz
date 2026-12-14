@@ -101,9 +101,6 @@ const nextUtcDay = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.ge
  * What a refused create means, before TikTok wrote anything (the error tables of the direct post and photo post
  * pages, read 14 Dec 2026). Each refusal below names a reason TikTok checks before it takes a post.
  */
-/** TikTok's photos are "Maximum 1080p": the longest side, in pixels (docs/research/2026-12-14-media-and-networks/5-tiktok.md). */
-const TIKTOK_PHOTO_SIDE_MAX = 1080;
-
 export function classifyTikTokCreate(answer: HttpAnswer, now: Date): Exclude<Outcome, { kind: 'posted' | 'processing' }> {
   const code = codeOf(answer);
   const text = detail(answer);
@@ -354,11 +351,12 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       if ((videos.length === 0 && photos.length === 0) || (videos.length > 0 && photos.length > 0) || videos.length > 1 || photos.length > TIKTOK_PHOTOS_MAX) {
         return { kind: 'rejected', problem: 'images_not_taken', detail: `${videos.length} videos and ${photos.length} photos` };
       }
-      // TikTok takes photos as "WebP or JPEG", "Maximum 1080p"; the media address sends files as stored, so any other is
-      // refused here, before anything is sent, rather than failing once TikTok fetches it.
+      // TikTok takes photos as "WebP or JPEG", "Maximum 1080p": the engine fits any other (the media address serves it
+      // fitted), and says the fitted size here. One that comes anyway is refused before anything is sent.
+      const fit = TIKTOK_RULES.images!.fit!;
       for (const [at, photo] of photos.entries()) {
-        if (photo.contentType !== 'image/jpeg' && photo.contentType !== 'image/webp') return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is ${photo.contentType}, and TikTok takes JPEG and WebP` };
-        if (Math.max(photo.width, photo.height) > TIKTOK_PHOTO_SIDE_MAX) return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is over ${TIKTOK_PHOTO_SIDE_MAX} pixels on a side, and TikTok takes up to 1080p` };
+        if (!fit.types.includes(photo.contentType)) return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is ${photo.contentType}, and TikTok takes JPEG and WebP` };
+        if (Math.max(photo.width, photo.height) > fit.maxSide) return { kind: 'rejected', problem: 'image_refused', detail: `photo ${at + 1} is over ${fit.maxSide} pixels on a side, and TikTok takes up to 1080p` };
       }
       if (media.some((one) => !one.url)) return { kind: 'not_sent', detail: 'a file has no address for TikTok to fetch' };
       if (overLimit('tiktok', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length TikTok takes' };
