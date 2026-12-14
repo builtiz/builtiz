@@ -12,7 +12,7 @@ import { callLimitsOf } from './call-limit.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
-import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, offeredTo, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
 import type { Storage } from './media/storage.js';
@@ -124,12 +124,13 @@ export class SocialAccountsController {
     // A plan that counts posts on every network (Free's 15, billing on) has every network checked before Schedule.
     const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, accountId) : null;
     const everyNetwork = plan?.limits.postsPerMonth != null;
+    const offered = offeredTo(this.networks, accountId);
     return {
       accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
       turnedOn: this.networks.keys !== undefined,
-      offered: this.networks.offered,
+      offered,
       onTestNetwork,
-      counted: this.networks.offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
       // Said only where images can be kept: a copy without the storage values runs text only.
       ...(this.storage ? { images: true } : {}),
       // Videos too, where they are also turned on (VIDEO_OFFERED).
@@ -143,7 +144,7 @@ export class SocialAccountsController {
    */
   private async telegramChatOf(accountId: string, socialAccountId: string): Promise<string | undefined> {
     if (!UUID.test(socialAccountId)) return undefined;
-    const offered = this.networks.offered.includes('telegram');
+    const offered = offeredTo(this.networks, accountId).includes('telegram');
     const [row] = await this.db
       .select({ chat: socialAccounts.networkAccountId })
       .from(socialAccounts)
@@ -163,7 +164,7 @@ export class SocialAccountsController {
     await this.countTry(currentAccount(request));
     if (!this.networks.keys) throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     const connector = this.networks.connectors.telegram;
-    if (!this.networks.offered.includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
+    if (!offeredTo(this.networks, currentAccount(request)).includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     try {
       return { chats: await connector.findChats(token, this.networks.base) };
     } catch (error) {
@@ -183,7 +184,7 @@ export class SocialAccountsController {
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     // A network not offered here takes no new account; one already connected can still be reconnected (Telegram, until
     // its live check passes: TELEGRAM_OFFERED).
-    if (network === 'telegram' && !this.networks.offered.includes('telegram') && typeof input.socialAccountId !== 'string') {
+    if (network === 'telegram' && !offeredTo(this.networks, currentAccount(request)).includes('telegram') && typeof input.socialAccountId !== 'string') {
       throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     }
     // Telegram's form sends the chat and the bot's token; every other network here, a handle and an app password.

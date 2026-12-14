@@ -5,7 +5,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
-import { planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
+import { offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
  * The sign-in round trip, for a network that signs people in on its own page
@@ -81,8 +81,10 @@ export async function startConnect(
   const keys = networks.keys;
   if (!keys) return { kind: 'turned_off' };
   const connector = networks.connectors[network];
-  // A network not offered yet (Discord before its live check) still reconnects an account already here.
-  const mayStart = networks.offered.includes(network) || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
+  // A network not offered yet (Discord before its live check), or offered only to listed accounts, still reconnects an
+  // account already here.
+  const offered = offeredTo(networks, accountId).includes(network);
+  const mayStart = offered || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
   if (!connector.signInAddress || !mayStart) return { kind: 'not_offered' };
   // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
   // asks again (`saveConnection`), so this is never the only check. Before the network's page Builtiz cannot know
@@ -103,7 +105,7 @@ export async function startConnect(
     if (!row) return { kind: 'not_found' };
     // Not offered yet (Discord before its live check): only an account still here reconnects; a disconnected one would
     // be a new connect.
-    if (!networks.offered.includes(network) && row.status === 'disconnected') return { kind: 'not_offered' };
+    if (!offered && row.status === 'disconnected') return { kind: 'not_offered' };
     serverUrl = row.serverUrl;
     // A reconnect by address signs in as the account asked about: its own address (`name@server`) goes to the
     // server's page, which then asks for that person, not whoever is signed in there.
