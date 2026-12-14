@@ -79,7 +79,7 @@ export interface TikTokStandIn {
 const VISIBILITY_PUBLIC = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
 const VISIBILITY_PRIVATE = ['FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];
 
-export async function startTikTokStandIn(options: { fetchMedia?: boolean } = {}): Promise<TikTokStandIn> {
+export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?: number } = {}): Promise<TikTokStandIn> {
   const codes = new Map<string, { scope: string; redirect: string }>();
   const script: TikTokCreateStep[] = [];
   const pending: Array<Promise<void>> = [];
@@ -154,6 +154,8 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean } = {})
         return stand.validAccessTokens.has(token);
       };
 
+      // What it was asked to post, for a demo: no tokens.
+      if (request.method === 'GET' && url.pathname === '/ledger') return send(200, stand.creates.map(({ publishId, kind, status, failReason, body }) => ({ publishId, kind, status, failReason, postInfo: body.post_info })));
       // The sign-in page: Allow or Cancel, as a person presses them.
       if (request.method === 'GET' && url.pathname === '/v2/auth/authorize/') {
         const state = url.searchParams.get('state') ?? '';
@@ -233,7 +235,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean } = {})
       return send(404, apiError('not_found'));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
   stand.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return stand;
 }

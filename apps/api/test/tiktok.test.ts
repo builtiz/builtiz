@@ -1,0 +1,150 @@
+import { startTikTokStandIn, type TikTokStandIn } from '@builtiz/connectors/testing';
+import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createNetworks } from '../src/networks/networks.js';
+import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+const DAY = 86_400_000;
+
+/**
+ * TikTok through the API, against a stand-in TikTok (`packages/connectors/src/testing/tiktok-stand-in.ts`): Connect is
+ * offered only with TIKTOK_OFFERED on (TikTok's app review is pending), the person allows Builtiz on TikTok's page, and
+ * a renewal saves TikTok's new refresh token once even when two run at once (TikTok refuses a replaced one).
+ * Posting through the engine is proven on the fake connector (`processing.test.ts`) and the connector against the
+ * stand-in (`packages/connectors/test/tiktok.test.ts`); a whole post from Schedule waits for media by address (#172).
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: TikTokStandIn;
+let networks: Networks;
+const env = () => ({ TOKEN_KEYS: TEST_TOKEN_KEYS, TIKTOK_DEV_URL: stand.url, TIKTOK_CLIENT_KEY: stand.clientKey, TIKTOK_CLIENT_SECRET: stand.clientSecret });
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startTikTokStandIn();
+  networks = createNetworks({ ...env(), TIKTOK_OFFERED: 'on' });
+  api = await testApp(handle, queue, { networks });
+});
+beforeEach(async () => {
+  stand.grantScopes = 'user.info.basic,video.publish';
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts} cascade`);
+});
+afterAll(async () => {
+  await api.close();
+  await stand.stop();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+  return answer;
+}
+/** Presses Connect TikTok, then Allow (or Cancel) on TikTok's page; answers where TikTok sends the browser back. */
+async function startAndPress(person: TestPerson, press: "Allow" | "Cancel" = "Allow", body: Record<string, unknown> = {}) {
+  const started = expectStatus(await person.agent.post('/api/social-accounts/tiktok/start').send(body), 200);
+  const page = await (await fetch(started.body.address)).text();
+  const link = new RegExp(`<a href="([^"]+)">${press}</a>`).exec(page)![1]!;
+  const back = new URL(link);
+  const landed = expectStatus(await person.agent.get(`${back.pathname}${back.search}`), 303);
+  return { address: new URL(started.body.address), landed: new URL(landed.headers.location!) };
+}
+const storedSecrets = async (id: string) => {
+  const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
+  return JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${id}:secrets`)) as Record<string, string>;
+};
+
+describe('connecting TikTok', () => {
+  it('is offered only with its two app values and TIKTOK_OFFERED on; an account already connected can still reconnect', async () => {
+    const person = await api.person();
+    expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('tiktok');
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    expect(id).toBeTruthy();
+
+    const quiet = createNetworks(env());
+    expect(quiet.offered).not.toContain('tiktok');
+    const off = await testApp(handle, queue, { networks: quiet });
+    try {
+      const other = await off.person();
+      expect((await other.agent.get('/api/social-accounts')).body.offered).not.toContain('tiktok');
+      expect(expectStatus(await other.agent.post('/api/social-accounts/tiktok/start').send({}), 503).body.message).toContain('not set up');
+    } finally {
+      await off.close();
+    }
+    expect(quiet.reconnectable).toContain('tiktok');
+    const none = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TIKTOK_OFFERED: 'on' });
+    expect(none.offered).not.toContain('tiktok');
+    expect(none.reconnectable).not.toContain('tiktok');
+  });
+
+  it('connects the person TikTok sends back, with their handle and name; the sign-in and the app secret are never shown or logged', async () => {
+    const logs = vi.spyOn(console, 'log');
+    const errors = vi.spyOn(console, 'error');
+    const person = await api.person();
+    const { address, landed } = await startAndPress(person);
+    expect(address.pathname).toBe('/v2/auth/authorize/');
+    expect(address.searchParams.get('client_key')).toBe(stand.clientKey);
+    expect(address.searchParams.get('scope')).toBe('user.info.basic,video.publish');
+    expect(address.searchParams.get('redirect_uri')).toBe(`${api.config.appUrl}/api/social-accounts/tiktok/return`);
+    expect(landed.pathname).toBe('/social-accounts');
+    const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
+    expect(listed.accounts).toEqual([expect.objectContaining({ network: 'tiktok', handle: 'builtiz.test', name: 'Builtiz Test', state: 'connected' })]);
+    const secrets = await storedSecrets(listed.accounts[0].id);
+    expect(secrets.openId).toBe(stand.creator.openId);
+    const written = [...logs.mock.calls, ...errors.mock.calls].flat().map(String).join('\n');
+    for (const secret of [secrets.accessToken!, secrets.refreshToken!, stand.clientSecret]) {
+      expect(JSON.stringify(listed)).not.toContain(secret);
+      expect(written).not.toContain(secret);
+    }
+    logs.mockRestore();
+    errors.mockRestore();
+  });
+
+  it('says so when the person pressed Cancel, or unticked posting; nothing is connected', async () => {
+    const person = await api.person();
+    expect((await startAndPress(person, 'Cancel')).landed.searchParams.get('problem')).toBe('canceled');
+    stand.grantScopes = 'user.info.basic';
+    expect((await startAndPress(person)).landed.searchParams.get('problem')).toBe('posting_not_allowed');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+});
+
+describe('keeping a TikTok sign-in alive', () => {
+  it('two renewals at once save one new refresh token, and TikTok still takes it afterwards', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const old = await storedSecrets(id);
+    // As if the account was last used 31 days ago.
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
+    const [one, two] = await Promise.all([renewQuietSignIns(handle.db, networks), renewQuietSignIns(handle.db, networks)]);
+    expect(one.renewed + two.renewed).toBe(1);
+    expect(one.ended + two.ended).toBe(0);
+    const fresh = await storedSecrets(id);
+    expect(fresh.refreshToken).not.toBe(old.refreshToken);
+    expect(stand.liveRefreshTokens.has(old.refreshToken!)).toBe(false);
+    expect(stand.liveRefreshTokens.has(fresh.refreshToken!)).toBe(true);
+
+    // The saved one renews again.
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(account!.status).toBe('connected');
+  });
+
+  it('a refresh token TikTok no longer takes needs reconnecting', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    stand.liveRefreshTokens.clear();
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
+    const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(account!.status).toBe('needs_reconnecting');
+  });
+});
