@@ -476,6 +476,12 @@ describe('an AI assistant\'s server calls', () => {
     expect(plan('POST', '/api/auth/oauth2/revoke', 'application/x-www-form-urlencoded; charset=utf-8')).toEqual(expect.objectContaining({ kind: 'assistant' }));
     expect(plan('POST', '/api/auth/oauth2/token', 'multipart/form-data')).toEqual(expect.objectContaining({ kind: 'refuse', status: 415 }));
     expect(plan('GET', '/api/auth/oauth2/token')).toEqual(expect.objectContaining({ kind: 'refuse', status: 405 }));
+    // A terminal's first call (builtiz login): it asks for a code with a form, as OAuth sends it.
+    expect(plan('POST', '/api/auth/device/code', 'application/x-www-form-urlencoded')).toEqual(expect.objectContaining({ kind: 'assistant', path: '/api/auth/device/code', waitMs: CALL_WAIT_MS }));
+    // The library's own screens for a code are closed, and are not assistant calls.
+    for (const path of ['/api/auth/device', '/api/auth/device/approve', '/api/auth/device/deny', '/api/auth/device/token']) expect(plan('POST', path, 'application/json')).toBeNull();
+    expect(forwarded('POST', 'auth/device/approve')).toBe('refused 404');
+    expect(forwarded('GET', 'auth/device')).toBe('refused 404');
     // The library's other OAuth addresses are not assistant calls, and the browser's rules do not pass them either.
     expect(plan('POST', '/api/auth/oauth2/consent', 'application/json')).toBeNull();
     expect(forwarded('POST', 'auth/oauth2/consent')).toBe('refused 404');
@@ -551,6 +557,17 @@ describe('an AI assistant\'s server calls', () => {
     expect(forwarded('GET', 'assistants/deny')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/allow', { clientHeader: null })).toBe('refused 403');
     expect(SEARCH_NAMES['assistant-request']).toEqual(['request']);
+  });
+
+  it("passes on the screen for a terminal's code (builtiz login): what it is, then Allow or Not now", () => {
+    expect(planCall(call('GET', 'assistants/code'))).toEqual({ kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' });
+    expect(forwarded('POST', 'assistants/code')).toBe('/api/assistants/code');
+    expect(forwarded('POST', 'assistants/code/deny')).toBe('/api/assistants/code/deny');
+    expect(forwarded('GET', 'assistants/code/deny')).toBe('refused 404');
+    expect(forwarded('DELETE', 'assistants/code')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/code/other')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/code', { clientHeader: null })).toBe('refused 403');
+    expect(SEARCH_NAMES['assistant-code']).toEqual(['userCode']);
   });
 });
 

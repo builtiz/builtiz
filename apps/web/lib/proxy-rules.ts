@@ -52,7 +52,7 @@ export type Plan =
       kind: 'forward';
       path: string;
       hasBody: boolean;
-      search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all';
+      search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
       /** The one answer that is not JSON: a stored image, for its owner's screen (`isStoredImage`). */
       answers?: 'image';
     };
@@ -76,6 +76,7 @@ export const SEARCH_NAMES = {
   'link-preview': ['url'],
   // The permission screen: the assistant's signed request to connect, as one value.
   'assistant-request': ['request'],
+  'assistant-code': ['userCode'],
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
@@ -224,6 +225,13 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   }
   if (area === 'assistants') {
     const [id, ...more] = rest;
+    // A terminal's code (`builtiz login`): what it is, then Allow, or Not now.
+    if (id === 'code') {
+      if (more.length === 0 && method === 'GET') return { kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' };
+      if (more.length === 0 && method === 'POST') return { kind: 'forward', path: '/api/assistants/code', hasBody: true, search: 'none' };
+      if (more.length === 1 && more[0] === 'deny' && method === 'POST') return { kind: 'forward', path: '/api/assistants/code/deny', hasBody: true, search: 'none' };
+      return ASSISTANT_NOT_FOUND;
+    }
     if (more.length > 0) return ASSISTANT_NOT_FOUND;
     // Settings > AI assistants: the list, then one assistant by its id (what it may do, or Disconnect).
     if (id === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' } : ASSISTANT_NOT_FOUND;
@@ -407,7 +415,8 @@ const DESCRIPTIONS = new Set([
   // The public keys that sign assistants' tokens.
   '/api/auth/jwks',
 ]);
-const OAUTH_SERVER_CALLS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']);
+// A terminal asks for its code at `device/code` (`builtiz login`) and collects its key at the token address.
+const OAUTH_SERVER_CALLS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke', '/api/auth/device/code']);
 
 const READ_ONLY = (path: string): AssistantPlan => ({ kind: 'refuse', status: 405, message: `This address takes only ${path === '/mcp' ? 'POST' : 'GET'}. Nothing was changed.` });
 
