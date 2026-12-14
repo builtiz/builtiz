@@ -40,13 +40,25 @@ export const MEDIA_PULL_WINDOW_MS = 70 * 60_000;
 /** At most this many reads of one file at once: a network that fetches in parallel gets the rest refused, not queued. */
 const READS_AT_ONCE = 4;
 
-/** The host's own name, lowercase, with no port and no final dot. */
-export function hostName(value: string | undefined): string {
-  return (value ?? '')
+/** How long a read may go on after its address ends. */
+const READ_MARGIN_MS = 10 * 60_000;
+
+const HOST_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** The host's own name, lowercase, with no port and no final dots; null for anything that is not a plain host name. */
+export function hostName(value: string | undefined): string | null {
+  const name = (value ?? '')
     .trim()
     .toLowerCase()
-    .replace(/:\d+$/, '')
-    .replace(/\.$/, '');
+    .replace(/:\d*$/, '')
+    .replace(/\.+$/, '');
+  return HOST_NAME.test(name) ? name : null;
+}
+
+/** The request's one Host: null when there is none, more than one, or one that is not a plain host name. */
+function requestHost(request: Request): string | null {
+  const hosts = request.rawHeaders.filter((_, index) => index % 2 === 0 && request.rawHeaders[index]!.toLowerCase() === 'host');
+  return hosts.length === 1 ? hostName(request.headers.host) : null;
 }
 
 /**
@@ -65,6 +77,7 @@ export function mediaHostFromEnv(value: string | undefined): string | undefined 
 /** The address a network fetches one file of a post from, valid until `expiresAt` (whole seconds). */
 export function mediaAddress(host: string, keys: TokenKeys): (postId: string, fileId: string, expiresAt: Date) => string {
   const name = hostName(host);
+  if (!name) throw new Error('The media host is a host name alone.');
   return (postId, fileId, expiresAt) => {
     const expires = Math.floor(expiresAt.getTime() / 1000);
     return `https://${name}/m/${postId}/${fileId}/${expires}/${keys.sign(PURPOSE, `${postId}/${fileId}/${expires}`)}`;
@@ -78,6 +91,8 @@ interface Found {
   etag: string;
   bytes: number;
   contentType: string;
+  /** When the address ends, in milliseconds: a read still going then is stopped. */
+  endsAt: number;
 }
 
 /** The file an address stands for, or null for anything that is not a live address. The mark is checked first. */
@@ -98,13 +113,13 @@ export async function mediaToServe(db: Database, keys: TokenKeys, postId: string
     .from(postMedia)
     .innerJoin(posts, eq(posts.id, postMedia.postId))
     .innerJoin(media, eq(media.id, postMedia.mediaId))
-    .where(and(eq(postMedia.postId, postId), eq(postMedia.mediaId, fileId), isNull(media.deletedAt), isNotNull(media.uploadedAt)));
+    .where(and(eq(postMedia.postId, postId), eq(postMedia.mediaId, fileId), eq(media.accountId, posts.accountId), isNull(media.deletedAt), isNotNull(media.uploadedAt)));
   if (!row || row.ended) return null;
   const images = (RULES as RulesOf)[row.network]?.images;
   if (!images?.byAddress) return null;
   const live = row.status === 'publishing' || (row.status === 'unconfirmed' && images.fetchedAfterTake === true && row.armedWithin);
   if (!live || !row.storageKey || !row.etag || !row.contentType || row.bytes === null) return null;
-  return { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType };
+  return { storageKey: row.storageKey, etag: row.etag, bytes: Number(row.bytes), contentType: row.contentType, endsAt: Number(expires) * 1000 };
 }
 
 const unquote = (value: string | null) => (value ?? '').replace(/^W\//, '').replace(/^"|"$/g, '');
@@ -115,6 +130,9 @@ const unquote = (value: string | null) => (value ?? '').replace(/^W\//, '').repl
  */
 export function mediaHostRoute(deps: { db: Database; storage: Storage | null; keys: TokenKeys | undefined; host: string | undefined }) {
   const host = deps.host ? hostName(deps.host) : null;
+  if (deps.host && (!host || !deps.storage || !deps.keys)) {
+    throw new Error('MEDIA_HOST needs the storage settings and TOKEN_KEYS: without them it could serve nothing.');
+  }
   const reading = new Map<string, number>();
   const nothing = (response: Response) => {
     if (response.headersSent) return;
@@ -124,9 +142,11 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
   };
 
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
-    const onMediaHost = host !== null && hostName(request.headers.host) === host;
-    if (!onMediaHost) {
-      if (request.path.startsWith('/m/')) return nothing(response);
+    if (host === null) return next();
+    // Fails closed: a request with no Host, two, or one that is not a plain name never reaches the rest of the API.
+    const asked = requestHost(request);
+    if (asked !== host) {
+      if (asked === null || request.path.toLowerCase().startsWith('/m/')) return nothing(response);
       return next();
     }
     // Nothing a caller sends is read but the path: no cookie, no body.
@@ -135,6 +155,9 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     const query = request.url.indexOf('?');
     if ((request.method !== 'GET' && request.method !== 'HEAD') || !matched || query !== -1 || !deps.storage || !deps.keys) return nothing(response);
     const [, postId, fileId, expires, mark] = matched as unknown as [string, string, string, string, string];
+    // Before the first wait: a caller that leaves during the lookup still stops the read from storage.
+    const stop = new AbortController();
+    response.on('close', () => stop.abort());
     let found: Found | null;
     try {
       found = await mediaToServe(deps.db, deps.keys, postId, fileId, expires, mark);
@@ -144,6 +167,7 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
       return;
     }
     if (!found) return nothing(response);
+    if (response.destroyed) return;
 
     const count = reading.get(fileId) ?? 0;
     if (count >= READS_AT_ONCE) {
@@ -152,10 +176,10 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
       return;
     }
     reading.set(fileId, count + 1);
-    const stop = new AbortController();
-    response.on('close', () => stop.abort());
     try {
-      await send(deps.storage, request, response, found, stop.signal);
+      // A read lasts until the address ends (and a little more for the last bytes), however slowly it is read.
+      const ends = AbortSignal.timeout(Math.max(0, found.endsAt - Date.now()) + READ_MARGIN_MS);
+      await send(deps.storage!, request, response, found, AbortSignal.any([stop.signal, ends]));
     } finally {
       const left = (reading.get(fileId) ?? 1) - 1;
       if (left > 0) reading.set(fileId, left);
@@ -173,35 +197,47 @@ async function send(storage: Storage, request: Request, response: Response, foun
     response.end();
     return;
   }
+  // A HEAD asks storage for one byte, not the whole file, and answers the whole file's size.
+  const head = request.method === 'HEAD';
   let answer: globalThis.Response | null;
   try {
-    answer = await storage.read(found.storageKey, range, signal);
+    answer = await storage.read(found.storageKey, head ? { start: 0, end: 0 } : range, signal);
   } catch {
     if (!response.headersSent) response.status(503).end();
     return;
   }
   // Only the file that was checked: the same etag, and the size it had.
   const total = answer?.status === 206 ? Number(answer.headers.get('content-range')?.split('/')[1]) : Number(answer?.headers.get('content-length'));
-  if (!answer || !answer.ok || unquote(answer.headers.get('etag')) !== found.etag || total !== found.bytes) {
+  if (!answer || !answer.ok || unquote(answer.headers.get('etag')) !== found.etag || total !== found.bytes || response.destroyed) {
     await answer?.body?.cancel().catch(() => undefined);
     return nothingFor(response);
   }
-  response.status(answer.status);
-  for (const name of ['content-length', 'content-range']) {
-    const value = answer.headers.get(name);
-    if (value) response.setHeader(name, value);
+  if (head) {
+    await answer.body?.cancel().catch(() => undefined);
+    response.status(range ? 206 : 200);
+    response.setHeader('content-length', String(range ? Math.min(range.end ?? found.bytes - 1, found.bytes - 1) - range.start + 1 : found.bytes));
+    if (range) response.setHeader('content-range', `bytes ${range.start}-${Math.min(range.end ?? found.bytes - 1, found.bytes - 1)}/${found.bytes}`);
+  } else {
+    response.status(answer.status);
+    for (const name of ['content-length', 'content-range']) {
+      const value = answer.headers.get(name);
+      if (value) response.setHeader(name, value);
+    }
   }
   response.setHeader('content-type', found.contentType);
   response.setHeader('accept-ranges', 'bytes');
   response.setHeader('cache-control', 'private, no-store');
   response.setHeader('x-content-type-options', 'nosniff');
-  if (!answer.body || request.method === 'HEAD') {
+  if (!answer.body || head) {
     await answer.body?.cancel().catch(() => undefined);
     response.end();
     return;
   }
-  // A network that stops reading ends the read from storage too.
-  await pipeline(Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream<Uint8Array>), response).catch(() => undefined);
+  // A network that stops reading ends the read from storage too; a pipe that fails before it starts cancels it.
+  const body = answer.body;
+  await pipeline(Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>), response).catch(async () => {
+    await body.cancel().catch(() => undefined);
+  });
 }
 
 function nothingFor(response: Response): void {

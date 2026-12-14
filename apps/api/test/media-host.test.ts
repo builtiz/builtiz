@@ -2,11 +2,12 @@ import { RULES } from '@builtiz/connectors/rules';
 import { accounts, media, postMedia, posts, publishAttempts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
+import { connect } from 'node:net';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv } from '../src/media/media-host.js';
+import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv, mediaHostRoute } from '../src/media/media-host.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
@@ -262,5 +263,59 @@ describe('MEDIA_HOST', () => {
     for (const wrong of ['https://media.builtiz.com', 'media.builtiz.com/', 'media.builtiz.com:443', 'media', 'media.builtiz.com/m']) {
       expect(() => mediaHostFromEnv(wrong), wrong).toThrow('MEDIA_HOST is a host name alone');
     }
+  });
+});
+
+/** A request written by hand, for what a client library will not send (no Host, two Hosts). Answers the status line. */
+async function raw(lines: string[]): Promise<string> {
+  const server = api.app.getHttpServer();
+  if (!server.listening) await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as { port: number };
+  return new Promise((done, fail) => {
+    const socket = connect(port, '127.0.0.1', () => socket.end(`${lines.join('\r\n')}\r\n\r\n`));
+    let said = '';
+    socket.on('data', (chunk) => (said += chunk.toString()));
+    socket.on('end', () => done(said.split('\r\n')[0] ?? ''));
+    socket.on('error', fail);
+  });
+}
+
+describe('the media host, closed by default (review, 14 Dec)', () => {
+  it('a Host that is not a plain name, two Hosts, or none never reach the rest of the API', async () => {
+    for (const host of ['media.builtiz.test:', 'media.builtiz.test..', 'user@media.builtiz.test', 'media builtiz.test']) {
+      expect((await onHost('get', '/api/healthz', host)).status, host).toBe(404);
+    }
+    expect((await onHost('get', '/api/healthz', 'media.builtiz.test..')).status).toBe(404);
+    expect(await raw(['GET /api/healthz HTTP/1.0'])).toMatch(/ 404 /);
+    expect(await raw(['GET /api/healthz HTTP/1.1', 'Host: api.builtiz.test', 'Host: media.builtiz.test', 'Connection: close'])).toMatch(/ 404 /);
+    expect(await raw(['GET /api/healthz HTTP/1.1', 'Host: api.builtiz.test', 'Connection: close'])).toMatch(/ 200 /);
+  });
+
+  it('refuses a query, and /m/ in any case on another host', async () => {
+    const { post, file } = await postWithFile();
+    const good = pathOf(address(post.id, file.id, later()));
+    expect((await onHost('get', `${good}?x=1`)).status).toBe(404);
+    expect((await onHost('get', good.replace('/m/', '/M/'), 'api.builtiz.test')).status).toBe(404);
+  });
+
+  it('never serves a file of another account, even if it were on the post', async () => {
+    const { post } = await postWithFile();
+    const stranger = await postWithFile();
+    await handle.db.insert(postMedia).values({ postId: post.id, mediaId: stranger.file.id, position: 1 });
+    expect((await onHost('get', pathOf(address(post.id, stranger.file.id, later())))).status).toBe(404);
+  });
+
+  it('answers a HEAD with a range by its size alone', async () => {
+    const { post, file } = await postWithFile();
+    const head = await onHost('head', pathOf(address(post.id, file.id, later()))).set('range', 'bytes=10-19');
+    expect(head.status).toBe(206);
+    expect(head.headers['content-length']).toBe('10');
+    expect(head.headers['content-range']).toBe(`bytes 10-19/${BYTES.length}`);
+  });
+
+  it('will not start without storage or keys', () => {
+    expect(() => mediaHostRoute({ db: handle.db, storage: null, keys, host: HOST })).toThrow('MEDIA_HOST needs the storage settings and TOKEN_KEYS');
+    expect(() => mediaHostRoute({ db: handle.db, storage, keys: undefined, host: HOST })).toThrow('MEDIA_HOST needs');
+    expect(() => mediaHostRoute({ db: handle.db, storage: null, keys: undefined, host: undefined })).not.toThrow();
   });
 });
