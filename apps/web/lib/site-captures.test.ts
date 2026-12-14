@@ -48,6 +48,7 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/lib/kept-text.ts': 'text kept in the browser after a failed save',
   'apps/web/lib/missed-posts.ts': 'offered after a reconnect',
   'apps/web/lib/post-targets.ts': 'where a new post goes',
+  'apps/web/lib/draft-images.ts': 'a draft\'s images as each network takes them; no post in a picture has one',
   'apps/web/lib/social-account-choice.ts': 'the account chosen for a new post',
   // Actions: what a press does.
   'apps/web/lib/calendar-moves.ts': 'moves a post on a drop',

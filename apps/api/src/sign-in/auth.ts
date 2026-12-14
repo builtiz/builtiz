@@ -21,7 +21,7 @@ import {
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins';
-import { addressOf, allPlacesAllowed, disconnectEveryAssistant, markConnected, samePlaceAsAllowed } from '../assistants.js';
+import { addressOf, allPlacesAllowed, disconnectEveryAssistant, markConnected, samePlaceAsAllowed, hasLiveAssistant } from '../assistants.js';
 import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
 import { ensureAccountFor, reportAccountCreated } from './accounts.js';
@@ -311,10 +311,20 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // An assistant counts as connected once its app collects its first key after Allow, not at Allow (Register, 9 Dec,
         // 19): Settings shows it, the person is emailed, and analytics counts it. A renewed key marks a row whose mark was
         // lost (a failure, or a key from an older API), so an app that only renews is never hidden; once marked, nothing
-        // changes. The key is already given, so nothing here may fail the answer or hold it for the mail service.
+        // changes. The mark may never fail the answer or hold it for the mail service.
         const grant = (context.body as { grant_type?: unknown } | undefined)?.grant_type;
         if (context.path === '/oauth2/token' && (grant === 'authorization_code' || grant === 'refresh_token')) {
           const issued = keyHolder(context.context.returned);
+          // No key leaves while no assistant of this app is on the person's account (review, 13 Dec): a renewal in
+          // flight at a Disconnect can leave a live refresh token, and a key it made in the seconds before the next
+          // Allow would pass for that Allow's own (`madeBeforeAllow` has a slack). The library has already rotated
+          // the token; its answer is replaced by a refusal, so the app signs in again.
+          // A check that cannot be made lets the key out: every call still reads the assistant's row, and a failed
+          // answer here would cost a connected app its sign-in (its refresh token is already rotated).
+          const connected = issued ? await hasLiveAssistant(db, issued.userId, issued.clientId).catch((error: unknown) => (reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }), true)) : true;
+          if (issued && !connected) {
+            throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.' });
+          }
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }
         // A changed password is told to its owner, who may not be the one who changed it.

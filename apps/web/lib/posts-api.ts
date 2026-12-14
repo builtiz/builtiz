@@ -1,6 +1,7 @@
 /** Calls to the posts API (Schedule, the Scheduled and Posted lists, Change time, Update post, Move to drafts) and the account's time zone. */
 
 import {
+  isMovedPostToDrafts,
   isMovedToDrafts,
   isPost,
   isPostCounts,
@@ -69,6 +70,20 @@ async function send(path: string, init: { method?: 'POST' | 'PATCH'; body?: obje
   return response;
 }
 
+/**
+ * A change's answer may name the account's other posts the plan's settle changed (`alsoChanged`: put on hold for the
+ * plan, or taken off that hold). Whoever holds the lists listens here once (`post-actions.ts`), so every change's
+ * answer updates their rows whichever screen made it.
+ */
+let alsoChangedSeen: ((posts: Post[], account: string | null) => void) | undefined;
+export function onAlsoChanged(listener: (posts: Post[], account: string | null) => void): void {
+  alsoChangedSeen = listener;
+}
+function noted<T extends { alsoChanged?: Post[] }>(answer: T, account?: string | null): T {
+  if (answer.alsoChanged && answer.alsoChanged.length > 0) alsoChangedSeen?.(answer.alsoChanged, account ?? null);
+  return answer;
+}
+
 async function readAs<T>(response: Response, hasShape: (value: unknown) => value is T): Promise<T> {
   const value: unknown = await response.json().catch(() => null);
   if (!hasShape(value)) throw new ApiRefusal(502, null);
@@ -82,17 +97,17 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
  */
 export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ posts: Post[]; existed: boolean; leftOut: ScheduleLeftOut[] }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
-  const answer = await readAs(response, isScheduled);
+  const answer = noted(await readAs(response, isScheduled), account);
   return { posts: answer.posts, existed: response.status === 200, leftOut: answer.leftOut ?? [] };
 }
 
 /** Move to drafts for the whole post: every account still waiting. Those that started or posted stay, in `kept`. Undo restores each id in `canceled`. */
 export const cancelDraft = async (draftId: string, account?: string | null): Promise<MovedToDrafts> =>
-  readAs(await send(`drafts/${draftId}/cancel`, { method: 'POST' }, account), isMovedToDrafts);
+  noted(await readAs(await send(`drafts/${draftId}/cancel`, { method: 'POST' }, account), isMovedToDrafts), account);
 
 /** Update post for the whole post: every post still scheduled takes the draft's words at `revision` for its own network. */
 export const updateDraftPosts = async (draftId: string, revision: number, account?: string | null): Promise<UpdatedPosts> =>
-  readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision } }, account), isUpdatedPosts);
+  noted(await readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision } }, account), isUpdatedPosts), account);
 
 /** One page of a list. `search`: only posts whose words or title hold these words; `total` still counts the whole list. */
 export async function listPosts(view: PostView, after: string | null = null, account?: string | null, search = ''): Promise<PostPage> {
@@ -115,19 +130,18 @@ export const readPost = async (id: string, account?: string | null) => readAs(aw
 
 /** Change time. `ifPublishAt`: only while the post is still at that time (an Undo never overwrites a newer change). */
 export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
-  readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost);
-
-const isMoved = (value: unknown): value is { draftId: string } =>
-  typeof value === 'object' && value !== null && typeof (value as { draftId?: unknown }).draftId === 'string';
+  noted(await readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost), account);
 
 /** Move to drafts. Answers the draft the post came from. */
-export const cancelPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMoved);
+export const cancelPost = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMovedPostToDrafts), account);
 
 /** The person's answer when Builtiz could not tell whether a post reached its network: it is there, or it is not. */
+/** "Post as planned": the person's yes for a post Builtiz paused; it goes at its own time. */
+export const postAsPlanned = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/post-as-planned`, { method: 'POST', body: {} }, account), isPost), account);
 export const settlePost = async (id: string, posted: boolean, account?: string | null) => readAs(await send(`posts/${id}/settle`, { method: 'POST', body: { posted } }, account), isPost);
 
 /** Undo of Move to drafts. */
-export const restorePost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/restore`, { method: 'POST' }, account), isPost);
+export const restorePost = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/restore`, { method: 'POST' }, account), isPost), account);
 
 const isZone = (value: unknown): value is { timeZone: string | null } =>
   typeof value === 'object' && value !== null && (typeof (value as { timeZone?: unknown }).timeZone === 'string' || (value as { timeZone?: unknown }).timeZone === null);

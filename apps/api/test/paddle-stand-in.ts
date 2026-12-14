@@ -34,12 +34,31 @@ export interface StandInTransaction {
   adjustments: Array<{ id: string; action: string; status: string; type: 'full' | 'partial'; transaction_id: string; totals: { total: string } }>;
 }
 
+/** An adjustment (a refund, a chargeback) as Paddle lists one (`GET /adjustments`). */
+export interface StandInAdjustment {
+  id: string;
+  action: string;
+  status: string;
+  type: 'full' | 'partial';
+  transaction_id: string;
+  subscription_id: string | null;
+  totals: { total: string };
+  created_at: string;
+  updated_at: string;
+}
+
 export interface PaddleStandIn {
   url: string;
   apiKey: string;
   secret: string;
   subscriptions: Map<string, StandInSubscription>;
   transactions: Map<string, StandInTransaction>;
+  /** What `GET /adjustments` lists, filtered by the query's `subscription_id`, `action` and `status`. */
+  adjustments: StandInAdjustment[];
+  /** `GET /adjustments` answers the whole list, as a Paddle that ignores a filter would. */
+  ignoresFilters: boolean;
+  /** The query of each `GET /adjustments`, as sent. */
+  adjustmentQueries: string[];
   /** Every call made, as `METHOD /path`. */
   calls: string[];
   /** The next answers, in order: a status to send in place of the real one. */
@@ -58,6 +77,9 @@ export async function startPaddleStandIn(world: 'sandbox' | 'live' = 'sandbox'):
     secret: `pdl_ntfset_${randomBytes(12).toString('hex')}`,
     subscriptions: new Map(),
     transactions: new Map(),
+    adjustments: [],
+    ignoresFilters: false,
+    adjustmentQueries: [],
     calls: [],
     next: [],
     close: async () => undefined,
@@ -75,6 +97,13 @@ export async function startPaddleStandIn(world: 'sandbox' | 'live' = 'sandbox'):
       if (request.headers.authorization !== `Bearer ${apiKey}`) return send(403, { error: { type: 'request_error', code: 'forbidden' } });
       const forced = stand.next.shift();
       if (forced !== undefined) return send(forced, { error: { type: 'api_error', code: forced === 404 ? 'not_found' : 'internal_error' } });
+      if (path === '/adjustments' && request.method === 'GET') {
+        const query = new URL(request.url ?? '/', 'http://x').searchParams;
+        stand.adjustmentQueries.push(query.toString());
+        const among = (name: string, value: string | null) => stand.ignoresFilters || !query.get(name) || (value !== null && query.get(name)!.split(',').includes(value));
+        const data = stand.adjustments.filter((one) => among('subscription_id', one.subscription_id) && among('action', one.action) && among('status', one.status));
+        return send(200, { data, meta: { request_id: 'r', pagination: { per_page: Number(query.get('per_page') ?? 10), has_more: false } } });
+      }
       const payment = /^\/transactions\/(txn_[a-z0-9]{26})$/.exec(path);
       if (payment && request.method === 'GET') {
         const txn = stand.transactions.get(payment[1]!);
@@ -133,6 +162,12 @@ export function webhook(secret: string, eventType: string, data: object, options
     data,
   });
   return { body, signature: signPaddle(body, secret, options.tsSeconds ?? Math.floor(Date.now() / 1000)) };
+}
+
+/** An approved adjustment on a subscription's payment, two hours old unless said: what `GET /adjustments` lists. */
+export function standInAdjustment(subscriptionId: string | null, action: string, over: Partial<StandInAdjustment> = {}): StandInAdjustment {
+  const at = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  return { id: paddleId('adj'), action, status: 'approved', type: 'full', transaction_id: paddleId('txn'), subscription_id: subscriptionId, totals: { total: '1500' }, created_at: at, updated_at: at, ...over };
 }
 
 /**

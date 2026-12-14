@@ -2,12 +2,13 @@ import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, media, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
+import { limitedAddress } from '../src/call-limit.js';
+import { messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
 import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
@@ -211,7 +212,7 @@ describe('without sign-in', () => {
     expect([a, b, c].map((one) => (typeof one === 'object' ? one.maxCharacters : one)).sort()).toEqual([600, 600, 'busy'].sort());
     const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
     expect(nonsense.isError).toBe(true);
-    expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');
+    expect(mastodonHost('https://social.example/@ada')).toBe('social.example');
     expect(mastodonHost('127.0.0.1')).toBeUndefined();
   });
 
@@ -260,11 +261,11 @@ describe('without sign-in', () => {
     expect(answer.status).toBe(429);
     expect(answer.text).toContain(TOO_MANY_FREE_CALLS);
     expect(messageCount(JSON.stringify(batch))).toBe(3);
-    expect(addressKey('2001:db8:1:2:aaaa::1')).toBe(addressKey('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
-    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
-    expect(addressKey('2001:db8::5:6:7:8:9')).toBe('2001:db8:0:5::/64');
-    expect(addressKey('203.0.113.7')).toBe('203.0.113.7');
-    expect(addressKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(limitedAddress('2001:db8:1:2:aaaa::1')).toBe(limitedAddress('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
+    expect(limitedAddress('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(limitedAddress('2001:db8::5:6:7:8:9')).toBe('2001:db8:0:5::/64');
+    expect(limitedAddress('203.0.113.7')).toBe('203.0.113.7');
+    expect(limitedAddress('::ffff:203.0.113.7')).toBe('203.0.113.7');
   });
 });
 
@@ -286,6 +287,62 @@ describe('drafts from an assistant', () => {
     expect(row).toBeUndefined();
     const read = await tool(token, 'get_draft', { id: made.data.draft.id });
     expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky] });
+  });
+
+  it('reads a draft with its images, by description only, and changing its words keeps them', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const ids: string[] = [];
+    for (const name of ['a', 'b']) {
+      const [row] = await handle.db
+        .insert(media)
+        .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/${name}-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+        .returning();
+      ids.push(row!.id);
+    }
+    const made = (await ada.agent.post('/api/drafts').send({ text: 'Shipped today.' }).expect(201)).body;
+    await ada.agent.patch(`/api/drafts/${made.id}`).send({ revision: made.revision, media: [{ id: ids[0], description: 'The new settings screen' }, { id: ids[1], description: '' }] }).expect(200);
+
+    const read = await tool(token, 'get_draft', { id: made.id });
+    // What the assistant can use: how many, in order, and what each one shows. Never a file's address or id.
+    expect(read.data.draft.images).toEqual([{ description: 'The new settings screen' }, { description: '' }]);
+    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed.');
+    expect(read.text).not.toContain(ids[0]);
+    expect(JSON.stringify(read.data)).not.toContain(ids[0]);
+
+    const changed = await tool(token, 'update_draft', { id: made.id, revision: read.data.draft.revision, text: 'Shipped it today.' });
+    expect(changed.isError).toBe(false);
+    expect((await tool(token, 'get_draft', { id: made.id })).data.draft).toMatchObject({ text: 'Shipped it today.', images: [{ description: 'The new settings screen' }, { description: '' }] });
+    const after = (await ada.agent.get(`/api/drafts/${made.id}`).expect(200)).body;
+    expect(after.media.map((one: { id: string }) => one.id)).toEqual(ids);
+
+    // A draft without images says nothing about them.
+    const plain = await tool(token, 'create_draft', { text: 'No pictures here.' });
+    const plainRead = await tool(token, 'get_draft', { id: plain.data.draft.id });
+    expect(plainRead.text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
+    expect(plainRead.data.draft.images).toEqual([]);
+  });
+
+  it("shows an assistant's draft in Approvals with the images the person put on it, in order: what is approved is what is seen", async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Shipped dark mode.', socialAccountIds: [bluesky] });
+    const ids: string[] = [];
+    for (const name of ['a', 'b']) {
+      const [row] = await handle.db
+        .insert(media)
+        .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/${name}-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+        .returning();
+      ids.push(row!.id);
+    }
+    expect((await ada.agent.get('/api/approvals').expect(200)).body.drafts[0].images).toEqual([]);
+    // Second file first: the order on the draft, not the order of upload.
+    await ada.agent.patch(`/api/drafts/${made.data.draft.id}`).send({ revision: made.data.draft.revision, media: [{ id: ids[1], description: 'After' }, { id: ids[0], description: '' }] }).expect(200);
+    const waiting = (await ada.agent.get('/api/approvals').expect(200)).body;
+    expect(waiting.drafts).toHaveLength(1);
+    expect(waiting.drafts[0].images).toEqual([{ id: ids[1], url: `/api/media/${ids[1]}/file`, description: 'After' }, { id: ids[0], url: `/api/media/${ids[0]}/file`, description: '' }]);
   });
 
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {

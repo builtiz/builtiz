@@ -24,6 +24,93 @@ export interface Draft {
   updatedAt: string;
   /** The posts approved from this draft that are not canceled, one per social account, oldest first. Empty for a draft that is not scheduled. */
   posts: Post[];
+  /** The draft's images, in order, each with its description. Part of the revision. Missing from an API older than the web app (they deploy apart): read as none. */
+  media?: AttachedMedia[];
+  /** How a network takes the images when it is not the default (the first ones it can take). Part of the revision. */
+  mediaChoices?: MediaChoices;
+}
+
+/** The most images one draft carries, and the longest description of one. */
+export const DRAFT_MEDIA_MAX = 10;
+export const MEDIA_DESCRIPTION_MAX = 4000;
+
+/** One image on a draft or a post. `url` is the API's own address for the file, answered only to its signed-in owner. */
+export interface AttachedMedia {
+  id: string;
+  kind: MediaKind;
+  url: string;
+  /** What the image shows, for people who cannot see it (a network's "alt text"). Empty when none was written. */
+  description: string;
+  contentType: string;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+/**
+ * `chosen`: only these images, in the draft's order. `none`: the words alone. `first`: the first images the network
+ * takes, which is what a network with no choice does; it can be sent to clear a choice, and is never answered.
+ */
+export type MediaChoice = { mode: 'chosen'; mediaIds: string[] } | { mode: 'none' } | { mode: 'first' };
+export type MediaChoices = Partial<Record<SocialNetwork, MediaChoice>>;
+
+export const MEDIA_KINDS = ['image', 'video'] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+/** Where an uploaded file is: the browser is still sending it, Builtiz is checking it, it can be used, or it was refused. */
+export const MEDIA_STATES = ['uploading', 'checking', 'ready', 'refused'] as const;
+export type MediaState = (typeof MEDIA_STATES)[number];
+
+/** Why a file was refused. The web app has a sentence for each (docs/ui-copy.md). */
+export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing'] as const;
+export type MediaProblem = (typeof MEDIA_PROBLEMS)[number];
+
+/** The types a browser may upload. What Builtiz stores is a JPEG, a PNG or a GIF. */
+export const UPLOAD_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'] as const;
+export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
+export const IMAGE_UPLOAD_MAX_BYTES = 25_000_000;
+
+/** One uploaded file as the API answers it. The stored file's facts are null until it is ready. */
+export interface Media {
+  id: string;
+  kind: MediaKind;
+  state: MediaState;
+  problem: MediaProblem | null;
+  url: string | null;
+  contentType: string | null;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+}
+
+/** The answer to starting an upload: where the browser PUTs the file, with exactly this content type, before `expiresAt`. */
+export interface MediaUpload {
+  media: Media;
+  uploadUrl: string;
+  contentType: UploadContentType;
+  expiresAt: string;
+}
+
+export function isAttachedMedia(value: unknown): value is AttachedMedia {
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number';
+}
+
+export function isMediaChoices(value: unknown): value is MediaChoices {
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([network, choice]) => isOneOf(SOCIAL_NETWORKS, network) && isRecord(choice) && (choice.mode === 'none' || choice.mode === 'first' || (choice.mode === 'chosen' && Array.isArray(choice.mediaIds) && choice.mediaIds.every(isText))),
+    )
+  );
+}
+
+export function isMedia(value: unknown): value is Media {
+  const optional = (field: unknown, type: 'string' | 'number') => field === null || typeof field === type;
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number');
+}
+
+export function isMediaUpload(value: unknown): value is MediaUpload {
+  return isRecord(value) && isMedia(value.media) && isText(value.uploadUrl) && isOneOf(UPLOAD_CONTENT_TYPES, value.contentType) && isText(value.expiresAt);
 }
 
 /** A draft's own words per network. A network missing here posts the shared words. */
@@ -39,6 +126,8 @@ export interface ScheduleLeftOut {
   from?: string;
   /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
   firstWeekPerDay?: number;
+  /** `allowance_used` counted by the person's plan (billing on), not by the account's own count. */
+  planCount?: boolean;
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -51,6 +140,15 @@ export interface Scheduled {
   posts: Post[];
   /** Missing from an API older than the web app (they deploy apart): read as none. */
   leftOut?: ScheduleLeftOut[];
+  /** As `Post.alsoChanged`: the account's other posts the plan's settle changed (Schedule again can free a place). */
+  alsoChanged?: Post[];
+}
+
+/** The answer to Move to drafts for one post: the draft it came from. */
+export interface MovedPostToDrafts {
+  draftId: string;
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
@@ -64,6 +162,8 @@ export interface MovedToDrafts {
    * lost could still turn out posted; on hold, only in that same case.
    */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
@@ -71,6 +171,8 @@ export interface UpdatedPosts {
   updated: Post[];
   /** Posts that had started or posted, so kept their words. */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** A draft as a row in a list. */
@@ -135,16 +237,26 @@ export interface Post {
   url: string | null;
   /** Why the post failed, is on hold, or waits: one of our own codes. The web app has a sentence for each. */
   problem: PostProblem | null;
-  /** True when the draft's words differ from the post's: the person has changes they have not approved yet. */
+  /** True when the draft's words or images differ from the post's: the person has changes they have not approved yet. */
   changed: boolean;
   /** The name of the AI assistant that scheduled it ("Scheduled by Claude"), or null when the person did. */
   scheduledBy: string | null;
+  /** The images the post goes out with, in order, as approved. Answered with one post or a draft's posts, not in lists; missing reads as none. */
+  media?: AttachedMedia[];
   /**
    * Only on a post on hold because the plan did not cover it (`needs_plan`), with billing on: when the plan's month
    * that holds its time ends, so the screen can name the day the count starts again (each person's own month, 11 Dec
    * 2026). Absent otherwise, and from an API older than the web app.
    */
   planUntil?: string;
+  /**
+   * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
+   * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
+   * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app. Only
+   * these answers carry it: a new time, Undo, Post as planned, new words, and Move to drafts for a post or a whole
+   * post. After any other change (Schedule, Approve all's Undo, an assistant's change) the lists say it when next read.
+   */
+  alsoChanged?: Post[];
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
@@ -164,7 +276,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -219,6 +331,8 @@ export interface SocialAccounts {
   onTestNetwork: number;
   /** The networks that count an account's posts before Schedule (X's allowance and daily cap): the rail asks first. */
   counted: SocialNetwork[];
+  /** True on a copy of Builtiz set up to keep images (its storage values). Missing: it runs text only, and the composer offers no images. */
+  images?: boolean;
 }
 
 /** The answer to Connect and Reconnect. */
@@ -305,7 +419,7 @@ export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
-  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number } | null;
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean } | null;
   /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
   /**
@@ -354,6 +468,8 @@ export interface PostSummary {
   changed: boolean;
   /** The name of the AI assistant that scheduled it, or null when the person did. */
   scheduledBy: string | null;
+  /** As `Post.planUntil`: on a row held for a plan, the day its plan month ends. */
+  planUntil?: string;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -384,7 +500,9 @@ export function isDraft(value: unknown): value is Draft {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     Array.isArray(value.posts) &&
-    value.posts.every(isPost)
+    value.posts.every(isPost) &&
+    (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
+    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices))
   );
 }
 
@@ -401,16 +519,21 @@ export function isScheduled(value: unknown): value is Scheduled {
     isRecord(value) &&
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
-    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
+    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut))) &&
+    hasAlsoChanged(value)
   );
 }
 
+export function isMovedPostToDrafts(value: unknown): value is MovedPostToDrafts {
+  return isRecord(value) && isText(value.draftId) && hasAlsoChanged(value);
+}
+
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {
-  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 export function isUpdatedPosts(value: unknown): value is UpdatedPosts {
-  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
@@ -465,7 +588,7 @@ export function isSocialAccounts(value: unknown): value is SocialAccounts {
   if (!isRecord(value)) return false;
   // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
   if (value.counted === undefined) value.counted = [];
-  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean');
 }
 
 export function isConnected(value: unknown): value is Connected {
@@ -481,6 +604,10 @@ export function isConnected(value: unknown): value is Connected {
 const isState = (value: unknown): value is PostState => typeof value === 'string' && (POST_STATES as readonly string[]).includes(value);
 const isTimeOrNull = (value: unknown) => value === null || typeof value === 'string';
 
+/** `alsoChanged`, when there: posts, none of which carries one of its own. */
+const hasAlsoChanged = (value: Record<string, unknown>): boolean =>
+  value.alsoChanged === undefined || (Array.isArray(value.alsoChanged) && value.alsoChanged.every((one) => isPost(one) && one.alsoChanged === undefined));
+
 export function isPost(value: unknown): value is Post {
   return (
     isRecord(value) &&
@@ -494,7 +621,8 @@ export function isPost(value: unknown): value is Post {
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
     (value.scheduledBy === null || isText(value.scheduledBy)) &&
-    (value.planUntil === undefined || isText(value.planUntil))
+    (value.planUntil === undefined || isText(value.planUntil)) &&
+    hasAlsoChanged(value)
   );
 }
 
@@ -510,7 +638,8 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil))
   );
 }
 
@@ -948,6 +1077,8 @@ export interface ApprovalDraft {
   revision: number;
   /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
   socialAccountIds: string[];
+  /** The draft's images, in the order they post, each with its description: Approve all posts them too, so the row shows them. Missing from an API older than the web app: read as none. */
+  images?: Array<{ id: string; url: string; description: string }>;
   /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
   proposedPublishAt: string | null;
   /** The name of the assistant that wrote it, as the person saw it when allowing it. */
@@ -973,6 +1104,7 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     typeof value.revision === 'number' &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
+    (value.images === undefined || (Array.isArray(value.images) && value.images.every((one) => isRecord(one) && isText(one.id) && isText(one.url) && typeof one.description === 'string'))) &&
     (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
     isText(value.writtenBy) &&
     isText(value.createdAt)

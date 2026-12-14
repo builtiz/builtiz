@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -35,6 +35,29 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', `drafts/${ID}/schedule`)).toBe(`/api/drafts/${ID}/schedule`);
     expect(forwarded('GET', `drafts/${ID}/schedule`)).toBe('refused 404');
     expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
+  });
+
+  it('passes on the image calls: start an upload, say it is done, read it, its file, and delete it', () => {
+    expect(planCall(call('POST', 'media'))).toEqual({ kind: 'forward', path: '/api/media', hasBody: true, search: 'none' });
+    expect(planCall(call('POST', `media/${ID}/done`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/done`, hasBody: true, search: 'none' });
+    expect(planCall(call('GET', `media/${ID}`))).toEqual({ kind: 'forward', path: `/api/media/${ID}`, hasBody: false, search: 'none' });
+    // The file is the one answer that is not JSON: an image, passed back only as an image.
+    expect(planCall(call('GET', `media/${ID}/file`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/file`, hasBody: false, search: 'none', answers: 'image' });
+    expect(planCall(call('DELETE', `media/${ID}`))).toEqual({ kind: 'forward', path: `/api/media/${ID}`, hasBody: false, search: 'none' });
+    expect(forwarded('GET', 'media')).toBe('refused 404');
+    expect(forwarded('GET', 'media/not-an-id')).toBe('refused 404');
+    expect(forwarded('POST', `media/${ID}/file`)).toBe('refused 404');
+    expect(forwarded('GET', `media/${ID}/done`)).toBe('refused 404');
+    expect(forwarded('GET', `media/${ID}/file/more`)).toBe('refused 404');
+    expect(forwarded('PATCH', `media/${ID}`)).toBe('refused 404');
+    // A change: refused from another site or without the page header.
+    expect(forwarded('POST', 'media', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('DELETE', `media/${ID}`, { fetchSite: 'cross-site' })).toBe('refused 403');
+  });
+
+  it('passes back as an image only what is one Builtiz stores', () => {
+    expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG'].map(isStoredImage)).toEqual([true, true, true, true]);
+    expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', null].map(isStoredImage)).toEqual([false, false, false, false, false]);
   });
 
   it("passes on a whole post's calls: where it posts, Move to drafts and Update post, with their bodies", () => {
@@ -353,6 +376,23 @@ describe("the caller's address", () => {
   });
 });
 
+describe('the warning at start', () => {
+  it('says so when the API is behind this proxy and no caller address can be passed on (audit, 13 Dec)', () => {
+    // Every sign-in guess would then count as one caller, so a few wrong guesses lock everyone out.
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40) })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '0' })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: 'one' })).toBe(true);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1.5' })).toBe(true);
+  });
+
+  it('says nothing when a proxy in front is counted, or when the API is not behind this proxy (a copy on one machine)', () => {
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '1' })).toBe(false);
+    expect(callersCountedTogether({ PROXY_SECRET: 'x'.repeat(40), TRUSTED_PROXY_HOPS: '2' })).toBe(false);
+    expect(callersCountedTogether({})).toBe(false);
+    expect(callersCountedTogether({ PROXY_SECRET: '', TRUSTED_PROXY_HOPS: '0' })).toBe(false);
+  });
+});
+
 describe('what is passed on with a call', () => {
   it('includes the cookie and the account the call is meant for, which the API checks against each other', () => {
     expect([...PASSED_ON].sort()).toEqual(['cookie', 'origin', 'user-agent', 'x-builtiz-account']);
@@ -402,6 +442,7 @@ describe('the LinkedIn sign-in round trip', () => {
   it('passes on the answer to "did it reach the network?"', () => {
     expect(forwarded('POST', `posts/${ID}/settle`)).toBe(`/api/posts/${ID}/settle`);
     expect(forwarded('GET', `posts/${ID}/settle`)).toBe('refused 404');
+    expect(forwarded('POST', `posts/${ID}/post-as-planned`)).toBe(`/api/posts/${ID}/post-as-planned`);
   });
 });
 

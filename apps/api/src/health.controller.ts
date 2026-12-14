@@ -4,11 +4,35 @@ import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { outageOver, reportOutage } from './error-reports.js';
 import { judge, readSnapshot, type Status } from './status.js';
-import { DB } from './tokens.js';
+import { DB, STATUS_KEPT_MS } from './tokens.js';
+
+/**
+ * Keeps an answer for `ms` and reads again after: the status check is open to anyone and never counted (an uptime
+ * monitor must not be refused), so a flood of it costs one read of the database every `ms`, not one a call. A read
+ * that throws is not kept. Calls that arrive while one read is under way share it.
+ */
+export function keptFor<T>(ms: number, read: () => Promise<T>, now: () => number = Date.now): () => Promise<T> {
+  let kept: { at: number; answer: Promise<T> } | undefined;
+  return () => {
+    if (ms > 0 && kept && now() - kept.at < ms) return kept.answer;
+    const answer = read();
+    if (ms > 0) {
+      const mine = { at: now(), answer };
+      kept = mine;
+      answer.catch(() => {
+        if (kept === mine) kept = undefined;
+      });
+    }
+    return answer;
+  };
+}
 
 @Controller()
 export class HealthController {
-  constructor(@Inject(DB) private readonly db: Database) {}
+  private readonly snapshot: () => Promise<Status>;
+  constructor(@Inject(DB) private readonly db: Database, @Inject(STATUS_KEPT_MS) keptMs: number) {
+    this.snapshot = keptFor(keptMs, async () => judge(await readSnapshot(this.db)));
+  }
 
   /**
    * Liveness: the process answers. Also says which commit it runs (`commitOf`), so a merge can be checked live, here or
@@ -22,13 +46,14 @@ export class HealthController {
   /**
    * Is posting working? Fails (503) when the worker has been silent for 2 minutes,
    * a post has waited 10 minutes past its time, or the clean-up check is late.
-   * For an uptime check and a container health check; open like the other health paths.
+   * For an uptime check and a container health check; open like the other health paths, and never counted or
+   * refused for volume (signed-in.guard.ts): its answer is kept for 10 seconds on the real API instead.
    */
   @Get('status')
   async status(): Promise<Status> {
     let result: Status;
     try {
-      result = judge(await readSnapshot(this.db));
+      result = await this.snapshot();
       outageOver('status');
     } catch (error) {
       // Answered with a 503, so the error filter never sees it: reported here, once per outage (the uptime check

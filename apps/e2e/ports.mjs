@@ -8,6 +8,9 @@ export const E2E = Object.freeze({
   database: 'builtiz_e2e',
   apiPort: 3100,
   webPort: 3101,
+  /** The stand-in for file storage (scripts/storage-stand-in.mjs): images are uploaded and read here, in memory. */
+  storagePort: 3102,
+  storageUrl: 'http://127.0.0.1:3102',
   apiUrl: 'http://localhost:3100',
   appUrl: 'http://localhost:3101',
   /** Served by the web app too: Chromium maps this name to the web app's port (playwright.config.ts). */

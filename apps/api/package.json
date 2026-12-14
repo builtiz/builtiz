@@ -18,6 +18,7 @@
     "linkedin-live-check": "node --env-file-if-exists=../../.env dist/linkedin-live-check.js",
     "x-stand-in": "node dist/dev-x.js",
     "x-live-check": "node --env-file-if-exists=../../.env dist/x-live-check.js",
+    "x-image-check": "node --env-file-if-exists=../../.env dist/x-image-check.js",
     "mastodon-stand-in": "node dist/dev-mastodon.js",
     "mastodon-live-check": "node --env-file-if-exists=../../.env dist/mastodon-live-check.js",
     "threads-stand-in": "node dist/dev-threads.js",
@@ -30,6 +31,7 @@
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
     "delete-account": "node --env-file-if-exists=../../.env dist/delete-account-command.js",
     "fill-plan-months": "node --env-file-if-exists=../../.env dist/plan-months-command.js",
+    "restore-settle": "node --env-file-if-exists=../../.env dist/restore-settle-command.js",
     "test": "vitest run"
   },
   "dependencies": {
@@ -47,12 +49,15 @@
     "@nestjs/core": "^11.2.11",
     "@nestjs/platform-express": "^11.2.11",
     "@sentry/nestjs": "11.23.0",
+    "aws4fetch": "1.0.20",
     "better-auth": "1.7.27",
     "drizzle-orm": "^0.45.4",
     "express": "^5.2.1",
+    "heic-decode": "2.1.0",
     "nodemailer": "10.6.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "0.35.6",
     "zod": "4.6.7"
   },
   "devDependencies": {

@@ -1,4 +1,5 @@
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
+import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
@@ -50,8 +51,12 @@ export interface Networks {
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
   prepareMs?: number;
+  /** Tests only: how long a post's images may take in all, in place of 150 seconds. */
+  imagesMs?: number;
   /** Plans and their limits (BILLING, `billing/plans.ts`). Undefined: billing is off, and nothing counts a plan. */
   billing?: Billing | undefined;
+  /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */
+  storage?: Storage | null | undefined;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -259,7 +264,8 @@ export async function saveConnection(
       .set({ status: 'scheduled', problem: null, notBefore: null })
       // A post held because the plan did not cover it waits for the person (Schedule again) or, held ahead of its time,
       // for the plan (`releasePlanHolds`): never for a reconnect.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.publishAt} > now()`))
+      // Nor one Builtiz paused after a restore: only the person's "Post as planned" sends it (posts.ts).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`, sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
     // A post left waiting for the person only because its account could not be read (disconnected, a sign-in that
@@ -277,7 +283,8 @@ export async function saveConnection(
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold));
+      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so.
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, replaced: replaced?.secrets };
   });
@@ -458,6 +465,8 @@ export async function releasePlanHoldsIn(
     /** Only these posts (the ones the plan in force covers). Left out: every hold for a plan. */
     only?: readonly string[];
     noWait?: boolean;
+    /** Filled with the id of each post whose hold changed: sent back to waiting, or left waiting for its social account. */
+    changed?: string[];
   } = {},
 ): Promise<number> {
   const { only, noWait = false } = options;
@@ -483,7 +492,8 @@ export async function releasePlanHoldsIn(
     if (!place) continue;
     if (place.status !== 'connected') {
       const waitsFor: Problem = place.status === 'disconnected' ? 'disconnected' : place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
-      await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead));
+      const moved = await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead)).returning({ id: posts.id });
+      if (moved.length > 0) options.changed?.push(post.id);
       continue;
     }
     const [back] = await tx
@@ -493,6 +503,7 @@ export async function releasePlanHoldsIn(
       .returning({ id: posts.id, publishAt: posts.publishAt });
     if (!back) continue;
     await queue.schedulePublish(back.id, post.socialAccountId!, back.publishAt, executor);
+    options.changed?.push(back.id);
     again += 1;
   }
   return again;
@@ -758,7 +769,7 @@ export interface ListedAccount {
 export async function list(db: Database | TxDatabase, accountId: string): Promise<{ accounts: ListedAccount[]; onTestNetwork: number }> {
   // Written with the tables' names: inside a one-table read, Drizzle leaves the table off a column, and `id` would then be the post's.
   // A post held for a plan is not about this account: not counted among the account's posts on hold.
-  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem <> 'needs_plan'))`;
+  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem not in ('needs_plan', 'posting_paused')))`;
   const rows = await db
     .select({ row: socialAccounts, onHold })
     .from(socialAccounts)

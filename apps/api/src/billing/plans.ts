@@ -78,8 +78,19 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
     if (plan !== undefined && mode === 'live') throw new Error('BILLING_ACCOUNTS cannot name a plan with BILLING=live: plans come from the payment provider there.');
     listed.set(id, (plan as PlanName | undefined) ?? 'free');
   }
+  // A set-aside event, a lost webhook or a refused key is told to a person only through error reports.
+  if (mode === 'live' && !env.SENTRY_DSN?.trim()) throw new Error('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
   if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
   return billingFor(mode as 'sandbox' | 'live', listed);
+}
+
+/**
+ * Live billing does not start when error reports did not: `readBilling` sees only that `SENTRY_DSN` is set, and a
+ * value Sentry cannot read leaves reports off (`startErrorReports` carries on, by design), with billing's alarms
+ * going to the log alone. Called by the API and the worker once both are known.
+ */
+export function liveNeedsErrorReports(billing: Pick<Billing, 'mode'> | undefined, reportsOn: boolean): void {
+  if (billing?.mode === 'live' && !reportsOn) throw new Error('BILLING=live needs error reports, and they did not start: check SENTRY_DSN.');
 }
 
 /**
@@ -247,7 +258,7 @@ export function planMonth(plan: Pick<PlanInForce, 'monthFrom' | 'period'>, at: D
  * A failed post that may still turn out posted: a try armed within `LATE_SUCCESS_MINUTES` whose outcome is not one
  * that sent nothing. The plan counts it, so a late success never takes a post past the month's count.
  */
-const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
+export const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
 
 /**
  * A post that is on its way or went (never canceled, nor failed for good), and not held because the plan did not
@@ -374,6 +385,27 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
     if (xLinks(post.text).length > 0 && went.filter((one) => xLinks(one.text).length > 0).length >= plan.limits.xLinkPostsPerMonth) return 'needs_plan';
     return undefined;
   };
+}
+
+/**
+ * Accounts with a post held for the plan and still ahead of its time, a batch a sweep, going round all of them by id
+ * (`after`: where the last batch ended; answered as undefined once the round is done). The worker's sweep settles
+ * each (`settlePlanPosts`), so a place freed where no settle followed at once (a post that failed, a settle that kept
+ * yielding, a process that stopped) sends the next held post back to waiting. Going round, never "the soonest
+ * first": many accounts whose holds stay (Free, with X posts ahead) would otherwise keep the same first batch for
+ * good. Read through `posts_status_publish_at_idx`.
+ */
+export async function accountsWithPlanHoldAhead(db: Reader, billing: Pick<Billing, 'mode' | 'accounts'>, { limit = 50, after }: { limit?: number; after?: string | undefined } = {}): Promise<{ accounts: string[]; after: string | undefined }> {
+  if (billing.accounts && billing.accounts.length === 0) return { accounts: [], after: undefined };
+  const rows = await db
+    .select({ accountId: posts.accountId })
+    .from(posts)
+    .where(and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`, billing.accounts ? inArray(posts.accountId, [...billing.accounts]) : undefined, after ? sql`${posts.accountId} > ${after}` : undefined))
+    .groupBy(posts.accountId)
+    .orderBy(posts.accountId)
+    .limit(limit);
+  const accounts = rows.map((row) => row.accountId);
+  return { accounts, after: accounts.length === limit ? accounts.at(-1) : undefined };
 }
 
 /**

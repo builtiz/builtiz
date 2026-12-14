@@ -11,6 +11,7 @@ import {
   disconnectQuestion,
   emptiesPassword,
   FAILED_LINE,
+  tooManyImages,
   fieldOf,
   formKind,
   formWords,
@@ -390,9 +391,13 @@ describe('what a post says about itself', () => {
     // Neither Connect again nor a reconnect sends it, and the screen does not know the plan: what is true on every plan.
     for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {
       // Without the month's end (an older API): no month named, never one in universal time.
-      expect(postLine(x(state))).toEqual({ words: "Your plan had no X posts left at this post's time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      expect(postLine(x(state), { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') })).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      // The same post still ahead of its time (an X post on a plan with no X): its time has not come, so "at its time" is not said.
+      expect(postLine(x(state), { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.');
       // With it: the person's own month, by its end in their zone.
-      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan had no X posts left for the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
+      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan did not cover this X post in the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
+      // Still ahead of its time, in a month the plan has posts in: present tense, and what may still send it.
+      expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('Your plan does not cover this X post in the month ending Sun, Feb 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
       expect(rowNote(x(state))).toBe('Not covered by your plan');
       expect(needsYou(x(state))).toBe(true);
       // No Try again and no "Give them new times": a new time does not help it.
@@ -408,7 +413,7 @@ describe('what a post says about itself', () => {
     const held = { ...ahead('2026-12-31T23:30:00Z'), planUntil: '2027-01-14T17:30:00.000Z' };
     expect(heldAheadForPlan(held, now)).toBe(true);
     expect(postLine(held, { zone: 'America/Los_Angeles', now })).toEqual({
-      words: 'Free covers 15 posts a month on networks other than X. This LinkedIn post is past them for the month ending Thu, Jan 14, 2027, 9:30 AM, so it will not be posted. Move it to drafts, or choose a plan.',
+      words: 'Free covers 15 posts a month on networks other than X. It does not cover this LinkedIn post in the month ending Thu, Jan 14, 2027, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, move it to drafts, or choose a plan.',
       action: null,
       link: null,
     });
@@ -419,10 +424,11 @@ describe('what a post says about itself', () => {
     const passed = ahead('2026-12-01T09:00:00Z');
     expect(heldAheadForPlan(passed, now)).toBe(false);
     expect(heldPastItsTime(passed)).toBe(false);
-    expect(postLine({ ...passed, planUntil: '2026-12-14T17:30:00.000Z' }, { zone: 'UTC', now }).words).toBe('Your plan had no LinkedIn posts left for the month ending Mon, Dec 14, 5:30 PM. Nothing was posted. Move it to drafts.');
+    expect(postLine({ ...passed, planUntil: '2026-12-14T17:30:00.000Z' }, { zone: 'UTC', now }).words).toBe('Your plan did not cover this LinkedIn post in the month ending Mon, Dec 14, 5:30 PM. Nothing was posted. Move it to drafts.');
     // Its account disconnected: still the plan's line (a cancel can find it so, 11 Dec), never "had no posts left".
     const away = post({ network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-20T09:00:00Z', socialAccount: { id: 'sa-li', network: 'linkedin', handle: 'maya', name: 'Maya', state: 'disconnected' } });
-    expect(postLine(away, { zone: 'UTC', now }).words).toMatch(/^Free covers 15 posts a month on networks other than X\./);
+    // With no month's end from the API, no Change time is offered, so the line does not name it.
+    expect(postLine(away, { zone: 'UTC', now }).words).toBe('Free covers 15 posts a month on networks other than X. It does not cover this LinkedIn post in its month. Builtiz posts it at its time if your plan covers it by then. You can move it to drafts, or choose a plan.');
   });
 
   it('on hold with its account connected again: it needs the person, who picks a new time in the same pane', () => {
@@ -539,5 +545,97 @@ describe('where Builtiz can be removed on a network too', () => {
     // The same place the deletion page names, from Meta's help page.
     expect(disconnectTip('threads')).toBe('Builtiz deletes its sign-in here. To remove Builtiz on Threads too, open Threads\' settings, then "Website permissions".');
     expect(disconnectTip('mastodon')).toBe("Builtiz deletes its sign-in here. To remove Builtiz on Mastodon too, look for the apps you allowed in Mastodon's settings.");
+  });
+});
+
+describe('a post Builtiz paused after it went back to a copy of its data', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z');
+  const when = { zone: 'UTC', now };
+  const ahead = post({ state: 'on_hold', problem: 'posting_paused', publishAt: '2026-12-13T18:00:00Z' });
+  const passed = post({ state: 'on_hold', problem: 'posting_paused', publishAt: '2026-12-13T09:00:00Z' });
+
+  it('while its time is ahead, it needs the person, says why, and offers "Post as planned": never a new time', () => {
+    expect(needsYou(ahead, now)).toBe(true);
+    expect(heldPastItsTime(ahead, now)).toBe(false);
+    expect(postLine(ahead, when)).toEqual({
+      words: 'Builtiz paused posting after it went back to a copy of its data. You may have changed or posted this post since. If it is still right and not on Bluesky yet, post it as planned.',
+      action: null,
+      link: null,
+      asPlanned: 'Post as planned',
+    });
+    expect(rowNote(ahead)).toBe('Builtiz paused posting');
+  });
+
+  it('once its time has passed, the person checks the network and picks a new time', () => {
+    expect(needsYou(passed, now)).toBe(true);
+    expect(heldPastItsTime(passed, now)).toBe(true);
+    const line = postLine(passed, when);
+    expect(line.words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, pick a time and schedule it again.");
+    expect(line.asPlanned).toBeUndefined();
+    // Where the network has a page of the person's own posts, the line links to it.
+    const onX = post({ ...passed, network: 'x', socialAccount: { id: 'x1', network: 'x', handle: 'maya', name: '', state: 'connected' } });
+    expect(postLine(onX, when).link).toEqual({ label: 'Your posts on X', href: 'https://x.com/maya' });
+    expect(postLine(post({ ...onX, publishAt: ahead.publishAt }), when).link).toEqual({ label: 'Your posts on X', href: 'https://x.com/maya' });
+    expect(rowNote(passed)).toBe('Builtiz paused posting');
+  });
+
+  it('once its time has passed on an account that is not connected, the line names the reconnect and offers it', () => {
+    const away = post({ ...passed, socialAccount: { ...passed.socialAccount!, state: 'needs_reconnecting' } });
+    const line = postLine(away, when);
+    expect(line.words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, reconnect Bluesky, then pick a time and schedule it again.");
+    expect(line.action).toEqual({ label: 'Reconnect', accountId: away.socialAccount!.id });
+    const gone = post({ ...passed, socialAccount: { ...passed.socialAccount!, state: 'disconnected' } });
+    expect(postLine(gone, when).words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, connect Bluesky again, then pick a time and schedule it again.");
+    expect(postLine(gone, when).action).toEqual({ label: 'Connect again', accountId: gone.socialAccount!.id });
+  });
+
+  it('says the same whatever its social account needs: the pause comes first', () => {
+    const away = post({ ...ahead, socialAccount: { ...ahead.socialAccount!, state: 'needs_reconnecting' } });
+    expect(postLine(away, when).asPlanned).toBe('Post as planned');
+    expect(postLine(away, when).action).toBeNull();
+  });
+});
+
+describe('a post Builtiz was more than 24 hours late with', () => {
+  it('on hold because its network kept asking Builtiz to wait, it names the network and asks for a new time', () => {
+    const limited = post({ state: 'on_hold', problem: 'limited_too_late', publishAt: '2026-12-11T09:00:00Z' });
+    expect(needsYou(limited)).toBe(true);
+    expect(heldPastItsTime(limited)).toBe(true);
+    expect(postLine(limited).words).toMatch(/^Builtiz could not post this for 24 hours\. \S+ was still asking Builtiz to wait, so Builtiz stopped trying\. Nothing was posted\. Pick a time and schedule it again\.$/);
+    expect(postLine(limited).words).not.toContain('late');
+    // Only the last try is known to have been a wait, so the words do not say the network asked all day.
+    expect(postLine(limited).words).not.toContain('kept');
+    expect(postLine(limited).action).toBeNull();
+    expect(rowNote(limited)).toBe('Its time passed. Nothing was posted.');
+  });
+  it('on hold, it says so and asks for a new time', () => {
+    const late = post({ state: 'on_hold', problem: 'too_late', publishAt: '2026-12-11T09:00:00Z' });
+    expect(needsYou(late)).toBe(true);
+    expect(heldPastItsTime(late)).toBe(true);
+    expect(postLine(late).words).toBe('Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.');
+    expect(rowNote(late)).toBe('Its time passed. Nothing was posted.');
+  });
+
+  it('failed after a day of tries, it names the network', () => {
+    const failed = post({ network: 'mastodon', state: 'failed', problem: 'network_unreachable', socialAccount: { id: 'm', network: 'mastodon', handle: 'maya@one.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe('Builtiz could not post this on Mastodon for 24 hours. Nothing was posted. Pick a time and schedule it again.');
+  });
+
+  it('failed for an image that changed or is gone, it says so and what to do', () => {
+    const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_changed', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe('An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.');
+  });
+
+  it('failed for an image that cannot be made small enough, it names the network and asks for a smaller one', () => {
+    const failed = post({ network: 'bluesky', state: 'failed', problem: 'image_too_large', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe("Builtiz couldn't make an image small enough for Bluesky. Nothing was posted. Use a smaller image, then schedule it again.");
+  });
+
+  it('failed for images the network does not take, it says Builtiz\'s rule, never that the network refused', () => {
+    const many = post({ network: 'bluesky', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
+    expect(postLine(many).words).toBe('Bluesky takes up to 4 images in a post. Nothing was posted. Remove some, then schedule it again.');
+    expect(tooManyImages('Bluesky', 1)).toBe('Bluesky takes up to 1 image in a post. Nothing was posted. Remove some, then schedule it again.');
+    const none = post({ network: 'x', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' } });
+    expect(postLine(none).words).toBe("Builtiz can't post images on X yet. Nothing was posted. Remove the images, then schedule it again.");
   });
 });

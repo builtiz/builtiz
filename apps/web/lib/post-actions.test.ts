@@ -22,6 +22,7 @@ const restorePost = vi.fn();
 const changePostTime = vi.fn();
 const readPost = vi.fn();
 const settlePost = vi.fn();
+const postAsPlanned = vi.fn();
 const cancelDraft = vi.fn();
 const updateDraftPosts = vi.fn();
 const readDraft = vi.fn();
@@ -33,6 +34,7 @@ const loadDrafts = vi.fn();
 const setOpenDraftPost = vi.fn();
 const setOpenDraftPosts = vi.fn();
 const removeOpenDraftPosts = vi.fn();
+const openDraftId = vi.fn<() => string | null>(() => null);
 const flushOpenDraft = vi.fn();
 const say = vi.fn();
 const failureToast = vi.fn();
@@ -47,6 +49,7 @@ vi.mock('./posts-api', async (importOriginal) => ({
   changePostTime: (...args: unknown[]) => changePostTime(...args),
   readPost: (...args: unknown[]) => readPost(...args),
   settlePost: (...args: unknown[]) => settlePost(...args),
+  postAsPlanned: (...args: unknown[]) => postAsPlanned(...args),
   cancelDraft: (...args: unknown[]) => cancelDraft(...args),
   updateDraftPosts: (...args: unknown[]) => updateDraftPosts(...args),
 }));
@@ -58,7 +61,7 @@ vi.mock('./drafts-store', async (importOriginal) => ({
   draftScheduled: (...args: unknown[]) => draftScheduled(...args),
   loadDrafts: (...args: unknown[]) => loadDrafts(...args),
 }));
-vi.mock('./session-store', () => ({ theSession: () => ({ stillSignedInAs: (owner: string | null) => owner !== null && owner === m.signedIn }) }));
+vi.mock('./session-store', () => ({ theSession: () => ({ stillSignedInAs: (owner: string | null) => owner !== null && owner === m.signedIn, state: () => ({ me: null }) }) }));
 vi.mock('./posts-store', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postChanged: (...args: unknown[]) => postChanged(...args),
@@ -69,10 +72,27 @@ vi.mock('./use-draft-saver', () => ({
   setOpenDraftPosts: (...args: unknown[]) => setOpenDraftPosts(...args),
   removeOpenDraftPosts: (...args: unknown[]) => removeOpenDraftPosts(...args),
   openDraftPosts: () => m.openPosts,
+  openDraftId: () => openDraftId(),
   flushOpenDraft: (...args: unknown[]) => flushOpenDraft(...args),
 }));
-vi.mock('./toasts', () => ({ say: (...args: unknown[]) => say(...args), failureToast: (...args: unknown[]) => failureToast(...args) }));
-vi.mock('sonner', () => ({ toast: { dismiss: (...args: unknown[]) => dismissed(...args) } }));
+vi.mock('./toasts', () => ({
+  say: (words: string, options?: { id?: string; duration?: number }) => {
+    if (options?.id && options.duration === Number.POSITIVE_INFINITY) staying.add(options.id);
+    return say(words, options);
+  },
+  failureToast: (...args: unknown[]) => failureToast(...args),
+}));
+/** The ids of the messages on screen that stay until closed (the "now on hold" message): said with an id and no end, gone once dismissed. */
+const staying = new Set<string>();
+vi.mock('sonner', () => ({
+  toast: {
+    dismiss: (...args: unknown[]) => {
+      staying.delete(args[0] as string);
+      return dismissed(...args);
+    },
+    getToasts: () => [...staying].map((id) => ({ id })),
+  },
+}));
 vi.mock('./focus', () => ({ focusPost: (...args: unknown[]) => focusPost(...args) }));
 vi.mock('./social-accounts-store', () => ({ loadSocialAccounts: (...args: unknown[]) => loadSocialAccounts(...args) }));
 
@@ -130,7 +150,7 @@ beforeEach(() => {
   m.signedIn = 'owner';
   m.openPosts = [];
   m.order = [];
-  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, cancelDraft, updateDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
+  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, postAsPlanned, cancelDraft, updateDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
   flushOpenDraft.mockImplementation(async () => {
     m.order.push('flush');
   });
@@ -198,6 +218,25 @@ describe('Undo of Schedule', () => {
     await answered();
     expect(failureToast).toHaveBeenCalledWith('Builtiz is posting this now. Nothing was changed.');
     expect(postRemoved).not.toHaveBeenCalled();
+    // No draft is open: nothing is read again for one.
+    expect(readDraft).not.toHaveBeenCalled();
+  });
+
+  it('a refused press reads the open draft again: the refusal may have changed its post (a Mastodon post handed to the person)', async () => {
+    const { scheduled } = await import('./post-actions');
+    const post = postOf();
+    const asked = { ...post, state: 'checking', problem: 'unclear' };
+    openDraftId.mockReturnValue('open-draft');
+    readDraft.mockResolvedValue({ posts: [asked] });
+    cancelPost.mockRejectedValue(new ApiRefusal(409, "Builtiz couldn't check whether the post that failed is on Mastodon. Nothing was moved to drafts."));
+    scheduled(post, ZONE, 'owner');
+    lastSaid()[1].undo!();
+    await answered();
+    openDraftId.mockReturnValue(null);
+    // The sentence is the API's, unchanged, and the open draft now shows what the API holds.
+    expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't check whether the post that failed is on Mastodon. Nothing was moved to drafts.");
+    expect(readDraft).toHaveBeenCalledWith('open-draft', 'owner');
+    expect(setOpenDraftPosts).toHaveBeenCalledWith('open-draft', [asked]);
   });
 });
 
@@ -286,6 +325,19 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     expect(changePostTime).toHaveBeenCalledTimes(2);
   });
 
+  it('a new time the plan does not cover says the time changed, as the Calendar does, and then that it is on hold', async () => {
+    const { changeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt, state: 'on_hold', problem: 'needs_plan', planUntil: new Date(NOW + 30 * 24 * HOUR).toISOString() }));
+    await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner');
+    const [words] = lastSaid();
+    expect(words).toMatch(/^Moved to .+, and on hold\. Your plan does not cover this .*post in the month ending .+\. Builtiz posts it at its time if your plan covers it by then\. You can change its time, or move it to drafts\.$/);
+    // A new time the plan covers is said as before.
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    await changeTimeWithUndo({ ...post, id: 'another' }, NOW + 3 * HOUR, ZONE, 'owner');
+    expect(lastSaid()[0]).toMatch(/^Scheduled for /);
+  });
+
   it('an Undo that got no answer keeps "Try again" and the Undo in the menu; trying again puts it back', async () => {
     const { changeTimeWithUndo } = await import('./post-actions');
     const post = postOf();
@@ -356,6 +408,51 @@ describe('the answer to "Did it reach its network?"', () => {
   });
 });
 
+describe('"Post as planned" on a post Builtiz paused', () => {
+  const paused = () => postOf({ state: 'on_hold' as Post['state'], problem: 'posting_paused' as Post['problem'] });
+
+  it('scheduled again, it says so and shows the post as it is now', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockResolvedValue({ ...post, state: 'scheduled', problem: null });
+    expect(await postAsPlannedShown(post, 'owner')).toBe(true);
+    expect(postAsPlanned).toHaveBeenCalledWith(post.id, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ state: 'scheduled' }));
+    expect(say).toHaveBeenCalledWith('Scheduled as planned.', { tone: 'worked' });
+  });
+
+  it('on an account that is not connected, it says the post waits for the reconnect, and promises nothing after its time', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockResolvedValue({ ...post, problem: 'needs_reconnecting' });
+    await postAsPlannedShown(post, 'owner');
+    expect(say).toHaveBeenLastCalledWith('This post is on hold until you reconnect Bluesky. It posts at its time only if you reconnect before then.', { tone: 'worked' });
+    postAsPlanned.mockResolvedValue({ ...post, problem: 'disconnected' });
+    await postAsPlannedShown(post, 'owner');
+    expect(say).toHaveBeenLastCalledWith('This post is on hold until you connect Bluesky again. It posts at its time only if you connect before then.', { tone: 'worked' });
+  });
+
+  it('refused (its time passed while the pane was open), it says why and shows the post as it is now, so the button goes', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockRejectedValueOnce(new ApiRefusal(409, "This post's time has passed. Nothing was scheduled. Pick a time and schedule it again."));
+    readPost.mockResolvedValue({ ...post, lastError: 'read again' });
+    expect(await postAsPlannedShown(post, 'owner')).toBe(false);
+    expect(failureToast).toHaveBeenLastCalledWith("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
+    expect(readPost).toHaveBeenCalledWith(post.id, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ id: post.id }));
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('not saved and not readable (offline), it says nothing was changed', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    postAsPlanned.mockRejectedValueOnce(new Error('offline'));
+    readPost.mockRejectedValueOnce(new Error('offline'));
+    expect(await postAsPlannedShown(paused(), 'owner')).toBe(false);
+    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't schedule this post. Nothing was changed. Try again in 1 minute.");
+  });
+});
+
 describe('one account taken off a post', () => {
   const screenOf = (posts: Post[]) => {
     let list = posts;
@@ -402,6 +499,28 @@ describe('one account taken off a post', () => {
     expect(screen.posts().map((one) => one.id)).toEqual([other.id, post.id]);
     expect(screen.choose).toHaveBeenCalledTimes(1);
     expect(focusPost).toHaveBeenCalledWith(post.id);
+  });
+
+  it('its Undo that brings the post back past what the plan covers says it is on hold, and why', async () => {
+    const { takeAccountOff } = await import('./post-actions');
+    const post = postOf({ network: 'x' });
+    const screen = screenOf([post, postOf({ draftId: post.draftId })]);
+    cancelPost.mockResolvedValue({ draftId: post.draftId });
+    expect(await takeAccountOff(post, 'X', 'owner', screen)).toBe(true);
+    restorePost.mockResolvedValue({ ...post, state: 'on_hold', problem: 'needs_plan', planUntil: new Date(NOW + 20 * 24 * HOUR).toISOString() });
+    lastSaid()[1].undo!();
+    await answered();
+    // No zone here to say a day in: the month is not named by its end.
+    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
+    expect(lastSaid()[1].tone).toBe('done');
+    // Back and covered: nothing more is said.
+    say.mockClear();
+    const other = postOf({ network: 'x' });
+    expect(await takeAccountOff(other, 'X', 'owner', screenOf([other]))).toBe(true);
+    restorePost.mockResolvedValue(other);
+    lastSaid()[1].undo!();
+    await answered();
+    expect(say).toHaveBeenCalledTimes(1);
   });
 
   it('the last account taken off: the post is a draft again, in Drafts', async () => {
@@ -457,6 +576,24 @@ describe('Move to drafts for the whole post', () => {
     expect(postChanged).toHaveBeenCalledWith(second, true, 'owner');
     expect(focusPost).toHaveBeenCalledWith(first.id);
     expect(failureToast).not.toHaveBeenCalled();
+  });
+
+  it('its Undo that brings a post back past what the plan covers says it is on hold, once, and why', async () => {
+    const { moveWholeToDraftsWithUndo } = await import('./post-actions');
+    const first = postOf({ network: 'x' });
+    const second = postOf({ draftId: first.draftId });
+    m.openPosts = [first, second];
+    cancelDraft.mockResolvedValue({ draftId: first.draftId, canceled: [first.id, second.id], kept: [] });
+    readDraft.mockResolvedValue(null);
+    expect(await moveWholeToDraftsWithUndo(first.draftId, 'owner')).toBe(true);
+    const moved = lastSaid();
+    // X on a plan with no X: no month comes from the API, so nothing is promised.
+    restorePost.mockImplementation(async (id: string) => (id === first.id ? { ...first, state: 'on_hold', problem: 'needs_plan' } : second));
+    say.mockClear();
+    moved[1].undo!();
+    await answered();
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.');
   });
 
   it('"Unschedule" says so; with nothing kept, the draft is back in Drafts', async () => {
@@ -554,6 +691,27 @@ describe('Change time for the whole post', () => {
     expect(say).not.toHaveBeenCalled();
   });
 
+  it('none of its accounts can take a new time: says why by what the post is, with a next step where there is one, and sends nothing', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const at = NOW + 2 * HOUR;
+    expect(await changeWholeTimeWithUndo([postOf({ state: 'failed' })], at, ZONE, 'owner')).toBe("This post failed, so its time can't change. Nothing was changed. Open the post to see what you can do.");
+    expect(await changeWholeTimeWithUndo([postOf({ state: 'on_hold', problem: 'needs_reconnecting' })], at, ZONE, 'owner')).toBe("This post is on hold, so its time can't change now. Nothing was changed. Open the post to see what it needs.");
+    // On hold for the plan with no month from the API (a plan with no X): a new time would not be covered either.
+    expect(await changeWholeTimeWithUndo([postOf({ state: 'on_hold', problem: 'needs_plan', network: 'x' })], at, ZONE, 'owner')).toBe("This post is on hold, so its time can't change now. Nothing was changed. Open the post to see what it needs.");
+    expect(await changeWholeTimeWithUndo([postOf({ state: 'posted' }), postOf({ state: 'posting' })], at, ZONE, 'owner')).toBe('Builtiz is posting this post or has posted it, so its time can no longer change. Nothing was changed.');
+    expect(await changeWholeTimeWithUndo([postOf({ state: 'posted' }), postOf({ state: 'failed' })], at, ZONE, 'owner')).toBe("This post's time can no longer change. Nothing was changed. Open the post to see each account.");
+    expect(changePostTime).not.toHaveBeenCalled();
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('a post on hold for the plan ahead of its time, with its month from the API, can take a new time', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf({ state: 'on_hold', problem: 'needs_plan', network: 'x', planUntil: new Date(NOW + 20 * 24 * HOUR).toISOString() });
+    changePostTime.mockImplementation(async (_id: string, publishAt: string) => ({ ...post, state: 'scheduled', problem: null, publishAt }));
+    expect(await changeWholeTimeWithUndo([post], NOW + 30 * 24 * HOUR, ZONE, 'owner')).toBeNull();
+    expect(changePostTime).toHaveBeenCalledTimes(1);
+  });
+
   it('a time that has passed is refused before anything is sent, and nothing is shown at that time', async () => {
     const { changeWholeTimeWithUndo } = await import('./post-actions');
     const post = postOf();
@@ -583,6 +741,69 @@ describe('Change time for the whole post', () => {
     expect(await changeWholeTimeWithUndo([post], at, ZONE, 'owner')).toBe(TIME_PASSED);
     vi.mocked(Date.now).mockRestore();
     expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: post.id, publishAt: post.publishAt }), false, 'owner');
+  });
+});
+
+describe('the "now on hold" message for other posts a change left waiting for the plan', () => {
+  const HELD = { state: 'on_hold', problem: 'needs_plan', network: 'x', planUntil: new Date(NOW + 20 * 24 * HOUR).toISOString(), scheduledBy: null, socialAccount: null } as const;
+  /** A change's answer arrives through the API module, as every screen's does: here Schedule, with the API answering. */
+  async function answerNames(alsoChanged: Post[], owner = 'owner') {
+    await import('./post-actions');
+    const { schedulePost } = await import('./posts-api');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ posts: [], alsoChanged }), { status: 201, headers: { 'content-type': 'application/json' } })));
+    await schedulePost('d0', { revision: 1, publishAt: new Date(NOW + HOUR).toISOString(), socialAccountIds: [] } as never, owner);
+  }
+  beforeEach(() => staying.clear());
+
+  it('offers one button: the post when it names one, the Scheduled list when it counts several', async () => {
+    const { whenAskedToGo } = await import('./go-to');
+    const went: string[] = [];
+    const stop = whenAskedToGo((path) => went.push(path));
+    const one = postOf(HELD);
+    await answerNames([one]);
+    expect(lastSaid()[1].action?.label).toBe('Open post');
+    lastSaid()[1].action!.onClick();
+    await answerNames([one, { ...postOf(HELD), id: 'p-second', draftId: 'd-second' }]);
+    expect(lastSaid()[1].action?.label).toBe('Open Scheduled');
+    lastSaid()[1].action!.onClick();
+    expect(went).toEqual([`/drafts/${one.draftId}`, '/?view=scheduled']);
+    stop();
+  });
+
+  it('is said for the post, stays until closed, and closes when the person then moves that very post', async () => {
+    const post = postOf(HELD);
+    await answerNames([post]);
+    expect(lastSaid()[0]).toMatch(/^Your X post for .+ is now on hold\. Your plan does not cover it in the month ending .+\. Builtiz posts it at its time if your plan covers it by then\. You can change its time, or move it to drafts\.$/);
+    expect(lastSaid()[1]).toMatchObject({ id: 'also-held', tone: 'news', duration: Number.POSITIVE_INFINITY });
+    expect(postChanged).toHaveBeenCalledWith(post, false, 'owner');
+    expect(dismissed).not.toHaveBeenCalledWith('also-held');
+    // Their own move of it: still on hold at its new time, which its own message says. This one no longer names it.
+    const { postsSeen } = await import('./posts-seen');
+    postsSeen([{ ...post, publishAt: new Date(NOW + 3 * HOUR).toISOString() }] as never);
+    expect(dismissed).toHaveBeenCalledWith('also-held');
+  });
+
+  it("another account's change never names the last account's posts: its message closes, and the new one names only its own", async () => {
+    await answerNames([postOf(HELD)]);
+    m.signedIn = 'other';
+    await answerNames([postOf(HELD)], 'other');
+    expect(dismissed).toHaveBeenCalledWith('also-held');
+    expect(lastSaid()[0]).toMatch(/^Your X post for .+ is now on hold\./);
+    // Back to the first account for the tests after this one.
+    m.signedIn = 'owner';
+    await answerNames([{ ...postOf(HELD), state: 'scheduled', problem: null } as unknown as Post]);
+  });
+
+  it('stays, for the post still on hold, when one of two is sent back to waiting; closes with the last', async () => {
+    const [one, two] = [postOf(HELD), postOf(HELD)];
+    await answerNames([one, two]);
+    expect(lastSaid()[0]).toMatch(/^2 other posts are now on hold\./);
+    await answerNames([{ ...one, state: 'scheduled', problem: null } as unknown as Post]);
+    expect(dismissed).not.toHaveBeenCalledWith('also-held');
+    expect(lastSaid()[0]).toMatch(/^Your X post for .+ is now on hold\./);
+    const { postGone } = await import('./posts-seen');
+    postGone(two.id);
+    expect(dismissed).toHaveBeenCalledWith('also-held');
   });
 });
 

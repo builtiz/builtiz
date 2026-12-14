@@ -40,7 +40,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The blocked names come from a secret, so no file holds them (docs/public-repo.md). A fork gets no secrets:
+      # there the name check warns instead of failing. Anywhere else an empty secret fails it.
       - run: pnpm check:copy
+        env:
+          BLOCKED_NAMES: ${{ secrets.BLOCKED_NAMES }}
+          PR_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
       - run: node --test .claude/hooks/guard-push.test.mjs
       - run: pnpm check:captures
       - run: pnpm typecheck
@@ -59,6 +64,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - env:
+          BLOCKED_NAMES: ${{ secrets.BLOCKED_NAMES }}
+          PR_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

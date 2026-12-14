@@ -37,6 +37,10 @@ A new copy lets one person create an account, and then closes sign-ups by itself
 
 Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. Email (`SMTP_URL`, `MAIL_FROM`) and each sign-in network are optional and are set the same way.
 
+### Images
+
+A post can carry images on Bluesky (up to 4, each with a description); the other networks follow. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker, and a CORS rule on the bucket that lets the web app's address `PUT` a file. Without them a copy runs as before, and the composer shows no image control. Set `STORAGE_BACKUP_BUCKET` as well to keep a second copy of every file, made each night and kept 7 days after its image is deleted. The emoji list the composer shows is served by the web app itself; nothing is fetched from another site.
+
 ### Social accounts
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.

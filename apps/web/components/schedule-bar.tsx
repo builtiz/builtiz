@@ -13,7 +13,7 @@ import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { nextFreeTime } from '../lib/next-free-time';
 import { addDays, toLocal, whenWords, type LocalTime } from '../lib/schedule-times';
-import { checkKeys, checkWords, dayLine, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, secondsLeft, settledWords, type CheckPlan, type Settled } from '../lib/schedule-bar';
+import { checkKeys, checkWords, dayLine, goesToWords, learnFullMonths, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, openTimeWithRoom, roomFromWords, secondsLeft, settledWords, type CheckPlan, type FullMonth, type KnownFull, type Settled } from '../lib/schedule-bar';
 import { leftOutHeading } from '../lib/network-rail';
 import { pressesMainButton } from '../lib/schedule-actions';
 import { shownName } from '../lib/shown-name';
@@ -102,6 +102,8 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
  * one button, "Update post", puts whatever changed into every waiting post. What the fields show and refuse is
  * plain code (lib/composer-time.ts); the lines are lib/schedule-bar.ts.
  */
+const NO_ACCOUNTS: readonly string[] = [];
+
 export function ScheduleBar({
   zone,
   askedAt,
@@ -126,7 +128,19 @@ export function ScheduleBar({
   onUnschedule,
   chosen,
   onTimeShown,
+  full = null,
+  checkedAt = null,
+  chosenAccounts = NO_ACCOUNTS,
+  fullOnX = false,
 }: {
+  /** Every chosen account is on X: a full month is then said as the plan's X posts. */
+  fullOnX?: boolean;
+  /** The chosen accounts' ids: a month full for them says nothing once they change. */
+  chosenAccounts?: readonly string[];
+  /** The plan month the check before Schedule found full for every chosen account; null when a time there posts something. */
+  full?: FullMonth | null;
+  /** The time that answer is about; null while the answers on hand are about another time or other words. */
+  checkedAt?: number | null;
   zone: string;
   askedAt: number | null;
   /** The first waiting post, or null for a draft not scheduled yet. */
@@ -181,8 +195,17 @@ export function ScheduleBar({
   // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
   const offered = useRef<number | null>(null);
   if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
+  // The one way it does move: into a plan month the check found full, nothing would post, so the open time is the
+  // first one from the day that month's count starts again (lib/schedule-bar.ts `openTimeWithRoom`).
+  const knownFull = useRef<KnownFull>({ accounts: '', months: [] });
+  knownFull.current = learnFullMonths(knownFull.current, chosenAccounts, checkedAt, full);
+  const known = knownFull.current.months;
+  const base = offered.current;
+  const open = base === null || post ? base : openTimeWithRoom(base, known, zone, upcoming.status === 'loading' ? [] : takenTimes(upcoming.posts));
+  /** The day the count starts again, when the open time was moved past a full month. */
+  const roomFrom = base !== null && open !== null && open !== base ? Math.max(...known.filter((month) => month.until <= open).map((month) => month.until)) : null;
 
-  const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
+  const fields = timeFields({ post, askedAt, offeredAt: open, typed, pressed, problem, zone, now });
   chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
   const shownAt = fields.refusal ? null : fields.at;
   useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
@@ -204,7 +227,7 @@ export function ScheduleBar({
     if (!post && unusable) return onBlocked();
     if (now_) return onCheck('now');
     if (waiting) return;
-    const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
+    const asked = timeFields({ post, askedAt, offeredAt: open, typed, pressed: true, problem: null, zone, now: Date.now() });
     if (asked.refusal || asked.at === null) {
       setPressed(true);
       // The keyboard goes to the field to change.
@@ -222,8 +245,8 @@ export function ScheduleBar({
   // to screen readers). Only a reason a person must act on (nothing fits, nothing chosen) turns them quiet.
   const quietBlock = blocked && quietWhy;
   const looksBlocked = blocked && !quietWhy;
-  const isNext = !post && offered.current !== null && fields.at === offered.current;
-  const nextOpen = !post && offered.current !== null && !isNext && offered.current > Date.now() ? offered.current : null;
+  const isNext = !post && open !== null && fields.at === open;
+  const nextOpen = !post && open !== null && !isNext && open > Date.now() ? open : null;
   // A waiting post whose time and words are as they were: nothing to update yet ("Keep this time" goes back).
   // Judged on the time as typed, refused or not: a refused time can still be pressed again ("Try again in a moment").
   const updateIdle = !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
@@ -243,9 +266,9 @@ export function ScheduleBar({
   ) : fields.askedPassed && typed === null ? (
     'That time has passed. This is the next open time.'
   ) : isNext ? (
-    NEXT_IS_OPEN
+    roomFrom !== null ? roomFromWords(roomFrom, zone, now, fullOnX) : NEXT_IS_OPEN
   ) : nextOpen !== null ? (
-    <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone)}</QuietLink>
+    <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone, now)}</QuietLink>
   ) : null;
 
   return (
@@ -402,7 +425,9 @@ export function SettledBar({
     </Button>
   ) : null;
   return (
-    <div ref={bar} data-compose-bar data-settled={settled.kind} className={BAR}>
+    // Reachable by code, not by Tab: when the rows above fold away because they would only repeat this bar, the
+    // keyboard comes here (post-rows-pane.tsx), never to nothing.
+    <div ref={bar} tabIndex={-1} data-compose-bar data-settled={settled.kind} className={BAR}>
       <div className={ROW}>
         <div className="flex w-full min-w-0 items-center gap-2.5 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:-ml-4">
           {mark}
@@ -473,6 +498,7 @@ export function CheckDialog({
   onConfirm,
   onClose,
   onSeeFixes,
+  images,
 }: {
   open: boolean;
   plan: CheckPlan;
@@ -482,6 +508,8 @@ export function CheckDialog({
   onConfirm: () => void;
   onClose: () => void;
   onSeeFixes: () => void;
+  /** Said once before a post leaves: images going out with no description, and the way to add them. Never a refusal. */
+  images?: { line: string; onAdd: () => void } | null;
 }) {
   const now = useNow();
   // From its press until it opens again the dialog keeps what it showed: the press empties the post's plan while the
@@ -568,6 +596,13 @@ export function CheckDialog({
             <p className="border-t py-3 text-xs text-muted-foreground">{NOTHING_LEFT_OUT}</p>
           )}
         </div>
+        {images ? (
+          <p className="flex-none border-t px-5 pt-3 text-xs text-ink-secondary" data-check-images>
+            {images.line}
+            {' · '}
+            <QuietLink onClick={images.onAdd}>Add</QuietLink>
+          </p>
+        ) : null}
         <div className="flex flex-none flex-col-reverse gap-2 px-5 pt-4 pb-5 sm:flex-row sm:justify-end">
           <Button variant="ghost" className="h-11 text-ink-secondary sm:h-10" onClick={() => (busy ? undefined : onClose())} aria-disabled={busy || undefined}>
             Keep editing

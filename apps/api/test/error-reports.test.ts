@@ -4,8 +4,10 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import type { ErrorEvent } from '@sentry/nestjs';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
+import { billingFor, liveNeedsErrorReports } from '../src/billing/plans.js';
+import { EmailCapReached } from '../src/sign-in/mailer.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -110,12 +112,35 @@ describe('error reports', () => {
     sentry.envelopes.length = 0;
     reportBillingAlarm('BILLING_KEY_REFUSED');
     reportBillingAlarm('BILLING_SECOND_SUBSCRIPTION');
-    const events = expectClean(await sentry.waitFor(2));
+    // The one alarm raised by the API (the webhook's route) says so.
+    reportBillingAlarm('BILLING_EVENT_UNREADABLE', 'api');
+    const events = expectClean(await sentry.waitFor(3));
     expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
       ['BillingAlarm', 'code BILLING_KEY_REFUSED', { where: 'worker', route: 'billing-key' }],
       ['BillingAlarm', 'code BILLING_SECOND_SUBSCRIPTION', { where: 'worker', route: 'billing-second' }],
+      ['BillingAlarm', 'code BILLING_EVENT_UNREADABLE', { where: 'api', route: 'billing-unreadable' }],
     ]);
     for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
+  });
+
+  it('reports a reached email cap by its code and its own route', async () => {
+    sentry.envelopes.length = 0;
+    reportError(new EmailCapReached('hour', 200), { where: 'api', route: 'email-cap', each: true });
+    reportError(new EmailCapReached('day', 1000), { where: 'worker', route: 'email-cap', each: true });
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
+      ['EmailCapReached', 'code EMAIL_CAP_HOUR', { where: 'api', route: 'email-cap' }],
+      ['EmailCapReached', 'code EMAIL_CAP_DAY', { where: 'worker', route: 'email-cap' }],
+    ]);
+  });
+
+  it('sends the same billing alarm twice in a row twice: the second may be another person, and Sentry would drop it as a repeat', async () => {
+    sentry.envelopes.length = 0;
+    for (let i = 0; i < 2; i += 1) reportBillingAlarm('BILLING_SET_ASIDE');
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => event.exception!.values!.at(-1)!.value)).toEqual(['code BILLING_SET_ASIDE', 'code BILLING_SET_ASIDE']);
+    // What told Sentry's SDK the two apart is not sent: they still group as one issue there.
+    for (const event of events) expect(event).not.toHaveProperty('fingerprint');
   });
 
   it('does not report a refusal', async () => {
@@ -222,7 +247,7 @@ describe('error reports', () => {
         for (const path of [`/api/drafts?note=${CANARY}`, '/api/drafts', '/api/posts']) {
           const answer = await person.agent.get(path);
           expect(answer.status).toBe(503);
-          expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+          expect(answer.body.message).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
         }
       } finally {
         await handle.db.execute(sql`alter table auth_sessions_away rename to auth_sessions`);
@@ -266,7 +291,7 @@ describe('error reports', () => {
         return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
       },
     });
-    const health = new HealthController(failing);
+    const health = new HealthController(failing, 0);
     for (let i = 0; i < 3; i += 1) await expect(health.readyz()).rejects.toMatchObject({ status: 503 });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sentry.envelopes).toEqual([]);
@@ -294,6 +319,17 @@ describe('error reports', () => {
     await sentry.waitFor(11);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual([...Array<string>(10).fill('GET /api/burst'), 'GET /api/other']);
+    // An alarm sent each time keeps the same limit.
+    sentry.envelopes.length = 0;
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // The caller is told which were not sent, so one that is said once per plan can be said again.
+    const answers: unknown[] = [];
+    for (let i = 0; i < 14; i += 1) answers.push(reportBillingAlarm('BILLING_PLAN_NOT_READ'));
+    errors.mockRestore();
+    expect(answers).toEqual([...Array<undefined>(10).fill(undefined), ...Array<string>(4).fill('dropped')]);
+    await sentry.waitFor(10);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual(Array<string>(10).fill('billing-not-read'));
   });
 
   it('adds no header to the calls Builtiz makes to a network, and the post goes out once', async () => {
@@ -427,6 +463,14 @@ describe('the allowlist', () => {
     await closeErrorReports();
     await startErrorReports({ SENTRY_DSN: 'not-a-dsn' }, 'worker');
     expect(errorReportsOn()).toBe(false);
+    // Except with live billing, whose alarms reach a person only through reports: the API and the worker refuse to
+    // start (`readBilling` only sees that the setting is not empty). The sandbox and billing off start as before.
+    expect(() => liveNeedsErrorReports(billingFor('live'), errorReportsOn())).toThrow('BILLING=live needs error reports, and they did not start: check SENTRY_DSN.');
+    expect(() => liveNeedsErrorReports(billingFor('sandbox'), errorReportsOn())).not.toThrow();
+    expect(() => liveNeedsErrorReports(undefined, errorReportsOn())).not.toThrow();
+    expect(() => liveNeedsErrorReports(billingFor('live'), true)).not.toThrow();
+    // Reports that are off are not "dropped": nothing is to be said again.
+    expect(reportBillingAlarm('BILLING_SET_ASIDE')).toBeUndefined();
   });
 
   it('stays off, and says so, when Sentry itself fails to start: reports never stop the start', async () => {
@@ -449,6 +493,25 @@ describe('the allowlist', () => {
       '[errors] Sentry could not start (Error), so no errors are reported. The worker carries on.',
       '[errors] Sentry could not start (TypeError), so no errors are reported. The api carries on.',
     ]);
+  });
+
+  it("answers 'dropped', and says so, when Sentry refuses the report itself: a caller that says a thing once says it again", async () => {
+    await closeErrorReports();
+    const real = await import('@sentry/nestjs');
+    const refusing = { ...real, captureException: () => { throw new TypeError(CANARY); } } as typeof real;
+    await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'worker', async () => refusing);
+    expect(errorReportsOn()).toBe(true);
+    const lines: string[] = [];
+    const error = console.error;
+    console.error = (line: string) => void lines.push(line);
+    try {
+      expect(reportBillingAlarm('BILLING_PLAN_NOT_READ')).toBe('dropped');
+    } finally {
+      console.error = error;
+      await closeErrorReports();
+    }
+    expect(lines.join('\n')).not.toContain(CANARY);
+    expect(lines.filter((line) => line.includes('not sent to Sentry'))).toHaveLength(1);
   });
 
   it('is off without SENTRY_DSN', async () => {

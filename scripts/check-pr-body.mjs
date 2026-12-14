@@ -10,11 +10,12 @@
 // first, so the template's own hints never pass.
 //
 // CI passes the description in PR_BODY and the title in PR_TITLE, never in the command, and the changed files as
-// --range <base>...<head>. By hand: PR_BODY="$(cat body.md)" node scripts/check-pr-body.mjs --range origin/dev...HEAD
+// --range <base>...<head>. The blocked names come as check-names.mjs reads them (BLOCKED_NAMES, else the ignored
+// .check-names.local), with the same rule when there are none: skipped locally, a warning on a fork, a failure in CI. By hand: PR_BODY="$(cat body.md)" node scripts/check-pr-body.mjs --range origin/dev...HEAD
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { namesIn } from './check-names.mjs';
+import { blockedNames, namesIn, patternFor } from './check-names.mjs';
 
 const SITE_FILES = [
   /^apps\/web\/app\/\(site\)\//,
@@ -80,7 +81,7 @@ function countsLens(line, words) {
 }
 
 /** What the description still needs, in plain words; empty when it passes. */
-export function problems({ body = '', title = '', files = [] }) {
+export function problems({ body = '', title = '', files = [], names = [] }) {
   const text = readable(body);
   const found = [];
 
@@ -95,7 +96,7 @@ export function problems({ body = '', title = '', files = [] }) {
   if (privateLinks.length > 0) {
     found.push('No claude.ai link other than the session link: strangers cannot open it, and it goes public at launch. Name a decision by its date and what it says.');
   }
-  if (namesIn(Buffer.from(`${title}\n${body}`)).length > 0) {
+  if (names.length > 0 && namesIn(Buffer.from(`${title}\n${body}`), patternFor(names)).length > 0) {
     found.push('No personal name in the title or the description: write "the founder" (docs/public-repo.md).');
   }
 
@@ -129,7 +130,21 @@ function main() {
   const files = range
     ? execFileSync('git', ['diff', '-z', '--no-renames', '--name-only', range], { encoding: 'utf8' }).split('\0').filter(Boolean)
     : [];
-  const found = problems({ body: process.env.PR_BODY ?? '', title: process.env.PR_TITLE ?? '', files });
+  const inCi = process.env.GITHUB_ACTIONS === 'true';
+  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  const names = blockedNames({ inCi, root });
+  if (names.length === 0) {
+    const skipped = 'check-pr-body: no blocked names set (BLOCKED_NAMES or .check-names.local), so the title and the description were not read for names.';
+    if (!inCi) console.log(skipped);
+    else if (process.env.PR_FROM_FORK === 'true') console.log(`::warning::${skipped}`);
+    else {
+      console.error('check-pr-body: BLOCKED_NAMES is empty in CI; the name check cannot run.');
+      process.exit(1);
+    }
+  }
+  // GitHub masks a secret only as its whole value. Ask it to mask each word too, before anything else is printed.
+  if (inCi) for (const name of names) console.log(`::add-mask::${name}`);
+  const found = problems({ body: process.env.PR_BODY ?? '', title: process.env.PR_TITLE ?? '', files, names });
   if (found.length === 0) {
     console.log(`check-pr-body: the description is complete (${files.filter(isSiteFile).length} public-page files changed).`);
     return;

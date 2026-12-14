@@ -4,16 +4,19 @@ import { SOCIAL_NETWORKS, waitWords, type AccountName, type ConnectProblem, type
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Put, Query, Redirect, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, ServiceUnavailableException, Post, Put, Query, Redirect, Req } from '@nestjs/common';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
+import { outageOver, reportOutage } from './error-reports.js';
+import { callLimitsOf } from './call-limit.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
 import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
-import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG } from './tokens.js';
+import type { Storage } from './media/storage.js';
+import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG, STORAGE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTHING = 'Nothing was connected.';
@@ -80,30 +83,32 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
 
 /** At most this many connect tries per account in 5 minutes, so Builtiz cannot be used to guess a password at a network. */
 const TRIES = 10;
-const WINDOW_MS = 5 * 60_000;
+const WINDOW_SECONDS = 5 * 60;
 
 @Controller('social-accounts')
 export class SocialAccountsController {
-  private readonly tries = new Map<string, number[]>();
-
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
     @Inject(NETWORKS) private readonly networks: Networks,
     @Inject(SIGN_IN_CONFIG) private readonly signInConfig: SignInConfig,
+    @Inject(STORAGE) private readonly storage: Storage | null,
   ) {}
 
   /**
    * One more connect try for the account: Bluesky's form, or a start on a network's own sign-in page. More than
    * 10 in 5 minutes are refused, so Builtiz cannot be used to guess a password, or to fill its table of starts.
+   * Counted in Postgres (call-limit.ts): a restart, or a second copy of the API, does not start the count again.
    */
-  private countTry(accountId: string): void {
-    const now = Date.now();
-    const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
-    if (recent.length >= TRIES) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
-    this.tries.set(accountId, [...recent, now]);
-    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
-    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
+  private async countTry(accountId: string): Promise<void> {
+    const counted = await callLimitsOf(this.db)
+      .take(`connect:${accountId}`, TRIES, WINDOW_SECONDS)
+      .catch((error: unknown) => {
+        reportOutage('connect-count', error, { where: 'api' });
+        throw new ServiceUnavailableException(`Builtiz couldn't answer this right now. ${NOTHING} Try again in 1 minute.`);
+      });
+    outageOver('connect-count');
+    if (!counted.allowed) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
   }
 
   /** Where a network sends the person back after its own sign-in page. It must be on the network app's list. */
@@ -125,6 +130,8 @@ export class SocialAccountsController {
       offered: this.networks.offered,
       onTestNetwork,
       counted: this.networks.offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      // Said only where images can be kept: a copy without the storage values runs text only.
+      ...(this.storage ? { images: true } : {}),
     };
   }
 
@@ -151,7 +158,7 @@ export class SocialAccountsController {
   async telegramChats(@Req() request: object, @Body() body: unknown): Promise<TelegramChats> {
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const token = botTokenOf(input);
-    this.countTry(currentAccount(request));
+    await this.countTry(currentAccount(request));
     if (!this.networks.keys) throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     const connector = this.networks.connectors.telegram;
     if (!this.networks.offered.includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
@@ -184,7 +191,7 @@ export class SocialAccountsController {
       throw new BadRequestException({ message: refusal('main_password', 'bluesky'), problem: 'main_password' });
     }
     const accountId = currentAccount(request);
-    this.countTry(accountId);
+    await this.countTry(accountId);
 
     const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
     if (result.kind === 'turned_off') {
@@ -221,7 +228,7 @@ export class SocialAccountsController {
     if (address !== undefined && address !== null && (typeof address !== 'string' || address.length > 300)) throw new BadRequestException({ message: refusal('address_shape', network as SocialNetwork), problem: 'address_shape' });
     const name = RULES[network as SocialNetwork].name;
     const accountId = currentAccount(request);
-    this.countTry(accountId);
+    await this.countTry(accountId);
     const result = await startConnect(
       this.db,
       this.networks,

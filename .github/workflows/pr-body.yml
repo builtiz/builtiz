@@ -29,7 +29,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: node --test scripts/check-pr-body.test.mjs
+      # The blocked names come from a secret, as in ci.yml; a fork gets none and is warned instead.
       - env:
+          BLOCKED_NAMES: ${{ secrets.BLOCKED_NAMES }}
+          PR_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

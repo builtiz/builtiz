@@ -1,10 +1,14 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req } from '@nestjs/common';
-import { APPROVE_MANY_MAX, type Approvals, type CanceledMany, type ScheduledMany } from '@builtiz/contracts';
+import { APPROVE_MANY_MAX, type Approvals, type CanceledMany, type Post as ApiPost, type ScheduledMany } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
+import { settleAfterChange } from './billing/billing-job.js';
 import { currentAccount } from './account.js';
 import { cancelMany, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
+import { reportError } from './error-reports.js';
 import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
+import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
+import { readPost, withPlanUntil } from './posts.js';
 import type { Networks } from './networks/social-accounts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
@@ -17,13 +21,15 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
 @Controller()
 export class ApprovalsController {
   private readonly check: CheckPlace;
+  private readonly readFirst: ReadFirst;
 
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
-    @Inject(NETWORKS) networks: Networks,
+    @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+    this.readFirst = readBeforeNewPost(networks, READ_FIRST_MS, 'person', queue);
   }
 
   @Get('approvals')
@@ -60,7 +66,22 @@ export class ApprovalsController {
       return { id: (id as string).toLowerCase(), revision: revision as number, publishAt: new Date(publishAt as string), socialAccountIds: (socialAccountIds as string[]).map((s) => s.toLowerCase()) };
     });
     if (new Set(items.map((item) => item.id)).size !== items.length) throw new BadRequestException(`The same draft was sent twice. ${nothing} Send each draft once.`);
-    return { results: await scheduleMany(this.db, this.queue, currentAccount(request), items, this.check) };
+    const results = await scheduleMany(this.db, this.queue, currentAccount(request), items, this.check, this.readFirst);
+    // A post scheduled again into another plan month frees the place it had: the next post held for the plan goes back to waiting.
+    // One scheduled behind a post held for the plan may now be the one that waits: each is answered as it stands after the settle.
+    if (!results.some((one) => one.outcome === 'scheduled')) return { results };
+    const account = currentAccount(request);
+    const ids = await settleAfterChange({ db: this.db, queue: this.queue, billing: this.networks.billing }, account);
+    if (ids.length === 0 || !this.networks.billing) return { results };
+    try {
+      const read = (await Promise.all(ids.map((id) => readPost(this.db, account, id)))).filter((post): post is ApiPost => post !== undefined && post !== null);
+      const now = new Map((await withPlanUntil(this.db, this.networks.billing, account, read)).map((post) => [post.id, post]));
+      return { results: results.map((one) => ('posts' in one && one.posts ? { ...one, posts: one.posts.map((post) => now.get(post.id) ?? post) } : one)) };
+    } catch (error) {
+      // The posts are scheduled: a read that failed after it never turns the answer into a failure.
+      reportError(error, { where: 'api', route: 'approvals' });
+      return { results };
+    }
   }
 
   /** The Undo of Approve all: `ids`, the posts it scheduled, each moved back to drafts while it still waits. */
@@ -71,6 +92,9 @@ export class ApprovalsController {
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > APPROVE_MANY_MAX * 5 || !ids.every((id) => typeof id === 'string' && UUID.test(id))) {
       throw new BadRequestException(`Builtiz couldn't read which posts to move back. Nothing was changed. Send \`ids\` as a list of at most ${APPROVE_MANY_MAX * 5} post ids.`);
     }
-    return cancelMany(this.db, currentAccount(request), (ids as string[]).map((id) => id.toLowerCase()));
+    const answer = await cancelMany(this.db, currentAccount(request), (ids as string[]).map((id) => id.toLowerCase()));
+    // Places freed in a plan month send the next posts held for the plan back to waiting.
+    if (answer.canceled.length > 0) await settleAfterChange({ db: this.db, queue: this.queue, billing: this.networks.billing }, currentAccount(request));
+    return answer;
   }
 }

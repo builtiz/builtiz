@@ -329,6 +329,20 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(fixesFor(day, 2)).toEqual([]);
   });
 
+  it("an account the person's plan leaves out says the plan's words, never a count of posts left; with links, an X version still drops the link", () => {
+    const PLAN = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: 'Your plan does not cover more X posts until Mon, Nov 30, 4:00 PM, so this will not post on X. Choose a later time.', leftOutPlan: true };
+    const plan = rail(['x1', 'li'], 'hi', {}, [], [LI, PLAN]).find((one) => one.network === 'x')!;
+    expect(plan.tag).toBe('Not covered by your plan');
+    expect(plan.state).toContain('not covered by your plan');
+    expect(plan.state).not.toContain('left');
+    expect(fixesFor(plan, 2)).toEqual([]);
+    const LINKS = { ...PLAN, leftOut: 'Your plan does not cover more X posts with links until Mon, Nov 30, 4:00 PM, so this will not post on X. Write an X version without the link, or choose a later time.', leftOutLinks: true };
+    const links = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, LINKS]).find((one) => one.network === 'x')!;
+    expect(links.tag).toBe('Not covered by your plan');
+    expect(links.state).toContain('not covered by your plan');
+    expect(fixesFor(links, 2)).toEqual(['write']);
+  });
+
   it('a network that takes one account per post: All and its mark turn on one account, and All is not offered again', () => {
     const marks = rail(['li'], 'hi', {}, [], MANY);
     const all = chooseAll(['li'], marks);

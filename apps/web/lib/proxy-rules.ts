@@ -48,7 +48,20 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all' };
+  | {
+      kind: 'forward';
+      path: string;
+      hasBody: boolean;
+      search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all';
+      /** The one answer that is not JSON: a stored image, for its owner's screen (`isStoredImage`). */
+      answers?: 'image';
+    };
+
+/** The types Builtiz stores an image as (the worker converts every upload to one). Nothing else is passed back as an image: never SVG or a page. */
+const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif']);
+export function isStoredImage(contentType: string | null): boolean {
+  return contentType !== null && STORED_IMAGE_TYPES.has(contentType.trim().toLowerCase());
+}
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
@@ -75,6 +88,7 @@ const draftNotFound = (method: string): Plan => ({
   status: 404,
   message: method === 'GET' || method === 'HEAD' ? "Builtiz couldn't find this draft. It may have been deleted." : "Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.",
 });
+const MEDIA_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this image. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const ASSISTANT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this AI assistant. It may already be disconnected." };
 const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
@@ -89,7 +103,7 @@ const SIGN_IN_PAGE_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network
 /** What a draft can be asked to do, and the one method each takes. All have a body. */
 const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
-const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle']);
+const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle', 'post-as-planned']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
 const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP };
 const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads only JSON here, so nothing was changed. Send the body as a JSON object.' };
@@ -146,6 +160,18 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
     return draftNotFound(method);
+  }
+  // Images: the browser asks where to send a file, sends it straight to storage, then says it is done. The file
+  // itself comes back only to its signed-in owner.
+  if (area === 'media') {
+    const [id, action, ...more] = rest;
+    if (more.length > 0) return MEDIA_NOT_FOUND;
+    if (id === undefined) return method === 'POST' ? { kind: 'forward', path: '/api/media', hasBody: true, search: 'none' } : MEDIA_NOT_FOUND;
+    if (!UUID.test(id)) return MEDIA_NOT_FOUND;
+    if (action === undefined) return method === 'GET' || method === 'DELETE' ? { kind: 'forward', path: `/api/media/${id}`, hasBody: false, search: 'none' } : MEDIA_NOT_FOUND;
+    if (action === 'done' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/done`, hasBody: true, search: 'none' };
+    if (action === 'file' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/file`, hasBody: false, search: 'none', answers: 'image' };
+    return MEDIA_NOT_FOUND;
   }
   if (area === 'posts') {
     const [id, action, ...more] = rest;
@@ -314,6 +340,20 @@ export function clientAddress(forwardedFor: string | null, trustedHops: number):
   const listed = (forwardedFor ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
   const seen = listed[listed.length - trustedHops];
   return seen && /^[0-9a-fA-F.:]{3,45}$/.test(seen) ? seen : undefined;
+}
+
+/**
+ * Whether to say so in the log when the web app starts (instrumentation.ts). With `PROXY_SECRET` set the API is reached
+ * only through this proxy, so the only caller address it ever gets is the one passed on here. With `TRUSTED_PROXY_HOPS`
+ * at 0, unset or not a whole number, none is passed on, and the API counts every sign-in guess against the web app's
+ * own address: one shared allowance, so a few wrong guesses by anyone lock everyone out for a while (audit, 13 Dec).
+ * A warning and not a refusal to start: a copy with nothing in front of the web app has no address it can believe,
+ * and still works.
+ */
+export function callersCountedTogether(env: { PROXY_SECRET?: string | undefined; TRUSTED_PROXY_HOPS?: string | undefined }): boolean {
+  if (!env.PROXY_SECRET) return false;
+  const hops = Number(env.TRUSTED_PROXY_HOPS ?? 0);
+  return !(Number.isInteger(hops) && hops >= 1);
 }
 
 /** Only JSON answers are passed back to the browser, so nothing the API or its libraries answer can run as a page on this site. */

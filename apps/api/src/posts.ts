@@ -1,15 +1,17 @@
-import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
-import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
+import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
-import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
 import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
 import { nothingCanStillPost } from './late-success.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { copyToPost, imagesOfDraft, mediaOfPosts, readPostMedia, refuseImages } from './media/post-media.js';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -115,7 +117,16 @@ function selectPosts(db: Reader) {
 /** One post of the account that is not canceled. A canceled one answers "not found", as a missing one does. */
 export async function readPost(db: Reader, accountId: string, id: string): Promise<Post | undefined> {
   const [row] = await selectPosts(db).where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])));
-  return row ? toPost(row) : undefined;
+  return row ? (await withMedia(db, [toPost(row)]))[0] : undefined;
+}
+
+/**
+ * Adds each post's images, and counts a change of the draft's images as "changed", as a change of its words is.
+ * A few reads for the whole list, however long it is.
+ */
+async function withMedia<T extends Pick<Post, 'id' | 'draftId' | 'network' | 'changed'>>(db: Reader, list: T[]): Promise<Array<T & { media: AttachedMedia[] }>> {
+  const found = await mediaOfPosts(db, list);
+  return list.map((post) => ({ ...post, media: found.get(post.id)?.media ?? [], changed: post.changed || (found.get(post.id)?.changed ?? false) }));
 }
 
 /** The draft's posts that are not canceled, one per social account (and one on the test network), oldest first. */
@@ -123,7 +134,7 @@ export async function readPostsOfDraft(db: Reader, accountId: string, draftId: s
   const rows = await selectPosts(db)
     .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
     .orderBy(asc(posts.createdAt), asc(posts.id));
-  return rows.map(toPost);
+  return withMedia(db, rows.map(toPost));
 }
 
 /** A draft's words for one network: its version for that network, else the shared words. */
@@ -177,9 +188,11 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
 /**
  * Why words cannot be posted on a network, as a sentence, or undefined when they can. The count is the network's own
  * (packages/connectors, rules); `textMax` is the account's own limit where it has one (a Mastodon server's).
+ * `images`: how many images the post goes out with on that network.
  */
-export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null): string | undefined {
-  if (text.trim() === '') return 'Write something first.';
+export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null, images = 0): string | undefined {
+  // Images and no words is a post; no words and no images is nothing to post.
+  if (text.trim() === '') return images > 0 ? undefined : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text, textMax);
@@ -219,7 +232,7 @@ export type ScheduleResult =
   /** A chosen place's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
   /** `more`: what to do, said after "Nothing was scheduled." */
-  | { kind: 'refused'; reason: string; more?: string };
+  | { kind: 'refused'; reason: string; outcome?: string | undefined; more?: string | undefined };
 
 /**
  * The sentence for a Schedule that wrote nothing, said the same way by the route, Approve all and an assistant's
@@ -271,7 +284,11 @@ export async function schedule(
   check?: CheckPlace,
   /** Scheduled by an AI assistant after the person's yes in the chat (assistant-posting.ts). Left out: the person. */
   by?: ScheduledBy,
+  /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
+  readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
+  const read = await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
+  if (read && 'refusal' in read) return { kind: 'refused', ...read.refusal };
   // The posts this press wrote, for the event sent once the press has committed.
   let scheduled: ScheduledPost[] = [];
   const result = await undoneAs(() =>
@@ -322,9 +339,14 @@ export async function schedule(
       ]);
       if (twice) return { kind: 'refused', ...twice };
       const words = await wordsOf(tx, draftId);
+      const images = await imagesOfDraft(tx, draftId);
       for (const place of due) {
-        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax);
+        // The draft's images for this network, by the rules the composer shows: a network that cannot take them
+        // is refused in words, never posted with the images quietly left off.
+        const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
+        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax, 'images' in pictured ? pictured.images.length : 0);
         if (reason) return { kind: 'refused', reason };
+        if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
       }
       if (input.publishAt !== 'now') {
         const reason = refuseTime(input.publishAt);
@@ -362,7 +384,7 @@ export async function schedule(
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOnce() });
           firstRefusal ??= refusal;
-          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
         if (due.length === 0 && firstRefusal) {
@@ -392,7 +414,7 @@ export async function schedule(
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))
+            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
           if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: 'not_yet' });
@@ -406,6 +428,9 @@ export async function schedule(
           .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold, ...(by ? { assistantId: by.assistantId } : {}) })
           .returning({ id: posts.id, publishAt: posts.publishAt, approvedAt: posts.approvedAt });
         if (!row) throw new Error('Insert returned no row.');
+        // The images are approved with the words: copied now, as `text` is.
+        const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
+        if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
         written.push(row.id);
         scheduled.push({ id: row.id, network: place?.network ?? null, publishAt: row.publishAt, approvedAt: row.approvedAt, assistantId: by?.assistantId ?? null, ...(waits ? { heldFor: hold.problem as 'needs_reconnecting' | 'account_cannot_post' } : {}) });
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
@@ -471,7 +496,7 @@ export async function checkPlaces(
       if (answer.kind === 'fits' && adds) earlier.push(place.network);
       answers.push({
         socialAccountId,
-        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
         ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
         ...(answer.kind === 'fits' && answer.monthUntil ? { monthUntil: answer.monthUntil.toISOString() } : {}),
@@ -531,26 +556,31 @@ export async function changeTime(
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<TimeChangeResult> => {
     const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
-    // The time it had, under the row's lock: the check decides, from the one plan read under the plan's lock, whether
-    // the new time is in the same plan month and so adds nothing to a plan's count.
-    const [before] = await tx.select({ publishAt: posts.publishAt }).from(posts).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still)).for('update');
+    // A waiting post, or one held ahead of its time for the plan: that hold is only the plan's count, which a new
+    // time may change (and the toast's Undo must be able to move back a post its move left held).
+    const heldForPlan = and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`);
+    const movable = and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), heldForPlan), still);
+    await tx.select({ id: posts.id }).from(posts).where(movable).for('update');
     const [row] = await tx
       .update(posts)
-      // A back-off wait from an earlier "not sent" belongs to the old time.
-      // A back-off wait, and a wait a network asked for, belong to the old time.
-      .set({ publishAt, notBefore: null, problem: null })
-      .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still))
-      .returning({ id: posts.id });
+      // A back-off wait, and a wait a network asked for, belong to the old time. A hold for the plan stays a hold:
+      // the settle after this change releases it if the plan covers it at its new time.
+      .set({ publishAt, notBefore: null, problem: sql`case when ${posts.status} = 'on_hold' then ${posts.problem} else null end` })
+      .where(movable)
+      .returning({ id: posts.id, status: posts.status });
     if (!row) {
       const post = await readPost(tx, accountId, id);
       if (!post) return { kind: 'not_found' };
-      if (ifPublishAt && post.state === 'scheduled') return { kind: 'changed_elsewhere', post };
+      if (ifPublishAt && (post.state === 'scheduled' || (post.state === 'on_hold' && post.problem === 'needs_plan' && new Date(post.publishAt).getTime() > Date.now()))) return { kind: 'changed_elsewhere', post };
       return { kind: 'too_late', post };
     }
-    const over = await overCount(tx, check, [id], false, undefined, before ? new Map([[id, before.publishAt]]) : undefined);
+    // Never refused for the plan's count of posts (decided 13 Dec 2026): after the change the plan covers the month's
+    // earliest posts, so a post moved past it waits for the plan (`settleAfterChange`). A network's own count of a
+    // day (X's daily cap) is still asked.
+    const over = await overCount(tx, check, [id], true);
     if (over) throw new Undone<TimeChangeResult>({ kind: 'refused', ...over });
     const post = (await readPost(tx, accountId, id))!;
-    await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
+    if (row.status === 'scheduled') await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
     return { kind: 'done', post };
   }));
 }
@@ -564,18 +594,40 @@ export type CancelResult =
   | { kind: 'not_found' }
   | { kind: 'too_late'; post: Post }
   /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
-  | { kind: 'not_yet' };
+  | { kind: 'not_yet' }
+  /** Failed as "not found" on a network that is read again first, and this caller did not read it (or not this post). */
+  | { kind: 'needs_read'; network: SocialNetwork };
 
-export async function cancel(db: Database, accountId: string, id: string): Promise<CancelResult> {
+/**
+ * A post that failed as "not found" on a network that can show a post late (`readAgainBeforeNewPost`, Mastodon) is
+ * set aside, by Schedule again or Move to drafts, only when the caller just read the network and it clearly did not
+ * have that post (`readAbsent`, the ids read-before-new-post.ts answers; Register 13 Dec 2026, 42). Any other such
+ * post stays: "not yet". By id, never a yes for the whole press: a post that failed as not found after the read
+ * began was not read.
+ */
+const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost);
+const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
+  if (READ_AGAIN_NETWORKS.length === 0) return sql`true`;
+  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+  return readAbsent.length > 0 ? sql`(not ${unread} or ${inArray(posts.id, [...readAbsent])})` : sql`not ${unread}`;
+};
+
+export async function cancel(db: Database, accountId: string, id: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))))
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
   if (!post) return { kind: 'not_found' };
-  return post.state === 'failed' || post.state === 'on_hold' ? { kind: 'not_yet' } : { kind: 'too_late', post };
+  if (post.state !== 'failed' && post.state !== 'on_hold') return { kind: 'too_late', post };
+  // Waiting 15 minutes does not help a post that only a read can release: the caller says so in its own words.
+  const [unread] = await db
+    .select({ network: posts.network })
+    .from(posts)
+    .where(and(ownPost(accountId, id), eq(posts.status, 'failed'), nothingCanStillPost, sql`not ${readOrNotNeeded(readAbsent)}`));
+  return unread?.network && unread.network !== 'test' ? { kind: 'needs_read', network: unread.network as SocialNetwork } : { kind: 'not_yet' };
 }
 
 export type SettleResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_unclear'; post: Post };
@@ -603,6 +655,50 @@ export async function settle(db: Database, accountId: string, id: string, posted
   return { kind: 'not_unclear', post };
 }
 
+export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_paused'; post: Post } | { kind: 'time_passed'; post: Post } | ({ kind: 'refused' } & Refusal);
+
+/**
+ * "Post as planned": the person's yes for a post Builtiz paused after a restore from a backup (restore-settle.ts). The
+ * post is scheduled again at its own time, with its job, in one transaction; only while that time is still ahead,
+ * since Builtiz never posts at a moment the person did not choose (then they pick a new time). A post whose social
+ * account is not connected stays on hold for that reason, and goes at the reconnect if that comes before its time.
+ * Only a post still paused changes: a second press, or two at once, find it done and queue nothing more.
+ * The plan and the network's counts are asked again, as for a post brought back: the restore's hold may have taken the
+ * place of one for the plan, and a post the plan does not cover must not read "Scheduled". Refused, it stays paused.
+ */
+export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string, check?: CheckPlace): Promise<PostAsPlannedResult> {
+  return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<PostAsPlannedResult> => {
+    // The social account first, shared, then the post: the order a reconnect takes them in (social-accounts.ts).
+    const [place] = await tx
+      .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem, restoredAt: posts.restoredAt })
+      .from(posts)
+      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+      .where(ownPost(accountId, id))
+      .for('share', { of: socialAccounts });
+    const waits = place !== undefined && place.status !== 'connected';
+    const waitsFor = place?.status === 'disconnected' ? 'disconnected' : place?.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
+    const [row] = await tx
+      .update(posts)
+      .set(waits ? { problem: waitsFor } : { status: 'scheduled', problem: null, notBefore: null })
+      .where(and(ownPost(accountId, id), eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'), sql`${posts.publishAt} > now()`))
+      .returning({ publishAt: posts.publishAt, socialAccountId: posts.socialAccountId });
+    if (row && !waits) {
+      const over = await overCount(tx, check, [id]);
+      if (over) throw new Undone<PostAsPlannedResult>({ kind: 'refused', ...over });
+      await queue.schedulePublish(id, laneOf({ socialAccountId: row.socialAccountId, accountId }), row.publishAt, executor);
+    }
+    const post = await readPost(tx, accountId, id);
+    if (!post) return { kind: 'not_found' };
+    if (row) return { kind: 'done', post };
+    // Pressed twice: the first press did it.
+    if (post.state === 'scheduled') return { kind: 'done', post };
+    // Pressed twice on an account that is not connected: the first press left it on hold for the account.
+    if (waits && place?.restoredAt && post.state === 'on_hold' && post.problem === waitsFor && Date.parse(post.publishAt) > Date.now()) return { kind: 'done', post };
+    if (post.state === 'on_hold' && post.problem === 'posting_paused') return { kind: 'time_passed', post };
+    return { kind: 'not_paused', post };
+  }));
+}
+
 export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | ({ kind: 'refused' } & Refusal);
 
 /**
@@ -620,7 +716,7 @@ export async function restore(
 ): Promise<RestoreResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<RestoreResult> => {
     const [canceled] = await tx
-      .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
+      .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, problem: posts.problem, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
       .from(posts)
       .innerJoin(drafts, and(eq(drafts.id, posts.draftId), isNull(drafts.deletedAt)))
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')))
@@ -649,13 +745,18 @@ export async function restore(
       .for('share', { of: socialAccounts });
     const waits = place !== undefined && place.status !== 'connected';
     const held = place?.status === 'disconnected' ? 'disconnected' : place?.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
+    // A post Builtiz paused after a restore comes back paused: Undo puts back what was, and only "Post as planned"
+    // is the person's yes to send it (restore-settle.ts).
+    const paused = canceled.problem === 'posting_paused';
     await tx
       .update(posts)
-      .set({ status: waits ? 'on_hold' : 'scheduled', problem: waits ? held : null, canceledAt: null })
+      .set({ status: waits || paused ? 'on_hold' : 'scheduled', problem: paused ? 'posting_paused' : waits ? held : null, canceledAt: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
-    const over = await overCount(tx, check, [id]);
+    // Undo never refuses for the plan's count of posts (decided 13 Dec 2026): the post is back, and the settle after
+    // it decides which posts the plan covers (`settleAfterChange`), which may leave this one waiting for the plan.
+    const over = await overCount(tx, check, [id], true);
     if (over) throw new Undone<RestoreResult>({ kind: 'refused', ...over });
-    if (!waits) await queue.schedulePublish(id, laneOf({ socialAccountId: canceled.socialAccountId, accountId }), canceled.publishAt, executor);
+    if (!waits && !paused) await queue.schedulePublish(id, laneOf({ socialAccountId: canceled.socialAccountId, accountId }), canceled.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
 }
@@ -683,9 +784,12 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
     const text = (await wordsOf(tx, row.draftId))(network);
-    const reason = refuseText(text, network, row.textMax);
+    const pictured = (await imagesOfDraft(tx, row.draftId))(network, text);
+    const reason = refuseText(text, network, row.textMax, 'images' in pictured ? pictured.images.length : 0);
     if (reason) return { kind: 'refused', reason };
+    if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    await copyToPost(tx, accountId, id, pictured.images);
     // New words may spend an allowance the old ones did not (a link added on X); the old words say whether they do.
     const over = await overCount(tx, check, [id], true, new Map([[id, row.text]]));
     if (over) throw new Undone<UpdateResult>({ kind: 'refused', ...over });
@@ -722,8 +826,12 @@ export async function changeSocialAccount(
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     const place = await readConnected(tx, accountId, socialAccountId);
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
-    const reason = refuseText(row.text, place.network, place.textMax);
+    // The post's images, as approved, must fit the new network too.
+    const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
+    const reason = refuseText(row.text, place.network, place.textMax, RULES[place.network].images ? pictures.length : 0);
     if (reason) return { kind: 'refused', reason };
+    const unfit = refuseImages(place.network, pictures, row.text);
+    if (unfit) return { kind: 'refused', ...unfit };
     // One account per post on a network that asks for it (X): the draft's other live posts count.
     const others = await tx
       .select({ id: socialAccounts.id, network: socialAccounts.network })
@@ -743,10 +851,14 @@ export async function changeSocialAccount(
     if (taken) return { kind: 'refused', reason: 'This post is already on that account.' };
     const [moved] = await tx
       .update(posts)
-      .set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null })
+      // The key is the post's on one account: the same account chosen again keeps it, so an earlier try that reached
+      // the network (a limit after it stored the post) is still found by it and never sent again (audit, 13 Dec).
+      .set({ socialAccountId: place.id, network: place.network, ...(place.id === row.socialAccountId ? {} : { postKey: null }), problem: null, notBefore: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
       .returning({ id: posts.id });
     if (moved) {
+      // A network's own copy of an image is the old account's: the new account uploads its own.
+      if (place.id !== row.socialAccountId) await tx.update(postMedia).set({ networkMediaId: null, networkMediaSavedAt: null }).where(eq(postMedia.postId, id));
       await queue.schedulePublish(id, laneOf({ socialAccountId: place.id, accountId }), row.publishAt, executor);
       // The draft now goes to the new account, and no longer to the old one unless another of its posts is there.
       await tx.insert(draftSocialAccounts).values({ draftId: draft.id, socialAccountId: place.id }).onConflictDoNothing();
@@ -826,7 +938,7 @@ export async function listPosts(
   const page = rows.slice(0, PAGE_SIZE);
   const last = page.at(-1);
   return {
-    posts: page.map(toSummary),
+    posts: await withMedia(db, page.map(toSummary)),
     total: total?.total ?? 0,
     next: rows.length > PAGE_SIZE && last ? encodeCursor(last) : null,
   };
@@ -838,7 +950,7 @@ export async function listPostsBetween(db: Reader, accountId: string, from: Date
     .where(and(eq(posts.accountId, accountId), gte(posts.publishAt, from), lt(posts.publishAt, to), inArray(posts.status, [...LIVE_POST_STATUSES])))
     .orderBy(asc(posts.publishAt), asc(posts.id))
     .limit(RANGE_LIMIT + 1);
-  return { posts: rows.slice(0, RANGE_LIMIT).map(toSummary), complete: rows.length <= RANGE_LIMIT };
+  return { posts: await withMedia(db, rows.slice(0, RANGE_LIMIT).map(toSummary)), complete: rows.length <= RANGE_LIMIT };
 }
 
 function toSummary(row: Row): PostSummary {
@@ -862,7 +974,7 @@ export type CancelDraftResult =
  * does not come back, so its failed post stays in Failed instead of being lost (Undo cannot bring a failed post
  * back). Posts that stay are answered.
  */
-export async function cancelDraft(db: Database, accountId: string, draftId: string): Promise<CancelDraftResult> {
+export async function cancelDraft(db: Database, accountId: string, draftId: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelDraftResult> {
   return inTransaction(db, async ({ db: tx }) => {
     const [draft] = await tx
       .select({ id: drafts.id })
@@ -886,7 +998,7 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
     const failed = await tx
       .update(posts)
       .set({ status: 'canceled', canceledAt: sql`now()` })
-      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, sql`not ${started}`))
+      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, readOrNotNeeded(readAbsent), sql`not ${started}`))
       .returning({ id: posts.id });
     const canceled = [...moved, ...failed].map((row) => row.id);
     const kept = await readPostsOfDraft(tx, accountId, draftId);
@@ -935,12 +1047,17 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     }
     const words = await wordsOf(tx, draftId);
     const networkOf = (row: { network: string }) => (row.network === 'fake' ? 'test' : (row.network as PostNetwork));
+    const images = await imagesOfDraft(tx, draftId);
     for (const row of waiting) {
-      const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax);
+      const pictured = images(networkOf(row), words(networkOf(row)));
+      const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax, 'images' in pictured ? pictured.images.length : 0);
       if (reason) return { kind: 'refused', reason };
+      if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     }
     for (const row of waiting) {
       await tx.update(posts).set({ text: words(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
+      const pictured = images(networkOf(row), words(networkOf(row)));
+      if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
     }
     const over = await overCount(tx, check, waiting.map((row) => row.id), true, new Map(waiting.map((row) => [row.id, row.text])));
     if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });

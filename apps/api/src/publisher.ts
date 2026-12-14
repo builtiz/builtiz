@@ -39,6 +39,22 @@ export interface PublisherDeps {
   holdFor?: (tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>;
   /** True once the worker is stopping: a publish its stop ends is not reported as a timeout. */
   stopping?: () => boolean;
+  /**
+   * Called once per account per sweep, after the change committed, when the sweeper stopped posts that were more than
+   * 24 hours late: the worker emails the account's owners (late-posts-email.ts). Left out: the app alone says so.
+   */
+  tellLate?: (late: LateTold) => Promise<unknown>;
+}
+
+/** What one sweep stopped for one account: posts put on hold as too late, posts failed after a day of "not sent", and posts it could not read for a day. */
+export interface LateTold {
+  accountId: string;
+  tooLate: number;
+  unreachable: number;
+  /** Posts still being checked 24 hours after their last try, handed to the person to settle. */
+  unclear: number;
+  /** Posts put on hold because their network kept asking Builtiz to wait (`limited_too_late`), by network. Absent when there are none; never counted in `tooLate`. */
+  limitedOn?: Record<string, number>;
 }
 
 export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';
@@ -51,12 +67,41 @@ export interface Claimed {
 /** Minutes to wait after each "not sent" outcome, then hourly (docs/architecture.md, "How a post goes out"). */
 export const BACKOFF_MINUTES = [1, 2, 5, 10, 20, 30, 60] as const;
 const CHECK_DELAY_MS = 60_000;
+/** How long after its moment a post on a social account can still be claimed. Later, the sweeper gives it a new moment. */
+export const LATE_MINUTES = 10;
+/** A post on a social account this late is never posted: it waits for the person, or fails (sweeper.ts). */
+export const TOO_LATE_HOURS = 24;
+
+/**
+ * What the claim takes: a post still `scheduled`, due by the database clock and past its `not_before` time. On a
+ * social account, also only at its moment (Register 13 Dec 2026, 18): within `LATE_MINUTES` of the later of its time
+ * and its `not_before`, and never more than `TOO_LATE_HOURS` after its time. A post that missed its moment is given a
+ * new one by the sweeper, 30 minutes behind the last on its social account, so a backlog of late posts never goes out
+ * in a burst: the jobs queued when the posts were scheduled all find nothing to claim. (Posts a network made wait
+ * until one time it named, such as LinkedIn's next day, still share that moment, as before.) A post on the test network, which posts
+ * nowhere, goes whenever it is due.
+ */
+const claimable = (postId: string) =>
+  and(
+    eq(posts.id, postId),
+    eq(posts.status, 'scheduled'),
+    lte(posts.publishAt, sql`now()`),
+    or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`)),
+    or(
+      isNull(posts.socialAccountId),
+      and(
+        sql`greatest(${posts.publishAt}, coalesce(${posts.notBefore}, ${posts.publishAt})) > now() - make_interval(mins => ${LATE_MINUTES})`,
+        sql`${posts.publishAt} > now() - make_interval(hours => ${TOO_LATE_HOURS})`,
+      ),
+    ),
+  );
 const RECORD_DEADLINE_MS = 9 * 60_000;
 
 /**
  * Step 1, the claim: one transaction moves the post out of `scheduled` only if it
- * is still scheduled, due by the database clock and past its not-before time, and
- * writes the attempt row. A second delivery, or a second worker, finds nothing.
+ * is still scheduled, due by the database clock, past its not-before time and, on a
+ * social account, at its moment (`claimable`), and writes the attempt row. A second
+ * delivery, or a second worker, finds nothing.
  */
 export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused' | 'on_hold'> {
   if (deps.paused?.()) return 'paused';
@@ -69,7 +114,7 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
       const [due] = await db
         .select()
         .from(posts)
-        .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled'), lte(posts.publishAt, sql`now()`), or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`))))
+        .where(claimable(postId))
         .for('update');
       if (!due) return 'skipped';
       if ((await deps.holdFor(db, due)) === 'needs_plan') {
@@ -86,14 +131,7 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
     const [post] = await db
       .update(posts)
       .set({ status: 'publishing', attempts: sql`${posts.attempts} + 1` })
-      .where(
-        and(
-          eq(posts.id, postId),
-          eq(posts.status, 'scheduled'),
-          lte(posts.publishAt, sql`now()`),
-          or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`)),
-        ),
-      )
+      .where(claimable(postId))
       .returning();
     if (!post) return 'skipped';
     const [attempt] = await db.insert(publishAttempts).values({ postId }).returning({ id: publishAttempts.id });
@@ -221,7 +259,9 @@ async function record(
           .update(posts)
           // The words the network holds, when an earlier try posted words the person changed afterwards.
           .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, ...(more.text !== undefined ? { text: more.text } : {}) })
-          .where(and(eq(posts.id, postId), inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[])))
+          // Also a post the restore's check held as not found while this send was still at the network (the settle
+          // step closed its try): the network's own answer wins, so the person is never asked to post it again.
+          .where(and(eq(posts.id, postId), or(inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[]), and(eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused')))))
           .returning({ postedAt: posts.postedAt });
         if (posted?.postedAt) report = () => reportPosted(deps.db, claimed.post, posted.postedAt!, claimed.attemptId);
         return 'posted';
@@ -323,16 +363,19 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed.
+ * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed, or on hold for the person when
+ * the post came back in a restore from a backup.
  * A read error throws, so the queue retries with growing waits.
- * `includeFailed` lets a later confirmation override a failed status.
+ * `includeFailed` lets a later confirmation override a failed status (the read before Schedule again,
+ * read-before-new-post.ts); a failed post the network clearly does not have answers `absent`, and stays failed.
  * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
+ * `found_after_change`: the network has the post, and its row was changed meanwhile so that it could not be marked.
  */
 export async function checkPost(
   deps: PublisherDeps,
   postId: string,
   options: { includeFailed?: boolean } = {},
-): Promise<'posted' | 'failed' | 'skipped'> {
+): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change'> {
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -354,9 +397,40 @@ export async function checkPost(
       .where(and(eq(posts.id, postId), inArray(posts.status, allowed)))
       .returning({ postedAt: posts.postedAt });
     if (posted?.postedAt) afterCommit(() => reportPosted(deps.db, post, posted.postedAt!, `check:${postId}`));
-    return 'posted';
+    if (posted) return 'posted';
+    // The network has the post, and this check marked nothing: the row changed while the network was read (another
+    // press set it aside or moved it to drafts, or another check settled it). Only a row that is Posted now answers
+    // "posted"; any other is said as it is, so no caller goes on as if this post were settled (review, 13 Dec).
+    const [now] = await deps.db.select({ status: posts.status }).from(posts).where(eq(posts.id, postId));
+    return now?.status === 'posted' ? 'posted' : 'found_after_change';
   }
-  if (post.status !== 'unconfirmed') return 'skipped';
+  // A failed post read again (`includeFailed`): the network answered, and the post is not there. Nothing changes.
+  if (post.status !== 'unconfirmed') return 'absent';
+  // A post the settle step of a restore sent to be checked (restore-settle.ts): "absent" is what the network says of
+  // the copy's words, key and social account, and the person may have changed any of them after the backup, or moved
+  // the post to drafts. So it is neither failed nor sent again: it waits on hold, and the person says what happens.
+  // Only for the restore's own check: once a try has gone out since, an absent answer means what it always does.
+  // Never a post on Builtiz's test network (no social account): it has no line or button for a pause.
+  if (post.restoredAt && post.socialAccountId) {
+    const held = await deps.db
+      .update(posts)
+      .set({ status: 'on_hold', problem: 'posting_paused', notBefore: null, lastError: 'Not found on the network after a restore from a backup.' })
+      .where(
+        and(
+          eq(posts.id, postId),
+          eq(posts.status, 'unconfirmed'),
+          sql`${posts.problem} is distinct from 'unclear'`,
+          // The mark is kept to the millisecond and a try's time to the microsecond: a try armed in the mark's own
+          // millisecond was before the restore, so "since" starts a millisecond after it.
+          sql`not exists (select 1 from ${publishAttempts} where ${publishAttempts.postId} = ${posts.id} and ${publishAttempts.armedAt} > ${posts.restoredAt} + interval '1 millisecond')`,
+        ),
+      )
+      .returning({ id: posts.id, at: sql<Date>`now()` });
+    if (held[0]) {
+      sendEvent(deps.db, post.accountId, 'post_on_hold', { post_id: postId, network: countedNetwork(post.network), reason: 'posting_paused' }, { seed: `restore:${postId}`, at: new Date(held[0].at) });
+      return 'on_hold';
+    }
+  }
   const failed = await deps.db
     .update(posts)
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })

@@ -356,6 +356,17 @@ function ApprovalRow({
             <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
           </div>
         ))}
+        {/* Its images, in the order they post: Approve all posts them too, so they are shown, each with its description as its name. */}
+        {draft.images && draft.images.length > 0 ? (
+          <ul aria-label={draft.images.length === 1 ? '1 image' : `${draft.images.length} images`} className="flex flex-wrap gap-1.5">
+            {draft.images.map((image, at) => (
+              <li key={image.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address */}
+                <img src={image.url} alt={image.description.trim() || `Image ${at + 1}, no description`} loading="lazy" className="size-16 rounded-md border border-border object-cover" />
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {draft.socialAccountIds.length > 0 ? (
           accounts === null ? (
             <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>

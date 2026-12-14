@@ -22,6 +22,25 @@ export interface CountFunction {
  */
 export type TextCount = 'seen' | 'code-points' | CountFunction;
 
+/** A network's rules for the images of one post. */
+export interface ImageRules {
+  /** The most images one post takes. A draft with more sends this network its first ones, or the ones the person picks. */
+  max: number;
+  /** The most bytes of one image. Builtiz makes a stored image smaller to fit when the post is prepared. */
+  maxBytes: number;
+  /** The most characters of one image's description (the network's "alt text"), counted as a person sees them. Null: the network shows none. */
+  descriptionMax: number | null;
+  /** The most characters of the words when the post has images, where that differs (Telegram's caption: 1,024). */
+  textMaxWithImages?: number;
+  /** An animated GIF: `no` not taken, `alone` only as the post's one image (X), `any` like a photo. */
+  gif: 'no' | 'alone' | 'any';
+  /**
+   * How long the network keeps an upload that no post uses yet, in seconds, as its documentation states it, less a
+   * margin. A retry within it uses the saved upload again. Left out: the network states none, so every try uploads again.
+   */
+  keptSeconds?: number;
+}
+
 export interface NetworkRules {
   /** The name people see. */
   name: string;
@@ -37,6 +56,11 @@ export interface NetworkRules {
      */
     countNote?: { words: string; when: (text: string) => boolean };
   };
+  /**
+   * What the network takes of images. Left out: Builtiz does not send images there yet, and a post with images is
+   * not scheduled to it. Each network adds its own, read from its documentation, when its images are built.
+   */
+  images?: ImageRules;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
@@ -77,6 +101,12 @@ export interface NetworkRules {
    * try is read for (Threads can store a post and still answer with a limit).
    */
   refusesBeforeWriting?: boolean;
+  /**
+   * The network can show a post some time after it stored it (a Mastodon server that is behind): a read a minute
+   * after a lost answer may say "not there" of a post that is. Before a post failed as not found is replaced by a new
+   * one, with a new key, the network is read once more (Register 13 Dec 2026, 27).
+   */
+  readAgainBeforeNewPost?: boolean;
   /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
   signInWaitMinutes?: number;
   /**

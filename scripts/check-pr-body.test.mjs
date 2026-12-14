@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BLOCKED } from './check-names.mjs';
 import { isSiteFile, problems, readable, section } from './check-pr-body.mjs';
 
 const template = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
@@ -116,10 +115,13 @@ test('a claude.ai link other than a session link fails anywhere in the title or 
 });
 
 test("the founder's name fails in the title and in the description, comments included", () => {
-  for (const name of BLOCKED) {
-    assert.match(problems({ body: scope, title: `Fix from ${name}`, files: [] }).join('\n'), /No personal name/);
-    assert.match(problems({ body: `${scope}\n<!-- ${name.toUpperCase()} -->`, files: [] }).join('\n'), /No personal name/);
+  // Stand-in words: the real ones are in no file (docs/public-repo.md).
+  const names = ['Zorbulan', 'Quettle'];
+  for (const name of names) {
+    assert.match(problems({ body: scope, title: `Fix from ${name}`, files: [], names }).join('\n'), /No personal name/);
+    assert.match(problems({ body: `${scope}\n<!-- ${name.toUpperCase()} -->`, files: [], names }).join('\n'), /No personal name/);
   }
+  assert.deepEqual(problems({ body: `${scope}\nZorbulan`, files: [], names: [] }), []);
 });
 
 test('a section ends at the next heading of level 1 or 2, not at a level 3 one', () => {
