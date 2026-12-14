@@ -155,9 +155,12 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
     // A stored image, for its owner's screen: passed back as that image and nothing else, kept by this browser only.
-    if (plan.answers === 'image' && upstream.status === 200 && isStoredImage(upstream.headers.get('content-type'))) {
+    // A post's image for the network fetching it: the same, and kept by nobody, so its address ends with the send.
+    if ((plan.answers === 'image' || plan.answers === 'post-image') && upstream.status === 200 && isStoredImage(upstream.headers.get('content-type'))) {
       passed.set('content-type', upstream.headers.get('content-type')!.trim().toLowerCase());
-      passed.set('cache-control', 'private, max-age=3600');
+      passed.set('cache-control', plan.answers === 'post-image' ? 'no-store' : 'private, max-age=3600');
+      const length = upstream.headers.get('content-length');
+      if (plan.answers === 'post-image' && length && /^\d{1,10}$/.test(length)) passed.set('content-length', length);
       passed.set('content-disposition', 'inline');
       return new Response(upstream.body, { status: 200, headers: passed });
     }
@@ -171,4 +174,4 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   }
 }
 
-export { forward as GET, forward as POST, forward as PATCH, forward as PUT, forward as DELETE };
+export { forward as GET, forward as HEAD, forward as POST, forward as PATCH, forward as PUT, forward as DELETE };

@@ -27,6 +27,7 @@ import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
+import { postImageAddress } from './media/post-images.js';
 import { storageFromEnv } from './media/storage.js';
 
 /**
@@ -94,6 +95,9 @@ async function main(): Promise<void> {
   // Read before the first post is taken: a post with images reads its files from here.
   const storage = storageFromEnv();
   networks.storage = storage;
+  // Threads fetches a post's images from the web app's address, which passes the call to the API.
+  if (appUrl && /^https?:\/\/[^/]+$/.test(appUrl) && networks.keys) networks.imageAddress = postImageAddress(new URL(appUrl).origin, networks.keys);
+  else if (storage) console.log('[worker] APP_URL (with no path) or TOKEN_KEYS is not set: posts with images wait for Threads, which fetches them from that address');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
   // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
