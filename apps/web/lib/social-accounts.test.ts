@@ -633,7 +633,7 @@ describe('a post Builtiz was more than 24 hours late with', () => {
 
   it('failed for an image the network did not take, it names the network and asks to change it', () => {
     const failed = post({ network: 'telegram', state: 'failed', problem: 'image_refused', socialAccount: { id: 't', network: 'telegram', handle: 'news', name: '', state: 'connected' } });
-    expect(postLine(failed).words).toBe("Telegram didn't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again.");
+    expect(postLine(failed).words).toBe("Telegram can't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again.");
   });
 
   it('failed for images the network does not take, it says Builtiz\'s rule, never that the network refused', () => {

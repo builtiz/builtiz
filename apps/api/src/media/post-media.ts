@@ -32,7 +32,7 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
     case 'gif_not_alone':
       return { reason: `On ${name}, a GIF must be the only image.`, more: `Choose the images for ${name}.` };
     case 'shape_not_taken':
-      return { reason: `Image ${problem.position} is too long and narrow for ${name}.`, more: `${name} takes a picture up to ${problem.max} times as long as it is wide. Choose other images for ${name}.` };
+      return { reason: `Image ${problem.position} is too long and narrow for ${name}.`, more: `${name} takes an image whose long side is at most ${problem.max} times its short side. Choose other images for ${name}.` };
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return { reason: over === 1 ? `Cut 1 character to post this with images on ${name}.` : `Cut ${over.toLocaleString('en-US')} characters to post this with images on ${name}.`, more: `${name} takes ${problem.max.toLocaleString('en-US')} characters with images.` };
