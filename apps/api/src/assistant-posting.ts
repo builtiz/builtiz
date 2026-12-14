@@ -52,6 +52,8 @@ export interface PostingDeps {
   log?: (message: string) => void;
   /** After a change to the account's waiting posts has committed: the plan's settle (`settleAfterChange`). Never throws. */
   changed?: (accountId: string) => Promise<unknown>;
+  /** The same settle for schedule_post and post_now, which answer what they know: false when it did not run to its end in the request. */
+  settled?: (accountId: string) => Promise<boolean>;
 }
 
 export interface ToolAnswer {
@@ -304,15 +306,16 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   switch (result.kind) {
     case 'created': {
       // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
-      await deps.changed?.(assistant.accountId);
+      const ran = deps.settled ? await deps.settled(assistant.accountId) : (await deps.changed?.(assistant.accountId), true);
       // The settle may have put one of these posts on hold for the plan, or sent a held one back to waiting: the
-      // answer, and the one kept for the same call again, say the posts as they stand after it.
-      if (deps.changed) {
+      // answer, and the one kept for the same call again, say the posts as they stand after it. A settle that did
+      // not run to its end proves nothing: the answer then says the plan is still being checked, never "Scheduled".
+      if (deps.settled || deps.changed) {
         const after = await readPostsOfDraft(db, assistant.accountId, draft.id);
         const settled = writtenPosts.map((post) => after.find((one) => one.id === post.id) ?? post);
-        if (settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
+        if (!ran || settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
           writtenPosts = settled;
-          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl);
+          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, !ran);
           if (storedAs) await db.update(assistantActions).set({ answer: stored }).where(eq(assistantActions.id, storedAs));
         }
       }
@@ -345,7 +348,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
 }
 
 /** The answer for posts just written: when, where, and what waits on hold or was left out. */
-function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string): ToolAnswer {
+function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string, planUnchecked = false): ToolAnswer {
   const going = written.filter((post) => post.state === 'scheduled');
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
@@ -353,7 +356,15 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)));
   const parts: string[] = [];
   const draftLink = `${appUrl}/drafts/${first.draftId}`;
-  if (going.length > 0) {
+  if (going.length > 0 && planUnchecked) {
+    // The plan's settle yielded to another change: whether the plan covers these posts is not known yet.
+    const undo = emails ? 'Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then.' : 'The person can unschedule it in Builtiz until then.';
+    parts.push(
+      now
+        ? `Builtiz is still checking the person's plan for this post on ${where(going)}: it posts at ${cityClock(at, timeZone)} if the plan covers it, and waits on hold if not. Nothing is posted yet. Read it with get_post before you tell the person it will post. ${undo} ${draftLink}`
+        : `Builtiz is still checking the person's plan for this post on ${where(going)}: it is written for ${cityTime(at, timeZone)}, and waits on hold if the plan does not cover it. Read it with get_post before you tell the person it is scheduled. ${undo}`,
+    );
+  } else if (going.length > 0) {
     // Said before the email is sent: "is emailing", never "emailed", and the way to stop it in Builtiz too.
     parts.push(
       now
@@ -384,6 +395,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
     data: {
       posts: written.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
       leftOut: leftOut.map((left) => ({ socialAccountId: left.socialAccountId, reason: left.reason })),
+      ...(planUnchecked && going.length > 0 ? { planCheck: 'pending' } : {}),
       link: `${appUrl}/drafts/${first.draftId}`,
     },
   };

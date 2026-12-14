@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, inTransaction, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -735,7 +735,7 @@ describe('email notices off (the account\'s setting)', () => {
   });
 });
 
-describe('unschedule_post', () => {
+describe('with plans on', () => {
   it('with plans on, schedule_post that replaces a post in a full plan month frees its place: the post held for the plan goes back to waiting', async () => {
     await api.close();
     const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
@@ -807,6 +807,33 @@ describe('unschedule_post', () => {
     expect(await livePosts(draft.id)).toHaveLength(1);
   });
 
+  it('with plans on, a settle that yields is never answered "Scheduled": Builtiz is still checking the plan, and the assistant is told to read the post', async () => {
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 }, networks });
+    const { person, social, claude, draft } = await ready();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${person.accountId}=free` });
+    const [other] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
+    const [waiting] = await handle.db
+      .insert(posts)
+      .values({ accountId: person.accountId, draftId: other!.id, text: 'another post', publishAt: new Date(Date.now() + 2 * 3_600_000), socialAccountId: social, network: 'bluesky', status: 'scheduled' })
+      .returning();
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 4 * 3_600_000).toISOString() };
+    // Another change holds one of the account's posts for as long as the call runs: the settle yields each time.
+    const done = await inTransaction(handle.db, async ({ db: tx }) => {
+      await tx.select().from(posts).where(eq(posts.id, waiting!.id)).for('update');
+      return tool(claude.token, 'schedule_post', args);
+    });
+    expect(done.isError, done.text).toBe(false);
+    const first = done.text.split('\n')[0]!;
+    expect(first).toMatch(/^Builtiz is still checking the person's plan for this post on @ada\.test on Bluesky: it is written for .+, and waits on hold if the plan does not cover it\. Read it with get_post before you tell the person it is scheduled\. The person can unschedule it in Builtiz until then\.$/);
+    expect(first).not.toContain('Scheduled for');
+    expect(done.data.planCheck).toBe('pending');
+    expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+});
+
+describe('unschedule_post', () => {
   it("with plans on, a place an assistant's unschedule or an Undo link frees sends the next post held for the plan back to waiting", async () => {
     // Its own API, with billing on and this person on Free: 15 posts a plan month on networks other than X.
     await api.close();

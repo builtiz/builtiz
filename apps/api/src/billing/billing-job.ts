@@ -916,22 +916,35 @@ export async function settleAfterChange(
   accountId: string,
   later: { tries: number; everyMs: number } = { tries: 5, everyMs: 2_000 },
 ): Promise<string[]> {
+  return (await settleAfterChangeKnown(deps, accountId, later)).changed;
+}
+
+/**
+ * `settleAfterChange`, for a caller that must not say more than it knows: `settled` is false when the settle did not
+ * run to its end in the request (it yielded to another change and a later try has it, or it failed), so the posts as
+ * read may still be put on hold.
+ */
+export async function settleAfterChangeKnown(
+  deps: { db: Database; queue: Pick<Queue, 'schedulePublish'>; billing: Billing | undefined },
+  accountId: string,
+  later: { tries: number; everyMs: number } = { tries: 5, everyMs: 2_000 },
+): Promise<{ changed: string[]; settled: boolean }> {
   const { billing } = deps;
-  if (!billing || (billing.accounts && !billing.accounts.includes(accountId))) return [];
+  if (!billing || (billing.accounts && !billing.accounts.includes(accountId))) return { changed: [], settled: true };
   const settle = () => settleChanges({ db: deps.db, queue: deps.queue, billing }, accountId);
   const yielded = (error: unknown) => error instanceof ProviderError && error.kind === 'retry';
   try {
-    return (await overAMoment({}, settle)).changed;
+    return { changed: (await overAMoment({}, settle)).changed, settled: true };
   } catch (error) {
     if (!yielded(error)) {
       reportError(error, { where: 'api', route: 'billing' });
-      return [];
+      return { changed: [], settled: false };
     }
     const waiting = settlingLater.get(accountId);
     // A later try is on its way: it must run after this change too.
     if (waiting) {
       waiting.again = true;
-      return [];
+      return { changed: [], settled: false };
     }
     const mine = { again: false };
     settlingLater.set(accountId, mine);
@@ -957,7 +970,7 @@ export async function settleAfterChange(
       timer.unref();
     };
     again();
-    return [];
+    return { changed: [], settled: false };
   }
 }
 

@@ -72,6 +72,12 @@ function said(
   }
   if (leftOut.problem === 'allowance_used') {
     const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
+    if (leftOut.planCount) {
+      const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
+      if (from) return { fact: `Your plan does not cover more ${name} posts with links from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
+      if (until) return { fact: `Your plan does not cover more ${name} posts with links until ${until}, so ${outcome}.`, action: `${without}, or choose a later time.` };
+      return { fact: `Your plan does not cover more ${name} posts with links in this post's month, so ${outcome}.`, action: `${without}, or choose a later time.` };
+    }
     if (from) return { fact: `${account} has no ${name} posts with links left from ${from} to ${until}, so this will not post there.`, action: `${without}, or choose an earlier or later time.` };
     if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
     return { fact: `${account} used all its ${name} posts with links for this post's month, so this will not post there.`, action: `${without}, or choose a later time.` };

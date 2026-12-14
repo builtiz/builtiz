@@ -394,7 +394,7 @@ describe('plans through the API and the worker', () => {
       { socialAccountId: two, leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 }, planUses: { used: 25, of: 150 }, monthUntil: utcNext(at).toISOString() },
     ]);
     await seed(maya, one, 'x', 1, at, { text: () => 'one more https://builtiz.com' });
-    expect((await check(maya, made.id, [{ socialAccountId: two, text: 'see builtiz.com' }], at))[0]).toMatchObject({ leftOut: { problem: 'allowance_used' } });
+    expect((await check(maya, made.id, [{ socialAccountId: two, text: 'see builtiz.com' }], at))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', planCount: true } });
     // 150 posts in the month in all: the second account's next post is the plan's 151st.
     await seed(maya, one, 'x', 125, at, { stepMs: 3 * 3_600_000 });
     expect((await check(maya, made.id, [{ socialAccountId: two, text: 'no link' }], at))[0]).toMatchObject({ leftOut: { problem: 'plan_used' } });
@@ -633,6 +633,12 @@ describe('plans through the API and the worker', () => {
       reason: 'You have no X posts with links left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
       more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
+    // The plan's count of posts with links (plans on): the plan's words, as for its posts.
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until, planCount: true }, false, false, { timeZone: LA, now })).toEqual({
+      reason: 'Your plan does not cover more X posts with links until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
+    });
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until: null, planCount: true }, false, false, { timeZone: LA, now }).reason).toBe("Your plan does not cover more X posts with links in this post's month.");
     // No zone yet (Register 11 Dec, 10): universal time, named.
     expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan does not cover more posts until Mon, Dec 14, 5:30 PM (universal time).');
     // No day known: the post's own month, never "this month".

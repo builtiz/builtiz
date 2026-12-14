@@ -13,6 +13,9 @@ describe('the check before Schedule', () => {
   });
 
   it('says why an account is left out, with the fix, and what a post uses of the allowance', () => {
+    // The plan's count (plans on): the plan's words, never the account's.
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null, planCount: true }, '@maya')).toBe("Your plan does not cover more X posts with links in this post's month, so this will not post on X. Remove the link, or choose a later time.");
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: '2026-12-01T00:00:00.000Z', planCount: true }, '@maya', false, { zone: 'America/Los_Angeles', now: Date.parse('2026-11-20T12:00:00.000Z') })).toBe('Your plan does not cover more X posts with links until Mon, Nov 30, 4:00 PM, so this will not post on X. Remove the link, or choose a later time.');
     expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. Remove the link, or choose a later time.");
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya')).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
     expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links.');
