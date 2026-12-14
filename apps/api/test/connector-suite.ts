@@ -59,17 +59,34 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-/** What the shared image cases need from a network that takes images, besides the `Harness` itself. */
-export interface ImageHarness {
-  /** How many image uploads the network took in so far. */
+/**
+ * What the shared image cases need from a network that takes images, besides the `Harness` itself. Two kinds:
+ * - a network with an upload of its own before the create (Bluesky): `failNextUpload` and `forgetUploads`;
+ * - a network that takes the files inside the create itself (Telegram, Discord: `inCreate`), where nothing is
+ *   uploaded before the arm and nothing is kept for a retry: `refuseNextImage` instead.
+ */
+export type ImageHarness = {
+  /** How many images the network took in so far: uploads, or images inside creates it stored. */
   uploads(): number;
-  /** The image descriptions the network holds for this post, in the post's order; undefined when it holds no such post. */
+  /**
+   * The image descriptions the network holds for this post, in the post's order; undefined when it holds no such
+   * post. A network that shows no descriptions (`descriptionMax: null`) answers an empty one for each image it holds.
+   */
   descriptions(post: { postKey: string | null; text: string }): string[] | undefined;
-  /** The next upload fails, and the network keeps nothing of it. */
-  failNextUpload(): void;
-  /** The next create is refused because the network no longer has an upload it was given; it writes nothing. */
-  forgetUploads(): void;
-}
+} & (
+  | {
+      inCreate?: false;
+      /** The next upload fails, and the network keeps nothing of it. */
+      failNextUpload(): void;
+      /** The next create is refused because the network no longer has an upload it was given; it writes nothing. */
+      forgetUploads(): void;
+    }
+  | {
+      inCreate: true;
+      /** The next create is refused for its image's size, and the network writes nothing. */
+      refuseNextImage(): void;
+    }
+);
 
 export async function blueskyHarness(): Promise<Harness> {
   const stand = await startBlueskyStandIn();
@@ -560,7 +577,9 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         await handle.db.insert(postMedia).values({ postId: id, mediaId: file.id, position, description: `Image ${position + 1}` });
         stored.push(file);
       }
-      return { id, files: stored, descriptions: stored.map((_, at) => `Image ${at + 1}`) };
+      // What the network holds: the descriptions, or an empty one per image where the network shows none.
+      const noneShown = harness.connector.rules.images?.descriptionMax === null;
+      return { id, files: stored, descriptions: stored.map((_, at) => (noneShown ? '' : `Image ${at + 1}`)) };
     }
     const savedUploads = (id: string) => handle.db.select().from(postMedia).where(eq(postMedia.postId, id)).orderBy(asc(postMedia.position));
     /** The next try, now: what the queue does when the wait is over. */
@@ -572,6 +591,14 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       if (!harness.images) throw new Error(`${name}: the image cases need \`images\` on the harness (connector-suite.ts, at the top).`);
       return harness.images;
     };
+    /** The harness of a network with an upload of its own before the create. */
+    const uploadsFirst = () => {
+      const images = imagesOf();
+      if (images.inCreate) throw new Error(`${name} takes its files inside the create: this case is for a network that uploads first.`);
+      return images;
+    };
+    /** True for a network that takes the files inside the create (Telegram, Discord). */
+    const inCreate = () => imagesOf().inCreate === true;
 
     it('says whether it takes images as its rules do, so the image cases run exactly where Builtiz sends images', async () => {
       await start();
@@ -606,10 +633,12 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(fallback.calls).toBe(0);
     });
 
-    it('images: an upload that fails sends nothing, the try is never armed, and the next try posts once', async () => {
+    it('images: an upload that fails sends nothing, the try is never armed, and the next try posts once', async (test) => {
       const account = await start();
+      // Files inside the create: nothing is uploaded before the arm (the case below is theirs).
+      if (inCreate()) return test.skip();
       const post = await newImagePost(account, 2);
-      imagesOf().failNextUpload();
+      uploadsFirst().failNextUpload();
       expect(await publishPost(deps, post.id)).toBe('not_sent');
       expect(harness.creates()).toBe(0);
       expect(harness.records(await row(post.id))).toBe(0);
@@ -676,10 +705,26 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect([harness.creates(), harness.records(after)]).toEqual([1, 0]);
     });
 
-    it('images: a create refused for an upload the network no longer has sends nothing; the next try uploads again and posts once', async () => {
+    it('images: a create refused for an image it will not take fails the post saying so, and nothing is sent again', async (test) => {
       const account = await start();
+      const images = imagesOf();
+      if (!images.inCreate) return test.skip();
       const post = await newImagePost(account, 2);
-      imagesOf().forgetUploads();
+      images.refuseNextImage();
+      expect(await publishPost(deps, post.id)).toBe('failed');
+      const after = await row(post.id);
+      expect(after).toMatchObject({ status: 'failed', problem: 'image_too_large' });
+      expect([harness.creates(), images.uploads(), harness.records(after)]).toEqual([1, 0, 0]);
+      expect(await publishPost(deps, post.id)).toBe('skipped');
+      expect(harness.creates()).toBe(1);
+    });
+
+    it('images: a create refused for an upload the network no longer has sends nothing; the next try uploads again and posts once', async (test) => {
+      const account = await start();
+      // Files inside the create: no upload is kept, so none can be forgotten.
+      if (inCreate()) return test.skip();
+      const post = await newImagePost(account, 2);
+      uploadsFirst().forgetUploads();
       expect(await publishPost(deps, post.id)).toBe('not_sent');
       expect(await row(post.id)).toMatchObject({ status: 'scheduled' });
       expect(harness.records(await row(post.id))).toBe(0);
@@ -699,14 +744,15 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const post = await newImagePost(account, 2);
       harness.next('limited');
       expect(await publishPost(deps, post.id)).toBe('limited');
-      expect(imagesOf().uploads()).toBe(2);
+      // Files inside the create: the network that made Builtiz wait stored none of them.
+      expect(imagesOf().uploads()).toBe(inCreate() ? 0 : 2);
       const keeps = Boolean(harness.connector.rules.images?.keptSeconds);
       // Where the network keeps an upload for a time, what it called each is saved before the create; where it
       // states no time (Bluesky), nothing is saved.
       expect((await savedUploads(post.id)).map((one) => one.networkMediaId !== null && one.networkMediaSavedAt !== null)).toEqual([keeps, keeps]);
       expect(await again(post.id)).toBe('posted');
       const sent = await row(post.id);
-      expect(imagesOf().uploads()).toBe(keeps ? 2 : 4);
+      expect(imagesOf().uploads()).toBe(keeps || inCreate() ? 2 : 4);
       expect([harness.creates(), harness.records(sent)]).toEqual([2, 1]);
       expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
     });

@@ -36,7 +36,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
                 role="columnheader"
                 scope="col"
                 abbr={column.label}
-                className={`px-3.5 pt-4 pb-3.5 align-bottom font-normal not-first-of-type:border-l max-[359px]:px-2.5 md:border-l-0 md:px-0 md:pt-7 md:pb-6 md:not-first-of-type:border-l-0 ${RULE}`}
+                className={`px-3.5 pt-4 pb-3.5 align-bottom font-normal not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-l-0 md:px-0 md:pt-7 md:pb-6 md:not-first-of-type:border-l-0 ${RULE}`}
               >
                 <span className="block text-lead font-semibold md:text-title md:text-ink-secondary">{column.label}</span>
                 <span className="mt-0.5 block text-heading font-bold tracking-[-0.03em] tabular-nums lining-nums min-[375px]:text-hero-phone md:text-hero">
@@ -59,7 +59,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
               <th
                 role="rowheader"
                 scope="row"
-                className={`col-span-3 bg-background px-3.5 py-2.5 align-top text-lead font-semibold text-balance max-[359px]:px-2.5 md:border-t md:bg-transparent md:py-5 md:pr-8 md:pl-0 md:text-title ${RULE}`}
+                className={`col-span-3 bg-background px-3.5 py-2.5 align-top text-lead font-semibold text-balance max-[22.5rem]:px-2.5 md:border-t md:bg-transparent md:py-5 md:pr-8 md:pl-0 md:text-title ${RULE}`}
               >
                 {row.name}
                 {row.note ? <span className="mt-0.5 block text-body font-normal text-ink-secondary">{row.note}</span> : null}
@@ -68,7 +68,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
                 <td
                   key={columns[index]?.name ?? index}
                   role="cell"
-                  className={`px-3.5 py-3.5 align-top not-first-of-type:border-l max-[359px]:px-2.5 md:border-t md:px-0 md:py-5 md:not-first-of-type:border-l-0 ${RULE}`}
+                  className={`px-3.5 py-3.5 align-top not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-t md:px-0 md:py-5 md:not-first-of-type:border-l-0 ${RULE}`}
                 >
                   <span className={`block text-title tabular-nums lining-nums min-[375px]:text-step md:text-display ${cell.none ? 'text-muted-foreground' : 'font-semibold'}`}>{cell.value}</span>
                   <span className={`mt-0.5 block text-body text-balance ${cell.none ? 'text-muted-foreground' : 'text-ink-secondary'}`}>{cell.unit}</span>

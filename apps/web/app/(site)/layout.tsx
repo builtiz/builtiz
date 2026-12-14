@@ -5,8 +5,9 @@ import { SiteBar } from '@/components/site/site-bar';
 import { SiteAnalytics } from '@/components/site/site-analytics';
 import { SiteFooter } from '@/components/site/site-footer';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
-import { sitemapPaths } from '@/lib/site-crawl';
+import { sitemapPaths } from '@/lib/site-map';
 import { readSiteSettings } from '@/lib/site-host';
+import { SITE_NAME, TITLE_TEMPLATE } from '@/lib/site-seo';
 
 /**
  * The public pages (builtiz.com). They live at the inner address `/site` (lib/site-host.ts), because the app already
@@ -36,6 +37,9 @@ const text = Figtree({ subsets: ['latin'], display: 'swap', variable: '--font-fi
 export const metadata: Metadata = {
   // Links and previews name the site's own address, never the inner one.
   metadataBase: site.siteHost ? new URL(`https://${site.siteHost}`) : undefined,
+  // Every page's title through the one template its link card uses too (lib/site-seo.ts `fullTitle`), so the two never
+  // differ; a title set whole (the home page's, or one that names Builtiz) passes it.
+  title: { default: SITE_NAME, template: TITLE_TEMPLATE },
 };
 
 /** The app's sign-in, on the app's host when it has one. */
