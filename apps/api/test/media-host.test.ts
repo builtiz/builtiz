@@ -361,6 +361,19 @@ describe('a photo TikTok would not take is fitted: a JPEG within 1080 and 20 MB 
     expect((await onHost('get', pathOf(address(post.id, file.id))).set('range', `bytes=${body.length}-`)).status).toBe(416);
   });
 
+  it('several fetches at once each get the whole fitted photo, the same bytes (one made, kept for the pull)', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
+    const path = pathOf(address(post.id, file.id));
+    const answers = await Promise.all([1, 2, 3].map(() => onHost('get', path).buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    })));
+    expect(answers.map((one) => one.status)).toEqual([200, 200, 200]);
+    expect(answers[1]!.body).toEqual(answers[0]!.body);
+    expect(answers[2]!.body).toEqual(answers[0]!.body);
+  });
+
   it('a JPEG within what TikTok takes is served as stored', async () => {
     const stored = await sharp({ create: { width: 1080, height: 720, channels: 3, background: '#123' } }).jpeg().toBuffer();
     const { post, file } = await postWithFile({ contentType: 'image/jpeg', bytes: stored, width: 1080, height: 720 });

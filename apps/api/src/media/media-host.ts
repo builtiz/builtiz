@@ -147,6 +147,7 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     throw new Error('MEDIA_HOST needs the storage settings and TOKEN_KEYS: without them it could serve nothing.');
   }
   const reading = new Map<string, number>();
+  const fitted = fittedPhotos();
   const nothing = (response: Response) => {
     if (response.headersSent) return;
     response.status(404).setHeader('content-length', '0');
@@ -192,8 +193,9 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     try {
       // A read lasts until the address ends (and a little more for the last bytes), however slowly it is read.
       const ends = AbortSignal.timeout(Math.max(0, found.endsAt - Date.now()) + READ_MARGIN_MS);
-      if (found.fit) await sendFitted(deps.storage!, request, response, found, found.fit);
-      else await send(deps.storage!, request, response, found, AbortSignal.any([stop.signal, ends]));
+      const signal = AbortSignal.any([stop.signal, ends]);
+      if (found.fit) await sendFitted(deps.storage!, request, response, found, found.fit, fitted, fileId, signal);
+      else await send(deps.storage!, request, response, found, signal);
     } finally {
       const left = (reading.get(fileId) ?? 1) - 1;
       if (left > 0) reading.set(fileId, left);
@@ -254,27 +256,76 @@ async function send(storage: Storage, request: Request, response: Response, foun
   });
 }
 
+/** Fitted photos kept in memory, by file and the mark of its bytes, up to this many bytes in all. */
+const FITTED_KEPT_BYTES = 64 * 1024 * 1024;
+
+type Made = Uint8Array | null | 'left';
+
+/**
+ * Each fitted photo is made once and kept while its addresses may be fetched (the pull window), so a network's second
+ * fetch or a range costs no second conversion, and two fetches at once share one. The oldest go first past the cap; a
+ * restart or a second copy of the API makes them again, the same way, so nothing depends on the cache.
+ */
+function fittedPhotos() {
+  const kept = new Map<string, { made: Promise<Made>; bytes: number; at: number }>();
+  let total = 0;
+  const drop = (key: string) => {
+    const entry = kept.get(key);
+    if (!entry) return;
+    total -= entry.bytes;
+    kept.delete(key);
+  };
+  return (key: string, make: () => Promise<Made>): Promise<Made> => {
+    const now = Date.now();
+    for (const [old, entry] of kept) if (now - entry.at > MEDIA_PULL_WINDOW_MS) drop(old);
+    const there = kept.get(key);
+    if (there) return there.made;
+    const entry = { made: make(), bytes: 0, at: now };
+    kept.set(key, entry);
+    entry.made.then(
+      (bytes) => {
+        // Nothing made (a file that changed or could not be opened, or a fetch that left first): kept for no one.
+        if (!bytes || bytes === 'left' || kept.get(key) !== entry) return void drop(key);
+        entry.bytes = bytes.length;
+        total += bytes.length;
+        for (const old of kept.keys()) {
+          if (total <= FITTED_KEPT_BYTES || old === key) break;
+          drop(old);
+        }
+      },
+      () => drop(key),
+    );
+    return entry.made;
+  };
+}
+
 /**
  * A photo served fitted: the checked file read whole (one picture at a time in this process, as everywhere one is
- * opened), made a JPEG the same way the worker did, and answered from memory, a range of it too. Made again for each
- * fetch: the same file gives the same bytes, so ranges of two fetches agree.
+ * opened), made a JPEG the same way the worker did, and answered from memory, a range of it too. The same file gives
+ * the same bytes, so ranges of two fetches agree. The read slot is held until the answer is written or the caller left.
  */
-async function sendFitted(storage: Storage, request: Request, response: Response, found: Found, fit: NonNullable<Found['fit']>): Promise<void> {
-  let fitted: Uint8Array | null;
-  try {
-    fitted = await oneAtATime(async () => {
-      if (response.destroyed) return null;
+async function sendFitted(storage: Storage, request: Request, response: Response, found: Found, fit: NonNullable<Found['fit']>, fittedPhoto: ReturnType<typeof fittedPhotos>, fileId: string, signal: AbortSignal): Promise<void> {
+  const make = () =>
+    oneAtATime(async (): Promise<Made> => {
+      // A fetch that left, or an address that ended, while waiting its turn: nothing is read or made.
+      if (signal.aborted) return 'left';
       const stored = await storage.get(found.storageKey, IMAGE_MAX_BYTES).catch((error: unknown) => (error instanceof ObjectTooLarge ? null : Promise.reject(error)));
+      if (signal.aborted) return 'left';
       // Only the file that was checked: the same mark of its bytes and the same size.
       if (!stored || stored.object.etag !== found.etag || stored.body.length !== found.bytes) return null;
       const made = await fitImage({ bytes: stored.body, contentType: found.contentType, width: fit.width, height: fit.height }, fit.maxBytes, fit.rules).catch(() => null);
       return made?.bytes ?? null;
     });
+  let fitted: Made = 'left';
+  try {
+    // A photo another fetch began and then left is begun again, once, for this one.
+    for (let turn = 0; turn < 2 && fitted === 'left' && !signal.aborted; turn += 1) fitted = await fittedPhoto(`${fileId}:${found.etag}`, make);
   } catch {
     if (!response.headersSent) response.status(503).end();
     return;
   }
-  if (!fitted) return nothingFor(response);
+  if (signal.aborted) return void response.destroy();
+  if (!fitted || fitted === 'left') return nothingFor(response);
   if (response.destroyed) return;
   const total = fitted.length;
   const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
@@ -291,8 +342,16 @@ async function sendFitted(storage: Storage, request: Request, response: Response
   response.setHeader('accept-ranges', 'bytes');
   response.setHeader('cache-control', 'private, no-store');
   response.setHeader('x-content-type-options', 'nosniff');
-  if (request.method === 'HEAD') return void response.end();
-  response.end(Buffer.from(fitted.buffer, fitted.byteOffset, fitted.length).subarray(range?.start ?? 0, (range?.end ?? total - 1) + 1));
+  const done = new Promise<void>((resolve) => {
+    response.once('finish', resolve);
+    response.once('close', resolve);
+  });
+  const stop = () => response.destroy();
+  signal.addEventListener('abort', stop, { once: true });
+  if (request.method === 'HEAD') response.end();
+  else response.end(Buffer.from(fitted.buffer, fitted.byteOffset, fitted.length).subarray(range?.start ?? 0, (range?.end ?? total - 1) + 1));
+  await done;
+  signal.removeEventListener('abort', stop);
 }
 
 function nothingFor(response: Response): void {
