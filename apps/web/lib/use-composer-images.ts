@@ -7,7 +7,7 @@ import { addedSaid, movedImage, movedSaid, removedWords, withFirstImages, withIm
 import type { DraftSaver } from './draft-saver';
 import { ApiProblem } from './drafts-api';
 import { createImageUploads, isImageFile, notAddedSaid, uploadingSaid, type ImageUploads, type Upload } from './image-uploads';
-import { deleteMedia, putFile, readMedia, startUpload, uploadDone } from './media-api';
+import { deleteMedia, putFile, putParts, readMedia, startUpload, uploadDone } from './media-api';
 import { say } from './toasts';
 
 /**
@@ -35,10 +35,12 @@ export interface ComposerImages {
 
 const EMPTY: Upload[] = [];
 
-export function useComposerImages(saver: DraftSaver, owner: string | null, online: boolean): ComposerImages {
+export function useComposerImages(saver: DraftSaver, owner: string | null, online: boolean, videos = false): ComposerImages {
   const [said, setSaid] = useState('');
   const saverRef = useRef(saver);
   saverRef.current = saver;
+  const videosRef = useRef(videos);
+  videosRef.current = videos;
   // Made when the composer is on the page and stopped when it leaves: made in an effect, so a store that was
   // stopped is never the one in use (React mounts a screen twice in development).
   const [store, setStore] = useState<ImageUploads<File> | null>(null);
@@ -48,7 +50,8 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
           api: {
             start: (contentType, bytes) => startUpload(contentType, bytes, owner),
             put: (uploadUrl, file, contentType, onProgress, signal) => putFile(uploadUrl, file, contentType, onProgress, signal),
-            done: (id) => uploadDone(id, owner),
+            putParts: (parts, file, onProgress, signal) => putParts(parts, file, onProgress, signal),
+            done: (id, parts) => uploadDone(id, owner, parts),
             read: (id) => readMedia(id, owner),
             remove: (id) => deleteMedia(id, owner),
           },
@@ -58,6 +61,7 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
           newKey: () => crypto.randomUUID(),
           preview: (file) => URL.createObjectURL(file),
           release: (preview) => URL.revokeObjectURL(preview),
+          videos: () => videosRef.current,
         },
         (image, upload) => {
           const now = saverRef.current.snapshot().media;
@@ -94,14 +98,17 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
 
   const add = useCallback(
     (files: readonly File[]) => {
-      const images = files.filter(isImageFile);
+      const images = files.filter((file) => isImageFile(file, videosRef.current));
       const others = files.length - images.length;
       if (!store) return;
       const waiting = store.snapshot().filter((upload) => upload.state !== 'refused').length;
       const capped = images.length > 0 ? store.add(images, Math.max(0, DRAFT_IMAGES_MAX - media().length - waiting)) : null;
       if (capped) say(capped, { tone: 'news' });
-      else if (others > 0) say(others === 1 ? 'Builtiz takes images here. That file was not added.' : 'Builtiz takes images here. Those files were not added.', { tone: 'news' });
-      if (images.length > 0 && !capped) setSaid(images.length === 1 ? uploadingSaid(images[0]!.name) : `${images.length} images, uploading`);
+      else if (others > 0) {
+        const takes = videosRef.current ? 'Builtiz takes images and videos here.' : 'Builtiz takes images here.';
+        say(`${takes} ${others === 1 ? 'That file was not added.' : 'Those files were not added.'}`, { tone: 'news' });
+      }
+      if (images.length > 0 && !capped) setSaid(images.length === 1 ? uploadingSaid(images[0]!.name) : `${images.length} files, uploading`);
     },
     [store],
   );

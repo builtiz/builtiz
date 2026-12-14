@@ -149,6 +149,8 @@ export function imagesByChoice<T extends RuledImage>(network: PostNetwork, all: 
 /** Why a network cannot take a post's images as they are. `position` counts from 1, in the post's order. */
 export type ImageProblem =
   | { kind: 'not_taken' }
+  /** The post holds a video, and Builtiz does not post videos on this network yet (`NetworkRules.video`). */
+  | { kind: 'video_not_taken' }
   | { kind: 'too_many'; max: number; count: number }
   | { kind: 'description_too_long'; position: number; max: number; length: number }
   | { kind: 'gif_not_taken'; position: number }
@@ -162,6 +164,8 @@ export type ImageProblem =
  */
 export function imageProblems(network: PostNetwork, images: readonly RuledImage[], text: string): ImageProblem[] {
   if (images.length === 0) return [];
+  // A video goes only where its network's video is built; until then it is never sent, as an image or otherwise.
+  if (images.some((image) => image.contentType.startsWith('video/')) && !RULES[network].video) return [{ kind: 'video_not_taken' }];
   const rules = RULES[network].images;
   if (!rules) return [{ kind: 'not_taken' }];
   const problems: ImageProblem[] = [];

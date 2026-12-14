@@ -38,6 +38,8 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
   switch (problem.kind) {
     case 'not_taken':
       return `Builtiz can't post images on ${name} yet.`;
+    case 'video_not_taken':
+      return `Builtiz can't post videos on ${name} yet.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
@@ -58,6 +60,8 @@ export function imageTag(problem: ImageProblem): string {
   switch (problem.kind) {
     case 'not_taken':
       return 'Images';
+    case 'video_not_taken':
+      return 'Video';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':
@@ -68,12 +72,14 @@ export function imageTag(problem: ImageProblem): string {
 }
 
 /** One press that fixes an image problem. */
-export type ImageFix = 'no_images' | 'shorten' | 'choose';
+export type ImageFix = 'no_images' | 'no_video' | 'shorten' | 'choose';
 
 export function imageFixesFor(problem: ImageProblem): ImageFix[] {
   switch (problem.kind) {
     case 'not_taken':
       return ['no_images'];
+    case 'video_not_taken':
+      return ['no_video'];
     case 'description_too_long':
       return ['shorten'];
     case 'text_too_long':
@@ -86,6 +92,7 @@ export function imageFixesFor(problem: ImageProblem): ImageFix[] {
 export function imageFixWords(fix: ImageFix, network: SocialNetwork): string {
   const name = RULES[network].name;
   if (fix === 'no_images') return `Post on ${name} without images`;
+  if (fix === 'no_video') return `Post on ${name} without the video`;
   if (fix === 'shorten') return 'Shorten';
   return `Choose for ${name}`;
 }

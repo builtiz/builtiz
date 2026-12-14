@@ -356,8 +356,8 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | A post has more images than the network takes (a backstop) | {Bluesky} takes up to {4} images in a post. Nothing was posted. Remove some, then schedule it again. ("1 image" when the most is 1) |
 | A post has images where Builtiz sends none (a backstop) | Builtiz can't post images on {X} yet. Nothing was posted. Remove the images, then schedule it again. |
 | Too many uploads open at once, on the file's row in the composer | {name} wasn't uploaded. Too many images are uploading. Try again when they finish. |
-| Uploading past the most images Builtiz keeps (API) | Your account has 2,000 images or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes an image 30 days after nothing uses it. |
-| … the same, on the file's row in the composer | {name} wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it. |
+| Uploading past the most images Builtiz keeps (API) | Your account has 2,000 files or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes a file 30 days after nothing uses it. |
+| … the same, on the file's row in the composer | {name} wasn't added. Your account has 2,000 files or 5 GB, the most Builtiz keeps. Builtiz deletes a file 30 days after nothing uses it. |
 | Deleting an image a draft uses | This image is on a draft. Nothing was deleted. Remove it from the draft first. |
 | … one a draft deleted in the last day uses | This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow. |
 | … one a post not yet posted uses | This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first. |

@@ -505,7 +505,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
-  const images = useComposerImages(saver, owner, online);
+  const images = useComposerImages(saver, owner, online, social.videos);
   /** True where this copy of Builtiz stores images; without storage the composer is text only, and nothing says so. */
   const imagesOnHere = social.images;
   const [openImage, setOpenImage] = useState<string | null>(null);
@@ -876,7 +876,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (fix: Fix, network: SocialNetwork) => {
       if (fix === 'write') return onWriteVersion(network);
       if (fix === 'shared') return onUseShared(network);
-      if (fix === 'no_images') return images.withoutImages(network);
+      if (fix === 'no_images' || fix === 'no_video') return images.withoutImages(network);
       if (fix === 'shorten') {
         // The image whose description is too long for this network, else its first.
         const going = imagesOn(network, saver.snapshot());
@@ -1184,6 +1184,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         going={stripNetwork ? new Set(imagesOn(stripNetwork, words).map((image) => image.id)) : undefined}
         canTick={stripNetwork ? canTickMore(stripNetwork, words) : false}
         room={images.room}
+        videos={social.videos}
         onAdd={pickFiles}
         onOpen={setOpenImage}
         onRemove={images.remove}
@@ -1638,7 +1639,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             if (takesFiles) images.add(Array.from(event.dataTransfer.files));
           }}
           onPasteCapture={(event) => {
-            const files = Array.from(event.clipboardData.files).filter(isImageFile);
+            const files = Array.from(event.clipboardData.files).filter((file) => isImageFile(file, social.videos));
             if (!takesFiles || files.length === 0) return;
             event.preventDefault();
             event.stopPropagation();
@@ -1815,7 +1816,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             <input
               ref={fileInput}
               type="file"
-              accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,.avif"
+              accept={`image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,.avif${social.videos ? ',video/mp4,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm' : ''}`}
               multiple
               hidden
               tabIndex={-1}

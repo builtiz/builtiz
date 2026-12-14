@@ -25,6 +25,7 @@ export function MediaStrip({
   going,
   canTick = false,
   room,
+  videos = false,
   onAdd,
   onOpen,
   onRemove,
@@ -47,6 +48,8 @@ export function MediaStrip({
   /** Whether one more image can be ticked for the open network. */
   canTick?: boolean;
   room: number;
+  /** This copy of Builtiz takes videos too: Add says so. */
+  videos?: boolean;
   onAdd: () => void;
   onOpen: (id: string) => void;
   onRemove: (id: string) => void;
@@ -111,7 +114,7 @@ export function MediaStrip({
         type="button"
         data-tile-button="add"
         tabIndex={rove === 'add' ? 0 : -1}
-        aria-label="Add image"
+        aria-label={videos ? 'Add image or video' : 'Add image'}
         onClick={onAdd}
         onFocus={() => setCurrent('add')}
         onKeyDown={(event) => {
@@ -189,7 +192,7 @@ export function MediaStrip({
                   aria-describedby={!goes && full ? fullId : undefined}
                   className="absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <img src={image.url} alt="" draggable={false} className={`size-full object-contain ${goes ? '' : 'opacity-35'}`} />
+                  <Thumb media={image} className={goes ? '' : 'opacity-35'} />
                   <span
                     aria-hidden="true"
                     className={`absolute top-1 left-1 flex size-5 items-center justify-center rounded-md border ${goes ? 'border-foreground bg-foreground text-card' : 'border-input-edge bg-card'}`}
@@ -257,7 +260,7 @@ export function MediaStrip({
                     }}
                     className={`absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${moves ? 'cursor-grab' : ''}`}
                   >
-                    <img src={image.url} alt="" draggable={false} className="size-full object-contain" />
+                    <Thumb media={image} />
                   </button>
                   {/* Its place, while it has the keyboard or is being moved. */}
                   <span
@@ -271,7 +274,7 @@ export function MediaStrip({
                     <button
                       type="button"
                       tabIndex={-1}
-                      aria-label={`Remove image ${place}`}
+                      aria-label={`Remove ${image.kind === 'video' ? 'video' : 'image'} ${place}`}
                       onClick={() => {
                         // The keyboard goes where Delete would send it, never to the page.
                         const next = order[index + 1] ?? order[index - 1] ?? 'add';
@@ -306,7 +309,13 @@ export function MediaStrip({
         {shown.map((upload, at) => (
           // A group, not an image: a screen reader enters it and reaches Stop adding inside.
           <div key={upload.key} role="group" aria-label={upload.state === 'checking' ? `${upload.name}, getting it ready` : `${upload.name}, uploading`} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
-            {upload.preview ? <img src={upload.preview} alt="" className="size-full object-contain opacity-40" /> : null}
+            {upload.preview ? (
+              upload.video ? (
+                <video src={upload.preview} muted playsInline preload="metadata" aria-hidden="true" className="size-full object-contain opacity-40" />
+              ) : (
+                <img src={upload.preview} alt="" className="size-full object-contain opacity-40" />
+              )
+            ) : null}
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-1 text-center text-xs text-ink-secondary">
               {upload.state === 'checking' ? (
                 <>
@@ -376,4 +385,25 @@ function Ring({ part }: { part: number }) {
       <circle cx="18" cy="18" r="14" fill="none" strokeWidth="3" strokeLinecap="round" strokeDasharray={around} strokeDashoffset={around * (1 - Math.min(1, Math.max(0, part)))} className="stroke-foreground transition-[stroke-dashoffset]" />
     </svg>
   );
+}
+
+/** A tile's picture: the image, or a video's first frame with its length in the corner. */
+function Thumb({ media, className = '' }: { media: AttachedMedia; className?: string }) {
+  if (media.kind !== 'video') return <img src={media.url} alt="" draggable={false} className={`size-full object-contain ${className}`} />;
+  return (
+    <>
+      <video src={media.url} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
+      {typeof media.durationMs === 'number' ? (
+        <span aria-hidden="true" className="pointer-events-none absolute top-1 right-1 rounded bg-foreground/80 px-1 text-xs leading-4 text-card tabular-nums group-focus-within/tile:hidden">
+          {lengthOf(media.durationMs)}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** A video's length as a phone shows it: 0:07, 1:30, 10:00. */
+export function lengthOf(durationMs: number): string {
+  const seconds = Math.max(0, Math.round(durationMs / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }

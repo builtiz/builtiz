@@ -61,6 +61,12 @@ export interface NetworkRules {
    * not scheduled to it. Each network adds its own, read from its documentation, when its images are built.
    */
   images?: ImageRules;
+  /**
+   * What the network takes of videos. Left out: Builtiz does not post videos there yet, and a post with a video is
+   * not scheduled to it (`video_not_taken`). Each network adds its own in its video slice (slice 4 of
+   * docs/research/2026-12-14-media-and-networks/plan.md).
+   */
+  video?: { maxBytes: number; maxDurationMs: number; minDurationMs: number };
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
