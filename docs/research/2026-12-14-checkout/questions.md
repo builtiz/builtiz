@@ -1,73 +1,74 @@
 # Checkout: questions for the founder
 
-As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `facts.md` (A.x checkout, B.x managing a plan, C.x this session's reading); the design is `brief.md`; the cases are `stress-cases.md`. Already decided and not asked again: the prices, Free with no trial, the 14-day refund, founding members at 40% and 20% (Register 12 Dec, 5), 7 days of the full plan after a failed payment (8 Dec, 8), pause at the end of Paddle's retries (19 Nov), payment only in the app (8 Dec, 8). Names of tables and fields are decided in the brief. The connected pieces in `brief.md`, section 8, need your yes too. Each answer becomes its own Register row before code is built on it.
+As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `facts.md` (A.x checkout, B.x managing a plan, C.x this session's and the review's reading); the design is `brief.md`; the cases are `stress-cases.md`. Already decided and not asked again: the prices, Free with no trial, the 14-day refund, founding members at 40% and 20% (Register 12 Dec, 5), 7 days of the full plan after a failed payment (8 Dec, 8), payment only in the app (8 Dec, 8), and pause at the end of Paddle's retries with Paddle sending the payment emails (19 Nov). The last one needs Paddle's Payment Recovery turned on, since without it Paddle cancels instead of pausing (C.4); the brief follows it as decided (`brief.md`, section 5). Names of tables and fields are decided in the brief. The connected pieces in `brief.md`, section 8, need your yes too. Each answer becomes its own Register row before code is built on it.
 
 ## 1. How does checkout pick 40% or 20% for a founding member?
 
-**Why you:** Paddle cannot do it, so the choice is how much money and friction the rule is worth.
+**Why you:** Paddle cannot do it, so the choice is how much money and building the rule is worth.
 
-**Found:** Paddle's discounts have no country field, and a country's price lives inside the same price, so a discount cannot be tied to India or Brazil (A.5.1, A.5.3). Paddle picks the price from the country the person is in, and re-prices if they change the country inside checkout (A.1.5); whether a country can still be changed after Builtiz fills it in is not documented (A.10, item 1: a sandbox check). One discount per checkout (A.5.2). By your 12 Dec numbers, a heavy X user in India on Pro at 40% off the half price costs Builtiz about $2 a month (Register 12 Dec, 5).
+**Found:** Paddle's discounts have no country field, and a country's price lives inside the same price, so a discount cannot be tied to India or Brazil (A.5.1, A.5.3). Paddle picks the price from the person's country and re-prices if they change the country inside checkout (A.1.5); whether the country can still be changed after Builtiz fills it in is not documented (A.10, item 1: a sandbox check). One discount per checkout (A.5.2). A subscription's discount can be changed later (C.4), but how Paddle then counts its 12 months is not documented (a sandbox check). Your 12 Dec row kept 20% in India and Brazil because 40% off the half price loses money on a heavy X user there.
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. Builtiz picks by the country it knows, and corrects after.** The server reads the visitor's country, fills it into the checkout and applies the matching discount; after the first payment, if Paddle's billing country is India or Brazil and the 40% discount was used, the job moves the subscription to the 20% discount from the next payment and reports it | The rule you decided, for almost everyone; a VPN or a changed country costs at most one month (or one year on yearly) at 40% | One extra correction path to build and test; a person can see the discount drop at the second payment (the confirm and the terms say so) | About half a day; on yearly, a wrong first year at 40% is not corrected (one payment) |
-| B. One founding rate everywhere (for example 40%, or 30%) | Nothing to pick; simplest to say on the page | Changes your 12 Dec rule; at 40% a heavy Pro user in India or Brazil costs about $2 a month in year one | None to build |
-| C. Separate India and Brazil prices, each with its own discount | Paddle ties each discount to a price | Builtiz still picks the price by country, so a changed country gets the wrong price, not only the wrong discount; four more prices to keep | About a day, plus catalog work |
+| **A. Builtiz picks by the country it knows, and corrects after.** The server fills in the visitor's country and applies the matching discount; after the first payment, if Paddle's billing country is India or Brazil and the 40% discount was used, the job moves the subscription to 20% from the next payment and reports it | Your rule, for almost everyone; a VPN or a changed country costs at most one month at 40% (one year on yearly, which cannot be corrected) | A correction path to build and test; the person sees the discount drop at the second payment (the checkout and the terms say so); a Pix payer is asked by their bank to approve the new amount (B.1.8) | About 1 day, with the sandbox check of how Paddle counts a changed discount |
+| B. Builtiz picks by the country it knows, no correction | Half the work; the same rule for nearly everyone | A changed country keeps 40% for the whole first year | About half a day |
+| C. One founding rate everywhere (40%, or 30%) | Nothing to pick; one sentence on the page | Changes your 12 Dec rule; loses money on heavy X users in India and Brazil in year one | None to build |
 
-**Recommendation: A.** It keeps your rule and puts the risk on the rare case. What would change it: the sandbox showing the country cannot be changed once filled in (then A needs no correction path), or you preferring one plain sentence on the page (then B). **Confidence: 70%.**
+**Recommendation: A**, falling back to B if the sandbox shows a filled-in country cannot be changed (then nothing needs correcting). What would change it: you preferring one plain sentence on the page (C). **Confidence: 65%.**
 
 ## 2. When someone moves to a smaller plan, or from yearly to monthly, when does it apply?
 
-**Why you:** it decides whether a person loses money in a credit they may never use, and what happens to posts already scheduled.
+**Why you:** it decides whether a person can lose money in a credit, what happens to posts already scheduled, and what the terms promise.
 
-**Found:** Paddle has no "change the plan at renewal": a scheduled change can only cancel, pause or resume (B.1.5). A downgrade applied at once with proration puts the difference into a credit balance that pays later bills; no page says it is ever refunded, or what happens to it at a cancel (B.1.7, B.11 U5). Yearly to monthly is a frequency change, which Paddle allows only at once (B.1.4): about a year's difference into that balance. Buffer and Typefully apply downgrades at the period's end; Postiz and Plausible at once, Postiz switching off channels it picks itself without warning (study 1 to 5). Today's Builtiz design (8 Dec, Claude's call) is "at once".
-
-| Option | Pros | Cons | Cost |
-|---|---|---|---|
-| **A. At the end of the period, kept by Builtiz.** The person keeps what they paid for; Builtiz stores the change and applies it an hour before the renewal, so the renewal bills the smaller plan; Settings says "Changes to Builder on Jan 13" with Keep Pro. Upgrades and monthly to yearly stay immediate | Nobody pays for something and loses it; no credit stuck at Paddle; posts keep going until the date; the calm pattern people know | One more column and a worker step to test; the plan's limits stay higher until the date | About 1 day |
-| B. At once, with Paddle's credit (today's design) | Nothing more to build | A downgrade's money sits in a Paddle balance, possibly lost at a cancel; yearly to monthly locks most of a year there; X limits drop mid-period | None |
-| C. At once, with no credit (`do_not_bill`) | Simple | The person loses the rest of what they paid for | None |
-
-**Recommendation: A.** What would change it: the sandbox showing Paddle's "bill next period" mode already keeps the old plan until renewal (B.11 U1), which would make A cheaper, not different. **Confidence: 75%.**
-
-## 3. When a renewal payment fails, who emails the person?
-
-**Why you:** it decides whether Paddle's recovery tool (Retain) runs on the app's pay pages with the customer's id, and two of our records disagree.
-
-**Found:** Paddle retries up to 7 times over 30 days on live, none on the sandbox (B.5.2). Its payment-failed emails (four, about days 1, 3, 5 and 7, "from you") come only with Payment Recovery turned on, live only, and it needs Paddle.js verified on a public page (B.5.3, B.5.4; strong evidence, not stated outright). Paddle's marketing says it costs nothing extra (B.11 U14, not a docs page). On live, Paddle.js loads Retain's script anyway on the pages that load Paddle.js (A.2.5). Register 19 Nov said Paddle sends the payment emails with Retain on and Builtiz sends only "posts on hold"; the 8 Dec plan says Builtiz sends its own (C.2). Plausible shows its own in-app notice and leaves emails to Paddle (study 3); Postiz shows nothing (study 1).
+**Found:** Paddle has no "change the plan at renewal": a scheduled change can only cancel, pause or resume (B.1.5). A downgrade applied at once with proration puts the difference into a credit balance that pays later bills; no page says it is ever refunded, or what happens to it at a cancel (B.1.7, B.11 U5). Yearly to monthly is a frequency change, allowed only at once (B.1.4): most of a year's difference would go into that balance. A refund to the card is possible as a partial refund, which Paddle approves itself on live unless the account qualifies for automatic approval (B.6.1, B.6.2). Buffer and Typefully apply downgrades at the period's end; Postiz and Plausible at once, Postiz switching off channels it picks itself without warning (`study.md`). The 8 Dec design said "at once" as Claude's call; with these facts Claude no longer recommends it, but the terms and the money make it yours.
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. Paddle's Payment Recovery on, plus Builtiz's notice in the app and one Builtiz email when X posts start waiting (day 7)** | Paddle's four emails and its timed retries recover more cards, at no build cost; Builtiz only says what Builtiz does to posts | Retain gets the customer's Paddle id on the checkout and `/pay` (named in the privacy policy); can only be checked on live | Half a day; a privacy line |
-| B. Builtiz sends its own "Your payment didn't go through" at once and again at day 7; Payment Recovery off | Builtiz controls every word; nothing more goes to Retain | One email where Paddle would send four; no timed retries | Half a day |
-| C. Both | Most reminders | Two senders about one payment, likely confusing | Half a day |
+| **A. At the end of the period, kept by Builtiz.** Builtiz stores the change and applies it with no charge before the renewal (an hour before; two days before for UPI, whose renewals give 24 hours' notice), so the renewal bills the smaller plan; the person keeps the bigger plan's limits until the period ends; Settings says "Changes to Builder on Wed, Jan 13, 2027" with Keep Pro. If it could not be applied in time (the worker down, a failed payment), it is applied right after the renewal and the difference refunded to the card. Upgrades and monthly to yearly stay immediate | Nobody pays for something and loses it; no credit stuck at Paddle; posts keep going until the date; the calm pattern people know | A stored change, a worker step and a fallback refund to build and test; a Pix payer's bank asks them to approve the smaller amount (B.1.8) | About 1.5 days |
+| B. At once, with Paddle's credit (the 8 Dec design) | Nothing more to build | The difference sits in a Paddle balance, possibly lost at a cancel; yearly to monthly locks most of a year there; X limits drop mid-period | None |
+| C. At once, then refund the difference to the card | The person gets money back at once; one path | Each refund waits for Paddle's approval on live unless it qualifies; the credit Paddle already made must not also be spent (UNVERIFIED how the two interact); X limits drop mid-period | About 1 day, plus a sandbox check |
+| D. At once, with no credit (`do_not_bill`) | Simple | The person loses the rest of what they paid for | None |
 
-**Recommendation: A**, matching your 19 Nov row, with the in-app notice either way. What would change it: Paddle confirming that Payment Recovery is a paid add-on, or that its emails cannot carry Builtiz's words; then B. **Confidence: 60%.**
+**Recommendation: A.** What would change it: the sandbox showing Paddle's "bill next period" mode already keeps the old plan until renewal (B.11 U1), which makes A cheaper, not different. **Confidence: 70%.**
 
-## 4. Prices with or without tax?
+## 3. What does a founding member keep through a plan change, a cancel and a return?
+
+**Why you:** these are money promises written into the terms; the 19 Nov and 12 Dec rows say "the first year" but not what happens when the plan changes inside it.
+
+**Found:** Paddle counts a recurring discount in billing periods (A.5.2): 12 on monthly is a year, 1 on yearly is a year. Carried onto a yearly price, a 12-period discount could in principle run 12 years, and a discount restricted to monthly prices would instead drop off (C.4; how Paddle actually carries it is a sandbox check). A subscription's discount can be replaced with another catalog discount (C.4), so Builtiz can make one for exactly the months left. A canceled subscription cannot come back; a return is a new checkout (B.3.3). Today the 200 places count subscriptions marked founding (8 Dec hand-over, section 4).
+
+| Option | Pros | Cons | Cost |
+|---|---|---|---|
+| **A. The founding price follows the person for their first year, whatever they change.** Builder to Pro, monthly to yearly and back keep the discount until the first year's end (Builtiz rewrites the subscription's discount on each change so it ends on that date; a yearly payment inside the first year gets the discount for the share of the year left, as one price); a member who cancels and returns inside the first year gets it for the months left; a member keeps their place among the 200 once paid, even after a cancel | One promise, easy to say: "40% off your first year"; nobody loses it by upgrading | Builtiz must rewrite the discount on each change (with tests); a yearly payment's share needs a one-off discount made for that person | About 1 day |
+| B. The founding price stays only while the person keeps the plan and interval they joined with | Simplest to build | An upgrade or a move to yearly loses the discount: it punishes the changes Builtiz wants | About half a day (removing it on change) |
+| C. As A, but a cancel ends it for good, and the place goes back to the 200 | Places go to people who stay | A returning member pays more than they were promised for the first year | About 1 day |
+
+**Recommendation: A.** What would change it: wanting the 200 places to turn over (then C). **Confidence: 65%.**
+
+## 4. How are prices shown with tax?
 
 **Why you:** it changes the number people see on builtiz.com and in the app, and a decided row (25 Nov, 4a: "plus tax where it applies").
 
-**Found:** EU and UK price rules define a price shown to a consumer as the final price including VAT (C.1; whether they cover a software subscription's pricing page is not settled, read by Claude, not a lawyer). Paddle can make each price tax-inclusive or exclusive by the buyer's country (`tax_mode: location`, B.7.2), and its price preview returns the tax for a country (A.6). Paddle's checkout always shows the total with tax before payment (A.1.1). Buffer shows "+ applicable tax" beside the price (study 2); Linktree "+ Appl. tax" (study 4).
+**Found:** EU and UK price rules define a price shown to a consumer as the final price including VAT (C.1; whether they cover a software subscription's pricing page is not settled; read by Claude, not a lawyer). Standard VAT rates run from about 17% to 27% in the EU and 20% in the UK (general knowledge, not read today). Paddle's price preview returns each country's tax and total (A.6), and a price can be made tax-inclusive by country (`tax_mode: location`, B.7.2). Paddle's checkout always shows the total with tax before payment (A.1.1). Buffer shows "+ applicable tax" beside the price (study 2), Linktree "+ Appl. tax" (study 4).
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. By country: tax included in the EU, the UK and other places where prices are shown with tax; "plus tax where it applies" elsewhere (the US)** | Matches what people expect where they are; what they see is what they pay there | With tax inside the price shown, Builtiz keeps less in those countries unless their prices are raised; the page shows "incl. VAT" or "plus tax" by country | About half a day (the page and the preview); a catalog setting |
-| B. Plus tax everywhere (today) | One sentence; Builtiz keeps the same amount everywhere | May not meet EU and UK rules on the pricing page; Europeans meet a higher total only at checkout | None |
-| C. Tax included everywhere | One number for everyone | Builtiz keeps less in every taxed country, the US included where tax applies | A price change |
+| **A. Show each visitor the total with their tax** (from Paddle's preview, on the pricing page and in the app: "$34.80 a month, incl. $5.80 VAT"), charge as today | What people see is what they pay; Builtiz keeps the same amount everywhere; no catalog change | A European sees a higher number than an American for the same plan; where the tax depends on a postcode (the US), the page still says "plus tax where it applies" | About half a day, with the local prices already planned |
+| B. Prices include tax in the EU and the UK (`tax_mode: location`): $29 there has the tax inside | One round number everywhere on the page | Builtiz keeps about 17 to 27% less in those countries unless their prices are raised | Half a day and a catalog change |
+| C. "Plus tax where it applies" everywhere (today) | One sentence; nothing to build | May not meet EU and UK rules on the pricing page; Europeans meet a higher total only at checkout | None |
 
-**Recommendation: A.** What would change it: advice that the pricing page is fine as it is (then B, unchanged). **Confidence: 55%.**
+**Recommendation: A.** What would change it: advice that the pricing page is fine as it is (then C, unchanged). **Confidence: 55%.**
 
 ## 5. The price-talk offer: how does it work now that the founding discount is 40%?
 
 **Why you:** the offer was set before the founding discount changed, and Paddle allows one discount at a time.
 
-**Found:** Register 4 Dec, 6: people who give a price talk get 3 months of Builder free, then the founding discount for the rest of the first year. It said 20%; the founding discount is 40% since 12 Dec. Paddle applies one discount per checkout (A.5.2), and a recurring discount starts after a trial when there is one (A.5.2, "With a trial, the discount starts after the trial"). A price can carry a 3-month free trial with a card (B.2.1, B.2.2), and Paddle emails a reminder at least 7 days before a trial ends (B.8.2).
+**Found:** Register 4 Dec, 6: people who give a price talk get 3 months of Builder free, then the founding discount for the rest of the first year; it said 20%, and the founding discount is 40% since 12 Dec. One discount per checkout (A.5.2); a recurring discount starts after a trial (A.5.2). A price can carry a 3-month free trial with a card (B.2.1, B.2.2), and Paddle emails a reminder at least 7 days before a trial ends (B.8.2). In the EU and UK, the 14-day right to withdraw starts again when a free trial ends (B.2.8). Builtiz's plan rule reads only `active` and `past_due` today, so a trialing subscription would count as Free until that rule changes.
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. A private Builder price with a 3-month free trial, then the founding rate of their country for 9 months.** Each price-talk person gets a link that opens that checkout; card at the start, nothing charged for 3 months, Paddle's reminder before the first charge | Paddle runs the free months and the reminder; one checkout | A card is asked at the start; one more price and discount to keep | Half a day |
-| B. The same, at 20% after the free months (the 4 Dec words) | As written then | Price-talk people would pay more than other founding members | Half a day |
-| C. A 100% discount for 3 months, then Builtiz swaps it for the founding discount | No trial price | Builtiz must change the discount at month 3, and a missed swap is a full price or a free year | About a day |
+| **A. A private Builder price with a 3-month free trial, then the founding rate of their country for 9 months.** Each person gets a Builtiz link that opens that checkout through Builtiz's own route (so it is recorded like any checkout); card at the start, nothing charged for 3 months, Paddle's reminder before the first charge; a trialing plan counts as Builder; they count among the 200 | Paddle runs the free months and the reminder; one checkout | A card is asked at the start; one more price and discount; the 14-day right restarts after the trial in the EU and UK | About 1 day |
+| B. The same, at 20% after the free months (the 4 Dec words) | As written then | Price-talk people would pay more than other founding members | About 1 day |
+| C. No card: Builder's limits set by hand for 3 months on a Free account, then a normal founding checkout | No card up front | Builtiz must remember to end it; no Paddle reminder | About half a day |
 
-**Recommendation: A.** What would change it: wanting no card for the free months (then a Free account with Builder's limits set by hand for 3 months, and a normal checkout after). **Confidence: 65%.**
+**Recommendation: A.** What would change it: wanting no card for the free months (then C). **Confidence: 60%.**
