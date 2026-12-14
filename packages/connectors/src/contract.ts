@@ -459,6 +459,8 @@ export interface ContentMedia {
    * mark that stands for a key: never put it in a detail, a log line or an answer.
    */
   url?: string;
+  /** A video's length, in milliseconds (`media.duration_ms`). Left out for an image. */
+  durationMs?: number;
 }
 
 export interface Content {
@@ -471,6 +473,12 @@ export interface Content {
   formatted?: boolean;
   /** The post's images, when it has any. Only a connector whose rules have `images` is given them. */
   media?: ContentMedia[];
+  /**
+   * What the person chose for this network beyond the words (`posts.network_details`, copied from the draft at
+   * approval): TikTok's who can see it, interactions and disclosure. Each network reads its own shape and refuses one
+   * it cannot read. Left out: none were chosen.
+   */
+  networkDetails?: Record<string, unknown>;
 }
 
 /** An upload `prepare` made that the network keeps for a while: saved before the create, and used again by a retry while fresh. */

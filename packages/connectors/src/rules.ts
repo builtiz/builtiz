@@ -17,6 +17,7 @@ import { LINKEDIN_RULES } from './linkedin/rules.ts';
 import { MASTODON_RULES } from './mastodon/rules.ts';
 import { TELEGRAM_RULES } from './telegram/rules.ts';
 import { THREADS_RULES } from './threads/rules.ts';
+import { TIKTOK_RULES } from './tiktok/rules.ts';
 import { X_RULES } from './x/rules.ts';
 import { readMarks } from './marks.ts';
 import type { NetworkRules } from './rules-shape.js';
@@ -28,7 +29,7 @@ export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules
 export { X_FIRST_WEEK } from './x/rules.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
-export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok'] as const;
 export type Network = (typeof NETWORKS)[number];
 export type PostNetwork = Network | 'test';
 
@@ -40,6 +41,7 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
   threads: THREADS_RULES,
   telegram: TELEGRAM_RULES,
   discord: DISCORD_RULES,
+  tiktok: TIKTOK_RULES,
   // The test network keeps the limit every post had before a social account could be connected.
   test: {
     name: 'Test network',
@@ -165,6 +167,10 @@ export type ImageProblem =
   | { kind: 'not_taken' }
   /** The post holds a video, and Builtiz does not post videos on this network yet (`NetworkRules.video`). */
   | { kind: 'video_not_taken' }
+  /** The network posts no words alone (`needsMedia`, TikTok), and the post has no video or images for it. */
+  | { kind: 'media_needed' }
+  /** The network takes images or one video, never both in a post (`imagesOrVideo`, TikTok). */
+  | { kind: 'images_and_video' }
   | { kind: 'too_many'; max: number; count: number }
   | { kind: 'description_too_long'; position: number; max: number; length: number }
   | { kind: 'gif_not_taken'; position: number }
@@ -178,9 +184,10 @@ export type ImageProblem =
  * (`imagesFor`); with none there is nothing to check.
  */
 export function imageProblems(network: PostNetwork, images: readonly RuledImage[], text: string): ImageProblem[] {
-  if (images.length === 0) return [];
+  if (images.length === 0) return RULES[network].needsMedia ? [{ kind: 'media_needed' }] : [];
   // A video goes only where its network's video is built; until then it is never sent, as an image or otherwise.
   if (images.some(isVideo) && !RULES[network].video) return [{ kind: 'video_not_taken' }];
+  if (RULES[network].imagesOrVideo && images.some(isVideo) && (images.some((image) => !isVideo(image)) || images.filter(isVideo).length > 1)) return [{ kind: 'images_and_video' }];
   const rules = RULES[network].images;
   if (!rules) return [{ kind: 'not_taken' }];
   const problems: ImageProblem[] = [];

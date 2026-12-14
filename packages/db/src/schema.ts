@@ -312,7 +312,7 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 /** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
 export const SIGN_IN_REMINDERS = ['week', 'day'] as const;

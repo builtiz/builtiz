@@ -6,6 +6,7 @@ import { MASTODON_DEFAULTS, mastodonConnector, type MastodonConfig } from './mas
 import type { Network } from './rules.js';
 import { TELEGRAM_DEFAULTS, telegramConnector, type TelegramConfig } from './telegram/index.js';
 import { THREADS_DEFAULTS, threadsConnector, type ThreadsConfig } from './threads/index.js';
+import { TIKTOK_DEFAULTS, tiktokConnector, type TikTokConfig } from './tiktok/index.js';
 import { X_DEFAULTS, xConnector, type XConfig } from './x/index.js';
 
 export * from './contract.js';
@@ -17,6 +18,7 @@ export * from './mastodon/index.js';
 export * from './threads/index.js';
 export * from './telegram/index.js';
 export * from './discord/index.js';
+export * from './tiktok/index.js';
 export { buildLinkPreview, readPage } from './link-preview.js';
 export { notBuiltConnector } from './not-built.js';
 
@@ -33,6 +35,8 @@ export interface ConnectorsConfig {
   telegram?: Partial<TelegramConfig>;
   /** Builtiz's Discord application; without it Discord is not offered. */
   discord?: Partial<DiscordConfig>;
+  /** Builtiz's TikTok app; without it TikTok is not offered. */
+  tiktok?: Partial<TikTokConfig>;
 }
 
 /**
@@ -48,5 +52,6 @@ export function connectors(config: ConnectorsConfig = {}): Record<Network, Conne
     threads: threadsConnector({ appId: '', appSecret: '', ...THREADS_DEFAULTS, ...config.threads }),
     telegram: telegramConnector({ ...TELEGRAM_DEFAULTS, ...config.telegram }),
     discord: discordConnector({ clientId: '', clientSecret: '', ...DISCORD_DEFAULTS, ...config.discord }),
+    tiktok: tiktokConnector({ clientKey: '', clientSecret: '', audited: false, ...TIKTOK_DEFAULTS, ...config.tiktok }),
   };
 }

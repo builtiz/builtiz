@@ -40,6 +40,10 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `Builtiz can't post images on ${name} yet.`;
     case 'video_not_taken':
       return `Builtiz can't post videos on ${name} yet.`;
+    case 'media_needed':
+      return `${name} needs a video or images.`;
+    case 'images_and_video':
+      return `${name} takes one video or images, not both.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
@@ -64,6 +68,8 @@ export function imageTag(problem: ImageProblem): string {
       return 'Images';
     case 'video_not_taken':
       return 'Video';
+    case 'media_needed':
+      return 'Needs media';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':
@@ -82,6 +88,9 @@ export function imageFixesFor(problem: ImageProblem): ImageFix[] {
       return ['no_images'];
     case 'video_not_taken':
       return ['no_video'];
+    // Fixed by adding one with the tools line's "Add image or video", which is always in view.
+    case 'media_needed':
+      return [];
     case 'description_too_long':
       return ['shorten'];
     case 'text_too_long':

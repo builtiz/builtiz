@@ -23,6 +23,10 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
       return { reason: `Builtiz can't post images on ${name} yet.`, more: `Post the words alone on ${name}, or leave it out.` };
     case 'video_not_taken':
       return { reason: `Builtiz can't post videos on ${name} yet.`, more: `Post on ${name} without the video, or leave it out.` };
+    case 'media_needed':
+      return { reason: `${name} needs a video or images.`, more: `Add a video or images, or leave ${name} out.` };
+    case 'images_and_video':
+      return { reason: `${name} takes one video or images, not both.`, more: `Choose the video or the images for ${name}.` };
     case 'too_many':
       return { reason: `${name} takes up to ${problem.max} images in a post. This one has ${problem.count}.`, more: `Choose the images for ${name}.` };
     case 'description_too_long': {

@@ -78,6 +78,15 @@ export interface NetworkRules {
    * docs/research/2026-12-14-media-and-networks/plan.md).
    */
   video?: { maxBytes: number; maxDurationMs: number; minDurationMs: number };
+  /**
+   * The network posts no words alone: a post needs a video or images (TikTok). Without one the network is left out
+   * of the post before Schedule (`media_needed`).
+   */
+  needsMedia?: true;
+  /**
+   * The network takes a post's images or one video, never both in one post (TikTok: a photo post or a video post).
+   */
+  imagesOrVideo?: true;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
