@@ -425,6 +425,113 @@ describe('a Telegram group that became a supergroup', () => {
   });
 });
 
+describe('bold and italic on Telegram (Register 13 Dec, 51)', () => {
+  const networks = () => createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url, TELEGRAM_OFFERED: 'on' });
+  const deps = (): PublisherDeps => ({ db: handle.db, network: networkRouter(handle.db, networks(), new FakeNetwork()), queue });
+  const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+
+  async function draftOn(text: string, change: Record<string, unknown>) {
+    const person = await api.person();
+    const connected = await person.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(200);
+    const created = await person.agent.post('/api/drafts').send({ text: '' }).expect(201);
+    const saved = await person.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, text, ...change }).expect(200);
+    return { person, socialAccountId: connected.body.account.id as string, draft: saved.body };
+  }
+
+  async function scheduleAndSend(person: Awaited<ReturnType<typeof api.person>>, draft: { id: string; revision: number }, socialAccountId: string) {
+    const scheduled = await person.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: new Date(Date.now() + 120_000).toISOString(), socialAccountIds: [socialAccountId] })
+      .expect(201);
+    const postId = scheduled.body.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    expect(await publishPost(deps(), postId)).toBe('posted');
+    return postId;
+  }
+
+  it('words the person formatted are saved as formatted, copied to the post, and sent without marks with entities', async () => {
+    const { person, socialAccountId, draft } = await draftOn('🚀 **Shipped** v2', { formatted: true });
+    expect(draft.formatted).toBe(true);
+    // A later save without the flag keeps it: it is set once, by the first press.
+    const again = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: '🚀 **Shipped** *v2*' }).expect(200);
+    expect(again.body.formatted).toBe(true);
+    const postId = await scheduleAndSend(person, again.body, socialAccountId);
+    expect(await row(postId)).toMatchObject({ formatted: true, text: '🚀 **Shipped** *v2*' });
+    const sent = stand.messages.find((message) => message.chatId === news.id)!;
+    expect(sent.text).toBe('🚀 Shipped v2');
+    expect(sent.entities).toEqual([
+      { type: 'bold', offset: 3, length: 7 },
+      { type: 'italic', offset: 11, length: 2 },
+    ]);
+    expect(sent.parseMode).toBeUndefined();
+  });
+
+  it('words formatted after Schedule reach the post with their flag: Update post, and Update all (review, 13 Dec)', async () => {
+    for (const how of ['post', 'draft'] as const) {
+      const { person, socialAccountId, draft } = await draftOn('plain words', {});
+      const scheduled = await person.agent
+        .post(`/api/drafts/${draft.id}/schedule`)
+        .send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [socialAccountId] })
+        .expect(201);
+      const postId = scheduled.body.posts[0].id as string;
+      expect(await row(postId)).toMatchObject({ formatted: false });
+      const edited = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: scheduled.body.draft?.revision ?? draft.revision, text: '**bold** words', formatted: true }).expect(200);
+      if (how === 'post') await person.agent.post(`/api/posts/${postId}/update`).send({ revision: edited.body.revision }).expect(200);
+      else await person.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: edited.body.revision }).expect(200);
+      expect(await row(postId)).toMatchObject({ formatted: true, text: '**bold** words' });
+    }
+  });
+
+  it('a post whose words are the same but newly formatted counts as changed, so Update offers it (review, 13 Dec)', async () => {
+    const { person, socialAccountId, draft } = await draftOn('**same** words', {});
+    const scheduled = await person.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [socialAccountId] })
+      .expect(201);
+    const postId = scheduled.body.posts[0].id as string;
+    const before = await person.agent.get(`/api/posts/${postId}`).expect(200);
+    expect(before.body.changed).toBe(false);
+    await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: scheduled.body.draft?.revision ?? draft.revision, formatted: true }).expect(200);
+    const after = await person.agent.get(`/api/posts/${postId}`).expect(200);
+    expect(after.body.changed).toBe(true);
+  });
+
+  it('words never formatted post every star as typed, as before', async () => {
+    const { person, socialAccountId, draft } = await draftOn('2*3*4 and **not bold**', {});
+    expect(draft.formatted).toBe(false);
+    await scheduleAndSend(person, draft, socialAccountId);
+    const sent = stand.messages.find((message) => message.chatId === news.id)!;
+    expect(sent.text).toBe('2*3*4 and **not bold**');
+    expect(sent.entities).toBeUndefined();
+  });
+
+  it("a network's own words carry their own flag; removing the version takes it away", async () => {
+    const { person, draft } = await draftOn('shared *words*', { versions: { telegram: 'own **words**', discord: 'other' }, formattedVersions: ['telegram'] });
+    expect(draft.formatted).toBe(false);
+    expect(draft.formattedVersions).toEqual(['telegram']);
+    const removed = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, versions: { telegram: null } }).expect(200);
+    expect(removed.body.formattedVersions).toEqual([]);
+  });
+
+  it('counts formatted words for Telegram without their marks at Schedule', async () => {
+    const words = `**${'a'.repeat(4096)}**`;
+    const formatted = await draftOn(words, { formatted: true });
+    await formatted.person.agent
+      .post(`/api/drafts/${formatted.draft.id}/schedule`)
+      .send({ revision: formatted.draft.revision, publishAt: new Date(Date.now() + 120_000).toISOString(), socialAccountIds: [formatted.socialAccountId] })
+      .expect(201);
+  });
+
+  it('refuses a flag that is not true, or a list that is not of networks, in plain words', async () => {
+    const person = await api.person();
+    const created = await person.agent.post('/api/drafts').send({ text: '' }).expect(201);
+    const bad = await person.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, formatted: 'yes' }).expect(400);
+    expect(bad.body.message).toContain('Nothing was saved.');
+    const worse = await person.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, formattedVersions: ['myspace'] }).expect(400);
+    expect(worse.body.message).toContain('Nothing was saved.');
+  });
+});
+
 describe('Telegram images, against the stand-in', () => {
   let tg: TelegramStandIn;
   let chat: TelegramStandInChat;
@@ -481,6 +588,31 @@ describe('Telegram images, against the stand-in', () => {
   it('a post of images alone goes with no caption', async () => {
     expect(await send({ text: '', media: [await picture(80, 80), await picture(90, 80)] })).toMatchObject({ kind: 'posted' });
     expect(latest(2).map((message) => message.text)).toEqual(['', '']);
+  });
+
+  it('formatted words with one photo: the caption without its marks, bold and italic as caption entities, no parse_mode (14 Dec)', async () => {
+    expect(await send({ text: '**Shipped** *v2*', formatted: true, media: [await picture(200, 100)] })).toMatchObject({ kind: 'posted' });
+    const [sent] = latest(1);
+    expect(sent).toMatchObject({ text: 'Shipped v2', file: { kind: 'photo' } });
+    expect(sent!.entities).toEqual([
+      { type: 'bold', offset: 0, length: 7 },
+      { type: 'italic', offset: 8, length: 2 },
+    ]);
+    expect(sent!.parseMode).toBeUndefined();
+  });
+
+  it('formatted words with an album: the marks go with the caption on the first photo only (14 Dec)', async () => {
+    expect(await send({ text: 'An **album**', formatted: true, media: [await picture(100, 100), await picture(120, 100)] })).toMatchObject({ kind: 'posted' });
+    const album = latest(2);
+    expect(album.map((message) => message.text)).toEqual(['An album', '']);
+    expect(album[0]!.entities).toEqual([{ type: 'bold', offset: 3, length: 5 }]);
+    expect(album[1]!.entities).toBeUndefined();
+  });
+
+  it('a formatted caption counts without its marks: 1,024 letters in bold fit beside a photo (14 Dec)', async () => {
+    const words = `**${'a'.repeat(1024)}**`;
+    expect(await send({ text: words, formatted: true, media: [await picture(80, 80)] })).toMatchObject({ kind: 'posted' });
+    expect(latest(1)[0]!.text).toBe('a'.repeat(1024));
   });
 
   it('words over the caption length with images are refused before anything is sent; the same words alone still go', async () => {

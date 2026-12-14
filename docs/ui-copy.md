@@ -414,6 +414,19 @@ The words for images stay as they are where videos are off. Where they are on, "
 | API refusals | This copy of Builtiz doesn't take videos yet. Nothing was uploaded. · A video can be at most 1 GB. Nothing was uploaded. · Builtiz takes 3 videos at a time. Nothing was uploaded. Try again in a few minutes. · Builtiz couldn't tell how many parts of the video were sent. Send `parts` as a whole number. Nothing was saved. · This video is on a draft. Nothing was deleted. Remove it from the draft first. (and the other "in use" sentences, with "video") |
 | An assistant reads a draft with a video | Here is the draft. It has 2 images and 1 video, which only the person can add or change in Builtiz. Nothing was changed. |
 
+### Names, tags, bold and italic in the words (13 Dec 2026)
+
+Builtiz says "name" for an @name and "tag" for a #tag, never "mention", "handle" or "hashtag" in a sentence (a person's handle shows as itself: @jo.bsky.social). "Bold" and "Italic" are the buttons' names; the stars are "marks".
+
+| Case | Words |
+|---|---|
+| The buttons on the tools line (Telegram and Discord only) | Bold · Italic · Titles: Bold (⌘B) · Bold (Ctrl B) · Italic (⌘I) · Italic (Ctrl I) |
+| The list after @ and 2 letters | Its name: People · One group per network when more than one is searched: Bluesky · Mastodon · An option: {Jo Lindqvist}, @{jo.bsky.social} · No one found |
+| The list after # and one letter | Its name: Your tags · An option: #{buildinpublic} |
+| Said to a screen reader once per search | 3 people on Bluesky · 1 person on Bluesky and 2 on Mastodon (one count per network, however many accounts) · No one found |
+| Shared words with marks, chosen for a network that shows stars | {X} would show the stars around your bold or italic words. · Fix: Write an {X} version (its words are written without the marks) |
+| API refusals | Builtiz couldn't search for this name. Nothing was changed. Send `query` with 2 to 64 characters and no @ or spaces, and `socialAccountIds` as a list. · Builtiz couldn't read `formatted`. Send `true` once Bold or Italic is used in the words, or leave it out. Nothing was saved. · Builtiz couldn't read `formattedVersions`. Send `formattedVersions` as a list of networks, like `["telegram"]`. Nothing was saved. · Builtiz has no network called "{name}". … |
+
 ### Posting from the chat (4 Dec 2026, pull request 3)
 
 Builtiz cannot see the chat, so no answer, email or page says the person agreed; each says what Builtiz did and what is not posted yet.

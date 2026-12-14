@@ -9,6 +9,8 @@ import { DraftsController } from './drafts.controller.js';
 import { EarlyAccessController } from './early-access.controller.js';
 import { HealthController } from './health.controller.js';
 import { LinkPreviewsController } from './link-previews.controller.js';
+import { NameSuggestionsController } from './name-suggestions.controller.js';
+import { TagsController } from './tags.controller.js';
 import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
@@ -72,7 +74,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

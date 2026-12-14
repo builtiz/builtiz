@@ -27,6 +27,7 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
       id: drafts.id,
       title: drafts.title,
       text: draftTexts.text,
+      formatted: draftTexts.formatted,
       revision: drafts.revision,
       createdAt: drafts.createdAt,
       updatedAt: drafts.updatedAt,
@@ -35,7 +36,11 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
     .where(ownDraft(accountId, id));
   if (!row) return undefined;
-  const versions = await db.select({ network: draftVersions.network, text: draftVersions.text }).from(draftVersions).where(eq(draftVersions.draftId, id));
+  const versions = await db
+    .select({ network: draftVersions.network, text: draftVersions.text, formatted: draftVersions.formatted })
+    .from(draftVersions)
+    .where(eq(draftVersions.draftId, id))
+    .orderBy(asc(draftVersions.network));
   // A disconnected social account is not offered: its chip is gone. Connecting it again brings the choice back.
   const chosen = await db
     .select({ id: draftSocialAccounts.socialAccountId })
@@ -49,6 +54,8 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     title: row.title,
     text: row.text ?? '',
     versions: Object.fromEntries(versions.map((version) => [version.network, version.text])) as DraftVersions,
+    formatted: row.formatted ?? false,
+    formattedVersions: versions.filter((version) => version.formatted).map((version) => version.network),
     socialAccountIds: chosen.map((choice) => choice.id),
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
@@ -221,6 +228,10 @@ export type DraftChange = {
   title?: string;
   text?: string;
   versions?: Partial<Record<SocialNetwork, string | null>>;
+  /** The person used Bold or Italic in the shared words: sets `formatted`, which no save takes away. */
+  formatted?: true;
+  /** The same for these networks' own words. A network with no own words after this save is passed over. */
+  formattedVersions?: SocialNetwork[];
   revision: number;
   /** An AI assistant's proposed time (`null` removes it). Saved with the words, at the same revision. */
   proposedPublishAt?: Date | null;
@@ -250,24 +261,31 @@ export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string,
       return (await readDraft(tx, accountId, id)) ? { kind: 'changed_elsewhere' } : { kind: 'not_found' };
     }
     if (change.text !== undefined) {
+      const formatted = change.formatted ? { formatted: true } : {};
       await tx
         .insert(draftTexts)
-        .values({ draftId: id, networkFamily: 'short', text: change.text })
+        .values({ draftId: id, networkFamily: 'short', text: change.text, ...formatted })
         .onConflictDoUpdate({
           target: [draftTexts.draftId, draftTexts.networkFamily],
-          set: { text: change.text },
+          set: { text: change.text, ...formatted },
         });
+    } else if (change.formatted) {
+      await tx.update(draftTexts).set({ formatted: true }).where(and(eq(draftTexts.draftId, id), eq(draftTexts.networkFamily, 'short')));
     }
     for (const [network, text] of Object.entries(change.versions ?? {}) as Array<[SocialNetwork, string | null]>) {
       if (text === null) {
         await tx.delete(draftVersions).where(and(eq(draftVersions.draftId, id), eq(draftVersions.network, network)));
       } else {
+        const formatted = change.formattedVersions?.includes(network) ? { formatted: true } : {};
         await tx
           .insert(draftVersions)
-          .values({ draftId: id, network, text })
-          .onConflictDoUpdate({ target: [draftVersions.draftId, draftVersions.network], set: { text } });
+          .values({ draftId: id, network, text, ...formatted })
+          .onConflictDoUpdate({ target: [draftVersions.draftId, draftVersions.network], set: { text, ...formatted } });
       }
     }
+    // A network named as formatted whose words this save did not send: its row, where there is one, takes the flag.
+    const flagOnly = (change.formattedVersions ?? []).filter((network) => change.versions?.[network] === undefined);
+    if (flagOnly.length > 0) await tx.update(draftVersions).set({ formatted: true }).where(and(eq(draftVersions.draftId, id), inArray(draftVersions.network, flagOnly)));
     if (change.media !== undefined || change.mediaChoices !== undefined) await saveDraftMedia(tx, accountId, id, change.media, change.mediaChoices);
     const draft = await readDraft(tx, accountId, id);
     if (!draft) throw new Error('The saved draft could not be read back.');

@@ -5,6 +5,9 @@ import { readBilling } from '../billing/plans.js';
 import { readTokenKeys } from './secrets.js';
 import type { Networks } from './social-accounts.js';
 
+/** Bluesky's public people search, for the editor's list after @: no sign-in, the same answer for everyone. */
+export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead';
+
 /**
  * Builds what the API and the worker need to reach the networks, from the environment.
  *
@@ -112,5 +115,6 @@ export function createNetworks(env: Record<string, string | undefined> = process
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
     localServers: anyDev,
     video: value('VIDEO_OFFERED') === 'on',
+    blueskySearchUrl: dev.BLUESKY_DEV_URL ? `${dev.BLUESKY_DEV_URL}/xrpc/app.bsky.actor.searchActorsTypeahead` : BLUESKY_SEARCH_URL,
   };
 }

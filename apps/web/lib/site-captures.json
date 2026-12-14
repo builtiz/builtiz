@@ -27,6 +27,8 @@
     "apps/web/components/name-dialog.tsx",
     "apps/web/lib/account-name.ts",
     "packages/connectors/src/rules.ts",
+    "packages/connectors/src/marks.ts",
+    "packages/connectors/src/mentions.ts",
     "packages/connectors/src/discord/rules.ts",
     "packages/connectors/src/telegram/rules.ts",
     "packages/connectors/src/threads/rules.ts",

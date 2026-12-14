@@ -34,6 +34,8 @@ export const posts = pgTable(
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
+    /** Copied with the words at approval: Bold or Italic was used in them, so Telegram is sent them without the marks, as entities. */
+    formatted: boolean('formatted').notNull().default(false),
     /** The network's name: `bluesky`, or `fake` for Builtiz's own test network (a post with no social account). */
     network: text('network').notNull().default('fake'),
     /** The social account the post goes to. Empty means the test network: nothing appears anywhere. */
@@ -581,6 +583,8 @@ export const draftTexts = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     networkFamily: text('network_family').$type<NetworkFamily>().notNull().default('short'),
     text: text('text').notNull().default(''),
+    /** The person used Bold or Italic in these words, so `**` and `*` are marks (Telegram is sent them as entities). Set on the first press; false: every star is a star. */
+    formatted: boolean('formatted').notNull().default(false),
   },
   (t) => [
     check('draft_texts_network_family_check', sql`${t.networkFamily} in (${oneOf(NETWORK_FAMILIES)})`),
@@ -603,6 +607,8 @@ export const draftVersions = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     network: text('network').$type<SocialNetwork>().notNull(),
     text: text('text').notNull(),
+    /** The person used Bold or Italic in these words, so `**` and `*` are marks (Telegram is sent them as entities). Set on the first press; false: every star is a star. */
+    formatted: boolean('formatted').notNull().default(false),
   },
   (t) => [
     check('draft_versions_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),

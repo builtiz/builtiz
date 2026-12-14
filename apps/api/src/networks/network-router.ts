@@ -258,10 +258,10 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * prepared for this account, so nothing of it was sent. A post the person said is not on the network
    * (`not_on_network`, "It's not there") is settled by their answer and not read for.
    */
-  async function replacedPosts(post: Post, connector: Connector): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'publishAt'>>> {
+  async function replacedPosts(post: Post, connector: Connector): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'formatted' | 'publishAt'>>> {
     if (!post.socialAccountId) return [];
     const siblings = await db
-      .select({ id: posts.id, postKey: posts.postKey, text: posts.text, publishAt: posts.publishAt })
+      .select({ id: posts.id, postKey: posts.postKey, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt })
       .from(posts)
       .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey), isNull(posts.foundAbsentAt), or(isNull(posts.problem), ne(posts.problem, 'not_on_network'))))
       .orderBy(desc(posts.createdAt));
@@ -277,11 +277,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * in one transaction, only while it is still being sent with the key it had (a second run finds the earlier key
    * already there). The earlier post is left as it was. Answers false when the post changed meanwhile.
    */
-  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text'>): Promise<boolean> {
+  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text' | 'formatted'>): Promise<boolean> {
     return inTransaction(db, async ({ db: tx }) => {
       const [taken] = await tx
         .update(posts)
-        .set({ postKey: earlier.postKey, text: earlier.text })
+        .set({ postKey: earlier.postKey, text: earlier.text, formatted: earlier.formatted })
         .where(and(eq(posts.id, postId), eq(posts.postKey, ownKey), eq(posts.status, 'publishing')))
         .returning({ id: posts.id });
       if (!taken) return false;
@@ -429,7 +429,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (imageCount > 0 && connector.rules.images) images = await readImages(post.id, connector.rules.images, imageCount, uploadSignal);
       const extras = AbortSignal.timeout(networks.prepareMs ?? PREPARE_MS);
       // The extras get 30 seconds; an upload of an image runs on the job's own clock, never on theirs.
-      const content = images.length > 0 ? { text: post.text, media: images } : { text: post.text };
+      // `formatted`: the person used Bold or Italic, so a network sent marks as entities (Telegram) reads them.
+      const content = images.length > 0 ? { text: post.text, formatted: post.formatted, media: images } : { text: post.text, formatted: post.formatted };
       let result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, uploadSignal);
       // The pass ended between the renewal check and an upload. Nothing was posted (preparing never posts), so it is
       // renewed once, under the row lock, and the post prepared again with it; a second refusal is the account's.

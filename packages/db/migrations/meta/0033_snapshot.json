@@ -1,5 +1,5 @@
 {
-  "id": "3a9fd0d1-9cc1-4e30-83a2-bfb6834a7ece",
+  "id": "2a17e2ae-cbf2-4ca0-ace9-2e0ce026c5ae",
   "prevId": "28ace629-cfa2-4fe6-b49e-e96430fcfdf5",
   "version": "7",
   "dialect": "postgresql",
@@ -3094,6 +3094,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "''"
+        },
+        "formatted": {
+          "name": "formatted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -3177,6 +3184,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "formatted": {
+          "name": "formatted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -3681,18 +3695,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "duration_ms": {
-          "name": "duration_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "upload_id": {
-          "name": "upload_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "etag": {
           "name": "etag",
           "type": "text",
@@ -3707,12 +3709,6 @@
         },
         "received_at": {
           "name": "received_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "convert_started_at": {
-          "name": "convert_started_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
@@ -3799,22 +3795,6 @@
           ],
           "isUnique": false,
           "where": "\"media\".\"uploaded_at\" is not null and \"media\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "media_open_parts_idx": {
-          "name": "media_open_parts_idx",
-          "columns": [
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"media\".\"upload_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -4112,6 +4092,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "formatted": {
+          "name": "formatted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "network": {
           "name": "network",

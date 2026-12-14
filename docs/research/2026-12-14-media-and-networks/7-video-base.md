@@ -98,7 +98,7 @@ So moving the bytes fits the job down to about 5 MB/s even for the largest file 
 
 Add a video to a draft (Add, drop or paste, as images), watch it upload with a ring that fills, see "Getting it ready…" while the worker converts it, then a tile with its first frame and its length; play it in the image sheet; remove it or move it like an image. A video too large, too long, unreadable or that takes too long is refused on its tile in one sentence with "Try again" or "Remove". **No network posts a video in this slice**: a draft with a video leaves every network out with "Builtiz can't post videos on {name} yet." and "Post on {name} without the video" as the fix (it keeps the network's images) (slice 4 opens each network).
 
-**Data:** `media.kind` `video`; `media.duration_ms`; `media.upload_id` (storage's id for an upload in parts, while open); index `media_open_parts_idx`. Migration `0033_video` (with `media.convert_started_at`). From the editor design's "Video base" rows, `draft_media_choices.kind` and the cover columns wait for slice 4 and YouTube, where a network first takes a video.
+**Data:** `media.kind` `video`; `media.duration_ms`; `media.upload_id` (storage's id for an upload in parts, while open); index `media_open_parts_idx`. Migration `0034_video` (with `media.convert_started_at`). From the editor design's "Video base" rows, `draft_media_choices.kind` and the cover columns wait for slice 4 and YouTube, where a network first takes a video.
 
 **Engine lane:** a new queue, `video-convert` (`packages/queue`): one video at a time, a one-hour ceiling with a heartbeat, two retries. The publishing engine itself is not changed.
 

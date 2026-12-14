@@ -46,6 +46,7 @@ const columns = {
   draftId: posts.draftId,
   title: drafts.title,
   text: posts.text,
+  formatted: posts.formatted,
   status: posts.status,
   publishAt: posts.publishAt,
   postedAt: posts.postedAt,
@@ -58,7 +59,7 @@ const columns = {
   socialStatus: socialAccounts.status,
   // The person's newest words for this post's network (its version, else the shared words) differ from the
   // approved ones: they have changes not in the post yet.
-  changed: sql<boolean>`coalesce(${draftVersions.text}, ${draftTexts.text}, '') <> ${posts.text}`,
+  changed: sql<boolean>`coalesce(${draftVersions.text}, ${draftTexts.text}, '') <> ${posts.text} or coalesce(${draftVersions.formatted}, ${draftTexts.formatted}, false) <> ${posts.formatted}`,
   scheduledBy: assistants.name,
 };
 
@@ -67,6 +68,7 @@ type Row = {
   draftId: string;
   title: string;
   text: string;
+  formatted: boolean;
   status: PostStatus;
   publishAt: Date;
   postedAt: Date | null;
@@ -87,6 +89,7 @@ function toPost(row: Row): Post {
     draftId: row.draftId,
     title: row.title,
     text: row.text,
+    formatted: row.formatted,
     state: STATE[row.status as Exclude<PostStatus, 'canceled'>],
     publishAt: row.publishAt.toISOString(),
     postedAt: row.postedAt?.toISOString() ?? null,
@@ -137,11 +140,15 @@ export async function readPostsOfDraft(db: Reader, accountId: string, draftId: s
   return withMedia(db, rows.map(toPost));
 }
 
-/** A draft's words for one network: its version for that network, else the shared words. */
-async function wordsOf(db: Reader, draftId: string): Promise<(network: PostNetwork) => string> {
-  const [shared] = await db.select({ text: draftTexts.text }).from(draftTexts).where(and(eq(draftTexts.draftId, draftId), eq(draftTexts.networkFamily, 'short')));
-  const versions = await db.select({ network: draftVersions.network, text: draftVersions.text }).from(draftVersions).where(eq(draftVersions.draftId, draftId));
-  return (network) => versions.find((version) => version.network === network)?.text ?? shared?.text ?? '';
+/**
+ * A draft's words for one network: its version for that network, else the shared words; and whether the person used
+ * Bold or Italic in those words (`formatted`, copied to the post with them).
+ */
+async function wordsOf(db: Reader, draftId: string): Promise<{ words: (network: PostNetwork) => string; formatted: (network: PostNetwork) => boolean }> {
+  const [shared] = await db.select({ text: draftTexts.text, formatted: draftTexts.formatted }).from(draftTexts).where(and(eq(draftTexts.draftId, draftId), eq(draftTexts.networkFamily, 'short')));
+  const versions = await db.select({ network: draftVersions.network, text: draftVersions.text, formatted: draftVersions.formatted }).from(draftVersions).where(eq(draftVersions.draftId, draftId));
+  const of = (network: PostNetwork) => versions.find((version) => version.network === network) ?? shared;
+  return { words: (network) => of(network)?.text ?? '', formatted: (network) => of(network)?.formatted ?? false };
 }
 
 /** A chosen social account that cannot take a post, said for the one id sent or for a list. */
@@ -190,12 +197,12 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
  * (packages/connectors, rules); `textMax` is the account's own limit where it has one (a Mastodon server's).
  * `images`: how many images the post goes out with on that network.
  */
-export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null, images = 0): string | undefined {
+export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null, images = 0, formatted = false): string | undefined {
   // Images and no words is a post; no words and no images is nothing to post.
   if (text.trim() === '') return images > 0 ? undefined : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
-  const over = overLimit(network, text, textMax);
+  const over = overLimit(network, text, textMax, formatted);
   if (over > 0 && network === 'test') return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
   if (over > 0) return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;
   return undefined;
@@ -338,13 +345,13 @@ export async function schedule(
         ...live.flatMap((post) => (post.socialAccount && post.state !== 'failed' ? [{ id: post.socialAccount.id, network: post.socialAccount.network }] : [])),
       ]);
       if (twice) return { kind: 'refused', ...twice };
-      const words = await wordsOf(tx, draftId);
+      const { words, formatted } = await wordsOf(tx, draftId);
       const images = await imagesOfDraft(tx, draftId);
       for (const place of due) {
         // The draft's images for this network, by the rules the composer shows: a network that cannot take them
         // is refused in words, never posted with the images quietly left off.
         const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
-        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax, 'images' in pictured ? pictured.images.length : 0);
+        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax, 'images' in pictured ? pictured.images.length : 0, formatted(place?.network ?? 'test'));
         if (reason) return { kind: 'refused', reason };
         if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
       }
@@ -425,7 +432,7 @@ export async function schedule(
         const hold = waits ? { status: 'on_hold' as const, problem: place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting' } : {};
         const [row] = await tx
           .insert(posts)
-          .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold, ...(by ? { assistantId: by.assistantId } : {}) })
+          .values({ accountId, draftId, text: words(place?.network ?? 'test'), formatted: formatted(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold, ...(by ? { assistantId: by.assistantId } : {}) })
           .returning({ id: posts.id, publishAt: posts.publishAt, approvedAt: posts.approvedAt });
         if (!row) throw new Error('Insert returned no row.');
         // The images are approved with the words: copied now, as `text` is.
@@ -783,12 +790,14 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
-    const text = (await wordsOf(tx, row.draftId))(network);
+    const draftWords = await wordsOf(tx, row.draftId);
+    const text = draftWords.words(network);
+    const formatted = draftWords.formatted(network);
     const pictured = (await imagesOfDraft(tx, row.draftId))(network, text);
-    const reason = refuseText(text, network, row.textMax, 'images' in pictured ? pictured.images.length : 0);
+    const reason = refuseText(text, network, row.textMax, 'images' in pictured ? pictured.images.length : 0, formatted);
     if (reason) return { kind: 'refused', reason };
     if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
-    await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    await tx.update(posts).set({ text, formatted, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     await copyToPost(tx, accountId, id, pictured.images);
     // New words may spend an allowance the old ones did not (a link added on X); the old words say whether they do.
     const over = await overCount(tx, check, [id], true, new Map([[id, row.text]]));
@@ -818,7 +827,7 @@ export async function changeSocialAccount(
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, text: posts.text, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId })
+      .select({ status: posts.status, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -828,7 +837,7 @@ export async function changeSocialAccount(
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // The post's images, as approved, must fit the new network too.
     const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
-    const reason = refuseText(row.text, place.network, place.textMax, RULES[place.network].images ? pictures.length : 0);
+    const reason = refuseText(row.text, place.network, place.textMax, RULES[place.network].images ? pictures.length : 0, row.formatted);
     if (reason) return { kind: 'refused', reason };
     const unfit = refuseImages(place.network, pictures, row.text);
     if (unfit) return { kind: 'refused', ...unfit };
@@ -1045,17 +1054,17 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       const all = await readPostsOfDraft(tx, accountId, draftId);
       return { kind: 'too_late', post: all[0]! };
     }
-    const words = await wordsOf(tx, draftId);
+    const { words, formatted } = await wordsOf(tx, draftId);
     const networkOf = (row: { network: string }) => (row.network === 'fake' ? 'test' : (row.network as PostNetwork));
     const images = await imagesOfDraft(tx, draftId);
     for (const row of waiting) {
       const pictured = images(networkOf(row), words(networkOf(row)));
-      const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax, 'images' in pictured ? pictured.images.length : 0);
+      const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax, 'images' in pictured ? pictured.images.length : 0, formatted(networkOf(row)));
       if (reason) return { kind: 'refused', reason };
       if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     }
     for (const row of waiting) {
-      await tx.update(posts).set({ text: words(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
+      await tx.update(posts).set({ text: words(networkOf(row)), formatted: formatted(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
       const pictured = images(networkOf(row), words(networkOf(row)));
       if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
     }

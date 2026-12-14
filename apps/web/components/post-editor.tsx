@@ -15,15 +15,20 @@ import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, $getSelection, $isRangeSelection, type EditorState } from 'lexical';
-import { useCallback, useEffect, useMemo, type RefObject } from 'react';
+import type { MarkKind, PostNetwork } from '@builtiz/connectors/rules';
+import type { NameSuggestionGroup, TagSuggestion } from '@builtiz/contracts';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { $plainText } from '../lib/editor-text';
+import { $marksAtCursor, $toggleMark, MarkKeysPlugin, MarksPlugin, MentionNode, MentionsPlugin, NamesPlugin, TagsPlugin } from './editor-parts';
 
 /**
  * Where a post's text is written, everywhere in the product. The text is
- * plain: X, LinkedIn and Bluesky take no bold or italic, so the editor offers
- * none, and what is typed is what posts. What the editor adds is marking:
- * links and hashtags are shown as a network will show them, and text past
- * `limit` is marked so the person sees what to cut. It grows with the text.
+ * plain, and what is typed is what posts. What the editor adds is marking:
+ * links, hashtags and @names are shown as a network will show them, and text
+ * past `limit` is marked so the person sees what to cut. It grows with the text.
+ * Where every network these words go to shows bold and italic (Telegram,
+ * Discord), Bold and Italic type the marks `**` and `*` for the person, and the
+ * editor shows them (Register 13 Dec, 51; components/editor-parts.tsx).
  */
 
 const LINK = /https?:\/\/[^\s<>]+[^\s<>.,;:!?)\]'"]/;
@@ -47,6 +52,7 @@ function matchersFor(linksOf: LinkSpans) {
 const THEME = {
   paragraph: 'm-0',
   hashtag: 'text-link',
+  text: { bold: 'font-semibold', italic: 'italic' },
   link: 'text-link underline underline-offset-2 pointer-events-none',
   // Text past the limit.
   // A dotted underline marks it, so colour never speaks alone (never wavy: that is the browser's spelling mark). The
@@ -66,10 +72,48 @@ function fill(text: string): void {
 
 const hidden = () => <></>;
 
-/** What a tool beside the words can do to them: put text in at the cursor (an emoji), and give them the keyboard. */
+/** Tells the tools line whether the cursor sits in bold or italic words, as it moves. */
+function CursorMarksPlugin({ onCursor }: { onCursor: (at: { bold: boolean; italic: boolean }) => void }) {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    let last = '';
+    return editor.registerUpdateListener(({ editorState }) => {
+      const at = editorState.read(() => $marksAtCursor());
+      const key = `${at.bold} ${at.italic}`;
+      if (key === last) return;
+      last = key;
+      onCursor(at);
+    });
+  }, [editor, onCursor]);
+  return null;
+}
+
+/** How the words take bold and italic, where they do. */
+export interface EditorMarks {
+  /** Bold and Italic are offered here (every network these words go to shows them). */
+  offered: boolean;
+  /** The marks are read in these words: they are formatted, or go only to a network that reads marks itself. */
+  shown: boolean;
+  /** Bold or Italic was pressed (the words become formatted). */
+  onUse: () => void;
+  /** The cursor moved into or out of bold or italic words. */
+  onCursor: (at: { bold: boolean; italic: boolean }) => void;
+}
+
+/** Who the lists after `@` and `#` ask. */
+export interface EditorSuggestions {
+  /** The chosen accounts on networks whose people can be searched (Bluesky, Mastodon). */
+  nameAccounts: ReadonlyArray<{ id: string }>;
+  searchNames: (query: string, ids: readonly string[]) => Promise<NameSuggestionGroup[]>;
+  readTags: () => Promise<TagSuggestion[]>;
+}
+
+/** What a tool beside the words can do to them: put text in at the cursor (an emoji), mark it, and give them the keyboard. */
 export interface EditorHandle {
   insert(text: string): void;
   focus(): void;
+  /** Bold or Italic: wraps the selection in marks, or takes them away. */
+  toggle(kind: MarkKind): void;
 }
 
 /** Fills `handle` while the editor is on the page. The cursor's place is kept while a picker has the keyboard. */
@@ -88,6 +132,10 @@ function HandlePlugin({ handle }: { handle: RefObject<EditorHandle | null> }) {
         });
       },
       focus() {
+        editor.focus();
+      },
+      toggle(kind) {
+        editor.update(() => $toggleMark(kind));
         editor.focus();
       },
     };
@@ -109,6 +157,9 @@ export function PostEditor({
   autoFocus = false,
   linksOf,
   handle,
+  mentionNetworks = [],
+  marks,
+  suggestions,
 }: {
   /** The text the editor starts with. To replace the text from outside, give the editor a new `key`. */
   initialText: string;
@@ -123,7 +174,24 @@ export function PostEditor({
   linksOf?: LinkSpans | undefined;
   /** Filled with the ways a tool beside the words reaches them (the emoji button). */
   handle?: RefObject<EditorHandle | null>;
+  /** The networks these words go to: an @name is marked where one of them makes it a mention. */
+  mentionNetworks?: readonly PostNetwork[];
+  marks?: EditorMarks | undefined;
+  suggestions?: EditorSuggestions | undefined;
 }) {
+  /** One polite line for the lists' results, said once per search. */
+  const [found, setFound] = useState('');
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
+  const onKeys = useCallback(
+    (kind: MarkKind) => {
+      if (!marksRef.current?.offered) return;
+      marksRef.current.onUse();
+      handle?.current?.toggle(kind);
+    },
+    [handle],
+  );
+  const onCursor = useCallback((at: { bold: boolean; italic: boolean }) => marksRef.current?.onCursor(at), []);
   const matchers = useMemo(() => (linksOf ? matchersFor(linksOf) : MATCHERS), [linksOf]);
   const report = useCallback(
     (state: EditorState) => {
@@ -136,7 +204,7 @@ export function PostEditor({
     <LexicalComposer
       initialConfig={{
         namespace: 'post',
-        nodes: [OverflowNode, HashtagNode, AutoLinkNode],
+        nodes: [OverflowNode, HashtagNode, AutoLinkNode, MentionNode],
         theme: THEME,
         editorState: () => fill(initialText),
         onError: (error) => {
@@ -173,6 +241,15 @@ export function PostEditor({
       {/* The cursor goes after the last character, so typing carries on where the person was. */}
       {autoFocus ? <AutoFocusPlugin defaultSelection="rootEnd" /> : null}
       {handle ? <HandlePlugin handle={handle} /> : null}
+      {mentionNetworks.length > 0 ? <MentionsPlugin networks={mentionNetworks} /> : null}
+      <MarksPlugin on={marks?.shown ?? false} />
+      {marks?.offered && handle ? <MarkKeysPlugin onToggle={onKeys} /> : null}
+      {marks?.offered ? <CursorMarksPlugin onCursor={onCursor} /> : null}
+      {suggestions && suggestions.nameAccounts.length > 0 ? <NamesPlugin accounts={suggestions.nameAccounts} search={suggestions.searchNames} announce={setFound} /> : null}
+      {suggestions ? <TagsPlugin readTags={suggestions.readTags} /> : null}
+      <span role="status" className="sr-only">
+        {found}
+      </span>
     </LexicalComposer>
   );
 }

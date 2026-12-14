@@ -77,6 +77,12 @@ export interface NetworkRules {
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
   linkPreview: 'network' | 'builtiz' | 'none';
   /**
+   * How the network takes bold and italic (`marks.ts`), where it shows them. `kept`: it reads `**` and `*` in the
+   * words itself (Discord). `entities`: it is sent the words without marks and their places (Telegram). Left out: it
+   * shows the stars as typed, so the editor offers no Bold or Italic for it.
+   */
+  marks?: 'kept' | 'entities';
+  /**
    * Whether a lost reply can be settled. `exact`: the post is read back by its key. `words`: the account's newest
    * posts are read and one with the same words, sent after the post's time, is taken as it. `none`: the network
    * cannot be asked, so only the person can say.

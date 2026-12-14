@@ -38,6 +38,7 @@ export const TELEGRAM_RULES: NetworkRules = {
   text: { max: TELEGRAM_TEXT_MAX, count: telegramCount },
   images: { max: TELEGRAM_IMAGES_MAX, maxBytes: 5_000_000, descriptionMax: null, textMaxWithImages: TELEGRAM_CAPTION_MAX, maxRatio: TELEGRAM_PHOTO_MAX_RATIO, gif: 'alone' },
   linkPreview: 'network',
+  marks: 'entities',
   check: 'none',
   signIn: 'app-password',
   renewal: 'builtiz',
