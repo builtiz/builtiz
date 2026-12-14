@@ -466,6 +466,10 @@ export const PLACE_CHANGED_NOW = 'Your social accounts changed. Nothing was post
 // ---------------------------------------------------------------------------------------------------------
 
 /** The line over a failed post's date and time when no reason is known: what happened, whether anything was posted, what to do. */
+/** A post with more images than the network takes (Builtiz's backstop). */
+export const tooManyImages = (name: string, max: number) =>
+  `${name} takes up to ${max} ${max === 1 ? 'image' : 'images'} in a post. Nothing was posted. Remove some, then schedule it again.`;
+
 export const FAILED_LINE = 'This post failed, so nothing was posted. Pick a time and schedule it again.';
 
 export interface PostLineWords {
@@ -644,7 +648,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (post.problem === 'image_too_large') return { ...none, words: `Builtiz couldn't make an image small enough for ${name}. Nothing was posted. Use a smaller image, then schedule it again.` };
     if (post.problem === 'images_not_taken') {
       const takes = RULES[post.network as PostNetwork]?.images;
-      return { ...none, words: takes ? `${name} takes ${takes.max} images. Nothing was posted. Remove some, then schedule it again.` : `Builtiz can't post images on ${name} yet. Nothing was posted. Remove the images, then schedule it again.` };
+      return { ...none, words: takes ? tooManyImages(name, takes.max) : `Builtiz can't post images on ${name} yet. Nothing was posted. Remove the images, then schedule it again.` };
     }
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };

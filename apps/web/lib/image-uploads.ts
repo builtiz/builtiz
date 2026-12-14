@@ -95,10 +95,10 @@ const MB = IMAGE_UPLOAD_MAX_BYTES / 1_000_000;
 export const wrongType = (name: string) => `${name} isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC.`;
 export const tooLarge = (name: string) => `${name} is over ${MB} MB. Make it smaller and add it again.`;
 export const notUploaded = (name: string) => `${name} wasn't uploaded. Check your connection, then try again.`;
-export const tooManyAtOnce = (name: string) => `${name} is waiting: too many images are uploading. Try again when they finish.`;
+export const tooManyAtOnce = (name: string) => `${name} wasn't uploaded. Too many images are uploading. Try again when they finish.`;
 export const stillChecking = (name: string) => `Builtiz is still checking ${name}. Try again in 1 minute.`;
 export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
-export const storageFull = (name: string) => `${name} wasn't added: your account holds the most images Builtiz keeps, 2,000 or 5 GB. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it.`;
+export const storageFull = (name: string) => `${name} wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it.`;
 
 /** Why Builtiz refused a file after checking it, as a sentence with what to do. */
 export function refusedWords(name: string, problem: MediaProblem | null): string {
@@ -141,7 +141,7 @@ interface Item<F> extends Upload {
   busy: boolean;
 }
 
-export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, onReady: (image: AttachedMedia, upload: Upload) => void): ImageUploads<F> {
+export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, onReady: (image: AttachedMedia, upload: Upload) => boolean): ImageUploads<F> {
   const atOnce = deps.atOnce ?? 3;
   const checkEveryMs = deps.checkEveryMs ?? 700;
   const checkTries = deps.checkTries ?? 90;
@@ -149,6 +149,9 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
   let shown: Upload[] = [];
   let stopped = false;
   const listeners = new Set<() => void>();
+
+  /** An upload nobody will use is deleted; one that cannot be is cleared by the sweep after a day. */
+  const forget = (id: string) => void deps.api.remove(id).catch(() => undefined);
 
   function show(): void {
     shown = items.filter((item) => !item.ready).map(({ key, name, state, progress, problem, canRetry, preview }) => ({ key, name, state, progress, problem, canRetry, preview }));
@@ -169,7 +172,9 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       if (!next?.ready) break;
       items = items.filter((item) => item !== next);
       if (next.preview) deps.release(next.preview);
-      if (!stopped) onReady(next.ready, { key: next.key, name: next.name, state: 'checking', progress: 1, problem: null, canRetry: false, preview: null });
+      // An image the draft did not take (it filled up meanwhile) is deleted, never left for the sweep.
+      const taken = !stopped && onReady(next.ready, { key: next.key, name: next.name, state: 'checking', progress: 1, problem: null, canRetry: false, preview: null });
+      if (!taken) forget(next.ready.id);
     }
   }
 
@@ -188,9 +193,6 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     }
     show();
   }
-
-  /** An upload the person stopped is deleted; one that cannot be is cleared by the sweep after a day. */
-  const forget = (id: string) => void deps.api.remove(id).catch(() => undefined);
 
   async function run(item: Item<F>): Promise<void> {
     const mine = ++item.run;
@@ -252,6 +254,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       else if (status === 400 || status === 404 || status === 409) {
         // The file never arrived, or Builtiz no longer knows the upload: it is sent again from the start.
         item.sent = false;
+        if (item.mediaId) forget(item.mediaId);
         item.mediaId = null;
         refuse(item, notUploaded(item.name), true);
       } else if (!deps.online()) {
@@ -305,7 +308,12 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     resume: pump,
     stop() {
       stopped = true;
-      for (const item of items) if (item.preview) deps.release(item.preview);
+      // The composer closed: every upload still under way ends, and its file is deleted.
+      for (const item of items) {
+        item.stop?.abort();
+        if (item.mediaId) forget(item.mediaId);
+        if (item.preview) deps.release(item.preview);
+      }
       items = [];
       show();
     },

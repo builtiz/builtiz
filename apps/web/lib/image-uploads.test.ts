@@ -73,9 +73,13 @@ function setup(overrides: Partial<UploadDeps> = {}) {
     ...overrides,
   };
   const handed: Upload[] = [];
+  let full = false;
   const uploads = createImageUploads(deps, (image, upload) => {
+    // A draft already full does not take the image.
+    if (full) return false;
     ready.push(image);
     handed.push(upload);
+    return true;
   });
   return {
     uploads,
@@ -92,6 +96,7 @@ function setup(overrides: Partial<UploadDeps> = {}) {
     failPut: (name: string, status: number | null) => void fail.set(name, status),
     setOnline: (value: boolean) => void (online = value),
     holdStart: () => void (startHeld = true),
+    fill: () => void (full = true),
     releaseStart: () => typeof startHeld === 'function' && startHeld(),
     tiles: () => uploads.snapshot().map((one) => [one.name, one.state] as const),
   };
@@ -239,6 +244,49 @@ describe('an image on its way to a draft', () => {
     expect(t.ready.map((one) => one.id)).toEqual(['m1']);
   });
 
+  it('the composer closed while a file uploads: the upload stops and is deleted, so it holds no place among open uploads', async () => {
+    const t = setup();
+    t.hold('a.jpg');
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.uploads.stop();
+    await settle();
+    expect(t.calls).toContain('aborted a.jpg');
+    expect(t.calls).toContain('delete m1');
+  });
+
+  it('a checked image the draft has no room for by the time it is ready: it is deleted, not left behind', async () => {
+    const t = setup();
+    t.fill();
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(t.ready).toEqual([]);
+    expect(t.calls).toContain('delete m1');
+  });
+
+  it('an upload Builtiz no longer knows (400, 404, 409): its place is deleted before "Try again" starts a new one', async () => {
+    for (const status of [400, 404, 409]) {
+      const t = setup();
+      t.failPut('a.jpg', status);
+      t.uploads.add([file('a.jpg')], 10);
+      await settle();
+      expect(t.calls).toContain('delete m1');
+      t.uploads.retry(t.uploads.snapshot()[0]!.key);
+      await settle();
+      expect(t.ready.map((one) => one.id)).toEqual(['m2']);
+    }
+  });
+
+  it('too many uploads open at once: said in a sentence, with "Try again"', async () => {
+    const never = async (): Promise<never> => {
+      throw new Error('not called');
+    };
+    const t = setup({ api: { start: async () => Promise.reject(new Problem(429)), put: never, done: never, read: never, remove: async () => undefined } });
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true, problem: "a.jpg wasn't uploaded. Too many images are uploading. Try again when they finish." });
+  });
+
   it('an account that holds the most images Builtiz keeps: the file is not added, said in a sentence, with no "Try again"', async () => {
     const never = async (): Promise<never> => {
       throw new Error('not called');
@@ -247,7 +295,7 @@ describe('an image on its way to a draft', () => {
     t.uploads.add([file('a.jpg')], 10);
     await settle();
     const [tile] = t.uploads.snapshot();
-    expect(tile).toMatchObject({ state: 'refused', canRetry: false, problem: "a.jpg wasn't added: your account holds the most images Builtiz keeps, 2,000 or 5 GB. Remove images you no longer need from your drafts, and each is deleted 30 days after nothing uses it." });
+    expect(tile).toMatchObject({ state: 'refused', canRetry: false, problem: "a.jpg wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it." });
   });
 
   it('sends a few files at once, and the next as each finishes', async () => {

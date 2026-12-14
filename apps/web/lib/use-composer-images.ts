@@ -61,10 +61,12 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
         },
         (image, upload) => {
           const now = saverRef.current.snapshot().media;
-          if (now.some((one) => one.id === image.id) || now.length >= DRAFT_IMAGES_MAX) return;
+          if (now.some((one) => one.id === image.id)) return true;
+          if (now.length >= DRAFT_IMAGES_MAX) return false;
           const media = [...now, image];
           saverRef.current.change({ media });
           setSaid(addedSaid(upload.name, media.length, media.length));
+          return true;
         },
       );
     setStore(made);

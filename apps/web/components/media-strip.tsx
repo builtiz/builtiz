@@ -272,7 +272,12 @@ export function MediaStrip({
                       type="button"
                       tabIndex={-1}
                       aria-label={`Remove image ${place}`}
-                      onClick={() => onRemove(image.id)}
+                      onClick={() => {
+                        // The keyboard goes where Delete would send it, never to the page.
+                        const next = order[index + 1] ?? order[index - 1] ?? 'add';
+                        onRemove(image.id);
+                        requestAnimationFrame(() => focusTile(next));
+                      }}
                       className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11"
                     >
                       <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card hover:bg-foreground">
@@ -298,8 +303,9 @@ export function MediaStrip({
             </div>
           );
         })}
-        {shown.map((upload) => (
-          <div key={upload.key} role="img" aria-label={upload.state === 'checking' ? `${upload.name}, getting it ready` : `${upload.name}, uploading`} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
+        {shown.map((upload, at) => (
+          // A group, not an image: a screen reader enters it and reaches Stop adding inside.
+          <div key={upload.key} role="group" aria-label={upload.state === 'checking' ? `${upload.name}, getting it ready` : `${upload.name}, uploading`} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
             {upload.preview ? <img src={upload.preview} alt="" className="size-full object-contain opacity-40" /> : null}
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-1 text-center text-xs text-ink-secondary">
               {upload.state === 'checking' ? (
@@ -312,7 +318,22 @@ export function MediaStrip({
               )}
             </span>
             {/* In the Tab order after the images, so a keyboard can stop an upload too. */}
-            <button type="button" aria-label={`Stop adding ${upload.name}`} onClick={() => onDismiss(upload.key)} className="group/stop absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11">
+            <button
+              type="button"
+              data-stop={upload.key}
+              aria-label={`Stop adding ${upload.name}`}
+              onClick={() => {
+                // The keyboard goes to the next upload's Stop adding, else the last image or Add image, never to the page.
+                const after = shown[at + 1] ?? shown[at - 1];
+                const fallback = order[order.length - 1] ?? 'add';
+                onDismiss(upload.key);
+                requestAnimationFrame(() => {
+                  const stop = after ? group.current?.querySelector<HTMLElement>(`[data-stop="${after.key}"]`) : null;
+                  if (stop) stop.focus();
+                  else focusTile(fallback);
+                });
+              }}
+              className="group/stop absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11">
               <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card group-focus-visible/stop:ring-2 group-focus-visible/stop:ring-ring hover:bg-foreground">
                 <X aria-hidden="true" className="size-3" />
               </span>

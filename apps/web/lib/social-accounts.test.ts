@@ -11,6 +11,7 @@ import {
   disconnectQuestion,
   emptiesPassword,
   FAILED_LINE,
+  tooManyImages,
   fieldOf,
   formKind,
   formWords,
@@ -632,7 +633,8 @@ describe('a post Builtiz was more than 24 hours late with', () => {
 
   it('failed for images the network does not take, it says Builtiz\'s rule, never that the network refused', () => {
     const many = post({ network: 'bluesky', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
-    expect(postLine(many).words).toBe('Bluesky takes 4 images. Nothing was posted. Remove some, then schedule it again.');
+    expect(postLine(many).words).toBe('Bluesky takes up to 4 images in a post. Nothing was posted. Remove some, then schedule it again.');
+    expect(tooManyImages('Bluesky', 1)).toBe('Bluesky takes up to 1 image in a post. Nothing was posted. Remove some, then schedule it again.');
     const none = post({ network: 'x', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' } });
     expect(postLine(none).words).toBe("Builtiz can't post images on X yet. Nothing was posted. Remove the images, then schedule it again.");
   });

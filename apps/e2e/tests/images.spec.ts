@@ -149,6 +149,39 @@ test.describe('images on a post', () => {
     await expect(row).toHaveCount(0);
   });
 
+  test('an upload under way is a group a screen reader can enter, its Stop adding is a button, and the keyboard is never dropped on the page', async ({ page }) => {
+    await page.goto('/drafts/new');
+    await addImages(page, [RED, GREEN]);
+    await expect(tiles(page)).toHaveCount(2, { timeout: 30_000 });
+
+    // The × by pointer: the keyboard goes to the image now in its place, never to the page.
+    await page.getByRole('button', { name: 'Remove image 1' }).click();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(tiles(page).first()).toBeFocused();
+
+    // Hold the file on its way to storage, so the upload stays under way.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`${E2E.storageUrl}/**`, async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      await held;
+      await route.abort();
+    });
+    await addImages(page, [BLUE]);
+    const uploading = page.getByRole('group', { name: 'blue.png, uploading' });
+    await expect(uploading).toBeVisible({ timeout: 15_000 });
+    const stop = uploading.getByRole('button', { name: 'Stop adding blue.png' });
+    await expect(stop).toBeVisible();
+    // By keyboard: the button takes Enter, the upload goes, and the keyboard lands on the strip.
+    await stop.focus();
+    await page.keyboard.press('Enter');
+    await expect(uploading).toHaveCount(0);
+    const focused = await page.evaluate(() => document.activeElement?.closest('[data-media-strip]') !== null && document.activeElement !== document.body);
+    expect(focused).toBe(true);
+    release();
+    await expect(tiles(page)).toHaveCount(1);
+  });
+
   test('before Schedule: the preview shows the images, and the check says which have no description, with the way to add one', async ({ page }) => {
     await page.goto('/drafts/new');
     await page.getByRole('textbox', { name: 'Text' }).fill('Two colours for Bluesky.');
