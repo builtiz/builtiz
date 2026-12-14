@@ -575,7 +575,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'In the Antigravity app, open "Customizations", then "Installed". Under "MCP Servers", open the "⋮" menu beside builtiz and press "Delete".',
     faq: [
       { q: 'Where is the settings file?', a: 'For you alone, it is ~/.gemini/config/mcp_config.json. For one workspace, it is .agents/mcp_config.json inside that workspace.' },
-      { q: 'I signed in in the app. Why does agy ask again?', a: 'Each of the app, the editor and agy keeps its own sign-in. Press "Authenticate" in each one you use.' },
+      { q: 'I signed in through the app. Why does agy ask again?', a: 'Each of the app, the editor and agy keeps its own sign-in. In agy, type `/mcp` and choose "Authenticate".' },
       { q: 'Does the agent post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes. It can post only to the accounts you allowed.' },
       { q: 'What can it read in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz. Nothing from your networks themselves.' },
     ],
@@ -730,7 +730,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   // Added on 14 Dec 2026 (Register 14 Dec, assistants 1 and 2), each from its maker's pages read that day. WAITS FOR THE
-  // WALK: every label and limit below is the maker's as written, until its walk confirms or corrects it.
+  // WALK: every label and limit below is read from the maker's pages, until its walk confirms or corrects it. How to
+  // remove Builtiz in Grok Bot and in Grok is not on their pages: those two lines are the walk's to write.
   'muse-code': {
     lead: 'Ask Muse Code, Meta\'s coding agent, to draft a post about the change you made today. You approve it in Builtiz.',
     limits: [
@@ -747,10 +748,12 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'Run `muse mcp logout builtiz`, then remove builtiz from "mcp_servers" in ~/.config/muse/settings.json.',
     faq: [
       // Changelog 1.4.22: project servers load only once the folder is trusted.
-      { q: 'Can I add it to one project only?', a: 'Yes. Muse Code also reads a .mcp.json file in a project, once you trust that folder.' },
+      // WAITS FOR THE WALK: the lines .mcp.json takes (Claude Code's "type": "http" form, changelog 1.4.0).
+      { q: 'Can I add it to one project only?', a: 'Yes. Put Builtiz in a .mcp.json file in that project instead. Muse Code reads it once you trust that folder.' },
       // dev.meta.ai/docs/muse-code/extending: a refused call names the exact login command to run.
-      { q: 'What if Muse Code asks me to sign in again?', a: 'Run `muse mcp login builtiz` again. Muse Code names that command whenever you need to sign in again.' },
-      { q: 'Is this the Muse app?', a: 'No. Muse Code is Meta\'s agent for the terminal. The Muse app you chat with on your phone is a different product.' },
+      { q: 'What if Muse Code asks me to sign in again?', a: 'Run `muse mcp login builtiz` again. Muse Code names that command when Builtiz turns a call away.' },
+      // muse.ai, 14 Dec 2026: "Chat with your agent using the Muse app on mobile, desktop or directly in WhatsApp".
+      { q: 'Is this the Muse app?', a: 'No. Muse Code is Meta\'s agent for the terminal. The Muse app, where you chat with Meta\'s agent, is a different product.' },
       { q: 'Will Muse Code post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes in its chat. Builtiz cannot see that chat, so you can also unschedule any post in Builtiz.' },
     ],
   },
@@ -759,7 +762,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     limits: [
       // docs.grok.com/x-subscription/grok-bot: "Grok Bot is included on Premium, Super, and Ultra plans."
       'Grok Bot comes with the Premium, Super and Ultra plans, not with Plus or Free.',
-      // docs.grok.com/grok-bot/computer-and-apps: the form is in the desktop app.
+      // docs.grok.com/grok-bot/computer-and-apps: the form is in the desktop app; docs.grok.com/grok-bot/faq: "the Grok
+      // Bot desktop app on macOS, Windows, or Linux, or the companion app on iOS or Android".
       'You add Builtiz in the Grok Bot desktop app, on a Mac, Windows or Linux computer.',
       // docs.grok.com/grok-bot/mcp: "Planned post-beta".
       'Grok Bot\'s connectors are still in beta.',
@@ -773,6 +777,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       // docs.grok.com/grok-bot/security/approvals-and-auto-review.
       { q: 'Why does Grok Bot ask me before it calls Builtiz?', a: 'Its own review checks calls to connectors and can ask you first, with "Allow once", "Always allow" or "Deny". That is Grok Bot\'s setting, apart from Builtiz.' },
+      // docs.grok.com/grok-bot/overview: "an agent with access to a real computer in the cloud".
       { q: 'Is this Grok on grok.com?', a: 'No. Grok Bot is xAI\'s agent with its own computer in the cloud. Grok\'s chat on grok.com adds Builtiz from its own page of connectors.' },
       { q: 'Will Grok Bot post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes in its chat. You can unschedule any post in Builtiz before it posts.' },
     ],
@@ -793,9 +798,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'Open grok.com/connectors, choose Builtiz and remove it.',
     faq: [
       // grok.com/news/grok-connectors, 6 May 2026: "now live on Grok Web, iOS, and Android".
-      { q: 'Can I use it on my phone?', a: 'xAI says connectors work in Grok on the web, iPhone and Android. Add Builtiz on grok.com first.' },
+      { q: 'Can I use it on my phone?', a: 'xAI says connectors work in Grok on the web, iPhone and Android.' },
       // docs.grok.com/grok/connector-management.
-      { q: 'I use Grok Business. Who adds it?', a: 'Someone who manages your team adds Builtiz under Connectors. Each of you then signs in to Builtiz yourself.' },
+      // docs.grok.com/grok/connector-management: "+ Add Connector", "Other", Team Read-Write; members then connect on
+      // grok.com/connectors.
+      { q: 'I use Grok Business. Who adds it?', a: 'Someone who manages your team adds it at console.x.ai, under "Grok Business", then "Connectors". Each of you then connects it on grok.com.' },
       { q: 'Will Grok post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes in the chat. Builtiz cannot see that chat, so you can also unschedule any post in Builtiz.' },
     ],
   },

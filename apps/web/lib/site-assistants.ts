@@ -255,8 +255,8 @@ export const ASSISTANTS: readonly Assistant[] = [
     // since 1.4.15, but its flags are not documented, so the step edits the file until the walk reads `--help`.
     lastTested: null,
     step: {
-      words: 'In ~/.config/muse/settings.json, the file that lists your servers for Muse Code, add builtiz to "mcp_servers" as below. Keep the file\'s "schema_version" line.',
-      copy: `{ "mcp_servers": { "builtiz": { "transport": "streamable_http", "url": "${ADDRESS}" } } }`,
+      words: 'In ~/.config/muse/settings.json, the file that lists your servers for Muse Code, add builtiz to "mcp_servers" as below. A new file needs the "schema_version" line too.',
+      copy: `{ "schema_version": 1, "mcp_servers": { "builtiz": { "transport": "streamable_http", "url": "${ADDRESS}" } } }`,
     },
     steps: [
       { words: 'In your terminal, run this command. Builtiz opens in your browser: sign in, choose what Muse Code may do, and press Allow.', copy: 'muse mcp login builtiz' },
@@ -273,7 +273,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // "Remote HTTPS", "Server URL", "Add plugin", and whether its sign-in opens Builtiz by itself.
     lastTested: null,
     step: {
-      words: 'In the Grok Bot desktop app, open "Connect apps" and choose "Add a custom connector" at the bottom. Name it Builtiz, choose "Remote HTTPS", paste this address as the "Server URL", and press "Add plugin".',
+      words: 'In the Grok Bot desktop app, open "Connect apps" and choose "Add a custom connector" at the bottom. Type Builtiz as its "Name", choose "Remote HTTPS", paste this address as the "Server URL", and press "Add plugin".',
       copy: ADDRESS,
     },
     steps: [{ words: 'Grok Bot opens Builtiz to sign in. Sign in, choose what Grok Bot may do, and press Allow.', copy: null }],
@@ -287,7 +287,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // users, on the web and the phone apps (grok.com/news/grok-connectors, 6 May 2026). WAITS FOR THE WALK: the form's
     // other fields and how it signs in are not documented.
     lastTested: null,
-    step: { words: 'On grok.com, open "grok.com/connectors". Press "New Connector", choose "Custom", and paste this address.', copy: ADDRESS },
+    step: { words: 'Go to "grok.com/connectors". Press "New Connector", choose "Custom", and paste this address.', copy: ADDRESS },
     steps: [{ words: 'Grok opens Builtiz to sign in. Sign in, choose what Grok may do, and press Allow.', copy: null }],
     source: { url: 'https://docs.grok.com/grok/connectors', readOn: '2026-12-14' },
   },
