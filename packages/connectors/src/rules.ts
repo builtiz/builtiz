@@ -22,6 +22,7 @@ import { readMarks } from './marks.ts';
 import type { NetworkRules } from './rules-shape.js';
 
 export * from './marks.ts';
+export * from './mentions.ts';
 
 export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules-shape.js';
 export { X_FIRST_WEEK } from './x/rules.ts';
