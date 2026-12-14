@@ -7,7 +7,7 @@ import { currentAccount } from './account.js';
 import { cancelMany, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
 import { reportError } from './error-reports.js';
 import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
-import { readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
+import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
 import { readPost, withPlanUntil } from './posts.js';
 import type { Networks } from './networks/social-accounts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
@@ -29,7 +29,7 @@ export class ApprovalsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
-    this.readFirst = readBeforeNewPost(networks);
+    this.readFirst = readBeforeNewPost(networks, READ_FIRST_MS, 'person', queue);
   }
 
   @Get('approvals')

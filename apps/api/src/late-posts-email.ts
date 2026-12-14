@@ -40,6 +40,8 @@ export function latePostsEmail(input: { to: string; tooLate: number; unreachable
     limited > 0 ? waited(limited, limitedOn.map(([network]) => network)) : null,
     input.tooLate > 0 ? `Builtiz was more than 24 hours late with ${posts(input.tooLate)}, so it did not post ${input.tooLate === 1 ? 'it' : 'them'}.` : null,
     input.unreachable > 0 ? `${input.unreachable === 1 ? '1 post' : `${input.unreachable} posts`} failed, because Builtiz could not post ${input.unreachable === 1 ? 'it' : 'them'} for 24 hours.` : null,
+    // Beside posts it could not read, "Nothing was posted." would deny that those may be there: the posts it settled are named.
+    settled > 0 && unclear > 0 ? (settled === 1 ? 'That post was not posted.' : 'Those posts were not posted.') : null,
     // A post Builtiz could not read on its network for 24 hours (Register 13 Dec 2026, 28): it may be there, so this
     // email never says nothing was posted.
     unclear > 0 ? `Builtiz tried for 24 hours and could not see whether ${posts(unclear)} ${unclear === 1 ? 'was' : 'were'} posted.` : null,

@@ -102,7 +102,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
       queue: deps.queue,
       mailer: deps.mailer,
       check: placeChecker(deps.networks),
-      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant'),
+      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant', deps.queue),
       changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
       settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
     },

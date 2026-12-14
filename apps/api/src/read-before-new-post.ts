@@ -1,7 +1,9 @@
 import { RULES } from '@builtiz/connectors/rules';
 import type { PostNetwork } from '@builtiz/contracts';
 import { posts, publishAttempts, type Database } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
 import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { settleAfterChange } from './billing/billing-job.js';
 import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
 import type { RefusalWithOutcome } from './networks/schedule-checks.js';
@@ -34,10 +36,14 @@ export type ReadFirst = (db: Database, accountId: string, which: { draftId: stri
 
 /**
  * `reader` is who reads the refusal: a person gets the buttons' names, an AI assistant is told what to ask the person
- * (it has no such button).
+ * (it has no such button). `queue`, given by every press: a refusal that changed a post's place in the plan month (a
+ * new post stopped frees one, a failed post handed to the person takes one) runs the plan's settle before it answers,
+ * so a post held for the plan goes back to waiting, or the next one waits (`settleAfterChange`, review 13 Dec). A post
+ * the read finds Posted needs none here: the press goes on, and its own change settles; the claim asks the plan too.
  */
-export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS, reader: 'person' | 'assistant' = 'person'): ReadFirst {
+export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS, reader: 'person' | 'assistant' = 'person', queue?: Pick<Queue, 'schedulePublish'>): ReadFirst {
   return async (db, accountId, which) => {
+    const settle = () => (queue ? settleAfterChange({ db, queue, billing: networks.billing }, accountId) : Promise.resolve([]));
     const failed = await db
       .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId, draftId: posts.draftId, createdAt: posts.createdAt })
       .from(posts)
@@ -71,7 +77,11 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
       // its new post is stopped while it still waits (Move to drafts' own conditional change, `cancel`), so nothing is
       // left to post a second time (decided 13 Dec). One already sent, being sent or tried cannot be taken back: the
       // person is told what is true of it, and to look.
-      if (result === 'found_after_change') return { refusal: await foundAfterChange(db, accountId, post, rules.name, reader) };
+      if (result === 'found_after_change') {
+        const refusal = await foundAfterChange(db, accountId, post, rules.name, reader);
+        if (refusal.outcome) await settle();
+        return { refusal };
+      }
       // Only a post still failed as not found: one another press settled meanwhile stays as it is, and this press
       // goes on to its own transaction, which answers what is there now.
       const asked = await db
@@ -80,6 +90,7 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
         .where(and(eq(posts.id, post.id), eq(posts.accountId, accountId), eq(posts.status, 'failed'), eq(posts.problem, 'not_found_after_check')))
         .returning({ id: posts.id });
       if (asked.length === 0) continue;
+      await settle();
       return {
         refusal: {
           reason: `Builtiz couldn't check whether the post that failed is on ${rules.name}.`,
@@ -134,7 +145,7 @@ async function foundAfterChange(db: Database, accountId: string, old: { id: stri
   const worst = WORST.find((state) => left.has(state));
   if (others.length === 0) {
     return {
-      reason: `Builtiz found the post that failed on ${name}, after another press had changed it.`,
+      reason: `Builtiz found the post that failed on ${name}, after it was moved or scheduled again somewhere else.`,
       more: assistant ? `It is on ${name} already: tell the person, and ${notAgain}` : `It is on ${name} already: do not schedule this draft there again.`,
     };
   }

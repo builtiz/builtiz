@@ -21,7 +21,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
-import { readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
+import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
 import { settleAfterChange } from './billing/billing-job.js';
 import { reportError } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
@@ -141,7 +141,7 @@ export class PostsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
-    this.readFirst = readBeforeNewPost(networks);
+    this.readFirst = readBeforeNewPost(networks, READ_FIRST_MS, 'person', queue);
   }
 
   /** The change is saved: the plan covers the month's earliest posts again (`settleAfterChange`). Never fails the request. */

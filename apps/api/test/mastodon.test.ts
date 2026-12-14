@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
 import { startMastodonStandIn, type MastodonStandIn } from '@builtiz/connectors/testing';
-import { accounts, connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, connectStarts, drafts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
+import { settlePlanPosts } from '../src/billing/billing-job.js';
+import { readBilling } from '../src/billing/plans.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { type Networks } from '../src/networks/social-accounts.js';
 import { cancel, cancelDraft, schedule } from '../src/posts.js';
@@ -316,8 +318,9 @@ describe('posting to Mastodon once', () => {
    * sets the old post aside; then the server shows the old post, and the second read finds it.
    */
   type Failed = Awaited<ReturnType<typeof failedAsNotFound>>;
-  async function foundAfterAnotherPress(text: string, first: (failed: Failed) => Promise<unknown>, second: (failed: Failed) => Promise<{ status: number; body: { message?: string } }> = (failed) => failed.again()) {
+  async function foundAfterAnotherPress(text: string, first: (failed: Failed) => Promise<unknown>, second: (failed: Failed) => Promise<{ status: number; body: { message?: string } }> = (failed) => failed.again(), before?: (failed: Failed) => Promise<unknown>) {
     const failed = await failedAsNotFound(text);
+    await before?.(failed);
     const reads = stand.reads;
     stand.readDelayMs = 1_500;
     try {
@@ -337,7 +340,7 @@ describe('posting to Mastodon once', () => {
   const replacement = async (failed: Failed) => (await handle.db.select().from(posts).where(and(eq(posts.draftId, failed.draftId), sql`${posts.id} <> ${failed.postId}`)))[0]!;
   const scheduledAgain = async (failed: Failed) => {
     const answer = await failed.again();
-    expect(answer.status).toBe(201);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
     return replacement(failed);
   };
   const FOUND = "Builtiz found the post that failed on Mastodon, after it had been scheduled again.";
@@ -346,7 +349,7 @@ describe('posting to Mastodon once', () => {
   it('Move to drafts and Schedule again at once, and the post shows up on Mastodon between their reads: nothing new is written', async () => {
     const { failed, second } = await foundAfterAnotherPress('Stored late, two presses', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}).expect(200));
     expect(second.status).toBe(400);
-    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after another press had changed it. Nothing was scheduled. It is on Mastodon already: do not schedule this draft there again.');
+    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after it was moved or scheduled again somewhere else. Nothing was scheduled. It is on Mastodon already: do not schedule this draft there again.');
     expect(await statuses(failed.draftId)).toEqual(['canceled']);
     expect(stand.postsOf('social.example', 'maya', 'Stored late, two presses')).toBe(1);
   });
@@ -406,6 +409,91 @@ describe('posting to Mastodon once', () => {
     expect(await statuses(tried.failed.draftId)).toEqual(['canceled', 'failed']);
   });
 
+  /**
+   * Plans on (Free: 15 posts a plan month off X), signed up a day ago so every post below is in the first plan month:
+   * `posted` posts already posted, and `later`, scheduled after the failed post's new time. Answers `later`'s id and
+   * `full`, which posts one more and runs the plan's settle, so the month's latest post waits for the plan.
+   */
+  async function planNearlyFull(failed: Failed, posted = 14) {
+    const [old] = await handle.db.select().from(posts).where(eq(posts.id, failed.postId));
+    await handle.db.execute(sql`update accounts set created_at = now() - interval '1 day' where id = ${old!.accountId}::uuid`);
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${old!.accountId}=free` });
+    const write = async (status: 'posted' | 'scheduled', hours: number) => {
+      const [draft] = await handle.db.insert(drafts).values({ accountId: old!.accountId }).returning();
+      const [row] = await handle.db.insert(posts).values({ accountId: old!.accountId, draftId: draft!.id, text: `other ${hours}`, publishAt: new Date(Date.now() + hours * 3_600_000), socialAccountId: old!.socialAccountId, network: 'mastodon', status }).returning();
+      return row!.id;
+    };
+    for (let i = 0; i < posted; i += 1) await write('posted', (i + 1) / 1000);
+    const later = await write('scheduled', 3);
+    const full = async () => {
+      await write('posted', 0.02);
+      await settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, old!.accountId);
+    };
+    return { later, full };
+  }
+  const statusOf = async (id: string) => (await handle.db.select({ status: posts.status, problem: posts.problem }).from(posts).where(eq(posts.id, id)))[0]!;
+
+  it('a press that stops the new post frees its place in the plan month: a post held for the plan behind it goes back to waiting (review, 13 Dec)', async () => {
+    let later = '';
+    let plan: Awaited<ReturnType<typeof planNearlyFull>>;
+    try {
+      const { failed, second } = await foundAfterAnotherPress(
+        'Stored late, a plan behind it',
+        async (one) => {
+          await scheduledAgain(one);
+          // One more post takes the month's last place: the post after the new one waits for the plan.
+          await plan.full();
+          expect(await statusOf(later)).toEqual({ status: 'on_hold', problem: 'needs_plan' });
+        },
+        undefined,
+        async (one) => ((plan = await planNearlyFull(one, 13)), (later = plan.later)),
+      );
+      expect(second.status).toBe(400);
+      expect(await statuses(failed.draftId)).toEqual(['canceled', 'canceled']);
+      expect(await statusOf(later)).toEqual({ status: 'scheduled', problem: null });
+    } finally {
+      networks.billing = undefined;
+    }
+  });
+
+  it('the same when the second press is Move to drafts', async () => {
+    let later = '';
+    let plan: Awaited<ReturnType<typeof planNearlyFull>>;
+    try {
+      const { second } = await foundAfterAnotherPress(
+        'Stored late, moved, a plan behind it',
+        async (one) => {
+          await scheduledAgain(one);
+          await plan.full();
+          expect(await statusOf(later)).toEqual({ status: 'on_hold', problem: 'needs_plan' });
+        },
+        (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}).then((answer) => answer),
+        async (one) => ((plan = await planNearlyFull(one, 13)), (later = plan.later)),
+      );
+      expect(second.status).toBe(409);
+      expect(await statusOf(later)).toEqual({ status: 'scheduled', problem: null });
+    } finally {
+      networks.billing = undefined;
+    }
+  });
+
+  it('a failed post handed to the person takes a place in the plan month again: the post after it waits for the plan', async () => {
+    const failed = await failedAsNotFound('Unreadable, a plan behind it');
+    try {
+      // Its new time only puts it in the plan month; the read decides what happens to it.
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() + 60_000) }).where(eq(posts.id, failed.postId));
+      const { later } = await planNearlyFull(failed);
+      expect(await statusOf(later)).toEqual({ status: 'scheduled', problem: null });
+      stand.readsDown = true;
+      expect((await failed.again()).status).toBe(400);
+      expect(await statusOf(failed.postId)).toEqual({ status: 'unconfirmed', problem: 'unclear' });
+      expect(await statusOf(later)).toEqual({ status: 'on_hold', problem: 'needs_plan' });
+    } finally {
+      stand.readsDown = false;
+      networks.billing = undefined;
+    }
+  });
+
   /** The read itself, as an AI assistant's press makes it, with `change` made while Mastodon is read. */
   async function assistantRead(text: string, change: (failed: Failed) => Promise<unknown>) {
     const failed = await failedAsNotFound(text);
@@ -426,7 +514,7 @@ describe('posting to Mastodon once', () => {
 
   it("an AI assistant's press that finds the post after another press is told what to tell or ask the person", async () => {
     expect(await assistantRead('Assistant, moved meanwhile', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}).expect(200))).toEqual({
-      refusal: { reason: 'Builtiz found the post that failed on Mastodon, after another press had changed it.', more: 'It is on Mastodon already: tell the person, and do not schedule this draft there again.' },
+      refusal: { reason: 'Builtiz found the post that failed on Mastodon, after it was moved or scheduled again somewhere else.', more: 'It is on Mastodon already: tell the person, and do not schedule this draft there again.' },
     });
     expect(await assistantRead('Assistant, scheduled meanwhile', scheduledAgain)).toEqual({
       refusal: { reason: FOUND, outcome: 'Nothing new was scheduled or posted.', more: 'Builtiz stopped the new post, so the post is on Mastodon once. Tell the person, and do not schedule this draft there again.' },
