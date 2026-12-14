@@ -474,17 +474,30 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
   const at = cityTime(new Date(first.publishAt), input.timeZone, input.now);
   // A network with its own words posts those: the email shows the first, and says when others differ.
   const ownWords = input.posts.some((post) => post.text !== first.text) ? '\n\nSome networks post their own words. Builtiz shows them in the post.' : '';
-  const held = input.posts.filter((post) => post.state === 'on_hold');
+  // On hold for two reasons, each in its own words: a reconnect does nothing for a post the plan does not cover.
+  const names = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
+  const forPlan = input.posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
+  const held = input.posts.filter((post) => post.state === 'on_hold' && post.problem !== 'needs_plan');
   const going = input.posts.filter((post) => post.state !== 'on_hold');
-  const heldWhere = list(held.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
+  const heldWhere = names(held);
   const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
-  const where = list(going.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
-  // Every account on hold: nothing posts at the time unless the person reconnects first, and the email says so.
+  const planWords = forPlan.length > 0 ? ` On ${names(forPlan)} it is on hold, because your plan does not cover it in its month. Builtiz posts it at its time if your plan covers it by then.` : '';
+  const where = names(going);
+  // Every account on hold: nothing posts at the time unless the person reconnects first, or the plan covers it by
+  // then, and the email says so.
   const posting = going.length > 0;
   const opening = posting
-    ? `${asked} Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}`
-    : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.`;
-  const closing = posting ? `If you do nothing, it posts at ${at}.` : 'If you do nothing and do not reconnect, it does not post.';
+    ? `${asked} Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}${planWords}`
+    : held.length === 0
+      ? `${asked} Nothing is posted yet. It is on hold on ${names(forPlan)}, because your plan does not cover it in its month. Builtiz posts it at ${at} if your plan covers it by then.`
+      : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.${planWords}`;
+  const closing = posting
+    ? `If you do nothing, it posts at ${at}.`
+    : forPlan.length === 0
+      ? 'If you do nothing and do not reconnect, it does not post.'
+      : held.length === 0
+        ? 'If you do nothing, it posts only if your plan covers it by then.'
+        : 'If you do nothing and do not reconnect, it posts only where your plan covers it by then.';
   const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
   return {
     to: input.to,

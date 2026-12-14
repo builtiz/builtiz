@@ -778,12 +778,13 @@ describe('unschedule_post', () => {
         .returning();
       return row!.id;
     };
-    for (let i = 0; i < 14; i += 1) await write(undefined, 1 + i / 100, 'posted');
-    await write(draft.id, 2, 'on_hold');
-    const next = await write(undefined, 3, 'scheduled');
+    for (let i = 0; i < 14; i += 1) await write(undefined, (i + 1) / 1000, 'posted');
+    await write(draft.id, 0.1, 'on_hold');
+    const next = await write(undefined, 0.2, 'scheduled');
     expect(await settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, person.accountId)).toEqual({ released: 0, held: 1 });
     // Scheduled again behind the post held for the plan: that one takes the month's last place, and this one waits.
-    const args = { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 4 * 3_600_000).toISOString() };
+    // Within the hour, so the person is emailed.
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 30 * 60_000).toISOString() };
     const done = await tool(claude.token, 'schedule_post', args);
     expect(done.isError, done.text).toBe(false);
     const [mine] = await livePosts(draft.id);
@@ -794,6 +795,12 @@ describe('unschedule_post', () => {
       `Nothing is scheduled to post yet. The post for @ada.test on Bluesky is on hold, because the person's plan does not cover it in its month. Builtiz posts it at its time if the plan covers it by then. Tell the person they can change its time or move it to drafts in Builtiz: ${link}`,
     );
     expect(done.data.posts).toEqual([expect.objectContaining({ id: mine!.id, state: 'on_hold' })]);
+    // The email says the plan holds it, never a reconnect, which would not help.
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant asked to post for you');
+    expect(mail?.text).toContain('Nothing is posted yet. It is on hold on @ada.test on Bluesky, because your plan does not cover it in its month. Builtiz posts it at ');
+    expect(mail?.text).toContain(' if your plan covers it by then.');
+    expect(mail?.text).toContain('If you do nothing, it posts only if your plan covers it by then.');
+    expect(mail?.text).not.toContain('reconnect');
     // The same call again: the same answer, and nothing more is written.
     const again = await tool(claude.token, 'schedule_post', args);
     expect(again.text).toBe(done.text);
