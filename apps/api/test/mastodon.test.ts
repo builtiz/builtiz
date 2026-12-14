@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
+import { connectors as realConnectors, MASTODON_SCOPES, type Connector } from '@builtiz/connectors';
 import { startMastodonStandIn, type MastodonStandIn } from '@builtiz/connectors/testing';
 import { accounts, connectStarts, drafts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -52,11 +52,22 @@ async function mastodonHarness(): Promise<Harness> {
     creates: () => stand.creates,
     refreshes: () => refreshes,
     records: ({ text }) => stand.postsOf('social.example', 'builder', text),
+    images: {
+      uploads: () => stand.uploads,
+      // The post's own attachments, each with its description, in the post's order.
+      descriptions: ({ text }) => {
+        const post = stand.posts.find((one) => !one.deleted && one.text === text);
+        return post ? post.mediaIds.map((id) => stand.media.get(id)?.description ?? `no upload ${id}`) : undefined;
+      },
+      failNextUpload: () => stand.failUploads(1, 500),
+      // Mastodon deletes an upload no post uses after a day: the create answers "not found or already attached".
+      forgetUploads: () => stand.next('media_gone'),
+    },
     close: () => stand.close(),
   };
 }
 
-describeConnector('Mastodon', mastodonHarness);
+describeConnector('Mastodon', mastodonHarness, { images: true });
 
 let handle: DbHandle;
 let queue: Queue;
@@ -138,6 +149,33 @@ describe('connecting Mastodon through the API', () => {
     const [secrets] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
     expect(secrets!.secrets).not.toMatch(/token/);
     expect(apps[0]!.clientSecret).not.toBe('');
+  });
+
+  it('registers again on a server whose app was registered with other scopes (before images), and the person connects', async () => {
+    const person = await api.person();
+    await connectByAddress(person, '@maya@social.example');
+    const [first] = await handle.db.select().from(serverApps);
+    expect(first!.scopes).toBe(MASTODON_SCOPES);
+    // The app as it was registered before images: without `write:media`, and with no scopes kept.
+    const old = (await (
+      await fetch(`${first!.serverUrl}/api/v1/apps`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Builtiz', redirect_uris: first!.returnTo, scopes: 'read:accounts read:statuses write:statuses' }),
+      })
+    ).json()) as { client_id: string; client_secret: string };
+    const secret = networks.keys!.encrypt(old.client_secret, `server_apps:mastodon:${first!.serverUrl}:client_secret`);
+    await handle.db.update(serverApps).set({ clientId: old.client_id, clientSecret: secret, scopes: null });
+    const registered = stand.registrations.get('social.example') ?? 0;
+    const other = await api.person();
+    const landed = await connectByAddress(other, '@sam@social.example');
+    expect(landed.searchParams.get('connected')).toBeTruthy();
+    expect(stand.registrations.get('social.example')).toBe(registered + 1);
+    const apps = await handle.db.select().from(serverApps);
+    expect(apps).toHaveLength(1);
+    expect(apps[0]).toMatchObject({ scopes: MASTODON_SCOPES });
+    expect(apps[0]!.clientId).not.toBe(old.client_id);
+    expect(MASTODON_SCOPES.split(' ')).toContain('write:media');
   });
 
   it('leaves the limit empty on a server with the default 500', async () => {

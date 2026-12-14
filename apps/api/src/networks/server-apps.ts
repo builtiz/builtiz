@@ -38,14 +38,20 @@ export async function serverAppFor(db: Database, networks: Networks, network: Ne
   if (!keys || !connector.registerApp) throw new Error(`${network} registers no app per server`);
   const mine = and(eq(serverApps.network, network), eq(serverApps.serverUrl, serverUrl));
   const [known] = await db.select().from(serverApps).where(mine);
-  if (known && known.returnTo === returnTo) return { serverUrl, clientId: known.clientId, clientSecret: keys.decrypt(known.clientSecret, boundTo(network, serverUrl)) };
+  const scopes = connector.appScopes ?? null;
+  if (known && known.returnTo === returnTo && known.scopes === scopes) return { serverUrl, clientId: known.clientId, clientSecret: keys.decrypt(known.clientSecret, boundTo(network, serverUrl)) };
   const app = await connector.registerApp(serverUrl, returnTo, networks.base);
   const clientSecret = keys.encrypt(app.clientSecret, boundTo(network, serverUrl));
   await db
     .insert(serverApps)
-    .values({ network, serverUrl, clientId: app.clientId, clientSecret, returnTo })
-    // An app another connect saved first with this return address is kept; one with an older address is replaced.
-    .onConflictDoUpdate({ target: [serverApps.network, serverApps.serverUrl], set: { clientId: app.clientId, clientSecret, returnTo }, setWhere: sql`${serverApps.returnTo} <> ${returnTo}` });
+    .values({ network, serverUrl, clientId: app.clientId, clientSecret, returnTo, scopes })
+    // An app another connect saved first with this return address and these scopes is kept; one with an older address
+    // or other scopes (registered before images asked for `write:media`) is replaced.
+    .onConflictDoUpdate({
+      target: [serverApps.network, serverApps.serverUrl],
+      set: { clientId: app.clientId, clientSecret, returnTo, scopes },
+      setWhere: sql`${serverApps.returnTo} <> ${returnTo} or ${serverApps.scopes} is distinct from ${scopes}`,
+    });
   const [kept] = await db.select().from(serverApps).where(mine);
   if (!kept) throw new Error(`Builtiz's app on ${serverUrl} could not be saved`);
   return { serverUrl, clientId: kept.clientId, clientSecret: keys.decrypt(kept.clientSecret, boundTo(network, serverUrl)) };

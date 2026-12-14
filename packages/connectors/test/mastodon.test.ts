@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HttpFailure, renewalOf, type BaseContext, type CallContext, type Http, type HttpAnswer } from '../src/contract.js';
-import { countMastodon, MASTODON_SCOPES, mastodonConnector, mastodonOutcome, overLimit, plainWords, RULES } from '../src/index.js';
+import { classifyMastodonUpload, countMastodon, MASTODON_SCOPES, mastodonConnector, mastodonOutcome, overLimit, plainWords, RULES } from '../src/index.js';
 import { mastodonContent, startMastodonStandIn, type MastodonStandIn } from '../src/testing/index.js';
 
 /** A plain client over fetch: a connection that never opened is "not sent", anything else after it may have been. */
@@ -223,6 +223,9 @@ describe('what each answer to a post means', () => {
     ['403, pending approval', answer(403, { error: 'Your login is currently pending approval' }), { kind: 'auth', expired: false, problem: 'account_cannot_post' }],
     ['422 over the limit', answer(422, { error: 'Validation failed: Text character limit of 500 exceeded' }), { kind: 'rejected', problem: 'too_long' }],
     ['422 for anything else', answer(422, { error: 'Validation failed: Text can\'t be blank' }), { kind: 'rejected', problem: 'refused' }],
+    ['422, an upload it names is gone: not sent, and uploaded again', answer(422, { error: 'Media 113 not found or already attached to another post' }), { kind: 'not_sent', staleMedia: true }],
+    ['422, a GIF still processing: not sent, tried again', answer(422, { error: 'Cannot attach files that have not finished processing. Try again in a moment!' }), { kind: 'not_sent' }],
+    ['422, more images than the server takes: refused', answer(422, { error: 'Cannot attach more than 4 files' }), { kind: 'rejected', problem: 'refused' }],
     ['429 with its reset time', answer(429, { error: 'Too many requests' }, { 'x-ratelimit-reset': '2026-11-27T12:10:00.804Z' }), { kind: 'limited', retryAt: new Date('2026-11-27T12:10:00.804Z') }],
     ['429 with a reset already past: at least a minute', answer(429, {}, { 'x-ratelimit-reset': '2026-11-27T11:00:00Z' }), { kind: 'limited', retryAt: new Date('2026-11-27T12:01:00Z') }],
     ['429 without a reset: five minutes', answer(429, {}), { kind: 'limited', retryAt: new Date('2026-11-27T12:05:00Z') }],
@@ -252,6 +255,25 @@ describe('what each answer to a post means', () => {
     const failing = (sent: boolean): CallContext => ({ ...base, account, secrets: { token: 't' }, http: { request: async () => { throw new HttpFailure(sent, 'cut'); } } });
     expect(await connector.publish(failing(false), { text: 'hi' }, 'key')).toMatchObject({ kind: 'not_sent' });
     expect(await connector.publish(failing(true), { text: 'hi' }, 'key')).toMatchObject({ kind: 'unknown' });
+  });
+});
+
+describe('what each answer to an image upload means', () => {
+  const now = new Date('2026-11-27T12:00:00Z');
+  it.each([
+    ['401: checked once, then reconnect', answer(401, { error: 'The access token is invalid' }), { kind: 'auth', expired: true, problem: 'needs_reconnecting' }],
+    ['403 outside the scopes (a sign-in from before write:media): reconnect', answer(403, { error: 'This action is outside the authorized scopes' }), { kind: 'auth', expired: false, problem: 'needs_reconnecting' }],
+    ['403, login disabled', answer(403, { error: 'Your login is currently disabled' }), { kind: 'auth', expired: false, problem: 'account_cannot_post' }],
+    ['422, a file it cannot read: refused', answer(422, { error: 'File type of uploaded media could not be verified' }), { kind: 'rejected', problem: 'refused' }],
+    ['429: wait for its reset', answer(429, {}, { 'x-ratelimit-reset': '2026-11-27T12:10:00Z' }), { kind: 'limited', retryAt: new Date('2026-11-27T12:10:00Z') }],
+    ['500, a thumbnail it could not make: not sent, tried again', answer(500, { error: 'Error processing thumbnail for uploaded media' }), { kind: 'not_sent' }],
+    ['404 while asked about: not sent', answer(404, { error: 'Record not found' }), { kind: 'not_sent' }],
+  ])('%s', (_name, given, expected) => {
+    expect(classifyMastodonUpload(given, now, 2)).toMatchObject(expected);
+  });
+
+  it('names the image in what it keeps for support', () => {
+    expect(classifyMastodonUpload(answer(422, { error: 'nope' }), now, 3).detail).toMatch(/^image 3: answered 422/);
   });
 });
 
