@@ -1,0 +1,266 @@
+import { RULES } from '@builtiz/connectors/rules';
+import { accounts, media, postMedia, posts, publishAttempts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { sql } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createNetworks } from '../src/networks/networks.js';
+import { readTokenKeys } from '../src/networks/secrets.js';
+import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv } from '../src/media/media-host.js';
+import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage, type Storage } from '../src/media/storage.js';
+import { freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+
+/**
+ * The media address (founder's choice, 14 Dec 2026): a host of its own (`MEDIA_HOST`, media.builtiz.com) on the API,
+ * outside the web app's proxy, from which a network that fetches a post's files (TikTok's PULL_FROM_URL) reads them.
+ * That host answers one route and nothing else; an address is signed, lasts a little over an hour and opens one file
+ * of one post, and only while that post is being sent or, for a network that fetches after taking it, Checking within
+ * the hour after its last try was armed.
+ */
+
+const HOST = 'media.builtiz.test';
+const SECRET = 'a-proxy-secret-for-tests-0123456789abcdef';
+const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
+const address = mediaAddress(HOST, keys);
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: StorageStandIn;
+let storage: Storage;
+const files = () => stand.bucket('files');
+const BYTES = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startStorageStandIn();
+  storage = createStorage({ endpoint: stand.url, bucket: 'files', accessKeyId: stand.accessKeyId, secretAccessKey: stand.secretAccessKey, region: 'auto' });
+  api = await testApp(handle, queue, { storage, proxySecrets: [SECRET], mediaHost: HOST, networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }) });
+});
+
+beforeEach(async () => {
+  await handle.db.execute(sql`truncate table ${posts}, ${media} cascade`);
+  files().clear();
+});
+
+afterAll(async () => {
+  await api.close();
+  await queue.stop();
+  await stand.stop();
+  await handle.pool.end();
+});
+
+/** A post with one stored file, sent now: `publishing` with a try armed a moment ago, unless told otherwise. */
+async function postWithFile(options: { network?: string; status?: string; armedAgoMs?: number | null; contentType?: string } = {}) {
+  const [account] = await handle.db.insert(accounts).values({}).returning();
+  const post = await seedPost(handle, { text: 'words', publishAt: new Date(Date.now() - 1000), accountId: account!.id, network: options.network ?? 'tiktok', status: (options.status ?? 'publishing') as 'publishing' });
+  const key = `media/${account!.id}/${Math.random()}`;
+  const etag = await storage.put(key, BYTES, options.contentType ?? 'video/mp4');
+  const [file] = await handle.db
+    .insert(media)
+    .values({ accountId: account!.id, kind: (options.contentType ?? 'video/mp4').startsWith('video/') ? 'video' : 'image', contentType: options.contentType ?? 'video/mp4', bytes: BYTES.length, width: 1080, height: 1920, etag, storageKey: key, uploadedAt: new Date() })
+    .returning();
+  await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position: 0 });
+  if (options.armedAgoMs !== null) {
+    await handle.db.insert(publishAttempts).values({ postId: post.id, phase: 'sending', armedAt: sql`now() - make_interval(secs => ${(options.armedAgoMs ?? 1000) / 1000})` });
+  }
+  return { post, file: file!, key };
+}
+
+const later = () => new Date(Date.now() + MEDIA_PULL_WINDOW_MS);
+const pathOf = (url: string) => new URL(url).pathname;
+const onHost = (method: 'get' | 'head' | 'post', path: string, host = HOST) => request(api.app.getHttpServer())[method](path).set('host', host);
+
+describe('the media address', () => {
+  it('is on the media host, and holds the post, the file, when it ends and a mark', async () => {
+    const url = address('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', new Date('2026-12-14T12:00:00Z'));
+    expect(url).toMatch(/^https:\/\/media\.builtiz\.test\/m\/11111111-1111-4111-8111-111111111111\/22222222-2222-4222-8222-222222222222\/1797249600\/[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('serves the file whole, as it was checked at upload, with no cookie, no cache and no redirect', async () => {
+    const { post, file } = await postWithFile();
+    const answer = await onHost('get', pathOf(address(post.id, file.id, later()))).buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    expect(answer.status).toBe(200);
+    expect(Buffer.compare(answer.body as Buffer, BYTES)).toBe(0);
+    expect(answer.headers['content-length']).toBe(String(BYTES.length));
+    expect(answer.headers['content-type']).toBe('video/mp4');
+    expect(answer.headers['accept-ranges']).toBe('bytes');
+    expect(answer.headers['cache-control']).toBe('private, no-store');
+    expect(answer.headers['set-cookie']).toBeUndefined();
+    expect(answer.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('answers a HEAD with the size and no body, and a range with 206 and its place in the file', async () => {
+    const { post, file } = await postWithFile();
+    const path = pathOf(address(post.id, file.id, later()));
+    const head = await onHost('head', path);
+    expect(head.status).toBe(200);
+    expect(head.headers['content-length']).toBe(String(BYTES.length));
+    const part = await onHost('get', path).set('range', 'bytes=10-19').buffer(true).parse((res, done) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(chunks)));
+    });
+    expect(part.status).toBe(206);
+    expect(part.headers['content-range']).toBe(`bytes 10-19/${BYTES.length}`);
+    expect(Buffer.compare(part.body as Buffer, BYTES.subarray(10, 20))).toBe(0);
+    const open = await onHost('get', path).set('range', `bytes=${BYTES.length - 5}-`);
+    expect(open.status).toBe(206);
+    expect(open.headers['content-range']).toBe(`bytes ${BYTES.length - 5}-${BYTES.length - 1}/${BYTES.length}`);
+    const past = await onHost('get', path).set('range', `bytes=${BYTES.length + 10}-`);
+    expect(past.status).toBe(416);
+    // A range it does not read (several at once, words) gets the whole file, as HTTP allows.
+    for (const range of ['bytes=0-1,5-6', 'bytes=abc', 'items=0-1']) expect((await onHost('get', path).set('range', range)).status).toBe(200);
+  });
+
+  it('serves a TikTok photo too', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/jpeg' });
+    const answer = await onHost('get', pathOf(address(post.id, file.id, later())));
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-type']).toBe('image/jpeg');
+  });
+
+  it('answers the same empty 404 for a forged, cut, other-purpose or other-post mark', async () => {
+    const { post, file } = await postWithFile();
+    const other = await postWithFile();
+    const good = pathOf(address(post.id, file.id, later()));
+    const [, , postId, fileId, expires, mark] = good.split('/');
+    const forged = `${mark!.slice(0, -1)}${mark!.endsWith('A') ? 'B' : 'A'}`;
+    const asPostImage = keys.sign('post-image', `${postId}/${fileId}`);
+    for (const path of [
+      `/m/${postId}/${fileId}/${expires}/${forged}`,
+      `/m/${postId}/${fileId}/${expires}/${mark!.slice(0, 20)}`,
+      `/m/${postId}/${fileId}/${expires}/${asPostImage}`,
+      `/m/${postId}/${fileId}/${Number(expires) + 3600}/${mark}`,
+      `/m/${other.post.id}/${fileId}/${expires}/${mark}`,
+      `/m/${postId}/${other.file.id}/${expires}/${mark}`,
+      `/m/${postId}/${fileId}/${expires}/${mark}/more`,
+      `/m/${postId}/${fileId}/${expires}`,
+      `/m/not-a-uuid/${fileId}/${expires}/${mark}`,
+    ]) {
+      const answer = await onHost('get', path);
+      expect(answer.status, path).toBe(404);
+      expect(answer.text, path).toBe('');
+    }
+    // A file of another post, with that other post's own mark, never opens through this post.
+    const mixed = pathOf(address(post.id, other.file.id, later()));
+    expect((await onHost('get', mixed)).status).toBe(404);
+  });
+
+  it('ends at its time', async () => {
+    const { post, file } = await postWithFile();
+    expect((await onHost('get', pathOf(address(post.id, file.id, new Date(Date.now() - 1000))))).status).toBe(404);
+    expect((await onHost('get', pathOf(address(post.id, file.id, new Date(Date.now() + 60_000))))).status).toBe(200);
+  });
+
+  it('opens only while the post is being sent, or Checking within the hour for a network that fetches after taking it', async () => {
+    const cases: [string, string, number | null, number][] = [
+      ['tiktok', 'publishing', 1000, 200],
+      ['tiktok', 'unconfirmed', 60_000, 200],
+      ['tiktok', 'unconfirmed', MEDIA_PULL_WINDOW_MS - 60_000, 200],
+      ['tiktok', 'unconfirmed', MEDIA_PULL_WINDOW_MS + 60_000, 404],
+      ['tiktok', 'unconfirmed', null, 404],
+      ['tiktok', 'scheduled', 1000, 404],
+      ['tiktok', 'posted', 1000, 404],
+      ['tiktok', 'failed', 1000, 404],
+      ['tiktok', 'on_hold', 1000, 404],
+      ['tiktok', 'canceled', 1000, 404],
+      // A network that is sent the file itself never fetches one.
+      ['bluesky', 'publishing', 1000, 404],
+    ];
+    for (const [network, status, armedAgoMs, expected] of cases) {
+      const { post, file } = await postWithFile({ network, status, armedAgoMs, contentType: network === 'tiktok' ? 'video/mp4' : 'image/jpeg' });
+      expect((await onHost('get', pathOf(address(post.id, file.id, later())))).status, `${network} ${status} ${armedAgoMs}`).toBe(expected);
+    }
+    // A network that fetches only while the post is sent (Threads): open while publishing, closed once Checking.
+    const images = RULES.tiktok.images as { fetchedAfterTake?: true };
+    delete images.fetchedAfterTake;
+    try {
+      const sending = await postWithFile({ status: 'publishing' });
+      expect((await onHost('get', pathOf(address(sending.post.id, sending.file.id, later())))).status).toBe(200);
+      const checking = await postWithFile({ status: 'unconfirmed', armedAgoMs: 60_000 });
+      expect((await onHost('get', pathOf(address(checking.post.id, checking.file.id, later())))).status).toBe(404);
+    } finally {
+      images.fetchedAfterTake = true;
+    }
+  });
+
+  it('answers nothing for a file deleted, changed in storage or gone', async () => {
+    const deleted = await postWithFile();
+    await handle.db.execute(sql`update ${media} set deleted_at = now() where id = ${deleted.file.id}`);
+    expect((await onHost('get', pathOf(address(deleted.post.id, deleted.file.id, later())))).status).toBe(404);
+    const changed = await postWithFile();
+    // The same size, other bytes: only the etag tells them apart.
+    await storage.put(changed.key, Buffer.from(BYTES.map((byte) => 255 - byte)), 'video/mp4');
+    expect((await onHost('get', pathOf(address(changed.post.id, changed.file.id, later())))).status).toBe(404);
+    const gone = await postWithFile();
+    await storage.remove(gone.key);
+    expect((await onHost('get', pathOf(address(gone.post.id, gone.file.id, later())))).status).toBe(404);
+  });
+});
+
+describe('the media host', () => {
+  it('answers nothing else: every other path and method is 404, with the proxy secret and a cookie too', async () => {
+    const { post, file } = await postWithFile();
+    const good = pathOf(address(post.id, file.id, later()));
+    for (const path of ['/api/healthz', '/api/readyz', '/api/status', '/api/posts', '/api/auth/get-session', '/api/billing/webhook/paddle', '/mcp', '/.well-known/oauth-authorization-server', '/', '/m/', '/api/post-images/x/y/z']) {
+      const answer = await onHost('get', path).set('x-builtiz-proxy-secret', SECRET).set('cookie', 'better-auth.session_token=x');
+      expect(answer.status, path).toBe(404);
+      expect(answer.text, path).toBe('');
+      expect(answer.headers['set-cookie'], path).toBeUndefined();
+    }
+    expect((await onHost('post', '/api/billing/webhook/paddle').send('{}')).status).toBe(404);
+    for (const method of ['post', 'put', 'delete', 'patch', 'options'] as const) {
+      const answer = await request(api.app.getHttpServer())[method](good).set('host', HOST).set('x-builtiz-proxy-secret', SECRET);
+      expect(answer.status, method).toBe(404);
+    }
+  });
+
+  it('is known by its name in any case, with a port or a final dot; a forwarded host never counts', async () => {
+    const { post, file } = await postWithFile();
+    const good = pathOf(address(post.id, file.id, later()));
+    for (const host of ['MEDIA.Builtiz.TEST', `${HOST}:443`, `${HOST}.`]) {
+      expect((await onHost('get', good, host)).status, host).toBe(200);
+      expect((await onHost('get', '/api/healthz', host)).status, host).toBe(404);
+    }
+    // Another host that says it forwards for the media host is still another host.
+    const forwarded = await onHost('get', '/api/healthz', 'api.builtiz.test').set('x-forwarded-host', HOST);
+    expect(forwarded.status).toBe(200);
+    expect((await onHost('get', good, 'api.builtiz.test').set('x-forwarded-host', HOST)).status).toBe(404);
+  });
+
+  it('is never reached from another host, with or without the proxy secret', async () => {
+    const { post, file } = await postWithFile();
+    const good = pathOf(address(post.id, file.id, later()));
+    expect((await onHost('get', good, 'api.builtiz.test')).status).toBe(404);
+    expect((await onHost('get', good, 'api.builtiz.test').set('x-builtiz-proxy-secret', SECRET)).status).toBe(404);
+  });
+
+  it('is off when no media host is set: the address path is 404 everywhere', async () => {
+    const off = await testApp(handle, queue, { storage, networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }) });
+    try {
+      const { post, file } = await postWithFile();
+      const good = pathOf(address(post.id, file.id, later()));
+      expect((await request(off.app.getHttpServer()).get(good).set('host', HOST)).status).toBe(404);
+    } finally {
+      await off.close();
+    }
+  });
+});
+
+describe('MEDIA_HOST', () => {
+  it('is a host name alone, or empty for off; anything else stops the API at start', () => {
+    expect(mediaHostFromEnv(undefined)).toBeUndefined();
+    expect(mediaHostFromEnv(' ')).toBeUndefined();
+    expect(mediaHostFromEnv('Media.Builtiz.com')).toBe('media.builtiz.com');
+    for (const wrong of ['https://media.builtiz.com', 'media.builtiz.com/', 'media.builtiz.com:443', 'media', 'media.builtiz.com/m']) {
+      expect(() => mediaHostFromEnv(wrong), wrong).toThrow('MEDIA_HOST is a host name alone');
+    }
+  });
+});

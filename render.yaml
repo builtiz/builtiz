@@ -92,6 +92,8 @@ services:
         sync: false
       - key: TIKTOK_AUDITED # "on" once TikTok's audit passes: posts may be public. Off, posts are visible only to the person
         sync: false
+      - key: MEDIA_HOST # The API's host for networks that fetch a post's files (media.builtiz.com), a custom domain on this service. Empty: off
+        sync: false
       # Measurement (docs/measurement-setup.md, steps 2 and 5). Each is off until its value is set in the dashboard.
       - key: SENTRY_DSN # Error reports to Sentry (EU). The same value on the API and the worker
         sync: false
@@ -158,6 +160,8 @@ services:
       - key: TIKTOK_OFFERED # The same value as on the API
         sync: false
       - key: TIKTOK_AUDITED # The same value as on the API
+        sync: false
+      - key: MEDIA_HOST # The same value as on the API: the worker makes the addresses the API answers
         sync: false
       - key: OWNER_EMAIL # Told once when Builtiz's own account at a network cannot post (X out of credit). Needs the mail settings below
         sync: false

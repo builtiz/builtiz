@@ -249,7 +249,7 @@ Every refusal TikTok names comes before it takes the post (`refusesBeforeWriting
 
 **Against real TikTok:** `pnpm --filter @builtiz/api run tiktok-live-check` uses a TikTok account already connected in Builtiz. Without flags it reads the sign-in's permissions and ends, and what the account may choose. `--post` (with `TIKTOK_VIDEO_URL` on a verified prefix, and `TIKTOK_VIDEO_SECONDS`) sends one video visible only to the person and follows it to done; `--second-init` sends the same post again to learn whether TikTok makes two; `--renew` renews now. Passed against the stand-in on 14 Dec 2026.
 
-**Not built yet:** the TikTok tab in the composer (the choices TikTok's guidelines ask to show), its 9:16 preview, the video path from the engine to a connector, `posts.network_details` and its plumbing into `Content.networkDetails`, and an address TikTok can pull a video from (the web app's proxy caps an answer at 4 MiB and 60 seconds). Until they land TikTok cannot post from Schedule.
+**Not built yet:** the TikTok tab in the composer (the choices TikTok's guidelines ask to show), its 9:16 preview, the video path from the engine to a connector, `posts.network_details` and its plumbing into `Content.networkDetails`, and the engine making TikTok's file addresses on the media address (`MEDIA_HOST`, built: docs/architecture.md, "The media address"; TikTok's `images` say `fetchedAfterTake`, so the address keeps answering while the post is Checking). TikTok photos are sent as stored; whether TikTok takes PNG and AVIF photos is not checked. Until they land TikTok cannot post from Schedule.
 
 ## Images (13 Dec 2026)
 

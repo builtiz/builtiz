@@ -50,6 +50,11 @@ export interface ImageRules {
    * is set. The address answers only while the post is being sent.
    */
   byAddress?: true;
+  /**
+   * The network fetches the files after it has taken the post (TikTok downloads them while the post is Checking), so
+   * the address keeps answering for a while after the try was armed (`MEDIA_PULL_WINDOW_MS`), on the media host only.
+   */
+  fetchedAfterTake?: true;
 }
 
 export interface NetworkRules {
