@@ -1,6 +1,6 @@
 # Testing and regressions
 
-As of 13 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
+As of 14 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
 
 `dev` is live: a merge deploys to app.builtiz.com and builtiz.com within minutes. So a regression found after a merge is already in front of people. The layers below catch it at the cheapest point.
 
@@ -9,7 +9,7 @@ As of 13 Dec 2026. How Builtiz keeps what works working while many sessions merg
 | Layer | When | What it catches | Where |
 |---|---|---|---|
 | Checks before push | Every push, in the session | Type errors, build breaks, a failing test, words that break `docs/ui-copy.md`, a public-page picture older than its sources | `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures` |
-| CI on the pull request | Every push to a pull request | The same, on a clean machine with real Postgres; browser tests on a production build; the founder's name; secrets in history; the Docker image | `.github/workflows/ci.yml`: jobs `check`, `e2e`, `names`, `secrets`, `image` |
+| CI on the pull request | Every push to a pull request | The same, on a clean machine with real Postgres; browser tests on a production build; the founder's name; secrets in history; the Docker image | `.github/workflows/ci.yml`: jobs `check`, `api-tests` (the API's tests in four parts at once, each on its own database), `e2e`, `names`, `secrets`, `image` |
 | Independent review | Once per pull request, before the founder is asked to merge | What the author's own checks missed | A fresh Fable reviewer that has not seen the author's reasoning; findings judged, not just applied (`docs/slice-recipe.md`, step 8) |
 | One merge at a time | Each merge | Two pull requests green alone, broken together | Rule 1 below |
 | After-deploy check | Each push to `dev` | A deploy that failed, did not happen, or runs the wrong commit; posting stopped after a deploy | Rule 2 below |

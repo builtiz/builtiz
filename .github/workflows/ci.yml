@@ -16,20 +16,9 @@ concurrency:
 # Outside actions are pinned to exact commits; the comment names the release.
 jobs:
   check:
+    # Everything `pnpm test` runs except the API's tests, which have their own job below. None of it needs Postgres.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: builtiz
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      DATABASE_URL: postgresql://postgres@localhost:5432/builtiz
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -49,7 +38,56 @@ jobs:
       - run: pnpm check:captures
       - run: pnpm typecheck
       - run: pnpm build
-      - run: pnpm test
+      - run: pnpm test:rest
+
+  api-tests:
+    # The API's tests against real Postgres: about 10 minutes one file at a time, because every file shares one
+    # database. Here they run as four parts at once, each part on a database of its own in the same server; vitest's
+    # --shard splits the files, so a new test file always lands in one part.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PARTS: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Each part's output is kept in a file and printed whole once it ends. The step fails if any part fails.
+      - name: API tests, in parts at once
+        run: |
+          echo "cores: $(nproc)"
+          pids=()
+          for part in $(seq 1 "$PARTS"); do
+            psql -h localhost -U postgres -c "create database builtiz_$part"
+            DATABASE_URL="postgresql://postgres@localhost:5432/builtiz_$part" \
+              pnpm --filter @builtiz/api exec vitest run --shard="$part/$PARTS" > "api-tests-$part.log" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for part in $(seq 1 "$PARTS"); do
+            status=0
+            wait "${pids[$((part - 1))]}" || status=$?
+            echo "::group::API tests, part $part of $PARTS (exit $status)"
+            cat "api-tests-$part.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then echo "::error::API tests, part $part of $PARTS, failed"; failed=1; fi
+          done
+          exit "$failed"
 
   names:
     # The founder's name never reaches GitHub (docs/public-repo.md): the pull request's commit messages and its title.
