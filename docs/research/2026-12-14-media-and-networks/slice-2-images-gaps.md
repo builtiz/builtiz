@@ -47,6 +47,29 @@ Read 13 Dec 2026 from Mastodon's server code on GitHub (`github.com/mastodon/mas
 
 **The worst case, measured 13 Dec 2026** (a laptop, the stand-in on the same machine, real Postgres and the storage stand-in, one run each): a post of 4 images of 9.7 MB each (39 MB, sent as they are) was claimed, read, compared, uploaded and created in 140 ms; 4 images of 22 MB each (90 MB stored, each made smaller to fit 10 MB, 22 MB sent) in 987 ms. So Builtiz's own part is about a second; the rest is the line to the server. The images' clock (`IMAGES_MS`, 150 seconds) holds 39 MB at about 2.1 Mbit/s or faster, and each upload's own 60 seconds holds 10 MB at about 1.4 Mbit/s or faster; the line from the worker to a Mastodon server was not measured.
 
-## X and LinkedIn (session B)
+## LinkedIn (session B)
 
-Written with session B's build.
+Read 14 Dec 2026 from LinkedIn's Microsoft Learn pages at `?view=li-lms-2026-11` (Images API, MultiImage, Posts API, the Assets API's upload section), each claim checked against its page; the checked list is kept outside the repo.
+
+**What the build relies on, confirmed:**
+- An upload starts with `POST /rest/images?action=initializeUpload` and `{"initializeUploadRequest":{"owner":"urn:li:person:…"}}`; the answer's `value` holds `uploadUrl` (on `https://www.linkedin.com/dms-uploads/…` in every sample) and `image` (`urn:li:image:…`).
+- The bytes go by `PUT` to `uploadUrl`, with the token: "The upload call requires a valid OAuth token in the 'Authorization' header." Builtiz sends the token only to an https address at linkedin.com (or the API's own address, a stand-in).
+- "SYNCHRONOUS_UPLOAD is not supported in Images API": an image is processed after its bytes arrive. Its `status` is WAITING_UPLOAD, PROCESSING, AVAILABLE or PROCESSING_FAILED ("file size too large, unsupported file format, internal error").
+- "If the post is created before confirming image upload success and the image upload fails to process, the post won't be visible to members" (said of the older Assets API). So Builtiz waits for AVAILABLE before the create.
+- One image: `content.media` `{ id, altText }`; 2 to 20: `content.multiImage.images[]` ("Minimum of 2 images and maximum of 20 images"). `altText` is optional, up to 4,086 characters. JPG, GIF and PNG, under 36,152,320 pixels, a GIF up to 250 frames.
+
+**Open, and how the build treats each:**
+- **Reading an image's state may be refused.** "tokens with only w_member_social permissions would be unable to perform a GET call for rest/images", yet "w_member_social permissions are sufficient to make legacy GET calls"; what "legacy" means is not stated. Builtiz reads `GET /rest/images/{urn}` every second on the engine's wait (60 seconds at most, `publishWaitSeconds`); if LinkedIn refuses the read (403), it waits 15 seconds once and posts. Builtiz asks only for `w_member_social`, so this may be the usual path. The founder's first image post on LinkedIn settles which happens and how long processing takes.
+- **No file size is stated by the API.** 5 MB is LinkedIn's limit for its own share box (its help page) and the limit Ayrshare documents; Builtiz uses 5,000,000 bytes and makes larger images smaller.
+- **What `/rest/posts` answers for a missing image** is not documented. A 4xx naming one of this try's images, or `INVALID_URN_ID`, is taken as "not sent" (LinkedIn writes nothing on a 4xx) and the next try uploads again.
+- **A GIF beside photos:** not stated either way; a GIF goes alone.
+- **A post made while an image is PROCESSING:** not documented. Builtiz makes none while it can read the image's state; when the read is refused, the 15-second wait may end before processing does. Then LinkedIn may refuse the post (not sent, tried again) or, as its Assets page warns, take a post members never see. The first live image post shows which.
+- **PROCESSING_FAILED** lists "internal error" among its causes, which a retry might pass; the answer does not say which, so the post fails.
+
+**Nothing is kept for a retry.** LinkedIn states no lifetime for an uploaded image, and has no key for a post: every try uploads again. A lost reply cannot be read back on LinkedIn (`check: 'none'`), as before images: the person is asked.
+
+**What a person can send:** a draft holds 10 images and 4,000-character descriptions (slice 1), inside LinkedIn's 20 and 4,086.
+
+## X (session B)
+
+Written with X's build, after LinkedIn's.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyLinkedInCreate, connectors, countText, linkedinConnector, LINKEDIN_DEFAULTS, overLimit, postAddress, RULES, SignInEnded, toLittleText, type HttpAnswer } from '../src/index.js';
+import { classifyLinkedInCreate, classifyLinkedInUpload, connectors, countText, linkedinConnector, LINKEDIN_DEFAULTS, overLimit, postAddress, RULES, SignInEnded, toLittleText, type HttpAnswer } from '../src/index.js';
 
 const answer = (status: number, json: unknown = {}, headers: Record<string, string> = {}): HttpAnswer => ({ status, headers, body: Buffer.from(JSON.stringify(json)) });
 const now = new Date('2026-11-23T15:30:00Z');
@@ -108,5 +108,70 @@ describe('what each LinkedIn answer to a create means', () => {
 
   it('builds a post address that LinkedIn opens', () => {
     expect(postAddress('urn:li:share:1')).toBe('https://www.linkedin.com/feed/update/urn:li:share:1/');
+  });
+});
+
+describe('images on LinkedIn', () => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const image = { id: 'm1', contentType: 'image/jpeg', width: 40, height: 40, description: 'A cat', bytes: new Uint8Array([0xff, 0xd8, 0xff, 1]) };
+
+  /** Runs `prepare` with one image, LinkedIn answering this upload address; answers the PUT's headers. */
+  async function putHeaders(uploadUrl: string) {
+    const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];
+    const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
+    const http = {
+      request: async (call: { method: string; url: string; headers?: Record<string, string> }) => {
+        calls.push({ method: call.method, url: call.url, headers: call.headers ?? {} });
+        if (call.method === 'POST') return answer(200, { value: { uploadUrl, image: 'urn:li:image:C4E1' } });
+        return answer(201);
+      },
+    };
+    const ctx = { http, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 'the-token', author: 'urn:li:person:a' } };
+    const prepared = await connector.prepare!(ctx as never, { text: 'Hi', media: [image] } as never, undefined, 'key');
+    expect('prepared' in prepared && (prepared.prepared.post as { content: unknown }).content).toEqual({ media: { id: 'urn:li:image:C4E1', altText: 'A cat' } });
+    return calls.find((call) => call.method === 'PUT')!.headers;
+  }
+
+  it("sends the person's token with an image's bytes only to LinkedIn itself", async () => {
+    expect((await putHeaders('https://www.linkedin.com/dms-uploads/abc')).authorization).toBe('Bearer the-token');
+    expect((await putHeaders('https://elsewhere.example/dms-uploads/abc')).authorization).toBeUndefined();
+    expect((await putHeaders('http://www.linkedin.com/dms-uploads/abc')).authorization).toBeUndefined();
+    expect((await putHeaders('https://linkedin.com.elsewhere.example/up')).authorization).toBeUndefined();
+  });
+
+  it('what each answer to an upload means: nothing is posted, and the detail names the image', () => {
+    expect(classifyLinkedInUpload(answer(401), now, 2)).toMatchObject({ kind: 'auth', expired: false, problem: 'needs_reconnecting' });
+    expect(classifyLinkedInUpload(answer(403), now, 2)).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
+    expect(classifyLinkedInUpload(answer(429), now, 2)).toMatchObject({ kind: 'limited', retryAt: new Date('2026-12-15T00:01:00Z') });
+    for (const status of [400, 413, 415, 422]) expect(classifyLinkedInUpload(answer(status), now, 2)).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    for (const status of [500, 502, 503]) expect(classifyLinkedInUpload(answer(status), now, 2).kind).toBe('not_sent');
+    expect(classifyLinkedInUpload(answer(413), now, 2).detail).toMatch(/^image 2: /);
+  });
+  /** `waitUntilReady` for one image, LinkedIn answering each read of its state with the next of these. */
+  async function waitWith(...answers: HttpAnswer[]) {
+    const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
+    const http = { request: async () => answers.shift() ?? answer(200, { status: 'AVAILABLE' }) };
+    const ctx = { http, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
+    return connector.waitUntilReady!(ctx as never, { imageUrns: ['urn:li:image:C4E1'] }, 'key', new AbortController().signal);
+  }
+
+  it('reading an image\'s state: a limit waits for the next day, a missing image is not sent, a failure is refused', async () => {
+    expect(await waitWith(answer(200, { status: 'PROCESSING' }), answer(200, { status: 'AVAILABLE' }))).toBeUndefined();
+    expect(await waitWith(answer(429))).toMatchObject({ kind: 'limited', retryAt: new Date('2026-12-15T00:01:00Z') });
+    expect(await waitWith(answer(404))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    expect(await waitWith(answer(200, { status: 'PROCESSING_FAILED' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    expect(await waitWith(answer(401))).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
+  });
+
+  it('a create refused for an image of this try is not sent; any other refusal of an image post stays refused', async () => {
+    const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
+    const publish = (reply: HttpAnswer) => {
+      const ctx = { http: { request: async () => reply }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
+      return connector.publish(ctx as never, { post: { commentary: 'x' }, imageUrns: ['urn:li:image:C4E1'] }, 'key');
+    };
+    expect(await publish(answer(400, { code: 'INVALID_URN_ID', message: 'bad' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    expect(await publish(answer(422, { message: 'urn:li:image:C4E1 is not available' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    expect(await publish(answer(404, { code: 'NOT_FOUND', message: 'author not found' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    expect(await publish(answer(422, { message: 'Content is a duplicate' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
 });
