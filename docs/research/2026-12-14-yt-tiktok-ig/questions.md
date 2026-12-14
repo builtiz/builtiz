@@ -32,8 +32,9 @@ As of 14 Dec 2026. Three questions, asked once. Not asked again: building all th
 
 | Option | Pros | Cons | Cost |
 |---|---|---|---|
-| **A. Unified Login, the new app owned by a business portfolio** (unverified at first; you create it in Meta Business, free) | Meta's recommended path, where new features ship; no Page for anyone; tokens can be set to not expire | A person sees a business portfolio step; a portfolio for Builtiz under your name | About 10 minutes of your clicks; about half a day more build |
+| **A. Unified Login, the new app owned by a business portfolio** (unverified at first; you create it in Meta Business, free) | Meta's recommended path, where new features ship; no Page for anyone; tokens can be set to not expire | A person sees a business portfolio step; Builtiz's app owned by a portfolio you create | About 10 minutes of your clicks; about half a day more build. Risk: Meta says an app must be connected to a business that "has completed Business Verification before you can publish your app" (`4-instagram.md`); if that also gates Standard Access, A stops until verification |
 | **B. Facebook Login** | Reads captions back and deletes test posts by API; Meta's oldest path | Every person needs a Facebook Page linked to Instagram, which most solo builders do not have | About 10 minutes of your clicks (a Page for the brand) |
+| **D. Both Unified (or Instagram) Login and Facebook Login,** side by side, as Postiz does | A person with a Page and one without can both connect | Two sign-ins to build, test and keep; two review paths at Meta | About 1.5 days more build; your clicks for both |
 | **C. Wait:** build Instagram only on Instagram's own sign-in; if the new app cannot, Instagram moves after launch | Nothing new to set up | Instagram may not come before launch | None now |
 
 **Recommendation: A** if the new app cannot use Instagram's own sign-in (if it can, nothing to decide). What would change it: Meta asking for Business Verification before Unified Login works at all under Standard Access; then C. **Confidence: 60%.**
