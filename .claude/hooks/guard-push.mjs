@@ -302,9 +302,11 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
     // A body file posts a file's text under the founder's name. A name the shell fills in (`.e?v`, `"$F"`) can be
     // .env, which the deny rules cannot see, so a person decides.
     for (let i = 2; i < words.length; i++) {
-      const flag = /^(--body-file|-F)(?:=(.*))?$/.exec(words[i]);
+      const flag = /^(--body-file|-F)(?:=?(.*))?$/.exec(words[i]);
       if (!flag) continue;
-      const file = flag[2] ?? words[i + 1] ?? '';
+      let file = flag[2] || words[i + 1] || '';
+      // `-` reads stdin: a redirect from a file (`< .e?v`, not a `<<` heredoc) is the file that gets posted.
+      if (file === '-') file = /(?:^|[^<])<\s*([^<\s;&|]+)/.exec(event?.tool_input?.command ?? '')?.[1] ?? '-';
       if (/[*?[$`]/.test(file)) asks.push(`\`${words[i]}\` names its file through the shell (${file}), so it could be a secret.`);
     }
   }

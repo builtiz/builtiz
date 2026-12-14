@@ -163,10 +163,10 @@ test('a commit message read from a file asks first; from stdin or -m it runs', (
 });
 
 test('a gh body file the shell names later asks first: a glob or a variable can name a secret', () => {
-  for (const command of ['gh pr comment 1 --body-file .e?v', 'gh pr create --draft --title t --body-file=.e*', 'gh pr comment 1 -F "$F"', 'gh issue create -F .en[v]']) {
+  for (const command of ['gh pr comment 1 --body-file .e?v', 'gh pr create --draft --title t --body-file=.e*', 'gh pr comment 1 -F "$F"', 'gh issue create -F .en[v]', 'gh issue create -F.e?v', 'gh pr comment 1 --body-file - < .e?v']) {
     assert.equal(decide(command).decision, 'ask', command);
   }
-  for (const command of ['gh pr comment 1 --body-file /tmp/note.md', 'gh pr create --draft --title t --body-file body.md']) {
+  for (const command of ['gh pr comment 1 --body-file /tmp/note.md', 'gh pr create --draft --title t --body-file body.md', "gh pr comment 1 --body-file - <<'EOF'\nhi\nEOF"]) {
     assert.equal(decide(command).decision, 'through', command);
   }
 });
