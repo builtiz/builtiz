@@ -14,6 +14,8 @@ Each slice adds its network to the registry and the database the same way Telegr
 
 ## 2. A gate per account, for a network still in review
 
+**Decided 14 Dec** by the founder (Register 14 Dec, networks 2): built as below, for YouTube, TikTok, Instagram and Threads.
+
 **The problem** (plan.md, "Switches"): each network's switch today is global. `createNetworks` builds one `offered` list for the whole copy (`apps/api/src/networks/networks.ts:101`). Once sign-ups open on 1 Feb, turning YouTube on for the founder turns it on for everyone. Then:
 
 - YouTube lets anyone in, behind Google's "unverified app" screen, and each new person uses one of the 100 new users Google allows before verification (`6-youtube.md`, 3).
