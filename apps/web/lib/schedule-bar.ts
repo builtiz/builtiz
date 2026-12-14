@@ -148,9 +148,12 @@ export function openTimeWithRoom(offered: number, known: readonly FullMonth[], z
   return open;
 }
 
-/** The second line when the open time was moved past a full month: why it is so far away. */
-export function roomFromWords(until: number, zone: string, now: number): string {
-  return `Your plan does not cover more posts until ${whenWords(until, zone, now)}. This is the first open time after that.`;
+/**
+ * The second line when the open time was moved past a full month: why it is so far away. `onX`: every chosen account
+ * is on X, whose posts a paid plan counts alone, so "more posts" would be untrue there.
+ */
+export function roomFromWords(until: number, zone: string, now: number, onX = false): string {
+  return `Your plan does not cover more ${onX ? 'X posts' : 'posts'} until ${whenWords(until, zone, now)}. This is the first open time after that.`;
 }
 
 // ---------------------------------------------------------------------------------------------------------

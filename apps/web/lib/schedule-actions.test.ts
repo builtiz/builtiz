@@ -107,7 +107,7 @@ describe('the words after an action', () => {
     expect(scheduledSentence({ ...held, network: 'bluesky' }, LA, NOW)).toBe(`On hold. ${why.replace('this X post', 'this Bluesky post')}`);
     // No month from the API (a plan with no X): no promise that moving a post helps.
     const { planUntil: _none, ...bare } = held;
-    expect(scheduledSentence(bare, LA, NOW)).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts.');
+    expect(scheduledSentence(bare, LA, NOW)).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.');
     // The Undo of Move to drafts has no time zone to say the day in.
     expect(planHoldSentence(held, null, NOW)).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     // Among several posts, it names itself.
@@ -222,8 +222,8 @@ describe('a post on hold', () => {
     expect(alsoHeldSentence([{ ...held, draftId: 'd1', planUntil: undefined }, { ...held, draftId: 'd2', planUntil: undefined }], LA, NOW)).toBe('2 other posts are now on hold. Your plan does not cover them. Nothing was posted. Move them to drafts.');
     expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd1', network: 'bluesky' as const }], LA, NOW)).toBe('Another post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     // Change time says from which day the plan covers a time; nothing for a post that is not held for the plan.
-    expect(planRoomNote([held], LA, NOW)).toBe('Your plan does not cover this post before Mon, Dec 14, 9:30 AM. Choose a time after that.');
-    expect(planRoomNote([held, { ...held, network: 'bluesky' as const, planUntil: '2026-12-20T17:30:00.000Z' }], LA, NOW)).toBe('Your plan does not cover this post before Sun, Dec 20, 9:30 AM. Choose a time after that.');
+    expect(planRoomNote([held], LA, NOW)).toBe('Your plan does not cover more posts in the month ending Mon, Dec 14, 9:30 AM. Choose a time after that.');
+    expect(planRoomNote([held, { ...held, network: 'bluesky' as const, planUntil: '2026-12-20T17:30:00.000Z' }], LA, NOW)).toBe('Your plan does not cover more posts in the month ending Sun, Dec 20, 9:30 AM. Choose a time after that.');
     expect(planRoomNote([{ ...held, state: 'scheduled' as const, problem: null }], LA, NOW)).toBeNull();
     expect(alsoHeldSentence([{ ...held, state: 'scheduled' as const, problem: null }], LA, NOW)).toBeNull();
     expect(alsoHeldSentence([{ ...held, problem: 'needs_reconnecting' as const }], LA, NOW)).toBeNull();

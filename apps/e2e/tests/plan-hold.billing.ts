@@ -74,17 +74,17 @@ test.describe('a post put back into a month the plan no longer covers', () => {
     // Meanwhile one more post went out: the month it left is full.
     went(15);
 
-    // Undo puts it back at its old time. The plan does not cover it there now, and the message says so, not "Scheduled".
+    // Undo puts it back at its old time. The plan does not cover it there now, and the message says the time and the hold, not "Scheduled".
     await messages(page).getByRole('button', { name: 'Undo' }).click();
-    await expect(messages(page).getByText('On hold. Your plan does not cover this Bluesky post in the month ending', { exact: false })).toBeVisible();
+    await expect(messages(page).getByText(/^Moved to .+, and on hold\. Your plan does not cover this Bluesky post in the month ending /)).toBeVisible();
     await expect(messages(page).getByText(/^Scheduled for /)).toHaveCount(0);
     expect(post()).toBe('on_hold needs_plan');
     await expect(page.getByText('Not covered by your plan')).toBeVisible();
 
     // Change time says where the plan's cover begins again; a time after it schedules the post.
-    await changeTime(page, nextMonth, 'Your plan does not cover this post before');
+    await changeTime(page, nextMonth, 'Your plan does not cover more posts in the month ending');
     await expect(messages(page).getByText(/^Scheduled for .* on Bluesky\.$/)).toBeVisible();
-    await expect(messages(page).getByText('On hold. Your plan does not cover', { exact: false })).toHaveCount(0);
+    await expect(messages(page).getByText('on hold. Your plan does not cover', { exact: false })).toHaveCount(0);
     expect(post()).toBe('scheduled -');
     // A job to post it waits at its new time (an older job for a time it left finds the post moved and does nothing).
     expect(Number(sql(`select count(*) from pgboss.job j join posts p on p.id::text = j.data->>'postId' where j.name = 'publish-post' and p.text = '${WORDS}' and j.state = 'created' and j.start_after > now() + interval '20 days'`))).toBeGreaterThan(0);

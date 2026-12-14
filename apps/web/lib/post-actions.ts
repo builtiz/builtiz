@@ -11,6 +11,7 @@ import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, mov
 import type { DraftSaver } from './draft-saver';
 import { cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
+import { goTo } from './go-to';
 import { offerUndo } from './undo-offers';
 import { createAlsoHeld } from './also-held';
 import { whenPostGone, whenPostsSeen } from './posts-seen';
@@ -21,7 +22,7 @@ import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
@@ -103,7 +104,13 @@ const alsoHeld = createAlsoHeld({
   show: (posts) => {
     const zone = accountZone(alsoHeldFor, theSession().state().me?.timeZone ?? null) ?? browserZone();
     const words = alsoHeldSentence(posts, zone, Date.now());
-    if (words) say(words, { tone: 'news', id: ALSO_HELD, duration: Number.POSITIVE_INFINITY });
+    if (!words) return;
+    // One button to where the steps are: the post when one is named, the Scheduled list when several are counted.
+    const held = posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
+    const drafts = new Set(held.map((post) => post.draftId));
+    const [draftId] = drafts;
+    const action = drafts.size === 1 && draftId ? { label: 'Open post', onClick: () => goTo(`/drafts/${draftId}`) } : { label: 'Open Scheduled', onClick: () => goTo('/?view=scheduled') };
+    say(words, { tone: 'news', id: ALSO_HELD, duration: Number.POSITIVE_INFINITY, action });
   },
   close: () => toast.dismiss(ALSO_HELD),
   showing: () => toast.getToasts().some((shown) => shown.id === ALSO_HELD),
@@ -297,6 +304,16 @@ function offerMoveUndo(owner: string | null, before: string, after: Post, words:
 }
 
 /**
+ * The words after Change time. One post the plan does not cover at its new time: the time changed, and it is on
+ * hold, said in that order as the Calendar does ("Moved to …, and on hold. …"). Otherwise as after Schedule.
+ */
+function newTimeWords(posts: readonly Post[], zone: string): string {
+  const [one] = posts;
+  if (posts.length === 1 && one && planHoldWhy(one, zone, Date.now())) return movedSentence(one, zone, Date.now());
+  return scheduledAllSentence(posts, zone, Date.now());
+}
+
+/**
  * Change time from a sheet: one move per post at a time, from the time the person saw. Answers a sentence for the
  * sheet when nothing was changed, or null when done, with Undo for 30 seconds.
  */
@@ -304,7 +321,8 @@ export async function changeTimeWithUndo(post: Post | PostSummary, at: number, z
   const result = await guardedMove(actionsFor(owner), moves, screenFor(owner), rowOf(post), at);
   if (!result.ok) return result.message;
   changed(result.value, owner);
-  offerMoveUndo(owner, post.publishAt, result.value, (moved) => scheduledSentence(moved, zone, Date.now()));
+  // A new time the plan does not cover: the time changed, and it is on hold, said in that order as the Calendar does.
+  offerMoveUndo(owner, post.publishAt, result.value, (moved) => newTimeWords([moved], zone));
   return null;
 }
 
@@ -637,7 +655,7 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
   for (const { post } of moved) changed(post, owner);
   if (moved.length === 0) return problem ?? null;
   const sentence = (shown: readonly Post[]) =>
-    [words === 'moved' && shown[0] ? movedSentence(shown[0], zone, Date.now()) : scheduledAllSentence(shown, zone, Date.now()), keptWords(stayed, 'time', rows), refusedWords(refused, rows)].filter(Boolean).join(' ');
+    [words === 'moved' && shown[0] ? movedSentence(shown[0], zone, Date.now()) : newTimeWords(shown, zone), keptWords(stayed, 'time', rows), refusedWords(refused, rows)].filter(Boolean).join(' ');
   const id = `move-${moved.map(({ post }) => post.id).join('-')}`;
   let busy = false;
   const run = () => {
@@ -658,7 +676,7 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
       for (const post of back) changed(post, owner);
       if (undoProblem) return failureToast(undoProblem);
       if (back[0]) {
-        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : scheduledAllSentence(back, zone, Date.now()), { tone: 'worked' });
+        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : newTimeWords(back, zone), { tone: 'worked' });
         focusPost(back[0].id);
       }
     });

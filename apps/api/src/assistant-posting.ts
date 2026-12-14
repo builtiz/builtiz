@@ -358,12 +358,9 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   const draftLink = `${appUrl}/drafts/${first.draftId}`;
   if (going.length > 0 && planUnchecked) {
     // The plan's settle yielded to another change: whether the plan covers these posts is not known yet.
-    const undo = emails ? 'Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then.' : 'The person can unschedule it in Builtiz until then.';
-    parts.push(
-      now
-        ? `Builtiz is still checking the person's plan for this post on ${where(going)}: it posts at ${cityClock(at, timeZone)} if the plan covers it, and waits on hold if not. Nothing is posted yet. Read it with get_post before you tell the person it will post. ${undo} ${draftLink}`
-        : `Builtiz is still checking the person's plan for this post on ${where(going)}: it is written for ${cityTime(at, timeZone)}, and waits on hold if the plan does not cover it. Read it with get_post before you tell the person it is scheduled. ${undo}`,
-    );
+    const undo = emails ? 'Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then' : 'The person can unschedule it in Builtiz until then';
+    const start = `Builtiz is still checking the person's plan for this post on ${where(going)}. Its time is ${now ? cityClock(at, timeZone) : cityTime(at, timeZone)}. It waits on hold if the plan does not cover it.`;
+    parts.push(now ? `${start} Nothing is posted yet. Read it with get_post before you tell the person it will post. ${undo}: ${draftLink}` : `${start} Read it with get_post before you tell the person it is scheduled. ${undo}: ${draftLink}`);
   } else if (going.length > 0) {
     // Said before the email is sent: "is emailing", never "emailed", and the way to stop it in Builtiz too.
     parts.push(

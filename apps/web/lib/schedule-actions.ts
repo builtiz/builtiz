@@ -175,7 +175,8 @@ const EACH_POSTS_IF_COVERED = 'Builtiz posts each at its time if your plan cover
 export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): string | null {
   if (post.state !== 'on_hold' || post.problem !== 'needs_plan') return null;
   const name = RULES[post.network ?? 'test'].name;
-  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts.`;
+  // An X post on a plan with no X is on Free: a plan would cover it, as the API's sentence says too.
+  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts${post.network === 'x' ? ', or choose a plan' : ''}.`;
   // Where the caller has no time zone to say a day in (the Undo of Move to drafts), the month is not named by its end.
   const end = zone ? planEnd(post, { zone, now }) : null;
   return `Your plan does not cover this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.`;
@@ -190,7 +191,7 @@ export function planRoomNote(posts: readonly MaybeHeld[], zone: string, now: num
   const last = held.reduce<MaybeHeld | null>((latest, post) => (!latest || Date.parse(post.planUntil!) > Date.parse(latest.planUntil!) ? post : latest), null);
   const end = last ? planEnd(last, { zone, now }) : null;
   if (!last || !end) return null;
-  return `Your plan does not cover this post before ${end}. Choose a time after that.`;
+  return `Your plan does not cover more posts in the month ending ${end}. Choose a time after that.`;
 }
 
 /**
@@ -203,7 +204,7 @@ export function noneCanMoveWords(posts: readonly Pick<Post, 'state'>[]): string 
   if (all('failed')) return "This post failed, so its time can't change. Nothing was changed. Open the post to see what you can do.";
   if (all('on_hold')) return "This post is on hold, so its time can't change now. Nothing was changed. Open the post to see what it needs.";
   if (all('posting', 'checking', 'posted')) return 'Builtiz is posting this post or has posted it, so its time can no longer change. Nothing was changed.';
-  return "This post's time can no longer change. Nothing was changed. Open the post to see where it stands.";
+  return "This post's time can no longer change. Nothing was changed. Open the post to see each account.";
 }
 
 /** The toast after an Undo that left the post waiting for the plan; null for any other post, which needs no words. */

@@ -1706,6 +1706,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           full={full}
           checkedAt={checksAt}
           chosenAccounts={targets.chosen}
+          fullOnX={targets.chosen.length > 0 && targets.chosen.every((id) => accounts.find((account) => account.id === id)?.network === 'x')}
           zone={zone.shown}
           askedAt={askedAt}
           post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}

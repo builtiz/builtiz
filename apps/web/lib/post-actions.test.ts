@@ -304,6 +304,19 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     expect(changePostTime).toHaveBeenCalledTimes(2);
   });
 
+  it('a new time the plan does not cover says the time changed, as the Calendar does, and then that it is on hold', async () => {
+    const { changeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt, state: 'on_hold', problem: 'needs_plan', planUntil: new Date(NOW + 30 * 24 * HOUR).toISOString() }));
+    await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner');
+    const [words] = lastSaid();
+    expect(words).toMatch(/^Moved to .+, and on hold\. Your plan does not cover this .*post in the month ending .+\. Builtiz posts it at its time if your plan covers it by then\. You can change its time, or move it to drafts\.$/);
+    // A new time the plan covers is said as before.
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    await changeTimeWithUndo({ ...post, id: 'another' }, NOW + 3 * HOUR, ZONE, 'owner');
+    expect(lastSaid()[0]).toMatch(/^Scheduled for /);
+  });
+
   it('an Undo that got no answer keeps "Try again" and the Undo in the menu; trying again puts it back', async () => {
     const { changeTimeWithUndo } = await import('./post-actions');
     const post = postOf();
@@ -559,7 +572,7 @@ describe('Move to drafts for the whole post', () => {
     moved[1].undo!();
     await answered();
     expect(say).toHaveBeenCalledTimes(1);
-    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts.');
+    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.');
   });
 
   it('"Unschedule" says so; with nothing kept, the draft is back in Drafts', async () => {
@@ -665,7 +678,7 @@ describe('Change time for the whole post', () => {
     // On hold for the plan with no month from the API (a plan with no X): a new time would not be covered either.
     expect(await changeWholeTimeWithUndo([postOf({ state: 'on_hold', problem: 'needs_plan', network: 'x' })], at, ZONE, 'owner')).toBe("This post is on hold, so its time can't change now. Nothing was changed. Open the post to see what it needs.");
     expect(await changeWholeTimeWithUndo([postOf({ state: 'posted' }), postOf({ state: 'posting' })], at, ZONE, 'owner')).toBe('Builtiz is posting this post or has posted it, so its time can no longer change. Nothing was changed.');
-    expect(await changeWholeTimeWithUndo([postOf({ state: 'posted' }), postOf({ state: 'failed' })], at, ZONE, 'owner')).toBe("This post's time can no longer change. Nothing was changed. Open the post to see where it stands.");
+    expect(await changeWholeTimeWithUndo([postOf({ state: 'posted' }), postOf({ state: 'failed' })], at, ZONE, 'owner')).toBe("This post's time can no longer change. Nothing was changed. Open the post to see each account.");
     expect(changePostTime).not.toHaveBeenCalled();
     expect(say).not.toHaveBeenCalled();
   });
@@ -720,6 +733,21 @@ describe('the "now on hold" message for other posts a change left waiting for th
     await schedulePost('d0', { revision: 1, publishAt: new Date(NOW + HOUR).toISOString(), socialAccountIds: [] } as never, owner);
   }
   beforeEach(() => staying.clear());
+
+  it('offers one button: the post when it names one, the Scheduled list when it counts several', async () => {
+    const { whenAskedToGo } = await import('./go-to');
+    const went: string[] = [];
+    const stop = whenAskedToGo((path) => went.push(path));
+    const one = postOf(HELD);
+    await answerNames([one]);
+    expect(lastSaid()[1].action?.label).toBe('Open post');
+    lastSaid()[1].action!.onClick();
+    await answerNames([one, { ...postOf(HELD), id: 'p-second', draftId: 'd-second' }]);
+    expect(lastSaid()[1].action?.label).toBe('Open Scheduled');
+    lastSaid()[1].action!.onClick();
+    expect(went).toEqual([`/drafts/${one.draftId}`, '/?view=scheduled']);
+    stop();
+  });
 
   it('is said for the post, stays until closed, and closes when the person then moves that very post', async () => {
     const post = postOf(HELD);

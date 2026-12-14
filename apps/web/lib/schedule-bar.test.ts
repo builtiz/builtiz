@@ -381,5 +381,7 @@ describe('the open time and a full plan month', () => {
 
   it('says why the open time is a month away', () => {
     expect(roomFromWords(dec.until, LA, at('2026-12-01T17:00:00Z'))).toBe('Your plan does not cover more posts until Mon, Dec 14, 9:30 AM. This is the first open time after that.');
+    // Every chosen account on X: a paid plan counts X posts only, so "more posts" would be untrue.
+    expect(roomFromWords(dec.until, LA, at('2026-12-01T17:00:00Z'), true)).toBe('Your plan does not cover more X posts until Mon, Dec 14, 9:30 AM. This is the first open time after that.');
   });
 });

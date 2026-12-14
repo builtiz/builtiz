@@ -826,7 +826,8 @@ describe('with plans on', () => {
     });
     expect(done.isError, done.text).toBe(false);
     const first = done.text.split('\n')[0]!;
-    expect(first).toMatch(/^Builtiz is still checking the person's plan for this post on @ada\.test on Bluesky: it is written for .+, and waits on hold if the plan does not cover it\. Read it with get_post before you tell the person it is scheduled\. The person can unschedule it in Builtiz until then\.$/);
+    expect(first).toMatch(/^Builtiz is still checking the person's plan for this post on @ada\.test on Bluesky\. Its time is .+\. It waits on hold if the plan does not cover it\. Read it with get_post before you tell the person it is scheduled\. The person can unschedule it in Builtiz until then: http:\/\/builtiz\.test\/drafts\/[0-9a-f-]+$/);
+    expect(first.split('. ').every((sentence) => sentence.split(' ').length <= 20)).toBe(true);
     expect(first).not.toContain('Scheduled for');
     expect(done.data.planCheck).toBe('pending');
     expect(await livePosts(draft.id)).toHaveLength(1);

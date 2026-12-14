@@ -595,6 +595,8 @@ describe('plans through the API and the worker', () => {
     const now = Date.UTC(2026, 11, 11, 12);
     // Signed up on 14 Nov at 23:32 UTC: the month holding 20 Dec ends on 14 Jan, said in the person's zone.
     const free = { name: 'free' as const, limits: PLANS.free, monthFrom: new Date('2026-11-14T23:32:00.000Z') };
+    // No plan known: only what always works, never "choose a plan".
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, null, Date.parse('2026-12-10T09:00:00.000Z'))).toBe('Your plan does not cover this post. Nothing was changed. Move it to drafts.');
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-20T09:00:00.000Z' }, free, now, 'America/Los_Angeles')).toBe(
       'Free covers 15 posts a month on networks other than X. It does not cover this post in the month ending Thu, Jan 14, 2027, 3:32 PM (Los Angeles time). Nothing was changed. Change its time, move it to drafts, or choose a plan.',
     );

@@ -593,7 +593,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       // Still ahead of its time with no month from the API (an X post on a plan with no X): nothing would make the
       // plan cover it, and its time has not come, so "at its time" is not said. As its toast says it (`planHoldWhy`).
       if (!post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > (when?.now ?? Date.now())) {
-        return { ...none, words: `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts.` };
+        return { ...none, words: `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts${post.network === 'x' ? ', or choose a plan' : ''}.` };
       }
       const end = planEnd(post, when);
       // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.

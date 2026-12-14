@@ -131,7 +131,10 @@ export function ScheduleBar({
   full = null,
   checkedAt = null,
   chosenAccounts = NO_ACCOUNTS,
+  fullOnX = false,
 }: {
+  /** Every chosen account is on X: a full month is then said as the plan's X posts. */
+  fullOnX?: boolean;
   /** The chosen accounts' ids: a month full for them says nothing once they change. */
   chosenAccounts?: readonly string[];
   /** The plan month the check before Schedule found full for every chosen account; null when a time there posts something. */
@@ -263,7 +266,7 @@ export function ScheduleBar({
   ) : fields.askedPassed && typed === null ? (
     'That time has passed. This is the next open time.'
   ) : isNext ? (
-    roomFrom !== null ? roomFromWords(roomFrom, zone, now) : NEXT_IS_OPEN
+    roomFrom !== null ? roomFromWords(roomFrom, zone, now, fullOnX) : NEXT_IS_OPEN
   ) : nextOpen !== null ? (
     <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone, now)}</QuietLink>
   ) : null;

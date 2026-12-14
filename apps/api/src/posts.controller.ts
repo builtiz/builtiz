@@ -110,8 +110,10 @@ export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, pl
     return `Your plan did not cover this X post in the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
   }
   // A plan with no X, or none known: Schedule again is refused by the same plan, so what always works is said.
-  if (ahead) return 'Your plan does not cover this post. Nothing was changed. Move it to drafts, or choose a plan.';
-  return 'Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.';
+  // "Choose a plan" only on Free, where a plan would cover it; with no plan known, only what always works.
+  const step = plan?.name === 'free' ? 'Move it to drafts, or choose a plan.' : 'Move it to drafts.';
+  if (ahead) return `Your plan does not cover this post. Nothing was changed. ${step}`;
+  return `Your plan did not cover this post at its time. Nothing was posted. ${step}`;
 }
 
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
