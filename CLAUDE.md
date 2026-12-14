@@ -61,7 +61,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **`dev`** is the default branch. Every pull request targets `dev` and is squash-merged, so `dev` gets one commit per pull request, titled by it.
 - **`dev` is live.** A merge into `dev` deploys within minutes to app.builtiz.com (the app; sign-ups off) and builtiz.com (the public pages; open to everyone). Before merging anything that shows on a public page or collects a person's data, check it against what is live: the pages that exist, the networks that are open, and whether a privacy page covers the data.
 - **`main`** holds the skeleton until v1 is ready. At launch, a release pull request from `dev` into `main` is merged with a merge commit (never squash or rebase, so the two keep one history), and Render and Vercel move to `main`. Every later release is the same kind of pull request.
-- Nobody pushes to `dev` or `main` directly. Both need green CI. GitHub's branch protection enforces this on `dev` since 14 Dec 2026, now that the repo is public; `main` gets the same before launch.
+- Nobody pushes to `dev` or `main` directly. Both need green CI. GitHub's branch protection enforces this on `dev` since 14 Dec 2026, now that the repo is public.
 
 ## Public on GitHub
 
