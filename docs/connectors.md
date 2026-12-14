@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 14 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92) and Discord are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 14 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92), Discord and YouTube are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
@@ -215,6 +215,34 @@ Built 8 Dec 2026 (`packages/connectors/src/discord/`) against a stand-in (`testi
 - **Limits:** a webhook send carries `x-ratelimit-limit=5` and `x-ratelimit-reset-after` of about 1.3 seconds, a bucket per webhook: 5 sends in a short window for each channel Builtiz posts to. Builtiz reads the wait from Discord's answer and never hard-codes it.
 
 **Still not confirmed on Discord:** whether Discord's page offers forum channels for `webhook.incoming` (a send there is refused and held, as above); that a deleted webhook answers 404 with 10015; that the Developer Terms and Policy (unread here: their pages refused automated reads) allow keeping the webhook as Builtiz does.
+
+### YouTube
+
+Built 14 Dec 2026 (`packages/connectors/src/youtube/`) against a stand-in (`testing/youtube-stand-in.ts`), from the research in `docs/research/2026-12-14-yt-tiktok-ig/youtube.md`. Not offered on the hosted copy yet: Builtiz's Google project and the live check come first (`YOUTUBE_OFFERED` unset).
+
+- **Connect.** Google's own page (`accounts.google.com/o/oauth2/v2/auth`, PKCE S256, `access_type=offline`, `prompt=consent`) for two scopes: `youtube.upload` (post a video) and `youtube.readonly` (read the channel and its uploads, for the check). A person who grants only one is refused (`posting_not_allowed`) and nothing is kept. The channel is read with `channels.list mine=true`; an account with no channel is `account_cannot_post`. Builtiz keeps the access token, the refresh token, when the access ends, the uploads playlist and whether long uploads are allowed.
+- **Renewal** is Builtiz's: the access lasts an hour and is renewed 5 minutes before it ends. Google refusing the refresh token (400 `invalid_grant`, 401) ends the sign-in; anything else waits. While the Google project is in Testing, Google ends refresh tokens after 7 days (a founder question in the pull request).
+- **Disconnect** revokes the refresh token at Google (`/revoke`; a 400 for a token already gone is fine).
+- **A post** is one video with its words as the description, and YouTube's own fields from the composer's YouTube tab (`draft_network_details`, copied to `posts.network_details` at approval): title (100 characters, no `<` or `>`), who can watch (public, unlisted, private), made for kids, made with AI. A description is 5,000 bytes at most, with no `<` or `>`. A video is 1 second to 12 hours. An upright video of 3 minutes or less becomes a Short, which YouTube decides; the tab says so.
+- **The upload is resumable, and exactly once rests on it.** `prepare` opens one upload (`POST /upload/youtube/v3/videos?uploadType=resumable` with the snippet and status) and answers its address; the engine saves it encrypted in `posts.upload_session_url` before arming, conditional on the post still being this try's and holding none. A lost answer to the start is `not_sent`: nothing has a byte, and nothing can finish it. `publish` sends the file from storage in one stream (`ContentVideo.open`, read in ranges, its storage mark checked so two files are never joined). Every later try and every check asks that same upload first (an empty `PUT` with `Content-Range: bytes */TOTAL`): 201 or 200 is posted; 308 is waiting for the rest from the byte after its `Range` (none means from 0), and the post goes back to the queue (`checkPost` answers `resumed`), never a second upload; 404 means the upload ended. A 404 to bytes just sent (an upload just opened or just asked) ended before any video came of it: the engine forgets it and the next try opens a new one. A 404 to the check, where an earlier try may have finished, reads the channel's newest uploads by title and words, and the person is asked when it is not there. After 24 tries (`MAX_RESUMES`: the largest video at 0.15 MB/s) the post fails. A post back from a restore is held for the person even when its upload waits. The address is never logged, never in an error or a try's details, and cleared once the post is posted.
+- **Check** `words`: the uploads playlist, 50 newest, matched by the title, the description and the time; YouTube refuses before it writes (`refusesBeforeWriting`), so only a try with no answer or a lost one is read for.
+
+| YouTube answers | Builtiz does |
+|---|---|
+| 201 or 200 with a video id | Posted, at `https://www.youtube.com/watch?v={id}` |
+| 308 to the bytes, a cut answer | Unclear: the check asks the upload, and resumes it |
+| 403 `quotaExceeded` (Builtiz's 100 uploads a day) | Held for everyone until midnight Pacific and a minute (`held_by_builtiz`), across clock changes |
+| 400 `uploadLimitExceeded` (the channel's own day) | Waits a day |
+| 429, `rateLimitExceeded` | Waits 15 minutes |
+| 401 | The access is renewed once and the try made again |
+| 403 `forbidden`, `youtubeSignupRequired` | The channel cannot post: on hold, `account_cannot_post` |
+| 403 `insufficientPermissions` | Needs reconnecting |
+| 5xx before a byte | Not sent, tried again |
+| Any other 400 | Refused |
+
+**Tests:** `packages/connectors/test/youtube.test.ts` (midnight Pacific at each clock change, the details, the video rules), `apps/api/test/youtube.test.ts` (through the real publisher and Postgres: one video once, the upload saved encrypted before its first byte, a lost start, a lost last answer, a cut resumed into the same upload with the same bytes, a worker that died mid-send or before arming through the real sweep, an ended upload, Move to drafts, a restore, the cap on tries, Builtiz's day of uploads, the channel's, a renewed access; the address never shown), `apps/api/test/youtube-drafts.test.ts` (the details through the API and at Schedule) and `apps/api/test/guarded-http-stream.test.ts` (a streamed body).
+
+**Against a real channel:** `pnpm --filter @builtiz/api run youtube-live-check` uses a channel already connected in Builtiz. Without `--post` it reads the permissions, the channel and its uploads. `--post` with `VIDEO_FILE` uploads one video as Private, stops the first send partway on purpose, asks the same upload, finishes it with no second one, and finds it again by its words; the video is deleted by hand. Passed against the stand-in on 14 Dec 2026. **Not run on YouTube yet.**
 
 ## Images (13 Dec 2026)
 
