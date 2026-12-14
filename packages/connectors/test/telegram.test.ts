@@ -193,6 +193,38 @@ describe('Telegram against a stand-in', () => {
     expect(stand.messagesIn(news.id)).toBe(0);
   });
 
+  it('formatted words go without their marks, with bold and italic as entities and no parse_mode', async () => {
+    const call = await ctx();
+    const prepared = await connector.prepare(call, { text: '🚀 **Shipped** *v2* <today> & 2\\*3', formatted: true });
+    if (!('prepared' in prepared)) throw new Error('not prepared');
+    await connector.publish(call, prepared.prepared, connector.newPostKey());
+    const sent = stand.messages[0]!;
+    expect(sent.text).toBe('🚀 Shipped v2 <today> & 2*3');
+    expect(sent.entities).toEqual([
+      { type: 'bold', offset: 3, length: 7 },
+      { type: 'italic', offset: 11, length: 2 },
+    ]);
+    expect(sent.parseMode).toBeUndefined();
+  });
+
+  it('words never formatted keep every star and send no entities, as before', async () => {
+    const call = await ctx();
+    const prepared = await connector.prepare(call, { text: '**not** formatted 2*3*4' });
+    if (!('prepared' in prepared)) throw new Error('not prepared');
+    await connector.publish(call, prepared.prepared, connector.newPostKey());
+    expect(stand.messages[0]!.text).toBe('**not** formatted 2*3*4');
+    expect(stand.messages[0]!.entities).toBeUndefined();
+  });
+
+  it('counts formatted words without their marks: 4,096 letters in bold fit', async () => {
+    const call = await ctx();
+    const words = `**${'a'.repeat(4096)}**`;
+    expect(await connector.prepare(call, { text: words, formatted: true })).toHaveProperty('prepared');
+    expect(await connector.prepare(call, { text: words })).toMatchObject({ kind: 'rejected', problem: 'too_long' });
+    // Marks around nothing but spaces leave no words.
+    expect(await connector.prepare(call, { text: '** **', formatted: true })).toHaveProperty('prepared');
+  });
+
   it('a cut connection after the send is unknown and cannot be checked; one that never opened is not sent', async () => {
     const call = await ctx();
     stand.next('lost_reply');

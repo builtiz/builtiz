@@ -16,6 +16,14 @@ export interface Draft {
   text: string;
   /** A network's own words, only for networks that have them (a version, in the glossary's sense). Saved with `text`, at the same revision. */
   versions: DraftVersions;
+  /**
+   * The person used Bold or Italic in the shared words, so `**` and `*` in them are marks: Telegram is sent them as
+   * bold and italic, the Preview hides them. Set by a save that sends `formatted: true`; never unset. Missing from an
+   * API older than the web app: read as false.
+   */
+  formatted?: boolean;
+  /** The networks whose own words (`versions`) are formatted the same way. Missing: none. */
+  formattedVersions?: SocialNetwork[];
   /** The social accounts the draft is set to post to, oldest choice first. Not part of the revision. */
   socialAccountIds: string[];
   /** Goes up by one on every save. A save names the revision it changes. */
@@ -226,6 +234,8 @@ export interface Post {
   title: string;
   /** The words as approved. Edits to the draft change them only with Update post. */
   text: string;
+  /** Bold or Italic was used in `text`, so its `**` and `*` are marks (`Draft.formatted`). Missing: false. */
+  formatted?: boolean;
   state: PostState;
   publishAt: string;
   postedAt: string | null;
@@ -502,7 +512,9 @@ export function isDraft(value: unknown): value is Draft {
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
     (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
-    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices))
+    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices)) &&
+    (value.formatted === undefined || typeof value.formatted === 'boolean') &&
+    (value.formattedVersions === undefined || (Array.isArray(value.formattedVersions) && value.formattedVersions.every((network) => isOneOf(SOCIAL_NETWORKS, network))))
   );
 }
 
@@ -615,6 +627,7 @@ export function isPost(value: unknown): value is Post {
     isText(value.draftId) &&
     isText(value.title) &&
     isText(value.text) &&
+    (value.formatted === undefined || typeof value.formatted === 'boolean') &&
     isState(value.state) &&
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
@@ -1243,3 +1256,6 @@ export const PLAN_PRICES_USD: Readonly<Record<Exclude<PlanName, 'free'>, Readonl
 export function commitOf(value: string | undefined): string | null {
   return value !== undefined && /^[0-9a-f]{7,40}$/.test(value) ? value : null;
 }
+
+/** Suggestions while a person writes: names after @ and their own tags after #. */
+export * from './suggestions.ts';

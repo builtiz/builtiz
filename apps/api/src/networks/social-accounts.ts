@@ -47,6 +47,8 @@ export interface Networks {
    * again at the next hold. Never throws.
    */
   onHeld?: (network: Network, detail: string) => Promise<boolean>;
+  /** Where the editor's people search asks Bluesky: its public search, or the stand-in when BLUESKY_DEV_URL is set. */
+  blueskySearchUrl?: string;
   /** Tests and local demos (a `*_DEV_URL` is set): a network's server may be a stand-in on this machine, over http. */
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */

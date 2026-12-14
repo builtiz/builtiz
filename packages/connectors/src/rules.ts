@@ -18,7 +18,11 @@ import { MASTODON_RULES } from './mastodon/rules.ts';
 import { TELEGRAM_RULES } from './telegram/rules.ts';
 import { THREADS_RULES } from './threads/rules.ts';
 import { X_RULES } from './x/rules.ts';
+import { readMarks } from './marks.ts';
 import type { NetworkRules } from './rules-shape.js';
+
+export * from './marks.ts';
+export * from './mentions.ts';
 
 export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules-shape.js';
 export { X_FIRST_WEEK } from './x/rules.ts';
@@ -70,8 +74,10 @@ export function countCodePoints(text: string): number {
   return Array.from(text).length;
 }
 
-/** How many characters a text has, counted the way the network counts them. */
-export function countText(network: PostNetwork, text: string): number {
+/** How many characters a text has, counted the way the network counts them. `formatted`: the person used Bold or Italic in it. */
+export function countText(network: PostNetwork, text: string, formatted = false): number {
+  // A network sent the words without their marks counts them without (Telegram); one that reads them, with.
+  if (formatted && RULES[network].marks === 'entities') text = readMarks(text).text;
   const count = RULES[network].text.count;
   if (count === 'code-points') return countCodePoints(text);
   if (count === 'seen') return countSeen(text);
@@ -99,9 +105,9 @@ export function linksOver(network: PostNetwork, text: string): number {
  * How far a text is over the limit, in characters; 0 when it fits. `textMax`: the account's own limit, where it
  * has one. A text within the character limit but over the byte limit (long runs of joined emoji) answers at least 1.
  */
-export function overLimit(network: PostNetwork, text: string, textMax?: number | null): number {
+export function overLimit(network: PostNetwork, text: string, textMax?: number | null, formatted = false): number {
   const { maxBytes } = RULES[network].text;
-  const over = countText(network, text) - textMaxOf(network, textMax);
+  const over = countText(network, text, formatted) - textMaxOf(network, textMax);
   if (over > 0) return over;
   if (maxBytes !== undefined && encoder.encode(text).length > maxBytes) return 1;
   return 0;

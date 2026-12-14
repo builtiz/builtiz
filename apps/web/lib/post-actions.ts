@@ -1,7 +1,7 @@
 'use client';
 
 import { RULES } from '@builtiz/connectors/rules';
-import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type Post, type PostSummary } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
@@ -463,7 +463,7 @@ export async function takeAccountOff(
 export async function copyToNewDraft(words: { title: string; text: string; versions?: DraftVersions; media?: readonly AttachedMedia[]; mediaChoices?: MediaChoices }, owner: string | null): Promise<string | null> {
   const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
-    save: (id: string, change: { title: string; text: string; versions?: DraftVersions; media?: MediaSave; mediaChoices?: MediaChoices; revision: number }) => saveDraft(id, change, owner),
+    save: (id: string, change: { title: string; text: string; versions?: DraftVersions; media?: MediaSave; mediaChoices?: MediaChoices; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) => saveDraft(id, change, owner),
   });
   try {
     const { draft, existed } = await api.create({ id: newId(), title: words.title, text: words.text });
