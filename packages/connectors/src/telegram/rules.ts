@@ -24,6 +24,7 @@ export const TELEGRAM_RULES: NetworkRules = {
   name: 'Telegram',
   text: { max: TELEGRAM_TEXT_MAX, count: telegramCount },
   linkPreview: 'network',
+  marks: 'entities',
   check: 'none',
   signIn: 'app-password',
   renewal: 'builtiz',

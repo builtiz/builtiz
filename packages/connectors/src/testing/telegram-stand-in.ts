@@ -30,6 +30,10 @@ export interface TelegramStandInMessage {
   messageId: number;
   botId: number;
   text: string;
+  /** Bold and italic as sent (`entities`), when any were. */
+  entities?: Array<{ type: string; offset: number; length: number }>;
+  /** Set only if a sender used `parse_mode`; Builtiz never does. */
+  parseMode?: string;
   at: Date;
   deleted: boolean;
 }
@@ -286,10 +290,19 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         const text = String(body.text ?? '');
         if (text.trim() === '') return fail(response, 400, 'Bad Request: message text is empty');
         if (text.length > 4096) return fail(response, 400, 'Bad Request: message is too long');
+        // Telegram checks each entity lies inside the words, counted in UTF-16 units.
+        if (body.entities !== undefined) {
+          const entities = body.entities as Array<{ type?: unknown; offset?: unknown; length?: unknown }>;
+          const bad = !Array.isArray(entities) || entities.some((e) => typeof e.type !== 'string' || typeof e.offset !== 'number' || typeof e.length !== 'number' || e.offset < 0 || e.length < 1 || e.offset + e.length > text.length);
+          if (bad) return fail(response, 400, "Bad Request: can't parse entities");
+        }
         const messageId = (lastId.get(chat.id) ?? 0) + 1;
         lastId.set(chat.id, messageId);
         const at = new Date();
-        stand.messages.push({ chatId: chat.id, messageId, botId: bot.id, text, at, deleted: false });
+        const message: TelegramStandInMessage = { chatId: chat.id, messageId, botId: bot.id, text, at, deleted: false };
+        if (body.entities !== undefined) message.entities = body.entities as NonNullable<TelegramStandInMessage['entities']>;
+        if (body.parse_mode !== undefined) message.parseMode = String(body.parse_mode);
+        stand.messages.push(message);
         if (step === 'lost_reply') return void request.socket.destroy();
         if (step === 'error_after') return fail(response, 500, 'Internal Server Error');
         return ok(response, { message_id: messageId, date: Math.floor(at.getTime() / 1000), chat: chatJson(chat), text });

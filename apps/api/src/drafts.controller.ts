@@ -54,6 +54,26 @@ function parseVersions(value: unknown): VersionChange | undefined {
   return versions;
 }
 
+/** Reads `formatted`: only `true`, sent with the first press of Bold or Italic. */
+function parseFormatted(value: unknown): true | undefined {
+  if (value === undefined || value === false) return undefined;
+  if (value !== true) throw new BadRequestException("Builtiz couldn't read `formatted`. Send `true` once Bold or Italic is used in the words, or leave it out. Nothing was saved.");
+  return true;
+}
+
+/** Reads `formattedVersions`: the networks whose own words use Bold or Italic. */
+function parseFormattedVersions(value: unknown): SocialNetwork[] | undefined {
+  if (value === undefined) return undefined;
+  const send = 'Send `formattedVersions` as a list of networks, like `["telegram"]`.';
+  if (!Array.isArray(value) || value.length > SOCIAL_NETWORKS.length) throw new BadRequestException(`Builtiz couldn't read \`formattedVersions\`. ${send} Nothing was saved.`);
+  for (const network of value) {
+    if (typeof network !== 'string' || !(SOCIAL_NETWORKS as readonly string[]).includes(network)) {
+      throw new BadRequestException(`Builtiz has no network called ${JSON.stringify(String(network).slice(0, 40))}. ${send} Nothing was saved.`);
+    }
+  }
+  return [...new Set(value as SocialNetwork[])];
+}
+
 /** Reads `media`: the draft's images in order, each with its description. */
 function parseMedia(value: unknown): MediaChange | undefined {
   if (value === undefined) return undefined;
@@ -189,6 +209,8 @@ export class DraftsController {
     const versions = parseVersions(fields.versions);
     const media = parseMedia(fields.media);
     const mediaChoices = parseMediaChoices(fields.mediaChoices);
+    const formatted = parseFormatted(fields.formatted);
+    const formattedVersions = parseFormattedVersions(fields.formattedVersions);
     const { revision } = fields;
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1 || revision > REVISION_MAX) {
       throw new BadRequestException(
@@ -203,6 +225,8 @@ export class DraftsController {
       ...(versions !== undefined ? { versions } : {}),
       ...(media !== undefined ? { media } : {}),
       ...(mediaChoices !== undefined ? { mediaChoices } : {}),
+      ...(formatted ? { formatted } : {}),
+      ...(formattedVersions !== undefined ? { formattedVersions } : {}),
     });
     if (result.kind === 'not_found') throw notFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.${result.more ? ` ${result.more}` : ''}`);

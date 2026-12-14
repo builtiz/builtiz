@@ -21,6 +21,7 @@ export const DISCORD_RULES: NetworkRules = {
   name: 'Discord',
   text: { max: DISCORD_MAX_CHARACTERS, count: countDiscord },
   linkPreview: 'network',
+  marks: 'kept',
   check: 'none',
   signIn: 'network-page',
   // A webhook does not end with time: "renewing" checks that it still exists.

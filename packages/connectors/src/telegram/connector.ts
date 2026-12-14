@@ -12,7 +12,7 @@ import {
   type Outcome,
   type Secrets,
 } from '../contract.js';
-import { overLimit } from '../rules.js';
+import { overLimit, telegramEntities } from '../rules.js';
 import { BOT_TOKEN as TOKEN, isChannelOrSupergroupId, readChat, USERNAME } from './chat.js';
 import { TELEGRAM_RULES } from './rules.js';
 
@@ -366,16 +366,21 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
     signOut: async () => undefined,
 
     async prepare(_ctx, content) {
-      if (overLimit('telegram', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Telegram takes' };
+      const formatted = content.formatted === true;
+      if (overLimit('telegram', content.text, null, formatted) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Telegram takes' };
       if (content.text.trim() === '') return { kind: 'rejected', problem: 'refused', detail: 'no words' };
-      return { prepared: { text: content.text } };
+      // Formatted words go without their marks, with bold and italic as entities; any other words exactly as typed.
+      const { text, entities } = telegramEntities(content.text, formatted);
+      return { prepared: entities.length > 0 ? { text, entities } : { text } };
     },
 
     async publish(ctx: CallContext, prepared, _postKey, signal): Promise<Outcome> {
       let answer: HttpAnswer;
       try {
-        // Plain text: no `parse_mode`, so nothing needs escaping, and Telegram makes links and the preview itself.
-        answer = await call(ctx, ctx.secrets.botToken ?? '', 'sendMessage', { chat_id: ctx.account.networkAccountId, text: prepared.text }, SEND_TIMEOUT_MS, signal);
+        // Plain text: never `parse_mode`, so nothing needs escaping, and Telegram makes links and the preview itself.
+        // Bold and italic, where the person used them, go as `entities` beside the words.
+        const entities = Array.isArray(prepared.entities) && prepared.entities.length > 0 ? { entities: prepared.entities } : {};
+        answer = await call(ctx, ctx.secrets.botToken ?? '', 'sendMessage', { chat_id: ctx.account.networkAccountId, text: prepared.text, ...entities }, SEND_TIMEOUT_MS, signal);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };

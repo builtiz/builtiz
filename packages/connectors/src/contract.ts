@@ -414,6 +414,12 @@ export interface ContentMedia {
 
 export interface Content {
   text: string;
+  /**
+   * The person used Bold or Italic in these words (`formatted` on the post), so `**` and `*` are marks, not stars
+   * (`marks.ts`). A network whose rules take marks as `entities` is sent the words without them; any other network
+   * gets the words as typed. False or left out: every star is a star.
+   */
+  formatted?: boolean;
   /** The post's images, when it has any. Only a connector whose rules have `images` is given them. */
   media?: ContentMedia[];
 }
