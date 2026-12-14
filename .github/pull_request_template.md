@@ -1,5 +1,5 @@
 <!--
-This goes public at launch: the commit it becomes, and this description as a cleaned copy.
+This repo is public: this description and the commit it becomes are public the moment they are written.
 Write for a stranger: no secrets, account or billing details, prices paid,
 legal notes, personal details, or links to private documents.
 Fill every section and delete these comments. Rules: docs/public-repo.md.
