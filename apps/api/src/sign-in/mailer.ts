@@ -8,15 +8,18 @@ export interface Email {
   subject: string;
   text: string;
   /**
-   * An email anyone can make Builtiz send to any address, with no sign-in. Nobody can sign in without them, so they
-   * pass a reached cap; a stranger can aim them, so one address gets only a few an hour (`cappedMailer`). `link`:
+   * An email anyone can make Builtiz send to any address, with no sign-in. A stranger can cause them at
+   * will, so they have a budget of their own that no other email shares, and one address gets only a few an hour
+   * (`cappedMailer`). `link`:
    * it carries the link the person needs (confirm, reset). `notice`: it only tells them ("you already have an
-   * account"). The two are counted apart, so a stranger who sends notices cannot use up a person's links.
+   * account"). One address's 5 an hour are counted apart for the two, so a stranger who sends notices to an address
+   * cannot use up that person's links. Both kinds share the sign-in emails' budget.
    */
   anyoneCanAsk?: 'link' | 'notice';
   /**
    * An email that tells a person their account changed in a way an attacker would want kept quiet (password changed,
-   * an AI assistant connected or allowed more). It passes a reached cap: sent, counted and reported.
+   * an AI assistant connected or allowed more). It passes a reached cap, sent, counted and reported, for the first
+   * few an hour to one address (`EMAILS_TO_ONE_ADDRESS_PER_HOUR`): a signed-in person can cause them at will.
    */
   security?: true;
 }
@@ -61,7 +64,7 @@ const HOUR_SECONDS = 3600;
  * (`email-to:` in call-limit.ts). `Ada@x.com ` and `ada@x.com` are one address; `ada+1@x.com` is another, as the mail
  * service sees it.
  */
-export function recipientKey(to: string, secret: string, kind: 'link' | 'notice' = 'link'): string {
+export function recipientKey(to: string, secret: string, kind: 'link' | 'notice' | 'security' = 'link'): string {
   return `email-to:${createHmac('sha256', secret).update(`${kind}\n${to.trim().toLowerCase()}`).digest('hex')}`;
 }
 
@@ -113,7 +116,10 @@ export class EmailRecipientCapReached extends Error {
  *   over it are logged, count nowhere else and are not reported, since a stranger can cause them at will. Without
  *   `recipientKey` (the worker, which sends none of these) that count is not made.
  * - Every other email counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
- * - A security email (`Email.security`) passes a reached cap: sent, counted until the cap is reached, reported.
+ * - A security email (`Email.security`) passes a reached cap: sent, counted until the cap is reached, reported. Only
+ *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour to one address pass, counted under `recipientKey` from the moment a cap
+ *   is reached, since a signed-in person can cause them in a loop (change the password again and again); the ones
+ *   over it are held like any other email. Without `recipientKey` (the worker, which sends none) they are held.
  *
  * An email over a cap is never dropped in silence: each one is logged by its subject (Builtiz's own words, never an
  * address), `alarm` is told once per window in each process (the error report, so a person hears), and `send` throws
@@ -125,7 +131,7 @@ export function cappedMailer(
   caps: EmailCaps,
   alarm: (reached: EmailCapReached) => void,
   log: (line: string) => void = console.error,
-  recipientKey?: (to: string, kind: 'link' | 'notice') => string,
+  recipientKey?: (to: string, kind: 'link' | 'notice' | 'security') => string,
 ): Mailer {
   const budgets = {
     all: [
@@ -154,6 +160,7 @@ export function cappedMailer(
       }
       const budget = email.anyoneCanAsk ? 'sign-in' : 'all';
       let past: string | undefined;
+      let passes: boolean | undefined;
       for (const { window, key, cap, seconds } of budgets[budget]) {
         const told = limits.refused(key) !== undefined;
         let allowed = true;
@@ -166,9 +173,13 @@ export function cappedMailer(
         const reached = new EmailCapReached(window, cap, budget);
         const which = `the cap of ${cap} ${budget === 'sign-in' ? 'sign-in ' : ''}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`;
         if (!told) alarm(reached);
-        if (email.security) {
-          past ??= which;
-          continue;
+        if (email.security && recipientKey) {
+          // Asked once per email, at the first cap it passes.
+          passes ??= await limits.take(recipientKey(email.to, 'security'), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS).then((taken) => taken.allowed, () => true);
+          if (passes) {
+            past ??= which;
+            continue;
+          }
         }
         log(`[mail] NOT SENT, ${which}: "${email.subject}"`);
         throw reached;

@@ -226,8 +226,8 @@ export default function PrivacyPage() {
             The services that run Builtiz keep logs of each request: its IP address, time and page. They help keep Builtiz working and safe. To
             limit sign-in tries, Builtiz keeps your IP address and the time of your last try. A later try clears it. The launch
             list keeps your IP address only in a scrambled form, for about 2 hours. Builtiz also counts requests by IP address, to limit
-            them. It keeps that address only in a scrambled form, for about 2 days. It counts sign-in emails by email address the same way,
-            and keeps that scrambled form for about 1 hour.
+            them. It keeps that address only in a scrambled form, for about 2 days. It counts sign-in and security emails by email address the same way. It keeps
+            that scrambled form for about 1 hour.
           </P>
 
           <H3>Cookies and your browser</H3>

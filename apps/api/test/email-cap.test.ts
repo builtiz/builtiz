@@ -140,6 +140,15 @@ describe('The cap on emails', () => {
     expect(api.lines.filter((line) => line.includes('sent past the cap'))).toHaveLength(4);
     // Any other email is still held.
     await expect(api.mailer.send(email(1))).rejects.toBeInstanceOf(EmailCapReached);
+    // A signed-in person can send these in a loop (change the password again and again), so only 5 an hour to one
+    // address pass a reached cap; the rest are held like any other email. Another address still gets its own.
+    for (let n = 0; n < 2; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
+    await expect(api.mailer.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toBeInstanceOf(EmailCapReached);
+    await expect(api.mailer.send(emails.assistantConnected('Ada@Builtiz.test', assistant))).rejects.toBeInstanceOf(EmailCapReached);
+    await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    expect(api.inner.sent).toHaveLength(8);
+    // Below the cap nothing is counted by address: a person's own emails are not.
+    expect(Object.keys(await counts()).filter((key) => key.startsWith('email-to:'))).toHaveLength(2);
     expect(api.lines.join(' ')).not.toContain('@builtiz.test');
   });
 

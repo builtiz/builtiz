@@ -102,9 +102,10 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          select p.id,
            (select case when a.claimed_at >= p.publish_at and a.claimed_at > now() - make_interval(hours => $3) then a.outcome end
             from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last,
-           -- The publisher wrote "limited" on the post and no later try ended another way: its network is why it waits,
-           -- however long ago that try was (a network may name a wait of many hours).
-           (p.problem = 'limited' and (select a.outcome from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) = 'limited') as waits
+           -- The publisher wrote "limited" on the post, no later try ended another way, and the wait the network named
+           -- is not long over: its network is why it waits, however long ago that try was (a network may name a wait
+           -- of many hours). A wait that ended hours ago with no try since is Builtiz being late.
+           (p.problem = 'limited' and p.not_before > now() - make_interval(hours => $3) and (select a.outcome from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) = 'limited') as waits
          from posts p
          where p.status = 'scheduled' and p.social_account_id is not null
            and p.publish_at <= now() - make_interval(hours => $1)
@@ -168,7 +169,9 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
              slot as (
                select n.id, f.at + make_interval(mins => $4 * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
                from need n join first f on f.social_account_id = n.social_account_id)
-             update posts set not_before = slot.at, requeued_at = now()
+             -- A wait its network asked for ended over 10 minutes ago: the new moment is Builtiz's own, so the post no
+             -- longer says its network asked it to wait (the late stop reads that mark).
+             update posts set not_before = slot.at, requeued_at = now(), problem = case when posts.problem = 'limited' then null else posts.problem end
              from slot
              where posts.id = slot.id and posts.status = 'scheduled'
              returning posts.id, posts.social_account_id as lane, posts.not_before`,

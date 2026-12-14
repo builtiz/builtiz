@@ -11,7 +11,7 @@ import request from 'supertest';
 import { createNetworks } from '../src/networks/networks.js';
 import { TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
 import { LOOKUPS_PER_MINUTE } from '../src/tools.controller.js';
-import { freshDb, forgetEveryone, TEST_PASSWORD, TEST_TOKEN_KEYS, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
+import { freshDb, forgetEveryone, TEST_APP_URL, TEST_PASSWORD, TEST_TOKEN_KEYS, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -189,7 +189,7 @@ describe('Calls a minute to the API', () => {
 
   it('behind the proxy, a call with no caller named is not counted by address: the proxy\'s own address is everyone\'s', async () => {
     const secret = 'a-proxy-secret-for-tests-only-0123456789';
-    api = await testApp(handle, queue, { proxySecrets: [secret], requestLimits: { account: 100, address: 2 } });
+    api = await testApp(handle, queue, { proxySecrets: [secret], requestLimits: { account: 100, address: 2 }, networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, { request: () => Promise.reject(new HttpFailure(false, 'not reachable')) }) });
     const through = () => request(api!.app.getHttpServer()).get('/api/sign-in-options').set('x-builtiz-proxy-secret', secret);
     // No address named (the web app's host does not say who called): never refused, and nothing is counted.
     for (let call = 0; call < 6; call += 1) await through().expect(200);
@@ -216,11 +216,28 @@ describe('Calls a minute to the API', () => {
         .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'hi' } } });
     const before = (await rows()).length;
     await mcp();
-    await request(api!.app.getHttpServer()).post('/api/tools/mastodon-limit').set('x-builtiz-proxy-secret', secret).send({ server: 'mastodon.social' });
+    // No internet in this test: the stand-in reaches nothing, so a lookup that is let through answers in words.
+    const lookup = () => request(api!.app.getHttpServer()).post('/api/tools/mastodon-limit').set('origin', TEST_APP_URL).set('x-builtiz-proxy-secret', secret).send({ server: 'mastodon.social' });
+    const unnamed = await lookup();
+    expect([401, 403, 429]).not.toContain(unnamed.status);
     expect((await rows()).filter((row) => row.key.startsWith('mcp:') || row.key.startsWith('mastodon-limit:'))).toEqual([]);
     expect((await rows()).length).toBe(before);
-    await mcp().set('x-builtiz-client-ip', '203.0.113.20');
+    // A named caller is counted by both, and cannot switch the count off by sending the mark.
+    await mcp().set('x-builtiz-client-ip', '203.0.113.20').set('x-builtiz-address-unnamed', '1');
+    expect((await lookup().set('x-builtiz-client-ip', '203.0.113.20').set('x-builtiz-address-unnamed', '1')).status).toBe(unnamed.status);
     expect((await rows()).filter((row) => row.key.startsWith('mcp:'))).toHaveLength(1);
+    expect((await rows()).filter((row) => row.key.startsWith('mastodon-limit:'))).toHaveLength(1);
+    await api.close();
+    api = undefined;
+  });
+
+  it('with no proxy in front, a made-up address is never believed: every call counts under the connection\'s own', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 100, address: 2 } });
+    const direct = (made: string) => request(api!.app.getHttpServer()).get('/api/sign-in-options').set('x-builtiz-client-ip', made);
+    await direct('203.0.113.9').expect(200);
+    await direct('203.0.113.10').expect(200);
+    await direct('203.0.113.11').expect(429);
+    expect(await rows()).toHaveLength(1);
     await api.close();
     api = undefined;
   });
