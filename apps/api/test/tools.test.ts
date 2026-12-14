@@ -25,9 +25,12 @@ let api: TestApp;
 /** A stand-in for the internet: Mastodon servers answer from this list. Every call is recorded. */
 const servers = new Map<string, { status: number; body: unknown } | 'slow'>();
 const called: string[] = [];
+/** While set, every server waits for it before answering: a test holds a read in the background where it wants it. */
+let answersWait: Promise<void> | undefined;
 const fakeHttp: Http = {
   async request(call: HttpRequest) {
     called.push(call.url);
+    await answersWait;
     const found = servers.get(call.url);
     if (found === 'slow') return new Promise(() => {});
     if (!found) throw new HttpFailure(false, 'not reachable');
@@ -48,6 +51,7 @@ beforeEach(async () => {
   await handle.db.execute(sql`truncate table ${mastodonServerLimits}`);
   servers.clear();
   called.length = 0;
+  answersWait = undefined;
 });
 
 afterAll(async () => {
@@ -244,11 +248,20 @@ describe("the page's list of servers", () => {
     const [first, second] = LISTED_SERVERS;
     servers.set(`https://${first}/api/v2/instance`, said(500));
     servers.set(`https://${second}/api/v2/instance`, said(2263));
-    // Before any read, the list is empty, and the call starts one.
+    // Before any read, the list is empty, and the call starts one. The servers answer only when let, so the read it
+    // starts cannot finish before the answer is drawn; the answer never waits for it either.
+    let letAnswer = () => {};
+    answersWait = new Promise((resolve) => (letAnswer = resolve));
     const empty = await listed();
     expect(empty.status, JSON.stringify(empty.body)).toBe(200);
     expect(empty.body).toEqual({ servers: [] });
-    await api.app.get(ToolsController).refreshListed();
+    // The read did start: it is waiting at the server (it may first ask the database which servers are due).
+    await expect.poll(() => called).toContain(`https://${first}/api/v2/instance`);
+    letAnswer();
+    // The read the call started, not a new one (one started in the last minute is the one answered).
+    const started = api.app.get(ToolsController).refreshListed();
+    expect(started).toBeDefined();
+    await started;
     const full = await listed();
     expect(isListedMastodonServers(full.body)).toBe(true);
     expect(full.body.servers.map((one: { server: string; maxCharacters: number }) => [one.server, one.maxCharacters])).toEqual([

@@ -65,7 +65,12 @@ async function connected(connector: FakeConnector, accountId?: string): Promise<
   return result.row;
 }
 
-/** A post as the copy holds it: scheduled, with no key and no try, due `minutes` from the database's now (negative: in the past). */
+/**
+ * A post as the copy holds it: scheduled, with no key and no try, due `minutes` from the database's now (negative: in
+ * the past). A post to be claimed at once is made due a second ago, never at "now": each statement reads the
+ * database's clock anew, and two readings a moment apart can come out the wrong way round by under a millisecond
+ * (one in 25 runs here), so a post due "now" can read as not yet due to the claim right after.
+ */
 async function copied(place: Place, minutes: number, text = `words ${Math.random()}`): Promise<string> {
   const post = await seedPost(handle, { text, publishAt: new Date(), accountId: place.accountId, socialAccountId: place.id, network: 'bluesky' });
   await handle.pool.query(`update posts set publish_at = now() + make_interval(secs => $2) where id = $1`, [post.id, minutes * 60]);
@@ -180,7 +185,7 @@ describe('posts that were due', () => {
 
   it('a send still at the network when the check held the post: its "posted" answer is kept, and the person is not asked to post it again', async () => {
     const place = await connected(new FakeConnector('words'));
-    const id = await copied(place, 0);
+    const id = await copied(place, -1 / 60);
     // A worker that should have been stopped has the post at the network while the settle step and its check run.
     let held: unknown;
     const racing: PublisherDeps = {
@@ -416,8 +421,8 @@ describe('the command', () => {
     await handle.pool.query(`update posts set publish_at = publish_at - interval '3 hours' where id = $1`, [later]);
     // The API is up again: a post scheduled since the first run is no part of the restore.
     const fresh = await copied(place, 120);
-    const sending = await copied(place, 0);
-    await claimPost(deps, sending);
+    const sending = await copied(place, -1 / 60);
+    expect(typeof (await claimPost(deps, sending))).toBe('object');
     const before = await handle.db.select().from(posts).orderBy(posts.id);
     const tries = await handle.db.select().from(publishAttempts);
     const second = await settle();

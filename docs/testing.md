@@ -1,6 +1,6 @@
 # Testing and regressions
 
-As of 13 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
+As of 14 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
 
 `dev` is live: a merge deploys to app.builtiz.com and builtiz.com within minutes. So a regression found after a merge is already in front of people. The layers below catch it at the cheapest point.
 
@@ -64,6 +64,11 @@ A test that fails now and then because of time or order is fixed, never retried.
 | Test | Where | Owner |
 |---|---|---|
 | "the one-off fill meets a post's row held for a moment: its settle is tried again at once, never left for a second run that would skip it" | `apps/api/test/billing-webhook.test.ts` | The billing session |
+
+Fixed (14 Dec 2026), and what each taught:
+
+- "answers the listed servers that have a limit…" (`apps/api/test/tools.test.ts`): the background read the call starts could save before the answer was read. A test that checks the state before a background step holds that step until it has looked.
+- "a send still at the network when the check held the post…" (`apps/api/test/restore-settle.test.ts`, 2 of 50 runs): a post made due at the database's "now" read as not yet due to the claim a moment later, because two readings of the clock can come out the wrong way round by under a millisecond. A post a test claims at once is due a second ago.
 
 ## Not decided
 
