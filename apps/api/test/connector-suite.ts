@@ -587,7 +587,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         const account = await start();
         const post = await newImagePost(account, 1);
         expect(await publishPost(deps, post.id)).toBe('failed');
-        expect(await row(post.id)).toMatchObject({ status: 'failed', problem: 'refused' });
+        expect(await row(post.id)).toMatchObject({ status: 'failed', problem: 'images_not_taken' });
         expect(harness.creates()).toBe(0);
         expect(files.calls.filter((line) => line.startsWith('GET '))).toHaveLength(0);
       });
