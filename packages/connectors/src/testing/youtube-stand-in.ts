@@ -226,6 +226,12 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         return send(res, 400, { error: 'unsupported_grant_type' });
       }
 
+      // Google's description of a token: what it may do. Read by the live check only.
+      if (req.method === 'GET' && path === '/tokeninfo') {
+        const value = url.searchParams.get('access_token') ?? '';
+        return access.has(value) ? send(res, 200, { scope: SCOPES.join(' '), expires_in: 3599 }) : send(res, 400, { error: 'invalid_token' });
+      }
+
       if (req.method === 'POST' && path === '/revoke') {
         const form = new URLSearchParams((await readBody(req)).toString());
         const value = form.get('token') ?? '';

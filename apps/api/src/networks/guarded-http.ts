@@ -186,7 +186,18 @@ export function guardedHttp(options: GuardedHttpOptions = {}): Http {
           sent += piece.length;
           if (sent > length) throw new Error('the file held more bytes than were said');
           // A connection that closes meanwhile ends the wait too; the call has failed then, and the loop stops.
-          if (!writing.write(piece)) await new Promise<void>((resume) => (writing.once('drain', resume), writing.once('close', resume)));
+          if (!writing.write(piece)) {
+            await new Promise<void>((resume) => {
+              // Whichever comes first ends the wait, and takes the other listener away: a long file pauses thousands of times.
+              const done = () => {
+                writing.off('drain', done);
+                writing.off('close', done);
+                resume();
+              };
+              writing.once('drain', done);
+              writing.once('close', done);
+            });
+          }
         }
         if (sent !== length) throw new Error(`the file held ${sent} bytes, not the ${length} said`);
         writing.end();
