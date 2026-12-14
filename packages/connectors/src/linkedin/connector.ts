@@ -61,9 +61,10 @@ const READY_POLL_MS = 1_000;
 /**
  * LinkedIn may refuse a sign-in with only `w_member_social` the read of an image's state ("tokens with only
  * w_member_social permissions would be unable to perform a GET call for rest/images"). Then Builtiz waits this long
- * once, and posts. Not measured on a real account yet.
+ * once, and posts: what LinkedIn does with a post that names an image still processing is not documented. Not
+ * measured on a real account yet; the founder's first image post settles it.
  */
-const UNREAD_WAIT_MS = 5_000;
+const UNREAD_WAIT_MS = 15_000;
 
 function body(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -268,8 +269,13 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
           // A sign-in LinkedIn will not let read an image's state: one fixed wait for all of them, then the post.
           if (answer.status === 403) return void (await pause(UNREAD_WAIT_MS, signal));
           if (answer.status === 401) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: `image ${at + 1}: ${detail(answer)}` };
+          if (answer.status === 429) return { kind: 'limited', retryAt: nextUtcMidnight(ctx.now()), detail: `image ${at + 1}: ${detail(answer)}` };
+          // LinkedIn no longer has the image: nothing was posted, and the next try uploads again.
+          if (answer.status === 404) return { kind: 'not_sent', staleMedia: true, detail: `image ${at + 1}: ${detail(answer)}` };
           const status = answer.status === 200 ? body(answer).status : undefined;
           if (status === 'AVAILABLE') break;
+          // LinkedIn names "file size too large, unsupported file format, internal error"; the last could pass on a
+          // retry, but the answer does not say which, so the post fails rather than upload the same file again.
           if (status === 'PROCESSING_FAILED') return { kind: 'rejected', problem: 'refused', detail: `image ${at + 1}: LinkedIn could not process it` };
           await pause(READY_POLL_MS, signal);
         }
@@ -297,7 +303,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
       const urns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
       if (outcome.kind === 'rejected' && urns.length > 0 && answer.status >= 400 && answer.status < 500) {
         const said = `${String(body(answer).code ?? '')} ${String(body(answer).message ?? '')}`;
-        if (/INVALID_URN_ID|NOT_FOUND/.test(said) || urns.some((urn) => said.includes(urn))) return { kind: 'not_sent', staleMedia: true, detail: outcome.detail };
+        if (/INVALID_URN_ID/.test(said) || urns.some((urn) => said.includes(urn))) return { kind: 'not_sent', staleMedia: true, detail: outcome.detail };
       }
       return outcome;
     },

@@ -149,6 +149,19 @@ describe('images on LinkedIn', () => {
     expect([stand.creates, held('Unread pictures')]).toEqual([1, [['Image 1']]]);
   });
 
+  it('reads refused and processing longer than the wait: LinkedIn refuses the post, nothing is posted, the next try posts once', async () => {
+    // What real LinkedIn does with a post naming an image still processing is not documented; the stand-in refuses it.
+    stand.imageReadsRefused = true;
+    stand.processingMs = 20_000;
+    const answer = await scheduled('Slow and unread', await images(1));
+    expect(await send(postId(answer))).toBe('not_sent');
+    expect(stand.posts).toHaveLength(0);
+    stand.processingMs = 300;
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
+    expect(await send(postId(answer))).toBe('posted');
+    expect([stand.creates, held('Slow and unread')]).toEqual([2, [['Image 1']]]);
+  }, 120_000);
+
   it('an image LinkedIn could not process fails the post, naming the image, and nothing is posted', async () => {
     stand.failProcessing = 1;
     const answer = await scheduled('Broken picture', await images(2));

@@ -59,11 +59,12 @@ Read 14 Dec 2026 from LinkedIn's Microsoft Learn pages at `?view=li-lms-2026-11`
 - One image: `content.media` `{ id, altText }`; 2 to 20: `content.multiImage.images[]` ("Minimum of 2 images and maximum of 20 images"). `altText` is optional, up to 4,086 characters. JPG, GIF and PNG, under 36,152,320 pixels, a GIF up to 250 frames.
 
 **Open, and how the build treats each:**
-- **Reading an image's state may be refused.** "tokens with only w_member_social permissions would be unable to perform a GET call for rest/images", yet "w_member_social permissions are sufficient to make legacy GET calls"; what "legacy" means is not stated. Builtiz reads `GET /rest/images/{urn}` every second on the engine's wait (60 seconds at most, `publishWaitSeconds`); if LinkedIn refuses the read (403), it waits 5 seconds once and posts. The founder's first image post on LinkedIn settles which happens and how long processing takes.
+- **Reading an image's state may be refused.** "tokens with only w_member_social permissions would be unable to perform a GET call for rest/images", yet "w_member_social permissions are sufficient to make legacy GET calls"; what "legacy" means is not stated. Builtiz reads `GET /rest/images/{urn}` every second on the engine's wait (60 seconds at most, `publishWaitSeconds`); if LinkedIn refuses the read (403), it waits 15 seconds once and posts. Builtiz asks only for `w_member_social`, so this may be the usual path. The founder's first image post on LinkedIn settles which happens and how long processing takes.
 - **No file size is stated by the API.** 5 MB is LinkedIn's limit for its own share box (its help page) and the limit Ayrshare documents; Builtiz uses 5,000,000 bytes and makes larger images smaller.
 - **What `/rest/posts` answers for a missing image** is not documented. A 4xx naming one of this try's images, or `INVALID_URN_ID`, is taken as "not sent" (LinkedIn writes nothing on a 4xx) and the next try uploads again.
 - **A GIF beside photos:** not stated either way; a GIF goes alone.
-- **A post made while an image is PROCESSING:** not documented; Builtiz never makes one.
+- **A post made while an image is PROCESSING:** not documented. Builtiz makes none while it can read the image's state; when the read is refused, the 15-second wait may end before processing does. Then LinkedIn may refuse the post (not sent, tried again) or, as its Assets page warns, take a post members never see. The first live image post shows which.
+- **PROCESSING_FAILED** lists "internal error" among its causes, which a retry might pass; the answer does not say which, so the post fails.
 
 **Nothing is kept for a retry.** LinkedIn states no lifetime for an uploaded image, and has no key for a post: every try uploads again. A lost reply cannot be read back on LinkedIn (`check: 'none'`), as before images: the person is asked.
 

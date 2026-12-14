@@ -147,5 +147,31 @@ describe('images on LinkedIn', () => {
     for (const status of [500, 502, 503]) expect(classifyLinkedInUpload(answer(status), now, 2).kind).toBe('not_sent');
     expect(classifyLinkedInUpload(answer(413), now, 2).detail).toMatch(/^image 2: /);
   });
-});
+  /** `waitUntilReady` for one image, LinkedIn answering each read of its state with the next of these. */
+  async function waitWith(...answers: HttpAnswer[]) {
+    const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
+    const http = { request: async () => answers.shift() ?? answer(200, { status: 'AVAILABLE' }) };
+    const ctx = { http, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
+    return connector.waitUntilReady!(ctx as never, { imageUrns: ['urn:li:image:C4E1'] }, 'key', new AbortController().signal);
+  }
 
+  it('reading an image\'s state: a limit waits for the next day, a missing image is not sent, a failure is refused', async () => {
+    expect(await waitWith(answer(200, { status: 'PROCESSING' }), answer(200, { status: 'AVAILABLE' }))).toBeUndefined();
+    expect(await waitWith(answer(429))).toMatchObject({ kind: 'limited', retryAt: new Date('2026-12-15T00:01:00Z') });
+    expect(await waitWith(answer(404))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    expect(await waitWith(answer(200, { status: 'PROCESSING_FAILED' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    expect(await waitWith(answer(401))).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
+  });
+
+  it('a create refused for an image of this try is not sent; any other refusal of an image post stays refused', async () => {
+    const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
+    const publish = (reply: HttpAnswer) => {
+      const ctx = { http: { request: async () => reply }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
+      return connector.publish(ctx as never, { post: { commentary: 'x' }, imageUrns: ['urn:li:image:C4E1'] }, 'key');
+    };
+    expect(await publish(answer(400, { code: 'INVALID_URN_ID', message: 'bad' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    expect(await publish(answer(422, { message: 'urn:li:image:C4E1 is not available' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    expect(await publish(answer(404, { code: 'NOT_FOUND', message: 'author not found' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    expect(await publish(answer(422, { message: 'Content is a duplicate' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
+  });
+});
