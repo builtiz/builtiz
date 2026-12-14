@@ -527,6 +527,11 @@ export interface Connector {
    */
   registerApp?(serverUrl: string, returnTo: string, ctx: BaseContext): Promise<{ clientId: string; clientSecret: string }>;
   /**
+   * The scopes `registerApp` registers with. A server lets an app ask only for the scopes it was registered with, so
+   * the engine registers again on a server whose app it registered with other ones.
+   */
+  readonly appScopes?: string;
+  /**
    * The address of the network's own sign-in page. `state` comes back unchanged with the person; `returnTo` is
    * where the network sends them, and must be one the network has on its list. `codeChallenge`: the S256 challenge
    * of a verifier the engine keeps for the return (PKCE), for a network that takes one. `app`: Builtiz's app on the

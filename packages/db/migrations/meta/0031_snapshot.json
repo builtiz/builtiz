@@ -1,5 +1,5 @@
 {
-  "id": "09558819-84e4-467f-a5a7-3ace29d6cb54",
+  "id": "329c4f78-b78e-419d-9c4c-cc7584374652",
   "prevId": "e84ab46c-c6bc-4bb7-97e9-5d0b9761f009",
   "version": "7",
   "dialect": "postgresql",
@@ -2935,13 +2935,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "''"
-        },
-        "formatted": {
-          "name": "formatted",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {
@@ -3025,13 +3018,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "formatted": {
-          "name": "formatted",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {
@@ -3934,13 +3920,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "formatted": {
-          "name": "formatted",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "network": {
           "name": "network",
           "type": "text",
@@ -4547,6 +4526,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "scopes": {
+          "name": "scopes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

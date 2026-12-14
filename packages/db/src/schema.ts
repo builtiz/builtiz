@@ -451,6 +451,12 @@ export const serverApps = pgTable(
      * address changes, the app is registered again with the new one.
      */
     returnTo: text('return_to').notNull(),
+    /**
+     * The scopes the app was registered with, as sent (space between them). A server lets the app ask only for these,
+     * so when Builtiz asks for others (`write:media` for images, 13 Dec 2026) the app is registered again. Empty: an
+     * app registered before the scopes were kept, registered again at the next connect there.
+     */
+    scopes: text('scopes'),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [

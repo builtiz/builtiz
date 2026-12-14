@@ -1,0 +1,1 @@
+ALTER TABLE "server_apps" ADD COLUMN "scopes" text;
