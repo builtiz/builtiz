@@ -11,6 +11,7 @@
 
 import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { imagesOn, type Pictured } from './draft-images';
 import { fittingLength, textCount } from './social-accounts';
 import { shownName } from './shown-name';
 
@@ -52,13 +53,20 @@ export type Limits = Partial<Record<PostNetwork, number>>;
 
 /**
  * The limit each network counts to: the shortest of its chosen accounts' own limits, else the network's. Two
- * Mastodon accounts on two servers count to the shorter, so the words fit both.
+ * Mastodon accounts on two servers count to the shorter, so the words fit both. With `pictured`, a network that posts
+ * images of the draft counts to its shorter limit with images where it has one (Telegram's 1,024-character caption).
  */
-export function limitsOf(accounts: ReadonlyArray<{ network: PostNetwork; textMax?: number | null }>): Limits {
+export function limitsOf(accounts: ReadonlyArray<{ network: PostNetwork; textMax?: number | null }>, pictured?: Pictured): Limits {
   const limits: Limits = {};
   for (const { network, textMax } of accounts) {
     const max = textMax ?? RULES[network].text.max;
     limits[network] = Math.min(limits[network] ?? max, max);
+  }
+  if (pictured) {
+    for (const network of Object.keys(limits) as PostNetwork[]) {
+      const withImages = RULES[network].images?.textMaxWithImages;
+      if (withImages !== undefined && imagesOn(network, pictured).length > 0) limits[network] = Math.min(limits[network]!, withImages);
+    }
   }
   return limits;
 }
