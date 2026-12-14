@@ -102,15 +102,27 @@ describe('a video on a draft (the video base): no network posts one until its ow
   const video: RuledImage = { id: 'v', contentType: 'video/mp4', description: '' };
   const photo: RuledImage = { id: 'p', contentType: 'image/jpeg', description: '' };
 
-  it('leaves out every live network, with or without images beside it, so a video is never sent as an image', () => {
-    for (const network of NETWORKS) {
+  /** The networks that post no video yet: every one but YouTube, which posts only a video. */
+  const noVideo = NETWORKS.filter((network) => !RULES[network].video);
+
+  it('leaves out every network that posts no video, with or without images beside it, so a video is never sent as an image', () => {
+    expect(noVideo).not.toContain('youtube');
+    for (const network of noVideo) {
       expect(imageProblems(network, imagesByChoice(network, [video]), 'Words.')).toEqual([{ kind: 'video_not_taken' }]);
       expect(imageProblems(network, imagesByChoice(network, [photo, video]), 'Words.')[0]).toEqual({ kind: 'video_not_taken' });
     }
   });
 
   it('a network set to post the words alone takes the draft as it is', () => {
-    for (const network of NETWORKS) expect(imageProblems(network, imagesByChoice(network, [video], { mode: 'none' }), 'Words.')).toEqual([]);
+    // A network that needs a video or images (TikTok) says so rather than taking the words alone.
+    for (const network of noVideo) expect(imageProblems(network, imagesByChoice(network, [video], { mode: 'none' }), 'Words.')).toEqual(RULES[network].needsMedia ? [{ kind: 'media_needed' }] : []);
+  });
+
+  it('YouTube takes the video and leaves the images, and without a video it is left out', () => {
+    expect(imagesByChoice('youtube', [photo, video])).toEqual([video]);
+    expect(imageProblems('youtube', imagesByChoice('youtube', [photo, video]), 'Words.')).toEqual([]);
+    expect(imageProblems('youtube', imagesByChoice('youtube', [video], { mode: 'none' }), 'Words.')).toEqual([{ kind: 'video_needed' }]);
+    expect(imageProblems('youtube', imagesByChoice('youtube', [photo]), 'Words.')).toEqual([{ kind: 'video_needed' }]);
   });
 
   it('a video after as many images as the network takes still leaves it out, never cut off quietly', () => {

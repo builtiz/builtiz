@@ -22,8 +22,11 @@ export class SendError extends Error {
     readonly outcome: NetworkOutcome,
     message: string,
     readonly status?: number,
-    /** `problem`: our own code for the sentence the person sees. `retryAt`: when a limited post may be sent. */
-    readonly more: { problem?: string; retryAt?: Date } = {},
+    /**
+     * `problem`: our own code for the sentence the person sees. `retryAt`: when a limited post may be sent. `postKey`:
+     * the network's own name for a post it took and is still finishing (`processing`), written with the outcome.
+     */
+    readonly more: { problem?: string; retryAt?: Date; postKey?: string } = {},
   ) {
     super(message);
     this.name = 'SendError';

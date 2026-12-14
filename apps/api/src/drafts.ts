@@ -1,5 +1,6 @@
-import type { DraftPage, DraftSummary, Draft, DraftVersions, SocialNetwork } from '@builtiz/contracts';
-import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
+import type { DraftPage, DraftSummary, Draft, DraftVersions, NetworkDetails, SocialNetwork } from '@builtiz/contracts';
+import { readYoutubeDetails } from '@builtiz/connectors/rules';
+import { draftNetworkDetails, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import type { Refusal } from './networks/schedule-checks.js';
 import { readForNewPost } from './networks/social-accounts.js';
 import { notConnected, readPostsOfDraft, refuseTwoOnOne } from './posts.js';
@@ -49,6 +50,7 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     .where(and(eq(draftSocialAccounts.draftId, id), ne(socialAccounts.status, 'disconnected')))
     .orderBy(asc(draftSocialAccounts.createdAt), asc(draftSocialAccounts.socialAccountId));
   const images = await readDraftMedia(db, id);
+  const details = await db.select({ network: draftNetworkDetails.network, details: draftNetworkDetails.details }).from(draftNetworkDetails).where(eq(draftNetworkDetails.draftId, id));
   return {
     id: row.id,
     title: row.title,
@@ -63,6 +65,7 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     posts: await readPostsOfDraft(db, accountId, id),
     media: images,
     mediaChoices: images.length > 0 ? await readMediaChoices(db, id, images.map((image) => image.id)) : {},
+    networkDetails: Object.fromEntries(details.map((one) => [one.network, one.details])) as NetworkDetails,
   };
 }
 
@@ -239,6 +242,8 @@ export type DraftChange = {
   media?: MediaChange;
   /** How a network takes the images; `null` goes back to the first ones it can take. */
   mediaChoices?: MediaChoiceChange;
+  /** A network's own choices (YouTube's title and the rest), each replacing the one before; `null` removes them. */
+  networkDetails?: { [N in keyof NetworkDetails]?: NetworkDetails[N] | null };
 };
 
 /**
@@ -287,6 +292,16 @@ export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string,
     const flagOnly = (change.formattedVersions ?? []).filter((network) => change.versions?.[network] === undefined);
     if (flagOnly.length > 0) await tx.update(draftVersions).set({ formatted: true }).where(and(eq(draftVersions.draftId, id), inArray(draftVersions.network, flagOnly)));
     if (change.media !== undefined || change.mediaChoices !== undefined) await saveDraftMedia(tx, accountId, id, change.media, change.mediaChoices);
+    for (const [network, details] of Object.entries(change.networkDetails ?? {})) {
+      if (details === null) await tx.delete(draftNetworkDetails).where(and(eq(draftNetworkDetails.draftId, id), eq(draftNetworkDetails.network, network as SocialNetwork)));
+      else {
+        const kept = readYoutubeDetails(details) ?? {};
+        await tx
+          .insert(draftNetworkDetails)
+          .values({ draftId: id, network: network as SocialNetwork, details: kept })
+          .onConflictDoUpdate({ target: [draftNetworkDetails.draftId, draftNetworkDetails.network], set: { details: kept, chosenAt: sql`now()` } });
+      }
+    }
     const draft = await readDraft(tx, accountId, id);
     if (!draft) throw new Error('The saved draft could not be read back.');
     return { kind: 'saved', draft };

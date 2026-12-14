@@ -192,6 +192,8 @@ describe('without sign-in', () => {
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
+    // Not TikTok until its place here is approved.
+    expect(long.data.networks.map((one: { network: string }) => one.network)).not.toContain('TikTok');
     const links = await tool(undefined, 'preview_post', { text: [1, 2, 3, 4, 5, 6].map((n) => `https://example.com/${n}`).join(' ') });
     expect(links.text).toContain('It has too many links for Threads.');
     expect(links.text).not.toMatch(/too long for[^.]*Threads/);

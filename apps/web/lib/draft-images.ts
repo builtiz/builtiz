@@ -12,7 +12,7 @@
  */
 
 import { countSeen, imageProblems, imagesByChoice, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
-import type { AttachedMedia, MediaChoices, MediaKind, SocialNetwork } from '@builtiz/contracts';
+import { DETAILED_NETWORKS, type AttachedMedia, type MediaChoices, type MediaKind, type SocialNetwork } from '@builtiz/contracts';
 
 /** The part of a draft the image rules read. Missing fields read as no images and no choices. */
 export interface Pictured {
@@ -32,6 +32,12 @@ export function imageProblemOn(network: PostNetwork, draft: Pictured, text: stri
   return imageProblems(network, imagesOn(network, draft), text)[0] ?? null;
 }
 
+/** A length of time in words: "12 hours", "1 second". */
+function spanWords(ms: number): string {
+  const [count, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, 'hour'] : ms % 60_000 === 0 ? [ms / 60_000, 'minute'] : [Math.round(ms / 1000), 'second'];
+  return `${number(count)} ${unit}${count === 1 ? '' : 's'}`;
+}
+
 /** A network's image problem as the left-out list says it. */
 export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): string {
   const name = RULES[network].name;
@@ -40,6 +46,10 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `Builtiz can't post images on ${name} yet.`;
     case 'video_not_taken':
       return `Builtiz can't post videos on ${name} yet.`;
+    case 'media_needed':
+      return `${name} needs a video or images.`;
+    case 'images_and_video':
+      return `${name} takes one video, or only images, in a post.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
@@ -50,6 +60,14 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `Image ${problem.position} is too long and narrow for ${name}.`;
     case 'too_many':
       return `${name} takes up to ${number(problem.max)} images in a post.`;
+    case 'video_needed':
+      return `${name} needs a video.`;
+    case 'too_many_videos':
+      return `${name} takes one video in a post.`;
+    case 'video_too_long':
+      return `${name} takes videos up to ${spanWords(problem.maxMs)} long.`;
+    case 'video_too_short':
+      return `${name} takes videos at least ${spanWords(problem.minMs)} long.`;
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return `${name} is ${number(over)} ${over === 1 ? 'character' : 'characters'} over with images, so this will not post there.`;
@@ -64,6 +82,14 @@ export function imageTag(problem: ImageProblem): string {
       return 'Images';
     case 'video_not_taken':
       return 'Video';
+    case 'media_needed':
+      return 'No video or images';
+    case 'video_needed':
+      return 'No video';
+    case 'video_too_long':
+      return 'Too long';
+    case 'video_too_short':
+      return 'Too short';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':
@@ -82,6 +108,11 @@ export function imageFixesFor(problem: ImageProblem): ImageFix[] {
       return ['no_images'];
     case 'video_not_taken':
       return ['no_video'];
+    // Fixed by adding one with the tools line's "Add image or video", which is always in view.
+    case 'media_needed':
+    // No video on the draft: nothing to choose here. Adding one is above, and leaving YouTube out is the chip's.
+    case 'video_needed':
+      return [];
     case 'description_too_long':
       return ['shorten'];
     case 'text_too_long':
@@ -188,7 +219,8 @@ export const NO_LINK_PREVIEW = 'With images, networks show no link preview.';
  */
 export function tabsWithImages<T extends string>(tabs: readonly T[], networks: readonly SocialNetwork[], draft: Pictured): Array<T | SocialNetwork> {
   const [first, ...own] = tabs;
-  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft));
+  // A network with fields of its own (YouTube's title and the rest) always has its tab, where those fields are.
+  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft) || (DETAILED_NETWORKS as readonly string[]).includes(network));
   return first === undefined ? named : [first, ...named];
 }
 

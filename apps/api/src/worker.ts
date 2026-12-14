@@ -28,6 +28,7 @@ import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
 import { postImageAddress } from './media/post-images.js';
+import { mediaAddress, mediaHostFromEnv } from './media/media-host.js';
 import { storageFromEnv } from './media/storage.js';
 import { videoConverterFromEnv } from './media/video-converter.js';
 import { checkVideo } from './media/video.js';
@@ -100,6 +101,10 @@ async function main(): Promise<void> {
   // Threads fetches a post's images from the web app's address, which passes the call to the API.
   if (appUrl && /^https?:\/\/[^/]+$/.test(appUrl) && networks.keys) networks.imageAddress = postImageAddress(new URL(appUrl).origin, networks.keys);
   else if (storage) console.log('[worker] APP_URL (with no path) or TOKEN_KEYS is not set: posts with images wait for Threads, which fetches them from that address');
+  // TikTok fetches a post's files from the media host (media/media-host.ts), after it has taken the post.
+  const mediaHost = mediaHostFromEnv(process.env.MEDIA_HOST);
+  if (mediaHost && networks.keys) networks.mediaAddress = mediaAddress(mediaHost, networks.keys);
+  else if (storage) console.log('[worker] MEDIA_HOST or TOKEN_KEYS is not set: posts with files wait for TikTok, which fetches them from that host');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
   // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the

@@ -37,6 +37,7 @@ import type { Mailer } from './sign-in/mailer.js';
 import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS, STORAGE, VIDEO_PART_BYTES_TOKEN } from './tokens.js';
 import { MediaController } from './media/media.controller.js';
 import { PostImagesController } from './media/post-images.controller.js';
+import { mediaHostRoute } from './media/media-host.js';
 import type { Storage } from './media/storage.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
@@ -66,6 +67,8 @@ export interface AppDeps {
   billingWebhook?: WebhookDeps;
   /** Where uploaded images are kept. Undefined: this copy runs text only, and uploads answer a plain refusal. */
   storage?: Storage;
+  /** The media address's own host (`MEDIA_HOST`, media/media-host.ts). Undefined: no network fetches from this API. */
+  mediaHost?: string;
   /** Tests only: the size of a video upload's parts, in place of 16 MiB. */
   videoPartBytes?: number;
 }
@@ -125,6 +128,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   const refuse = (response: Response, status: number, message: string) => {
     if (!response.headersSent) response.status(status).json({ message });
   };
+  // First of all: the media host answers its one route and nothing else, before any other part of the API sees it.
+  app.use(mediaHostRoute({ db: deps.db, storage: deps.storage ?? null, keys: deps.networks.keys, host: deps.mediaHost }));
   app.use((request: Request, response: Response, next: NextFunction) => {
     // Only a call that carries the proxy's secret is trusted to name the caller's address. Any other (no proxy in
     // front, or a route the proxy's secret does not guard, such as the status check) gets the connection's own: a

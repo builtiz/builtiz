@@ -72,9 +72,16 @@ describe('the social accounts in the browser', () => {
     expect(calls[0]!.account).toBe('acc-1');
     calls[0]!.answer(answerOf([account()], { onTestNetwork: 2 }));
     await tick();
-    expect(store.readForTest()).toMatchObject({ owner: 'acc-1', status: 'ready', turnedOn: true, onTestNetwork: 2 });
+    expect(store.readForTest()).toMatchObject({ owner: 'acc-1', status: 'ready', turnedOn: true, onTestNetwork: 2, privateOnly: [] });
     store.subscribeForTest(() => undefined);
     expect(calls).toHaveLength(1);
+  });
+
+  it('keep the networks that post privately until they approve Builtiz (TikTok)', async () => {
+    store.subscribeForTest(() => undefined);
+    calls[0]!.answer(answerOf([], { privateOnly: ['tiktok'] }));
+    await tick();
+    expect(store.readForTest()).toMatchObject({ status: 'ready', privateOnly: ['tiktok'] });
   });
 
   it('say so when they could not be read, and are read again on Try again', async () => {
