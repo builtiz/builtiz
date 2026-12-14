@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,

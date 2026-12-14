@@ -12,7 +12,9 @@ import type { ReactNode } from 'react';
  */
 export function ChoiceOfTwo({ name, legend, first, second }: { name: string; legend: string; first: ChoiceOption; second: ChoiceOption }) {
   return (
-    <fieldset className="m-0 inline-flex min-w-0 gap-1 rounded-xl border-0 bg-accent p-1">
+    // `max-[20rem]`: a phone under 320 px, or a larger browser font (20 px: under 400 px). The control takes the width
+    // and a hint may go under its label, so the page never scrolls sideways. Rem breakpoints follow the browser's font.
+    <fieldset className="m-0 inline-flex min-w-0 gap-1 rounded-xl border-0 bg-accent p-1 max-[20rem]:flex max-[20rem]:w-full">
       <legend className="sr-only">{legend}</legend>
       <Option name={name} option={first} chosen />
       <Option name={name} option={second} className="choice-second" />
@@ -29,7 +31,7 @@ export interface ChoiceOption {
 
 function Option({ name, option, chosen = false, className = '' }: { name: string; option: ChoiceOption; chosen?: boolean; className?: string }) {
   return (
-    <label className="relative inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg px-4 text-lead font-semibold whitespace-nowrap text-ink-secondary outline-offset-2 outline-ring hover:text-foreground has-checked:bg-card has-checked:text-foreground has-checked:shadow-card has-focus-visible:outline-2 max-[359px]:gap-1.5 max-[359px]:px-2 [&:has(:checked)>svg]:visible">
+    <label className="relative inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg px-4 text-lead font-semibold whitespace-nowrap text-ink-secondary outline-offset-2 outline-ring hover:text-foreground has-checked:bg-card has-checked:text-foreground has-checked:shadow-card has-focus-visible:outline-2 max-[22.5rem]:gap-1.5 max-[22.5rem]:px-2 max-[20rem]:h-auto max-[20rem]:min-h-11 max-[20rem]:min-w-0 max-[20rem]:flex-1 max-[20rem]:flex-wrap max-[20rem]:justify-center max-[20rem]:gap-y-0 max-[20rem]:py-1 [&:has(:checked)>svg]:visible">
       <input type="radio" name={name} value={option.value} defaultChecked={chosen} className={`absolute inset-0 m-0 size-full cursor-pointer opacity-0 ${className}`} />
       {/* The tick keeps its room in both options, so choosing moves nothing. */}
       <Check aria-hidden="true" className="invisible size-4" strokeWidth={2.5} />

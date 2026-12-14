@@ -10,7 +10,7 @@
  * may join only while `FEATURES.foundingOpen`.
  */
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
-import { FEATURES } from './site-claims';
+import { CLOSED_WORDS, FEATURES, HOME_WORDS, networksSentence } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
 export const PRICING_HREF = '/pricing';
@@ -182,9 +182,14 @@ export const PRICING_WORDS = {
   /** Decided 11 Dec 2026; the refund policy says the same. */
   promiseYearly: 'If your X limits go down while you pay yearly, you can ask for a refund of the unused months.',
   refund: 'A full refund within 14 days of your first payment, with no reason needed.',
-  launchTitle: 'Get an email when Builtiz opens.',
-  launchLine: 'Builtiz is not open to new accounts yet.',
+  launchTitle: HOME_WORDS.launchTitle,
+  launchLine: CLOSED_WORDS,
 } as const;
+
+/** "Free, Builder and Pro": the plans by name, in the table's order, for the pricing page's title. */
+export function planNames(): string {
+  return networksSentence(PLAN_NAMES.map((name) => LABELS[name]));
+}
 
 /** The home page's answer to "What does Builtiz cost?", from the same prices as the table. */
 export function pricingAnswer(): string {

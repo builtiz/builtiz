@@ -3,7 +3,7 @@ import { A, LegalPage, List, P, type LegalSection } from '@/components/site/lega
 import { Button } from '@/components/ui/button';
 import { COUNTING_LINES, HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * How to delete your Builtiz data (builtiz.com/data-deletion): the instructions page Meta asks for in place of a
@@ -117,8 +117,9 @@ export default function DataDeletionPage() {
           <li>Builtiz emails you when it is done.</li>
           </List>
         ),
+        // `max-[20rem]`: at a 20 px browser font on a phone, the address takes a second line, not the page's width.
         action: (
-          <Button asChild variant="outline" size="hero">
+          <Button asChild variant="outline" size="hero" className="max-[20rem]:h-auto max-[20rem]:min-h-12 max-[20rem]:py-2 max-[20rem]:text-center max-[20rem]:whitespace-normal">
             <a href={request}>{`Email ${PRIVACY_EMAIL}`}</a>
           </Button>
         ),

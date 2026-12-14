@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { barMenu, currentPlace, revealBy } from './site-bar';
-import { barLinks } from './site-networks';
+import { barLinks } from './site-map';
 
 describe("the bar's current place", () => {
   it('marks the page itself as the current page', () => {

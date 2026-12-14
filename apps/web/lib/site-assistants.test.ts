@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, approvalsHref, closedLine, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
-import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, footerAssistantLinks, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
+import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, isShown, pickerChoices, shownAssistants, stepWith, TEST_DUE_DAYS, TEST_GOOD_DAYS, testDue, type Assistant } from './site-assistants';
+import { closedLine } from './site-claims';
 import { sitemapXml } from './site-crawl';
+import { footerGroups, siteMap } from './site-map';
 import { SHARED_ROUTES } from './site-host';
 import { networkPages } from './site-networks';
 import { assistantSeo, SITE_SEO } from './site-seo';
@@ -14,7 +16,17 @@ import { assistantSeo, SITE_SEO } from './site-seo';
 function mapIn(source: string, name: string): string {
   const from = source.indexOf(`export const ${name}: Record`);
   if (from < 0) throw new Error(`pictures.ts has no map named ${name}.`);
-  return source.slice(from, source.indexOf('};', from));
+  const to = source.indexOf('};', from);
+  // Read past its end, a later map would answer for this one: say so, rather than read the rest of the file.
+  if (to < 0) throw new Error(`pictures.ts's map ${name} has no closing "};" to read up to.`);
+  return source.slice(from, to);
+}
+
+/** The name pictures.ts imports a file under (`import approvalsClaudePhone from '…/approvals-claude-phone.webp'`). */
+function importName(source: string, file: string): string {
+  const found = source.match(new RegExp(`^import (\\w+) from '[^']*/${file.replace(/\./g, '\\.')}';$`, 'm'));
+  if (!found) throw new Error(`pictures.ts does not import ${file}.`);
+  return found[1]!;
 }
 
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
@@ -49,11 +61,33 @@ describe('which assistants are shown', () => {
     expect(isShown(tested('2026-02-31'), day('2026-03-04'))).toBe(false);
   });
 
+  it('says a test is due again from day 75, 15 days before the page is hidden, and keeps saying it once hidden', () => {
+    expect(TEST_DUE_DAYS).toBe(75);
+    // Tested 8 Dec: day 74 is 20 Feb, day 75 is 21 Feb.
+    expect(testDue(tested('2026-12-08'), day('2027-02-20'))).toBe(false);
+    expect(testDue(tested('2026-12-08'), new Date('2027-02-20T23:59:59Z'))).toBe(false);
+    expect(testDue(tested('2026-12-08'), day('2027-02-21'))).toBe(true);
+    expect(isShown(tested('2026-12-08'), day('2027-02-21'))).toBe(true);
+    expect(testDue(tested('2026-12-08'), day('2027-03-08'))).toBe(true);
+    expect(testDue(tested('2026-12-08'), day('2026-12-07'))).toBe(false);
+    expect(testDue(tested(null), day('2027-06-01'))).toBe(false);
+    expect(testDue(tested('2026-02-31'), day('2027-06-01'))).toBe(false);
+  });
+
+  it('keeps each test day where pnpm check:copy reads it, so its warning can never go quiet by missing one', () => {
+    // scripts/check-copy.mjs step 7 reads `lastTested: 'YYYY-MM-DD'` and the two numbers from this file's source.
+    const source = readFileSync(join(__dirname, 'site-assistants.ts'), 'utf8');
+    const read = [...source.matchAll(/lastTested:\s*'(\d{4}-\d{2}-\d{2})'/g)].map((m) => m[1]);
+    expect(read).toEqual(ASSISTANTS.flatMap((assistant) => (assistant.lastTested ? [assistant.lastTested] : [])));
+    expect(source).toMatch(new RegExp(`export const TEST_DUE_DAYS = ${TEST_DUE_DAYS};`));
+    expect(source).toMatch(new RegExp(`export const TEST_GOOD_DAYS = ${TEST_GOOD_DAYS};`));
+  });
+
   it('shows the four the founder tested, in the list\'s order and in Settings: ChatGPT tested 10 Dec 2026 and shown through 9 Mar 2027, Codex (11 Dec) through 10 Mar, Claude Code and Claude (12 Dec) through 11 Mar', () => {
     const four = ['claude', 'claude-code', 'codex', 'chatgpt'];
     expect(shownAssistants(day('2026-12-12')).map((one) => one.id)).toEqual(four);
     expect(pickerChoices(day('2026-12-12')).map((choice) => choice.id)).toEqual(four);
-    expect(assistantPaths(day('2027-03-09')).map((path) => path.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
+    expect(siteMap(day('2027-03-09')).filter((page) => page.group === 'assistants').map((page) => page.href)).toEqual([ASSISTANTS_HREF, ...four.map((id) => `/assistants/${id}`)]);
     // A test day ahead of the day shown hides the assistant: Claude's and Claude Code's walks were on 12 Dec, Codex's on 11 Dec.
     expect(shownAssistants(day('2026-12-11')).map((one) => one.id)).toEqual(['codex', 'chatgpt']);
     expect(shownAssistants(day('2026-12-10')).map((one) => one.id)).toEqual(['chatgpt']);
@@ -66,7 +100,9 @@ describe('which assistants are shown', () => {
 
   it('draws the list and the page of a shown assistant, and nothing for one that is not', () => {
     const all = [tested('2026-12-08'), { ...ASSISTANTS[0]!, lastTested: null }];
-    expect(assistantPaths(day('2026-12-08'), all)).toEqual([{ href: ASSISTANTS_HREF }, { href: '/assistants/claude-code' }]);
+    const drawn = (on: Date) => siteMap(on, { assistants: shownAssistants(on, all) }).filter((page) => page.group === 'assistants').map((page) => page.href);
+    expect(drawn(day('2026-12-08'))).toEqual([ASSISTANTS_HREF, '/assistants/claude-code']);
+    expect(drawn(day('2027-03-08'))).toEqual([]);
     expect(assistantHref(one)).toBe('/assistants/claude-code');
     expect(SITE_SEO).toHaveProperty([ASSISTANTS_HREF]);
   });
@@ -107,19 +143,26 @@ describe('the step in Settings', () => {
 
 describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
   it('lists "All assistants", then each shown assistant by name in the list\'s order, and nothing once every test lapsed', () => {
-    expect(footerAssistantLinks(new Date('2026-12-12T12:00:00Z'))).toEqual([
+    // Tested on set days, so a later walk leaves this test as it is: Claude Code on 10 Dec, Claude on 12 Dec.
+    const tested = ASSISTANTS.filter((one) => one.id === 'claude' || one.id === 'claude-code').map((one) => ({ ...one, lastTested: one.id === 'claude' ? '2026-12-12' : '2026-12-10' }));
+    const group = (on: string) => {
+      const day = new Date(`${on}T12:00:00Z`);
+      return footerGroups(siteMap(day, { assistants: shownAssistants(day, tested) })).find((one) => one.title === 'AI assistants')?.links;
+    };
+    expect(group('2026-12-12')).toEqual([
       { href: '/assistants', label: 'All assistants' },
-      { href: '/assistants/claude', label: 'Claude', id: 'claude' },
-      { href: '/assistants/claude-code', label: 'Claude Code', id: 'claude-code' },
-      { href: '/assistants/codex', label: 'Codex', id: 'codex' },
-      { href: '/assistants/chatgpt', label: 'ChatGPT', id: 'chatgpt' },
+      { href: '/assistants/claude', label: 'Claude', mark: { assistant: 'claude' } },
+      { href: '/assistants/claude-code', label: 'Claude Code', mark: { assistant: 'claude-code' } },
     ]);
-    expect(footerAssistantLinks(new Date('2027-03-12T12:00:00Z'))).toEqual([]);
+    // Claude Code's 90 days end first.
+    expect(group('2027-03-10')?.map((link) => link.label)).toEqual(['All assistants', 'Claude']);
+    expect(group('2027-03-12')).toBeUndefined();
   });
 
   it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
     const day = new Date('2026-12-12T12:00:00Z');
-    expect(footerAssistantLinks(day).map((link) => link.href)).toEqual(assistantPaths(day).map((path) => path.href));
+    const map = siteMap(day);
+    expect(footerGroups(map).find((one) => one.title === 'AI assistants')?.links.map((link) => link.href) ?? []).toEqual(map.filter((page) => page.group === 'assistants').map((page) => page.href));
   });
 });
 
@@ -366,9 +409,10 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.allow, assistant.id).toBe(assistant.name);
       expect(capture?.alt, assistant.id).toContain(`Allow ${assistant.name} to use Builtiz?`);
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      expect(existsSync(join(__dirname, '..', '..', '..', capture!.file)), capture!.file).toBe(true);
       // The picture is imported and keyed by the assistant's id, so the page finds it (the page also stops the build without it).
       expect(pictures, assistant.id).toContain(`allow-${assistant.id}.webp`);
-      expect(mapIn(pictures, 'ALLOW_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+      expect(mapIn(pictures, 'ALLOW_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: ${importName(pictures, `allow-${assistant.id}.webp`)},`));
     }
   });
 
@@ -381,8 +425,10 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.phone, assistant.id).toBe(true);
       expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
+      expect(existsSync(join(__dirname, '..', '..', '..', capture!.file)), capture!.file).toBe(true);
       expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
-      expect(mapIn(pictures, 'APPROVALS_PHONE_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+      // Keyed to the phone capture itself, not the wide one: the page would draw the wide one at half size in silence.
+      expect(mapIn(pictures, 'APPROVALS_PHONE_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: ${importName(pictures, `approvals-${assistant.id}-phone.webp`)},`));
     }
   });
 
