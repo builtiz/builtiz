@@ -1,7 +1,7 @@
 /**
  * A `multipart/form-data` body for a network that takes files inside the call itself (Telegram, Discord). Built by
  * hand into one buffer, so a post's images are copied once: Node's own `FormData` copied each file into a Blob and
- * then the whole body again (about 150 MB held for ten 5 MB images, against 50 MB now). Names are escaped as browsers
+ * then the whole body again (by reading, not measured: about 150 MB for ten 5 MB images, against 50 MB now). Names are escaped as browsers
  * do (WHATWG: `"` as %22, line breaks as %0D%0A). Answers the bytes and the content type with its boundary, ready for
  * `HttpRequest.bytes`.
  */
