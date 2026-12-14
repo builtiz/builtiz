@@ -560,8 +560,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   },
   antigravity: {
     lead: 'Ask the agent in Antigravity to draft a post about the task it finished. You approve it in Builtiz.',
+    // Re-read 14 Dec 2026 (antigravity.google/docs/mcp, Register 14 Dec, assistants 3). WAITS FOR THE WALK: every label
+    // quoted here was read through a summary of the page; the walk of the Antigravity app corrects them.
     limits: [
-      'Antigravity connects to Builtiz over the web. You add it once in its settings file for servers.',
+      'The Antigravity app, its editor and agy read one settings file. Each of them signs in to Builtiz on its own.',
+      'Antigravity signs in through a code you copy from your browser and paste back into the app.',
       'You can add it for you alone, or in one workspace.',
     ],
     prompts: [
@@ -569,11 +572,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'Save a draft listing what changed in this release.',
       'Tell me which of my posts are scheduled for tomorrow.',
     ],
-    disconnect: 'Open "Manage MCP Servers" and "View raw config" again, remove the builtiz lines and save.',
+    disconnect: 'In the Antigravity app, open "Customizations", then "Installed". Under "MCP Servers", open the "⋮" menu beside builtiz and press "Delete".',
     faq: [
-      { q: 'Where is the settings file?', a: 'Open the agent panel\'s "…" menu, then "MCP Servers", "Manage MCP Servers" and "View raw config".' },
+      { q: 'Where is the settings file?', a: 'For you alone, it is ~/.gemini/config/mcp_config.json. For one workspace, it is .agents/mcp_config.json inside that workspace.' },
+      { q: 'I signed in in the app. Why does agy ask again?', a: 'Each of the app, the editor and agy keeps its own sign-in. Press "Authenticate" in each one you use.' },
       { q: 'Does the agent post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes. It can post only to the accounts you allowed.' },
-      { q: 'Can I use it in one workspace only?', a: 'Yes. Add it to the workspace file instead of the one in your home folder.' },
       { q: 'What can it read in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz. Nothing from your networks themselves.' },
     ],
   },
@@ -724,6 +727,76 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Why does Zed ask me to sign in?', a: 'Builtiz needs to know who you are, then you choose what Zed may do. It happens once.' },
       { q: 'Does it post without asking?', a: 'It drafts for you to approve. Builtiz tells it to wait for your yes, and you can unschedule any post in Builtiz.' },
       { q: 'What can it see in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz, while it is connected.' },
+    ],
+  },
+  // Added on 14 Dec 2026 (Register 14 Dec, assistants 1 and 2), each from its maker's pages read that day. WAITS FOR THE
+  // WALK: every label and limit below is the maker's as written, until its walk confirms or corrects it.
+  'muse-code': {
+    lead: 'Ask Muse Code, Meta\'s coding agent, to draft a post about the change you made today. You approve it in Builtiz.',
+    limits: [
+      // dev.meta.ai/docs/muse-code/configuration: without "schema_version", startup fails with "malformed settings file".
+      'Muse Code stops at start if its settings file has no "schema_version" line. Add Builtiz beside what is there.',
+      // dev.meta.ai/docs/muse-code/extending: "MCP tools are not sandboxed."
+      'Meta says tools from servers like Builtiz run outside Muse Code\'s sandbox.',
+    ],
+    prompts: [
+      'Draft a post about the bug we fixed today, for Bluesky and Mastodon.',
+      'Save a draft that sums up this branch in two sentences.',
+      'Which of my drafts in Builtiz are waiting for approval?',
+    ],
+    disconnect: 'Run `muse mcp logout builtiz`, then remove builtiz from "mcp_servers" in ~/.config/muse/settings.json.',
+    faq: [
+      // Changelog 1.4.22: project servers load only once the folder is trusted.
+      { q: 'Can I add it to one project only?', a: 'Yes. Muse Code also reads a .mcp.json file in a project, once you trust that folder.' },
+      // dev.meta.ai/docs/muse-code/extending: a refused call names the exact login command to run.
+      { q: 'What if Muse Code asks me to sign in again?', a: 'Run `muse mcp login builtiz` again. Muse Code names that command whenever you need to sign in again.' },
+      { q: 'Is this the Muse app?', a: 'No. Muse Code is Meta\'s agent for the terminal. The Muse app you chat with on your phone is a different product.' },
+      { q: 'Will Muse Code post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes in its chat. Builtiz cannot see that chat, so you can also unschedule any post in Builtiz.' },
+    ],
+  },
+  'grok-bot': {
+    lead: 'Ask Grok Bot, xAI\'s agent, to draft a post about the work it did for you. You approve it in Builtiz.',
+    limits: [
+      // docs.grok.com/x-subscription/grok-bot: "Grok Bot is included on Premium, Super, and Ultra plans."
+      'Grok Bot comes with the Premium, Super and Ultra plans, not with Plus or Free.',
+      // docs.grok.com/grok-bot/computer-and-apps: the form is in the desktop app.
+      'You add Builtiz in the Grok Bot desktop app, on a Mac, Windows or Linux computer.',
+      // docs.grok.com/grok-bot/mcp: "Planned post-beta".
+      'Grok Bot\'s connectors are still in beta.',
+    ],
+    prompts: [
+      'Draft a post about the report you finished this morning, for LinkedIn.',
+      'Save a draft for X that says our new release is out.',
+      'Unschedule my post for tomorrow about the beta.',
+    ],
+    disconnect: 'In the Grok Bot desktop app, open "Connect apps" and remove Builtiz.',
+    faq: [
+      // docs.grok.com/grok-bot/security/approvals-and-auto-review.
+      { q: 'Why does Grok Bot ask me before it calls Builtiz?', a: 'Its own review checks calls to connectors and can ask you first, with "Allow once", "Always allow" or "Deny". That is Grok Bot\'s setting, apart from Builtiz.' },
+      { q: 'Is this Grok on grok.com?', a: 'No. Grok Bot is xAI\'s agent with its own computer in the cloud. Grok\'s chat on grok.com adds Builtiz from its own page of connectors.' },
+      { q: 'Will Grok Bot post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes in its chat. You can unschedule any post in Builtiz before it posts.' },
+    ],
+  },
+  grok: {
+    lead: 'Ask Grok, in a chat on grok.com, to draft a post about what you shipped. You approve it in Builtiz.',
+    limits: [
+      // docs.grok.com/grok/connectors: "Connectors are available to all Grok users."
+      'xAI says every Grok user can add connectors such as Builtiz.',
+      // docs.grok.com/grok/connectors/custom-mcp-tunneling: Grok reaches the server over the internet.
+      'Grok reaches Builtiz over the internet from xAI\'s side, so nothing runs on your computer.',
+    ],
+    prompts: [
+      'Write a short post about our new pricing page, for Bluesky and X.',
+      'Save a draft that thanks our first hundred users.',
+      'Show me my scheduled posts for this week.',
+    ],
+    disconnect: 'Open grok.com/connectors, choose Builtiz and remove it.',
+    faq: [
+      // grok.com/news/grok-connectors, 6 May 2026: "now live on Grok Web, iOS, and Android".
+      { q: 'Can I use it on my phone?', a: 'xAI says connectors work in Grok on the web, iPhone and Android. Add Builtiz on grok.com first.' },
+      // docs.grok.com/grok/connector-management.
+      { q: 'I use Grok Business. Who adds it?', a: 'Someone who manages your team adds Builtiz under Connectors. Each of you then signs in to Builtiz yourself.' },
+      { q: 'Will Grok post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes in the chat. Builtiz cannot see that chat, so you can also unschedule any post in Builtiz.' },
     ],
   },
 };
