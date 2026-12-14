@@ -414,6 +414,22 @@ The words for images stay as they are where videos are off. Where they are on, "
 | API refusals | This copy of Builtiz doesn't take videos yet. Nothing was uploaded. · A video can be at most 1 GB. Nothing was uploaded. · Builtiz takes 3 videos at a time. Nothing was uploaded. Try again in a few minutes. · Builtiz couldn't tell how many parts of the video were sent. Send `parts` as a whole number. Nothing was saved. · This video is on a draft. Nothing was deleted. Remove it from the draft first. (and the other "in use" sentences, with "video") |
 | An assistant reads a draft with a video | Here is the draft. It has 2 images and 1 video, which only the person can add or change in Builtiz. Nothing was changed. |
 
+### TikTok (14 Dec 2026; only where TikTok is offered)
+
+TikTok says "private" for an account only its approved followers see, as the TikTok app does. Until TikTok approves Builtiz, posts are visible only to the person (`TIKTOK_AUDITED` off).
+
+| Case | Words |
+|---|---|
+| Before leaving for TikTok's page | Until TikTok approves Builtiz, your TikTok account must be private and your posts are visible only to you. You make a post public in the TikTok app. |
+| Checking, after TikTok took the post | TikTok is still processing this post. It can take a few minutes to show on your profile. |
+| On hold: a choice TikTok no longer allows (`network_choice_changed`) | TikTok changed what this account can choose, and a choice in this post no longer fits. Nothing was posted. Choose again for TikTok, then schedule it again. · In a list: Choose again for TikTok |
+| On hold: a public account before the approval (`account_not_private`) | Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Nothing was posted. Make your account private in the TikTok app, then schedule it again. · In a list: Your TikTok account must be private |
+| On hold: TikTok's posts for now are used (`cannot_post_now`) | TikTok isn't taking more posts from this account for now. Nothing was posted. Pick a later time and schedule it again. · In a list: TikTok isn't taking posts now |
+| Failed: TikTok could not use the video (`video_refused`) | TikTok couldn't use the video in this post. Nothing was posted. Change the video, then schedule it again. |
+| Failed: TikTok could not fetch the files (`fetch_failed`) | TikTok couldn't fetch this post's files from Builtiz. Nothing was posted. Pick a time and schedule it again. |
+| A post with no video or image | TikTok needs a video or images. · Add a video or images, or leave TikTok out. |
+| A video with images, or two videos | TikTok takes one video or images, not both. · Choose the video or the images for TikTok. |
+
 ### Names, tags, bold and italic in the words (13 Dec 2026)
 
 Builtiz says "name" for an @name and "tag" for a #tag, never "mention", "handle" or "hashtag" in a sentence (a person's handle shows as itself: @jo.bsky.social). "Bold" and "Italic" are the buttons' names; the stars are "marks".
