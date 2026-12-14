@@ -210,6 +210,12 @@ function check(args, cwd, earlier) {
     else if (!arg.startsWith('-')) positional.push(arg);
   }
   const refspecs = positional.slice(1);
+  for (const spec of refspecs) {
+    // A pattern refspec (`refs/heads/zz*:refs/heads/*`) maps branches by name, so its target can be dev or main.
+    if (spec.includes('*')) problems.push(`\`${spec}\` is a pattern: it can push to dev or main. Push one claude/… branch by name.`);
+    // A name the shell fills in later (`${X:-dev}`, `$(…)`) cannot be read here, so a person decides.
+    else if (/[$`]/.test(spec)) asks.push(`Where \`${spec}\` pushes is only known when the shell runs it, so it could be dev or main.`);
+  }
   if (!refspecs.length && !branch) return problems;
   const targets = (refspecs.length ? refspecs : ['HEAD']).map((spec) => {
     const plain = spec.replace(/^\+/, '');
@@ -308,6 +314,23 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
   const sub = words[w];
   const args = words.slice(w + 1);
   if (sub === 'push') problems.push(...check(args, gitDir, earlier));
+  if (sub === 'commit') {
+    // A message read from a file (`-F .env`, `--template`) goes into history, which goes public: a person decides.
+    // From stdin (`-F -`) or `-m` it runs.
+    for (let k = 0; k < args.length && args[k] !== '--'; k++) {
+      const arg = args[k];
+      if (['-m', '--message', '-c', '-C', '--author', '--date'].includes(arg)) { k++; continue; }
+      const long = /^--(file|template)(?:=(.*))?$/.exec(arg);
+      let from;
+      if (long) from = long[2] ?? args[k + 1];
+      else if (/^-[A-Za-z]+/.test(arg) && !arg.startsWith('--')) {
+        const at = arg.search(/[Ft]/);
+        if (at === -1 || /[mcC]/.test(arg.slice(1, at))) continue; // after -m, -c or -C the rest is their value
+        from = arg.slice(at + 1) || args[k + 1];
+      } else continue;
+      if (from !== '-') asks.push(`\`git commit ${arg}\` reads the message from a file (${from ?? 'none named'}), and history goes public.`);
+    }
+  }
   else if (sub === 'add') {
     const end = args.indexOf('--');
     if ((end === -1 ? args : args.slice(0, end)).some((arg) => arg.startsWith('--forc') || shortHas(arg, 'f'))) {

@@ -135,3 +135,29 @@ test('a wrapper or a full path in front changes nothing', () => {
     assert.equal(decide(command).decision, decision, command);
   }
 });
+
+test('a push with a wildcard refspec is blocked: it can land on dev or main', () => {
+  for (const command of [
+    "git push origin 'refs/heads/zz*:refs/heads/*'",
+    'git push origin refs/heads/*:refs/heads/*',
+    'git push origin HEAD:refs/heads/d*',
+  ]) {
+    assert.equal(decide(command).decision, 'block', command);
+  }
+});
+
+test('a push whose branch is only known when the shell runs asks first', () => {
+  for (const command of ['git push origin HEAD:${X:-dev}', 'git push origin $(echo HEAD:dev)', 'git push origin "HEAD:$B"', 'git push origin HEAD:`echo dev`']) {
+    const { decision } = decide(command);
+    assert.notEqual(decision, 'through', command);
+  }
+});
+
+test('a commit message read from a file asks first; from stdin or -m it runs', () => {
+  for (const command of ['git commit --allow-empty -F apps/api/.env', 'git commit --file=.env', 'git commit -t .env', 'git commit --template .env', 'git commit -aF .env']) {
+    assert.equal(decide(command).decision, 'ask', command);
+  }
+  for (const command of ['git commit -m "fix"', 'git commit -m "-t is a flag"', 'git commit -am "x"', 'git commit -F -', 'git commit --file=-']) {
+    assert.equal(decide(command).decision, 'through', command);
+  }
+});
