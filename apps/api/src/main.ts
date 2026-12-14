@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   const deleter = deleterFromEnv(process.env);
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
   const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
-  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}) });
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

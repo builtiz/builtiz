@@ -176,18 +176,28 @@ describe('24 hours late', () => {
     const unreachable = await latePost(place, 24 * 60 + 5, { notBeforeMinutesAgo: -30 });
     await handle.db.insert(publishAttempts).values({ postId: unreachable, phase: 'done', outcome: 'limited' });
     await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'not_sent', now() + interval '1 second')`, [unreachable]);
-    const limited = await latePost(place, 24 * 60 + 5, { notBeforeMinutesAgo: -30 });
-    await handle.db.insert(publishAttempts).values({ postId: limited, phase: 'done', outcome: 'limited' });
-    // A wait the network asked for long ago, or before the post's time, is not why it is late: Builtiz was.
-    const longAgo = await latePost(place, 24 * 60 + 5);
-    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'limited', now() - interval '3 hours 1 minute')`, [longAgo]);
+    // The publisher writes `limited` on the post when its network asks Builtiz to wait (publisher.ts).
+    const limitedPost = async (claimedAgo: string, more: { notBeforeMinutesAgo?: number } = {}) => {
+      const id = await latePost(place, 24 * 60 + 5, more);
+      await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'limited', now() - $2::interval)`, [id, claimedAgo]);
+      await handle.pool.query(`update posts set problem = 'limited' where id = $1`, [id]);
+      return id;
+    };
+    const limited = await limitedPost('5 minutes', { notBeforeMinutesAgo: -30 });
+    // A network that names a long wait (LinkedIn: the next 00:01 UTC) was last tried many hours ago, and is still the reason.
+    const longWait = await limitedPost('20 hours', { notBeforeMinutesAgo: -30 });
+    // A wait followed by a later try that ended another way is not why the post is late: Builtiz was. The post still
+    // carries `limited` from the earlier try, so the last try decides.
+    const longAgo = await limitedPost('10 hours');
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'not_sent', now() - interval '5 hours')`, [longAgo]);
     const result = await sweep(deps());
-    expect(result).toMatchObject({ tooLate: 1, limited: 1, unreachable: 1 });
+    expect(result).toMatchObject({ tooLate: 1, limited: 2, unreachable: 1 });
+    expect(await read(longWait)).toMatchObject({ status: 'on_hold', problem: 'limited_too_late', notBefore: null });
     expect(await read(unreachable)).toMatchObject({ status: 'failed', problem: 'network_unreachable' });
     // On hold either way (Register 13 Dec, 18), but for its own reason, so the person is told what happened.
     expect(await read(limited)).toMatchObject({ status: 'on_hold', problem: 'limited_too_late', notBefore: null });
     expect(await read(longAgo)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
-    expect(told).toEqual([{ accountId: place.accountId, tooLate: 1, unreachable: 1, limitedOn: { mastodon: 1 } }]);
+    expect(told).toEqual([{ accountId: place.accountId, tooLate: 1, unreachable: 1, limitedOn: { mastodon: 2 } }]);
     // Nothing sends it later: the claim refuses it like any post that late.
     expect(await publishPost(deps(), limited)).toBe('skipped');
   });
@@ -319,13 +329,17 @@ describe('24 hours late', () => {
     const one = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { bluesky: 1 }, appUrl: 'https://app.example' });
     expect(one.subject).toBe('1 post was not posted');
     expect(one.text).toBe('Builtiz could not post 1 post for 24 hours, because Bluesky was still asking it to wait. Nothing was posted.\n\nOpen Scheduled to give it a new time, or move it to drafts:\n\nhttps://app.example/?view=scheduled');
+    // Several networks: one whole sentence that names none, never a list put together from names.
     const mixed = latePostsEmail({ to: 'maya@example.com', tooLate: 1, unreachable: 1, limitedOn: { x: 2, mastodon: 1 }, appUrl: 'https://app.example' });
     expect(mixed.subject).toBe('5 posts were not posted');
     expect(mixed.text).toBe(
-      'Builtiz could not post 3 posts for 24 hours, because Mastodon and X were still asking it to wait. Builtiz was more than 24 hours late with 1 post, so it did not post it. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts. The failed ones are under Failed:\n\nhttps://app.example/?view=scheduled',
+      'Builtiz could not post 3 posts for 24 hours, because their networks were still asking it to wait. Builtiz was more than 24 hours late with 1 post, so it did not post it. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts. The failed ones are under Failed:\n\nhttps://app.example/?view=scheduled',
     );
-    const three = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { x: 1, mastodon: 1, bluesky: 1 }, appUrl: 'https://app.example' });
-    expect(three.text.startsWith('Builtiz could not post 3 posts for 24 hours, because Bluesky, Mastodon and X were still asking it to wait. Nothing was posted.')).toBe(true);
+    const two = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { linkedin: 2 }, appUrl: 'https://app.example' });
+    expect(two.text.startsWith('Builtiz could not post 2 posts for 24 hours, because LinkedIn was still asking it to wait. Nothing was posted.')).toBe(true);
+    // A network this copy does not know by name is not named, and no capital lands in the middle of the sentence.
+    const unknown = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { someday: 1 }, appUrl: 'https://app.example' });
+    expect(unknown.text.startsWith('Builtiz could not post 1 post for 24 hours, because its network was still asking it to wait. Nothing was posted.')).toBe(true);
   });
 
   it('emails every owner of the account and nobody else, and a mail service that refuses is logged, not thrown', async () => {

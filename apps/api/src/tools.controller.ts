@@ -1,3 +1,4 @@
+import { ADDRESS_UNNAMED_HEADER } from './request-limit.js';
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { MASTODON_LOOKUP_MAX, type ListedMastodonServers, type MastodonLimit } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
@@ -56,8 +57,9 @@ export class ToolsController {
     const address = request.headers[CLIENT_ADDRESS_HEADER];
     const caller = addressKey(typeof address === 'string' ? address : '', this.config.secret);
     // Counted in Postgres (call-limit.ts), so a restart or a second copy of the API does not start the count again.
-    const counted = await callLimitsOf(this.db)
-      .take(`mastodon-limit:${caller}`, LOOKUPS_PER_MINUTE, 60)
+    // Through the proxy with no caller named, the address is the proxy's own and everyone's: not counted (request-limit.ts).
+    const unnamed = request.headers[ADDRESS_UNNAMED_HEADER] !== undefined;
+    const counted = await (unnamed ? Promise.resolve({ allowed: true } as const) : callLimitsOf(this.db).take(`mastodon-limit:${caller}`, LOOKUPS_PER_MINUTE, 60))
       .catch((error: unknown) => {
         reportOutage('mastodon-limit-count', error, { where: 'api', route: 'POST /api/tools/mastodon-limit' });
         throw new ServiceUnavailableException(NOT_COUNTED);

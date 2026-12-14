@@ -30,7 +30,7 @@ import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
-import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS } from './tokens.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
 import { errorReportsOn, reportError } from './error-reports.js';
@@ -53,6 +53,8 @@ export interface AppDeps {
   mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
   /** Calls a minute to the API's own routes (request-limit.ts). Left out: `CALLS_PER_MINUTE`. `'off'`: tests that are not about it. */
   requestLimits?: RequestLimits | 'off';
+  /** How long the status check's answer is kept, in milliseconds. Left out: every call reads (tests). The real API: 10 seconds. */
+  statusKeptMs?: number;
   /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
   billingWebhook?: WebhookDeps;
 }
@@ -69,6 +71,7 @@ export class AppModule {
         { provide: SIGN_IN, useValue: deps.signIn },
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
         { provide: MAILER, useValue: deps.mailer },
+        { provide: STATUS_KEPT_MS, useValue: deps.statusKeptMs ?? 0 },
         { provide: NETWORKS, useValue: deps.networks },
         { provide: ANALYTICS_SWITCH, useValue: deps.analytics ?? { deleter: { kind: 'off' } } },
       ],

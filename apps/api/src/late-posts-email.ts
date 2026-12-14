@@ -5,9 +5,17 @@ import type { LateTold } from './publisher.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
 const posts = (count: number) => (count === 1 ? '1 post' : `${count} posts`);
-/** "X", "X and Y", "X, Y and Z". */
-const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-const networkName = (network: string) => (network in RULES ? RULES[network as PostNetwork].name : 'A network');
+/**
+ * The fact for posts a network was still asking Builtiz to wait with. Each is a whole sentence with at most the
+ * network's name put in (docs/ui-copy.md rule 15): one network is named, several are not listed.
+ */
+function waited(count: number, networks: string[]): string {
+  const [only] = networks;
+  if (networks.length === 1 && only && only in RULES) return `Builtiz could not post ${posts(count)} for 24 hours, because ${RULES[only as PostNetwork].name} was still asking it to wait.`;
+  return count === 1
+    ? 'Builtiz could not post 1 post for 24 hours, because its network was still asking it to wait.'
+    : `Builtiz could not post ${count} posts for 24 hours, because their networks were still asking it to wait.`;
+}
 
 /**
  * The email an account's owner gets when the sweeper stopped posts that were more than 24 hours late (Register 13 Dec
@@ -22,12 +30,11 @@ const networkName = (network: string) => (network in RULES ? RULES[network as Po
 export function latePostsEmail(input: { to: string; tooLate: number; unreachable: number; limitedOn?: Record<string, number>; appUrl: string }): Email {
   const limitedOn = Object.entries(input.limitedOn ?? {}).filter(([, count]) => count > 0);
   const limited = limitedOn.reduce((sum, [, count]) => sum + count, 0);
-  const networks = limitedOn.map(([network]) => networkName(network)).sort();
   const total = input.tooLate + input.unreachable + limited;
   const facts = [
     // The network would not take the post at the last try, so it is named and Builtiz is not called late. Only the
     // last try is known (sweeper.ts), so the words do not say the network asked all day.
-    limited > 0 ? `Builtiz could not post ${posts(limited)} for 24 hours, because ${list(networks)} ${networks.length === 1 ? 'was' : 'were'} still asking it to wait.` : null,
+    limited > 0 ? waited(limited, limitedOn.map(([network]) => network)) : null,
     input.tooLate > 0 ? `Builtiz was more than 24 hours late with ${posts(input.tooLate)}, so it did not post ${input.tooLate === 1 ? 'it' : 'them'}.` : null,
     input.unreachable > 0 ? `${input.unreachable === 1 ? '1 post' : `${input.unreachable} posts`} failed, because Builtiz could not post ${input.unreachable === 1 ? 'it' : 'them'} for 24 hours.` : null,
   ].filter((fact) => fact !== null);

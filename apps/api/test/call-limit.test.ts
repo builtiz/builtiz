@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addressKey, callLimits } from '../src/call-limit.js';
 import { TOO_MANY_REQUESTS } from '../src/request-limit.js';
+import { keptFor } from '../src/health.controller.js';
 import { createQueue } from '@builtiz/queue';
 import { HttpFailure } from '@builtiz/connectors';
 import request from 'supertest';
@@ -199,15 +200,66 @@ describe('Calls a minute to the API', () => {
     // Another caller's address is another count, and the unnamed calls still pass.
     await through().set('x-builtiz-client-ip', '203.0.113.8').expect(200);
     await through().expect(200);
-    // Without the proxy's secret nobody names an address or goes uncounted: the status check, which needs no secret,
-    // is counted by the connection's own address, whatever header the caller sends. So a made-up address can neither
-    // dodge the limit nor get the person at that address refused.
-    const direct = () => request(api!.app.getHttpServer()).get('/api/status');
-    expect((await direct().set('x-builtiz-client-ip', '203.0.113.9')).status).not.toBe(429);
-    expect((await direct().set('x-builtiz-client-ip', '203.0.113.10')).status).not.toBe(429);
-    await direct().set('x-builtiz-client-ip', '203.0.113.11').expect(429);
-    await direct().expect(429);
+    // Without the proxy's secret nobody names an address: a call straight at the API that makes one up gets nothing
+    // counted under it, so it cannot get the person at that address refused.
+    for (let call = 0; call < 4; call += 1) await request(api!.app.getHttpServer()).get('/api/sign-in-options').set('x-builtiz-client-ip', '203.0.113.9');
     await through().set('x-builtiz-client-ip', '203.0.113.9').expect(200);
+    await through().set('x-builtiz-client-ip', '203.0.113.9').expect(200);
+    // The MCP server's free calls and the Mastodon tool leave an unnamed caller out too, instead of counting
+    // everyone under the proxy's address.
+    const mcp = () =>
+      request(api!.app.getHttpServer())
+        .post('/mcp')
+        .set('x-builtiz-proxy-secret', secret)
+        .set('accept', 'application/json, text/event-stream')
+        .set('content-type', 'application/json')
+        .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'hi' } } });
+    const before = (await rows()).length;
+    await mcp();
+    await request(api!.app.getHttpServer()).post('/api/tools/mastodon-limit').set('x-builtiz-proxy-secret', secret).send({ server: 'mastodon.social' });
+    expect((await rows()).filter((row) => row.key.startsWith('mcp:') || row.key.startsWith('mastodon-limit:'))).toEqual([]);
+    expect((await rows()).length).toBe(before);
+    await mcp().set('x-builtiz-client-ip', '203.0.113.20');
+    expect((await rows()).filter((row) => row.key.startsWith('mcp:'))).toHaveLength(1);
+    await api.close();
+    api = undefined;
+  });
+
+  it('the status check is never counted or refused, so nobody can turn the uptime monitor\'s answer into 429', async () => {
+    api = await testApp(handle, queue, { requestLimits: { account: 100, address: 2 } });
+    const direct = () => request(api!.app.getHttpServer()).get('/api/status');
+    for (let call = 0; call < 6; call += 1) expect((await direct()).status).not.toBe(429);
+    expect(await rows()).toEqual([]);
+    await api.close();
+    api = undefined;
+  });
+
+  it('the status check keeps its answer for a while, reads again after, and never keeps a read that failed', async () => {
+    let clock = 0;
+    let reads = 0;
+    const status = keptFor(10_000, async () => (reads += 1), () => clock);
+    expect(await Promise.all([status(), status(), status()])).toEqual([1, 1, 1]);
+    clock = 9_999;
+    expect(await status()).toBe(1);
+    clock = 10_000;
+    expect(await status()).toBe(2);
+    let fail = true;
+    const flaky = keptFor(10_000, async () => { if (fail) throw new Error('down'); return 'ok'; }, () => clock);
+    await expect(flaky()).rejects.toThrow('down');
+    fail = false;
+    expect(await flaky()).toBe('ok');
+    // Off (tests, by default): every call reads.
+    const each = keptFor(0, async () => (reads += 1));
+    expect([await each(), await each()]).toEqual([3, 4]);
+    // Wired: the real API's status check answers from what it kept.
+    api = await testApp(handle, queue, { statusKeptMs: 10_000 });
+    const first = await request(api.app.getHttpServer()).get('/api/status');
+    await handle.db.execute(sql`alter table posts rename to posts_away`);
+    try {
+      expect((await request(api.app.getHttpServer()).get('/api/status')).body).toEqual(first.body);
+    } finally {
+      await handle.db.execute(sql`alter table posts_away rename to posts`);
+    }
     await api.close();
     api = undefined;
   });

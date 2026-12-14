@@ -90,7 +90,8 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
   // ended "not sent", made after the time it has now and within the last `STILL_TRYING_HOURS`, is failed: Builtiz
   // was still trying and could not post it. Any other waits on hold, and the person is asked: never tried, tried
   // only long ago or before a new time (Builtiz was the late one), or made to wait by its network or by Builtiz.
-  // One whose last try, as recent, ended with the network asking Builtiz to wait is held for that reason
+  // One the publisher marked `limited` whose last try ended with the network asking Builtiz to wait, however long
+  // ago (LinkedIn names the next 00:01 UTC), is held for that reason
   // (`limited_too_late`), so the person is not told Builtiz was late (Register 13 Dec).
   // Whatever `not_before` says: no later try helps. Not while Builtiz paused posting: on a restored copy such a post
   // may be on its network, and the settle step (restore-settle.ts) reads it there before anyone is told anything.
@@ -100,7 +101,10 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
       `with late as (
          select p.id,
            (select case when a.claimed_at >= p.publish_at and a.claimed_at > now() - make_interval(hours => $3) then a.outcome end
-            from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last
+            from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last,
+           -- The publisher wrote "limited" on the post and no later try ended another way: its network is why it waits,
+           -- however long ago that try was (a network may name a wait of many hours).
+           (p.problem = 'limited' and (select a.outcome from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) = 'limited') as waits
          from posts p
          where p.status = 'scheduled' and p.social_account_id is not null
            and p.publish_at <= now() - make_interval(hours => $1)
@@ -109,7 +113,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          for update of p skip locked)
        update posts set
          status = case when late.last = 'not_sent' then 'failed' else 'on_hold' end,
-         problem = case when late.last = 'not_sent' then 'network_unreachable' when late.last = 'limited' then 'limited_too_late' else 'too_late' end,
+         problem = case when late.last = 'not_sent' then 'network_unreachable' when late.waits then 'limited_too_late' else 'too_late' end,
          not_before = null
        from late
        where posts.id = late.id and posts.status = 'scheduled'

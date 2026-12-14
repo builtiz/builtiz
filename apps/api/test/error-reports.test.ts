@@ -291,7 +291,7 @@ describe('error reports', () => {
         return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
       },
     });
-    const health = new HealthController(failing);
+    const health = new HealthController(failing, 0);
     for (let i = 0; i < 3; i += 1) await expect(health.readyz()).rejects.toMatchObject({ status: 503 });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sentry.envelopes).toEqual([]);

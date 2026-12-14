@@ -1,3 +1,4 @@
+import { ADDRESS_UNNAMED_HEADER } from './request-limit.js';
 import { requireMcpAuth } from '@better-auth/mcp';
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
 import type { Database } from '@builtiz/db';
@@ -162,7 +163,8 @@ export function createMcpRoutes(deps: {
     // No token: counted by the caller's address (an IPv6 caller by its /64, which one machine can fill), then only the
     // free tools. A call to any other tool gets the challenge that asks the host to sign in.
     const caller = addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '', config.secret);
-    const counted = await take(`mcp:${caller}`, freePerMinute, messageCount(body));
+    // Through the proxy with no caller named, the address is the proxy's own and everyone's: not counted (request-limit.ts).
+    const counted = request.headers.has(ADDRESS_UNNAMED_HEADER) ? ({ allowed: true } as const) : await take(`mcp:${caller}`, freePerMinute, messageCount(body));
     if (counted === 'unknown') return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_COUNTED, 503);
     if (!counted.allowed) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, counted.retryAfterSeconds);
     if (!onlyFreeTools(body)) return withToken(call);

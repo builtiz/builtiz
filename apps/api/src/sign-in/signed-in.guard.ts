@@ -41,7 +41,7 @@ interface HttpResponse {
 }
 
 /** The host's own checks: never counted, so a busy minute cannot make the host think the API is down. */
-const NEVER_LIMITED = new Set(['/api/healthz', '/api/readyz']);
+const NEVER_LIMITED = new Set(['/api/healthz', '/api/readyz', '/api/status']);
 
 /**
  * Every route but the open ones needs a signed-in person. The cookie is checked
