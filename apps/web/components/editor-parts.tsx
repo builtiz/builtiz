@@ -21,8 +21,10 @@ import {
   $createRangeSelection,
   COMMAND_PRIORITY_HIGH,
   KEY_DOWN_COMMAND,
+  SKIP_DOM_SELECTION_TAG,
   TextNode,
   type EditorConfig,
+  type LexicalEditor,
   type LexicalNode,
   type SerializedTextNode,
   type TextNode as TextNodeType,
@@ -156,9 +158,61 @@ const $createMentionNode = (node: TextNodeType) => new MentionNode(node.getTextC
 
 /** Marks the @names that at least one of `networks` makes a mention. */
 export function MentionsPlugin({ networks }: { networks: readonly PostNetwork[] }) {
-  const getMatch = useCallback((text: string) => findMention(networks, text), [networks]);
+  const [editor] = useLexicalComposerContext();
+  // Registered once: registering again marks every word dirty, and the update would take the keyboard from an
+  // image tile or a checkbox (seen in the images browser test, 14 Dec). The networks are read when a word is checked.
+  const current = useRef(networks);
+  current.current = networks;
+  const getMatch = useCallback((text: string) => findMention(current.current, text), []);
+  // Registered before the entity's own transform, so it runs first (Lexical runs them in that order).
+  useEffect(() => editor.registerNodeTransform(TextNode, (node) => $joinName(node, getMatch)), [editor, getMatch]);
   useLexicalTextEntity(getMatch, MentionNode, $createMentionNode);
+  const chosen = networks.join();
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    // Other networks: every word is checked again, as a name or not, without moving the keyboard.
+    editor.update(
+      () => {
+        for (const node of $getRoot().getAllTextNodes()) node.markDirty();
+      },
+      { tag: quietTags(editor, 'history-merge') },
+    );
+  }, [editor, chosen]);
   return null;
+}
+
+/**
+ * Letters typed after a name that make it longer (`@jo.bsky` then `.s`) join the name here, the cursor kept after them.
+ * Lexical's own join puts the cursor back at the name's old end, so the next letters land inside the name.
+ */
+function $joinName(node: TextNodeType, getMatch: (text: string) => { start: number; end: number } | null): void {
+  if (!node.isSimpleText()) return;
+  const name = node.getPreviousSibling();
+  if (!(name instanceof MentionNode) || name.getMode() !== 'normal') return;
+  const before = name.getTextContent();
+  const text = node.getTextContent();
+  const match = getMatch(before + text);
+  const joined = match === null ? 0 : match.end - before.length;
+  if (joined <= 0) return;
+  const selection = $getSelection();
+  const at = $isRangeSelection(selection) && selection.isCollapsed() && selection.anchor.key === node.getKey() ? selection.anchor.offset : null;
+  name.setTextContent(before + text.slice(0, joined));
+  if (joined === text.length) node.remove();
+  else node.setTextContent(text.slice(joined));
+  if (at === null) return;
+  if (at <= joined) name.select(before.length + at, before.length + at);
+  else node.select(at - joined, at - joined);
+}
+
+/** Tags for an update made by Builtiz, not typed: it never moves the selection into words that do not have the keyboard. */
+function quietTags(editor: LexicalEditor, ...tags: string[]): string[] {
+  const root = editor.getRootElement();
+  const typing = root !== null && root.contains(root.ownerDocument.activeElement);
+  return typing ? tags : [...tags, SKIP_DOM_SELECTION_TAG];
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -232,7 +286,7 @@ export function MarksPlugin({ on }: { on: boolean }) {
             }
           }
         },
-        { tag: ['history-merge', MARKS_TAG] },
+        { tag: quietTags(editor, 'history-merge', MARKS_TAG) },
       );
     };
     check();

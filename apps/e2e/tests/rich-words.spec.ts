@@ -66,6 +66,30 @@ test.describe('names, tags, bold and italic in the words', () => {
     expect(asked).toEqual(['jo', 'jo.bs']);
   });
 
+  test('a Bluesky name typed key by key stays as typed, dots and all, with the cursor after it (14 Dec)', async ({ page }) => {
+    await page.route('**/api/name-suggestions', (route) => route.fulfill({ json: { groups: [] } }));
+    await page.goto('/drafts/new');
+    await words(page).click();
+    await page.keyboard.type('Thanks @jo.bsky.social for this');
+    await expect.poll(() => said(page)).toBe('Thanks @jo.bsky.social for this');
+  });
+
+  test('a network ticked off and on with the keyboard keeps the keyboard on its box, and the words as typed (14 Dec)', async ({ page }) => {
+    await page.route('**/api/name-suggestions', (route) => route.fulfill({ json: { groups: [] } }));
+    await page.goto('/drafts/new');
+    await words(page).click();
+    await page.keyboard.type('Thanks @jo.bsky.social for this');
+    const sky = page.getByRole('group', { name: 'Networks' }).getByRole('checkbox', { name: /^Bluesky/ });
+    await sky.focus();
+    await page.keyboard.press('Space');
+    await expect(sky).not.toBeChecked();
+    await expect(sky).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(sky).toBeChecked();
+    await expect(sky).toBeFocused();
+    await expect.poll(() => said(page)).toBe('Thanks @jo.bsky.social for this');
+  });
+
   test('when the search fails, no list shows and the keys stay the words\'', async ({ page }) => {
     await page.route('**/api/name-suggestions', (route) => route.fulfill({ status: 503, json: { message: "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute." } }));
     await page.goto('/drafts/new');
