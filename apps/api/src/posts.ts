@@ -220,7 +220,7 @@ export type ScheduleResult =
   /** A chosen place's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
   /** `more`: what to do, said after "Nothing was scheduled." */
-  | { kind: 'refused'; reason: string; more?: string };
+  | { kind: 'refused'; reason: string; outcome?: string | undefined; more?: string | undefined };
 
 /**
  * The sentence for a Schedule that wrote nothing, said the same way by the route, Approve all and an assistant's

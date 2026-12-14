@@ -12,7 +12,7 @@ import { createNetworks } from '../src/networks/networks.js';
 import { type Networks } from '../src/networks/social-accounts.js';
 import { cancel, cancelDraft, schedule } from '../src/posts.js';
 import { READ_FIRST_MS, readBeforeNewPost } from '../src/read-before-new-post.js';
-import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { checkPost, claimPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
@@ -315,48 +315,131 @@ describe('posting to Mastodon once', () => {
    * Two presses at once (review, 13 Dec): the second press reads Mastodon while the first one, which read "not there",
    * sets the old post aside; then the server shows the old post, and the second read finds it.
    */
-  async function foundAfterAnotherPress(text: string, first: (failed: Awaited<ReturnType<typeof failedAsNotFound>>) => Promise<{ status: number }>) {
+  type Failed = Awaited<ReturnType<typeof failedAsNotFound>>;
+  async function foundAfterAnotherPress(text: string, first: (failed: Failed) => Promise<unknown>, second: (failed: Failed) => Promise<{ status: number; body: { message?: string } }> = (failed) => failed.again()) {
     const failed = await failedAsNotFound(text);
     const reads = stand.reads;
     stand.readDelayMs = 1_500;
     try {
       // The second press: it has picked the failed post and waits on Mastodon's answer.
-      const second = failed.again().then((answer) => answer);
+      const pressed = second(failed);
       await expect.poll(() => stand.reads, { timeout: 5_000 }).toBeGreaterThan(reads);
       stand.readDelayMs = 0;
-      expect((await first(failed)).status).toBeLessThan(300);
+      await first(failed);
       stand.posts.push(...failed.late);
-      return { failed, second: await second };
+      return { failed, second: await pressed };
     } finally {
       stand.readDelayMs = 0;
     }
   }
+  const statuses = async (draftId: string) => (await handle.db.select().from(posts).where(eq(posts.draftId, draftId))).map((row) => row.status).sort();
+  /** The first press's new post, as the second press finds it. */
+  const replacement = async (failed: Failed) => (await handle.db.select().from(posts).where(and(eq(posts.draftId, failed.draftId), sql`${posts.id} <> ${failed.postId}`)))[0]!;
+  const scheduledAgain = async (failed: Failed) => {
+    const answer = await failed.again();
+    expect(answer.status).toBe(201);
+    return replacement(failed);
+  };
+  const FOUND = "Builtiz found the post that failed on Mastodon, after it had been scheduled again.";
+  const LOOK = 'Look on Mastodon: if the post is there twice, delete one. Do not schedule this draft there again.';
+
   it('Move to drafts and Schedule again at once, and the post shows up on Mastodon between their reads: nothing new is written', async () => {
-    const { failed, second } = await foundAfterAnotherPress('Stored late, two presses', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}));
+    const { failed, second } = await foundAfterAnotherPress('Stored late, two presses', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}).expect(200));
     expect(second.status).toBe(400);
     expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after another press had changed it. Nothing was scheduled. It is on Mastodon already: do not schedule this draft there again.');
-    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status)).toEqual(['canceled']);
+    expect(await statuses(failed.draftId)).toEqual(['canceled']);
     expect(stand.postsOf('social.example', 'maya', 'Stored late, two presses')).toBe(1);
   });
 
-  it('two Schedule again presses at once, and the post shows up between their reads: the new post is taken back, so nothing waits to post twice', async () => {
-    const { failed, second } = await foundAfterAnotherPress('Stored late, pressed twice', (one) => one.again());
+  it('two Schedule again presses at once, and the post shows up between their reads: the new post is stopped, so nothing waits to post twice', async () => {
+    const { failed, second } = await foundAfterAnotherPress('Stored late, pressed twice', scheduledAgain);
     expect(second.status).toBe(400);
-    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after it had been scheduled again. Nothing was scheduled. The new post will not go out, so nothing is posted twice.');
-    // The first press read "not there" and wrote a new post: the second press, which found the old one, set it aside.
-    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status)).toEqual(['canceled', 'canceled']);
+    expect(second.body.message).toBe(`${FOUND} Nothing new was scheduled or posted. Builtiz stopped the new post, so the post is on Mastodon once. Do not schedule this draft there again.`);
+    expect(await statuses(failed.draftId)).toEqual(['canceled', 'canceled']);
     expect(stand.postsOf('social.example', 'maya', 'Stored late, pressed twice')).toBe(1);
   });
 
-  it('the same, when the new post is already being sent: it cannot be stopped, and the person is told to look', async () => {
+  it('Schedule again, then Move to drafts on the old post at once: the second press says it stopped the new post, never "nothing was moved"', async () => {
+    const { failed, second } = await foundAfterAnotherPress('Stored late, then moved', scheduledAgain, (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}).then((answer) => answer));
+    expect(second.status).toBe(409);
+    expect(second.body.message).toBe(`${FOUND} Nothing new was scheduled or posted. Builtiz stopped the new post, so the post is on Mastodon once. Do not schedule this draft there again.`);
+    expect(await statuses(failed.draftId)).toEqual(['canceled', 'canceled']);
+  });
+
+  it('the same, when the new post was claimed for sending: it cannot be stopped, and the person is told to look', async () => {
     const { failed, second } = await foundAfterAnotherPress('Stored late, new one sending', async (one) => {
-      const answer = await one.again();
-      await handle.db.update(posts).set({ status: 'publishing' }).where(and(eq(posts.draftId, one.draftId), eq(posts.status, 'scheduled')));
-      return answer;
+      const fresh = await scheduledAgain(one);
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, fresh.id));
+      expect(await claimPost(deps, fresh.id)).toMatchObject({ post: expect.objectContaining({ id: fresh.id }) });
     });
     expect(second.status).toBe(400);
-    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after it had been scheduled again. Nothing was scheduled. Builtiz had already started posting the new one and could not stop it. Look on Mastodon: if the post is there twice, delete one.');
-    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status).sort()).toEqual(['canceled', 'publishing']);
+    expect(second.body.message).toBe(`${FOUND} Nothing was scheduled. Builtiz was posting the new one and could not stop it. ${LOOK}`);
+    expect(await statuses(failed.draftId)).toEqual(['canceled', 'publishing']);
+  });
+
+  it('the same, when the new post already went out: the person is told it is there twice', async () => {
+    const { failed, second } = await foundAfterAnotherPress('Stored late, new one posted', async (one) => {
+      const fresh = await scheduledAgain(one);
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, fresh.id));
+      expect(await publishPost(deps, fresh.id)).toBe('posted');
+    });
+    expect(second.status).toBe(400);
+    expect(second.body.message).toBe(`${FOUND} Nothing was scheduled. Builtiz had already posted the new one, so the post is on Mastodon twice. Delete one there.`);
+    expect(await statuses(failed.draftId)).toEqual(['canceled', 'posted']);
+    expect(stand.postsOf('social.example', 'maya', 'Stored late, new one posted')).toBe(2);
+  });
+
+  it('the same, when the new post was sent and is being checked, or was tried and failed: each says what is true', async () => {
+    const checking = await foundAfterAnotherPress('Stored late, new one checking', async (one) => {
+      const fresh = await scheduledAgain(one);
+      await handle.db.update(posts).set({ status: 'unconfirmed' }).where(eq(posts.id, fresh.id));
+    });
+    expect(checking.second.body.message).toBe(`${FOUND} Nothing was scheduled. Builtiz had sent the new one and is still checking whether it went out. ${LOOK}`);
+    expect(await statuses(checking.failed.draftId)).toEqual(['canceled', 'unconfirmed']);
+
+    const tried = await foundAfterAnotherPress('Stored late, new one tried', async (one) => {
+      const fresh = await scheduledAgain(one);
+      await handle.db.update(posts).set({ status: 'failed', problem: 'network_unreachable' }).where(eq(posts.id, fresh.id));
+      await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at, armed_at, finished_at) values ($1, 'done', 'not_sent', now(), now(), now())`, [fresh.id]);
+    });
+    expect(tried.second.body.message).toBe(`${FOUND} Nothing was scheduled. Builtiz had already tried to post the new one. ${LOOK}`);
+    expect(await statuses(tried.failed.draftId)).toEqual(['canceled', 'failed']);
+  });
+
+  /** The read itself, as an AI assistant's press makes it, with `change` made while Mastodon is read. */
+  async function assistantRead(text: string, change: (failed: Failed) => Promise<unknown>) {
+    const failed = await failedAsNotFound(text);
+    const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, failed.postId));
+    const reads = stand.reads;
+    stand.readDelayMs = 1_500;
+    try {
+      const reading = readBeforeNewPost(networks, READ_FIRST_MS, 'assistant')(handle.db, mine!.accountId, { draftId: failed.draftId });
+      await expect.poll(() => stand.reads, { timeout: 5_000 }).toBeGreaterThan(reads);
+      stand.readDelayMs = 0;
+      await change(failed);
+      stand.posts.push(...failed.late);
+      return await reading;
+    } finally {
+      stand.readDelayMs = 0;
+    }
+  }
+
+  it("an AI assistant's press that finds the post after another press is told what to tell or ask the person", async () => {
+    expect(await assistantRead('Assistant, moved meanwhile', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}).expect(200))).toEqual({
+      refusal: { reason: 'Builtiz found the post that failed on Mastodon, after another press had changed it.', more: 'It is on Mastodon already: tell the person, and do not schedule this draft there again.' },
+    });
+    expect(await assistantRead('Assistant, scheduled meanwhile', scheduledAgain)).toEqual({
+      refusal: { reason: FOUND, outcome: 'Nothing new was scheduled or posted.', more: 'Builtiz stopped the new post, so the post is on Mastodon once. Tell the person, and do not schedule this draft there again.' },
+    });
+    expect(
+      await assistantRead('Assistant, sending meanwhile', async (one) => {
+        const fresh = await scheduledAgain(one);
+        await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, fresh.id));
+        await claimPost(deps, fresh.id);
+      }),
+    ).toEqual({
+      refusal: { reason: FOUND, more: 'Builtiz was posting the new one and could not stop it. Ask the person to look on Mastodon: if the post is there twice, they delete one. Do not schedule this draft there again.' },
+    });
   });
 
   it('a press that names other social accounts reads nothing: the failed post on this one is not its to replace', async () => {
