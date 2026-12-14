@@ -10,6 +10,8 @@ import { readTokenKeys } from '../src/networks/secrets.js';
 import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv, mediaHostRoute } from '../src/media/media-host.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
+import { ImagesRefused, imagesToSend } from '../src/media/send-media.js';
+import { fileAddress } from '../src/networks/network-router.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
 
 /**
@@ -317,5 +319,35 @@ describe('the media host, closed by default (review, 14 Dec)', () => {
     expect(() => mediaHostRoute({ db: handle.db, storage: null, keys, host: HOST })).toThrow('MEDIA_HOST needs the storage settings and TOKEN_KEYS');
     expect(() => mediaHostRoute({ db: handle.db, storage, keys: undefined, host: HOST })).toThrow('MEDIA_HOST needs');
     expect(() => mediaHostRoute({ db: handle.db, storage: null, keys: undefined, host: undefined })).not.toThrow();
+  });
+});
+
+describe('the engine gives TikTok the media address', () => {
+  const tiktok = RULES.tiktok.images!;
+  const address = (post: string, file: string) => mediaAddress(HOST, keys)(post, file, later());
+
+  it('a TikTok photo goes by an address on the media host that the host then serves', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/jpeg' });
+    const sent = await imagesToSend(handle.db, storage, post.id, tiktok, 1, undefined, address);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toMatch(new RegExp(`^https://${HOST.replace(/\./g, '\\.')}/m/${post.id}/${file.id}/`));
+    expect((await onHost('get', pathOf(sent[0]!.url!))).status).toBe(200);
+  });
+
+  it('a file over TikTok\'s cap is refused before anything is sent, since the host sends files as they are', async () => {
+    const { post } = await postWithFile({ contentType: 'image/jpeg' });
+    await expect(imagesToSend(handle.db, storage, post.id, { ...tiktok, maxBytes: 100 }, 1, undefined, address)).rejects.toBeInstanceOf(ImagesRefused);
+  });
+
+  it('TikTok is pointed at the media host, Threads at its own address, and TikTok at nothing without a media host', () => {
+    const networks = { imageAddress: () => 'https://app.test/api/post-images/x', mediaAddress: mediaAddress(HOST, keys) };
+    expect(fileAddress(RULES.tiktok.images!, networks)!('p', 'f')).toMatch(/^https:\/\/media\.builtiz\.test\/m\/p\/f\/\d+\//);
+    expect(fileAddress({ ...RULES.tiktok.images!, fetchedAfterTake: undefined } as never, networks)!('p', 'f')).toBe('https://app.test/api/post-images/x');
+    expect(fileAddress(RULES.tiktok.images!, { imageAddress: networks.imageAddress })).toBeUndefined();
+  });
+
+  it('with no media host, a TikTok post with files is not sent', async () => {
+    const { post } = await postWithFile({ contentType: 'image/jpeg' });
+    await expect(imagesToSend(handle.db, storage, post.id, tiktok, 1)).rejects.toThrow('MEDIA_HOST');
   });
 });

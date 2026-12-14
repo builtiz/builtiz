@@ -2,6 +2,7 @@ import { PassExpired, SignInEnded, type AppContext, type CallContext, type Check
 import { RULES } from '@builtiz/connectors/rules';
 import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { MEDIA_PULL_WINDOW_MS } from '../media/media-host.js';
 import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, saveUploads } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
@@ -148,6 +149,16 @@ export interface RouterSeams {
   heldElsewhere?: (post: Post, externalId: string) => Promise<boolean>;
 }
 
+/**
+ * Where a network that fetches a post's files is told to fetch them: the media host for one that fetches after taking
+ * the post (TikTok), for the pull's whole window; #172's image address for one that fetches while it is sent (Threads).
+ */
+export function fileAddress(rules: ImageRules, networks: Pick<Networks, 'imageAddress' | 'mediaAddress'>): ((postId: string, fileId: string) => string) | undefined {
+  if (!rules.fetchedAfterTake) return networks.imageAddress;
+  const mediaAddress = networks.mediaAddress;
+  return mediaAddress ? (post, file) => mediaAddress(post, file, new Date(Date.now() + MEDIA_PULL_WINDOW_MS)) : undefined;
+}
+
 export function networkRouter(db: Database, networks: Networks, fallback: NetworkAdapter, seams: RouterSeams = {}): NetworkAdapter {
   const fail = (outcome: Exclude<Outcome, { kind: 'posted' }>): SendError => {
     switch (outcome.kind) {
@@ -194,7 +205,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
   async function readImages(postId: string, rules: ImageRules, count: number, signal?: AbortSignal): Promise<ContentMedia[]> {
     if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
     try {
-      return await imagesToSend(db, networks.storage, postId, rules, count, signal, networks.imageAddress);
+      return await imagesToSend(db, networks.storage, postId, rules, count, signal, fileAddress(rules, networks));
     } catch (error) {
       if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
       throw new SendError('not_sent', `an image could not be read: ${text(error)}`);

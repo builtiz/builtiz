@@ -66,6 +66,12 @@ export interface Networks {
    * (media/post-images.ts). The worker sets it from APP_URL and TOKEN_KEYS; without it such a post is not sent.
    */
   imageAddress?: ((postId: string, mediaId: string) => string) | undefined;
+  /**
+   * The media address (media/media-host.ts) for a network that fetches the files after taking the post
+   * (`ImageRules.fetchedAfterTake`, TikTok). The worker sets it from MEDIA_HOST and TOKEN_KEYS; without it such a post
+   * is not sent.
+   */
+  mediaAddress?: ((postId: string, fileId: string, expiresAt: Date) => string) | undefined;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;

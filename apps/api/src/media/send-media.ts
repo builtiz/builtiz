@@ -82,7 +82,7 @@ async function shrink(image: FittedImage, maxBytes: number): Promise<FittedImage
  */
 export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules, expected: number, signal?: AbortSignal, address?: (postId: string, mediaId: string) => string): Promise<ContentMedia[]> {
   // A network that fetches the images (Threads) is given addresses, and the worker holds no file for it.
-  if (rules.byAddress && !address) throw new Error('this copy has no address for the network to fetch images from (APP_URL)');
+  if (rules.byAddress && !address) throw new Error(rules.fetchedAfterTake ? 'this copy has no media address for the network to fetch files from (MEDIA_HOST)' : 'this copy has no address for the network to fetch images from (APP_URL)');
   const kept = rules.keptSeconds ?? 0;
   const rows = await db
     .select({
@@ -119,6 +119,8 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
       // The network fetches the file itself, so it is read here only when over the cap, to check it can be fitted;
       // the address fits it again, the same way, when it is fetched (post-images.ts), and serves only this same file.
       if (rules.gif === 'no' && contentType === 'image/gif') throw new ImagesRefused('image_refused', `image ${row.id} is a GIF, and the network takes none`);
+      // The media address serves a file as it is stored, never fitted (media-host.ts).
+      if (rules.fetchedAfterTake && bytes > rules.maxBytes) throw new ImagesRefused('image_too_large', `image ${row.id} is over ${rules.maxBytes} bytes, and the media address sends files as they are`);
       if (bytes <= rules.maxBytes) {
         // Within the cap: storage's own record of the file is compared with what was checked, without its bytes.
         if (signal?.aborted) throw new Error('out of time before every image was read');
