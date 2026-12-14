@@ -167,13 +167,13 @@ export default function PrivacyPage() {
           </P>
           <P>
             PostHog counts visitors with a code it makes from your IP address and browser. The code changes each day, so nobody can link one day to the
-            next. PostHog reads your IP address to tell your country and city, then does not keep it. If your browser asks sites not to track you, the
-            pages send PostHog nothing.
+            next. PostHog reads your IP address to make that code, then does not keep it. If your browser asks sites not to track you, the pages
+            send PostHog nothing.
           </P>
 
           <H3>The free tools</H3>
           <P>
-            {`The Mastodon lookup at builtiz.com asks the Mastodon server you type for its limit. Builtiz saves nothing you type there, and a post you check is counted in your browser and never sent. For 10 minutes it remembers each Mastodon server's limit, so many lookups of one server don't each ask it. To limit lookups, Builtiz counts them by IP address in its memory, and never saves the address.`}
+            {`The Mastodon lookup at builtiz.com asks the Mastodon server you type for its limit. Builtiz saves nothing you type there, and a post you check is counted in your browser and never sent. For 10 minutes it remembers each Mastodon server's limit, so many lookups of one server don't each ask it. To limit lookups, Builtiz counts them by IP address. It keeps that address only in a scrambled form, for about 2 days.`}
           </P>
 
           <H3>How you use the app</H3>
@@ -225,7 +225,9 @@ export default function PrivacyPage() {
           <P>
             The services that run Builtiz keep logs of each request: its IP address, time and page. They help keep Builtiz working and safe. To
             limit sign-in tries, Builtiz keeps your IP address and the time of your last try. A later try clears it. The launch
-            list keeps your IP address only in a scrambled form, for about 2 hours.
+            list keeps your IP address only in a scrambled form, for about 2 hours. Builtiz also counts requests by IP address, to limit
+            them. It keeps that address only in a scrambled form, for about 2 days. It counts sign-in and security emails by email address the same way. It keeps
+            that scrambled form for about 1 hour, or about 1 day for security emails.
           </P>
 
           <H3>Cookies and your browser</H3>
@@ -434,7 +436,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-08"
+      effective="2026-12-13"
       summary={{
         title: 'In short',
         body: (

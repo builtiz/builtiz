@@ -3,26 +3,31 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { watchDeletionReady } from './analytics-ready.js';
 import { requireEnv } from './config.js';
-import { closeErrorReports, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
 import { networkRouter, ownerTold } from './networks/network-router.js';
 import { loadNetworks } from './networks/networks.js';
+import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
-import { smtpMailer } from './sign-in/mailer.js';
+import { callLimitsOf } from './call-limit.js';
+import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
-import { graceEndedWithPostsWaiting, planHold } from './billing/plans.js';
+import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory } from './billing/billing-job.js';
+import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
+import { backUpFiles, removeOldBackups } from './media/backup.js';
+import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
+import { storageFromEnv } from './media/storage.js';
 
 /**
  * The always-on publishing worker. Same image as the API, different command.
@@ -65,28 +70,37 @@ async function main(): Promise<void> {
   // network: in memory, or the out-of-process one the load test runs when FAKE_NETWORK_URL is set.
   const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
   const networks = await loadNetworks();
+  // Live billing's alarms reach a person only through error reports: no start without them.
+  liveNeedsErrorReports(networks.billing, errorReportsOn());
   // With mail settings and the web app's address, the owner is emailed once when a social account needs
   // reconnecting. Without them the app alone says so.
   const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
   // And reminded before a sign-in that only they can renew (LinkedIn's) ends.
   let remind: (() => Promise<number>) | undefined;
+  // And told, once a sweep, when it stopped posts that were more than 24 hours late.
+  let tellLate: PublisherDeps['tellLate'];
   if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
   else if (smtpUrl && mailFrom && appUrl) {
-    const mailer = smtpMailer(smtpUrl, mailFrom);
+    // The same caps as the API's emails, on the same count (mailer.ts).
+    const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
+    tellLate = (late) => emailLatePosts(db, mailer, new URL(appUrl).origin, late);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
     // The owner of this copy hears once when Builtiz's own account at a network cannot post (X out of credit).
     const owner = process.env.OWNER_EMAIL?.trim();
     if (owner) networks.onHeld = (held, detail) => emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
+  // Read before the first post is taken: a post with images reads its files from here.
+  const storage = storageFromEnv();
+  networks.storage = storage;
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
   // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
   // queue's own errors while it shuts down included, on purpose: a stop that fails is worth seeing, and at most 10 a
   // minute from one job leave.
   let stopping = false;
-  const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}) };
+  const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}), ...(tellLate ? { tellLate } : {}) };
   const endedByStop = (error: unknown) => isStopAbort(stopping, error);
 
   await queue.startPublishWorker(async ({ postId }, signal) => {
@@ -98,19 +112,31 @@ async function main(): Promise<void> {
     const result = await reportedJob('check', () => checkPost(deps, postId), endedByStop);
     console.log(`[worker] check ${postId}: ${result}`);
   });
+  // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.
+  if (storage) {
+    await queue.startMediaWorker(async ({ mediaId }) => {
+      await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);
+    });
+  }
   // The payment provider's webhooks (BILLING on): each recorded event's job reads the provider and applies its state.
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
   const billingDeps = paddle && networks.billing ? { db, queue, billing: networks.billing, provider: paddle.provider } : undefined;
   if (billingDeps) {
     await queue.startBillingWorker(async ({ billingEventId }) => {
       // A "try again" (Paddle busy, a post being changed) is expected: logged, thrown for the queue's retry, not
-      // reported. What needs a person (a refused key, a second subscription, one with no account) the job reports itself.
+      // reported. What needs a person (a refused key, a second subscription, one with no account, an event set aside
+      // for good, a price Builtiz does not sell) the job reports itself.
       const outcome = await reportedJob('billing', () => workBillingEvent(billingDeps, billingEventId).catch((error: unknown) => (error instanceof ProviderError && error.kind === 'retry' ? (`retry: ${error.message}` as const) : Promise.reject(error))), endedByStop);
       console.log(`[worker] billing event ${billingEventId}: ${outcome}`);
       if (outcome.startsWith('retry:')) throw new Error(outcome);
     });
   }
+  // Billing's alarms reach a person only through Sentry: without it they are lines in this log.
+  if (billingDeps && !errorReportsOn()) console.error('[worker] BILLING is on and SENTRY_DSN is not set or not readable: billing alarms are only written to this log');
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+  /** Settles the accounts a sweep finds, going round those with a hold ahead a batch a sweep (`planSettleSweep`). */
+  const settlePlans = billingDeps ? planSettleSweep(billingDeps, (error) => reportError(error, { where: 'worker', route: 'billing' })) : undefined;
+  const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
   const sweepOnce = async () => {
     const result = await sweep(deps);
@@ -139,19 +165,41 @@ async function main(): Promise<void> {
     }
     // A failed payment's 7 days ended since the last sweep: the account's X posts past the plan now wait, ahead of their time.
     if (billingDeps) {
-      for (const accountId of await graceEndedWithPostsWaiting(db, billingDeps.billing)) {
-        // One account's failure never stops the others, nor the rest of the sweep.
-        await settlePlanPosts(billingDeps, accountId).catch((error: unknown) => {
-          // A post being changed meanwhile: the next sweep settles it. Anything else is reported.
-          if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
-        });
-      }
+      // And accounts with a post held for the plan ahead of its time, a batch a sweep: a place freed with no settle
+      // right after it (a post that failed, a settle that kept yielding) sends the next held post back to waiting.
+      // One account's failure never stops the others: a post being changed meanwhile waits for the next sweep, anything else is reported.
+      await settlePlans?.();
       // Events whose job never finished (its retries spent while the provider was down): queued again, and reported.
       try {
         const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
         if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
       } catch (error) {
         reportError(error, { where: 'worker', route: 'billing' });
+      }
+      // Stored plans read from the provider again, so a webhook that never arrived cannot leave a plan wrong for good.
+      try {
+        const plans = await reconcilePlans(billingDeps, plansSeen);
+        if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'billing' });
+      }
+    }
+    // Files: uploads never finished, images nothing has used for 30 days, then the stored files of what was deleted.
+    if (storage) {
+      try {
+        const files = await sweepMedia({ db, storage });
+        const removed = await removeDeletedFiles({ db, storage });
+        if (files.unfinished > 0 || files.unused > 0 || removed > 0) console.log(`[worker] unfinished uploads removed: ${files.unfinished}, unused images deleted: ${files.unused}, stored files removed: ${removed}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'media' });
+      }
+      // The second copy (STORAGE_BACKUP_BUCKET set): once a night, files not yet copied; and copies whose 7 days ended.
+      try {
+        const copy = await backUpFiles({ db, storage });
+        const ended = await removeOldBackups({ db, storage });
+        if (copy.copied > 0 || copy.missing > 0 || ended > 0) console.log(`[worker] files copied to the backup bucket: ${copy.copied}, not in the main bucket: ${copy.missing}, still to copy: ${copy.finished ? 'none' : 'some'}, old copies removed: ${ended}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'media' });
       }
     }
     const reminded = (await remind?.()) ?? 0;

@@ -15,8 +15,8 @@ describe('the Mastodon preview', () => {
   });
 
   it('names the person as Mastodon does: their name, else their bare username, then their address', () => {
-    expect(mastodonHeader({ handle: 'maya@mastodon.social', name: 'Maya' })).toEqual({ name: 'Maya', address: '@maya@mastodon.social' });
-    expect(mastodonHeader({ handle: 'maya@mastodon.social', name: '  ' })).toEqual({ name: 'maya', address: '@maya@mastodon.social' });
+    expect(mastodonHeader({ handle: 'maya@social.example', name: 'Maya' })).toEqual({ name: 'Maya', address: '@maya@social.example' });
+    expect(mastodonHeader({ handle: 'maya@social.example', name: '  ' })).toEqual({ name: 'maya', address: '@maya@social.example' });
     // Before an account is chosen: the network's name once, nothing made up under it.
     expect(mastodonHeader(undefined)).toEqual({ name: 'Mastodon', address: null });
   });

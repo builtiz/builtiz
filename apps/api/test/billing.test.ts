@@ -5,6 +5,8 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
+import { settlePlanPosts } from '../src/billing/billing-job.js';
+import { ProviderError } from '../src/billing/provider.js';
 import { leftOutReason, placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
 import { planHoldRefusal } from '../src/posts.controller.js';
@@ -47,8 +49,16 @@ describe('BILLING and BILLING_ACCOUNTS at start-up', () => {
 
   it('refuses live until checkout exists, so no paying person is put on Free', () => {
     expect(CHECKOUT_READY).toBe(false);
-    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on' })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
-    expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID })).toThrow('BILLING=live needs checkout');
+    const SENTRY_DSN = 'https://key@errors.example/1';
+    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+    expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID, SENTRY_DSN })).toThrow('BILLING=live needs checkout');
+  });
+
+  it("refuses live without error reports: billing's alarms reach a person only through them; the sandbox runs without", () => {
+    for (const SENTRY_DSN of [undefined, '', '  ']) {
+      expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN })).toThrow('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
+    }
+    expect(readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on' })).toBeDefined();
   });
 
   it('PLANS holds the 2 Dec numbers', () => {
@@ -116,6 +126,12 @@ describe('plans through the API and the worker', () => {
     networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: entries.map(([person, plan]) => (plan ? `${person.accountId}=${plan}` : person.accountId)).join(',') });
     deps.holdFor = planHold(networks.billing)!;
   }
+
+  /** The settle a plan change runs (`applyState`): the list above changes the plan without one. */
+  const settleAs = (person: TestPerson) => settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, person.accountId);
+  /** The account's posts held for the plan, latest first. */
+  const heldForPlan = (person: TestPerson) =>
+    handle.db.select({ id: posts.id, publishAt: posts.publishAt, network: posts.network }).from(posts).where(and(eq(posts.accountId, person.accountId), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'))).orderBy(sql`${posts.publishAt} desc`);
 
   /** When the person signed up (`accounts.created_at`): the instant their months count from. */
   async function signedUpAt(person: TestPerson, at: string) {
@@ -242,7 +258,7 @@ describe('plans through the API and the worker', () => {
     // The same Bluesky account again is a reconnect, never a new one.
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:one'))).kind).toBe('connected');
     // Another network has its own count.
-    expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', { ...connection('109'), account: { ...connection('109').account, serverUrl: 'https://mastodon.social' } })).kind).toBe('connected');
+    expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', { ...connection('109'), account: { ...connection('109').account, serverUrl: 'https://social.example' } })).kind).toBe('connected');
     // A disconnected account frees its place; connecting it again counts as new.
     await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.networkAccountId, 'did:plc:one'));
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:two'))).kind).toBe('connected');
@@ -291,7 +307,7 @@ describe('plans through the API and the worker', () => {
     // Scheduling it anyway is refused in the API's words.
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: start.toISOString(), socialAccountIds: [sky] }), 400);
     // The month by its days: the post is two months ahead, so "until" would wrongly say the days before are full too.
-    expect(refused.body.message).toBe(`Your plan has no posts left from ${dayTime(start, null)} to ${said(ahead(3, 1, 0))}. Nothing was scheduled. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
+    expect(refused.body.message).toBe(`Your plan does not cover more posts from ${dayTime(start, null)} to ${said(ahead(3, 1, 0))}. Nothing was scheduled. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
   });
 
   it('one press to two networks with one post left on Free: the first goes, the second is left out by name', async () => {
@@ -329,7 +345,7 @@ describe('plans through the API and the worker', () => {
     expect(month!.n).toBe(15);
   });
 
-  it('moving a waiting post into a full month on Free is refused, and the post keeps its time', async () => {
+  it('moving a waiting post into a full month on Free is never refused: it waits for the plan there, and moved back it is scheduled again', async () => {
     const maya = await api.person();
     await onPlans([[maya, 'free']]);
     const sky = await account(maya, 'bluesky', 'maya');
@@ -339,10 +355,17 @@ describe('plans through the API and the worker', () => {
     const at = ahead(1);
     const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at.toISOString(), socialAccountIds: [sky] }), 201);
     const postId = scheduled.body.posts[0].id as string;
-    const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: full.toISOString() });
-    expect(moved.status, JSON.stringify(moved.body)).toBe(400);
-    expect(moved.body.message).toBe(`Your plan has no posts left from ${dayTime(ahead(2, 1, 0), null)} to ${said(ahead(3, 1, 0))}. Nothing was changed. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
-    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.publishAt.toISOString()).toBe(at.toISOString());
+    // Behind the 15 already there: the plan covers the month's earliest posts, so this one waits (13 Dec 2026).
+    const behind = new Date(full.getTime() + 30 * 60_000);
+    const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: behind.toISOString() });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', publishAt: behind.toISOString(), planUntil: ahead(3, 1, 0).toISOString() });
+    expect((await heldForPlan(maya)).map((row) => row.id)).toEqual([postId]);
+    // The toast's Undo: back to its own month, where the plan covers it.
+    const back = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: at.toISOString(), ifPublishAt: behind.toISOString() });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body).toMatchObject({ state: 'scheduled', publishAt: at.toISOString() });
+    expect(await heldForPlan(maya)).toEqual([]);
   });
 
   // ---- Before Schedule: X on a plan -----------------------------------------------------------------------------
@@ -371,7 +394,7 @@ describe('plans through the API and the worker', () => {
       { socialAccountId: two, leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 }, planUses: { used: 25, of: 150 }, monthUntil: utcNext(at).toISOString() },
     ]);
     await seed(maya, one, 'x', 1, at, { text: () => 'one more https://builtiz.com' });
-    expect((await check(maya, made.id, [{ socialAccountId: two, text: 'see builtiz.com' }], at))[0]).toMatchObject({ leftOut: { problem: 'allowance_used' } });
+    expect((await check(maya, made.id, [{ socialAccountId: two, text: 'see builtiz.com' }], at))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', planCount: true } });
     // 150 posts in the month in all: the second account's next post is the plan's 151st.
     await seed(maya, one, 'x', 125, at, { stepMs: 3 * 3_600_000 });
     expect((await check(maya, made.id, [{ socialAccountId: two, text: 'no link' }], at))[0]).toMatchObject({ leftOut: { problem: 'plan_used' } });
@@ -558,7 +581,7 @@ describe('plans through the API and the worker', () => {
     expect(moved.status).toBe(409);
     // On a paid plan whose month was full: the day it starts again, never "choose a plan".
     const next = new Date(Date.UTC(post.publishAt.getUTCFullYear(), post.publishAt.getUTCMonth() + 1, 1));
-    expect(moved.body.message).toBe(`Your plan had no X posts left for the month ending ${said(next)}. Nothing was posted. Schedule it for ${dayTime(next, null)} or later, or move it to drafts.`);
+    expect(moved.body.message).toBe(`Your plan did not cover this X post in the month ending ${said(next)}. Nothing was posted. Schedule it for ${dayTime(next, null)} or later, or move it to drafts.`);
     // On a plan with no X, Schedule again would be refused by the same plan: what always works.
     await onPlans([[maya, 'free']]);
     const onFree = await maya.agent.patch(`/api/posts/${post.id}`).send({ publishAt: ahead().toISOString() });
@@ -572,23 +595,31 @@ describe('plans through the API and the worker', () => {
     const now = Date.UTC(2026, 11, 11, 12);
     // Signed up on 14 Nov at 23:32 UTC: the month holding 20 Dec ends on 14 Jan, said in the person's zone.
     const free = { name: 'free' as const, limits: PLANS.free, monthFrom: new Date('2026-11-14T23:32:00.000Z') };
+    // No plan known: only what always works, never "choose a plan".
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, null, Date.parse('2026-12-10T09:00:00.000Z'))).toBe('Your plan does not cover this post. Nothing was changed. Move it to drafts.');
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-20T09:00:00.000Z' }, free, now, 'America/Los_Angeles')).toBe(
-      'Free covers 15 posts a month on networks other than X. This post is past them for the month ending Thu, Jan 14, 2027, 3:32 PM (Los Angeles time), so it will not be posted. Move it to drafts, or choose a plan.',
+      'Free covers 15 posts a month on networks other than X. It does not cover this post in the month ending Thu, Jan 14, 2027, 3:32 PM (Los Angeles time). Nothing was changed. Change its time, move it to drafts, or choose a plan.',
     );
-    // Its time passed, or X: as before.
+    // Its time passed: nothing was posted, and it is said so.
     expect(planHoldRefusal({ network: 'linkedin', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
-    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-01T09:00:00.000Z' }, free, now)).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    // X on a plan with no X, still ahead: no time would be covered, and nothing is said to be posted or not.
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-20T09:00:00.000Z' }, free, now)).toBe('Your plan does not cover this post. Nothing was changed. Move it to drafts, or choose a plan.');
   });
 
   it("an X post held on a paid plan names the month's end while it is ahead, and never offers a time that has passed", () => {
     const now = Date.UTC(2026, 11, 11, 12);
     const builder = { name: 'builder' as const, limits: PLANS.builder, monthFrom: new Date('2026-11-14T23:32:00.000Z'), period: { startsAt: new Date('2026-11-14T23:32:00.000Z'), endsAt: new Date('2026-12-14T23:32:00.000Z'), interval: 'month' as const } };
     expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-10T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
-      'Your plan had no X posts left for the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was posted. Schedule it for Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
+      'Your plan did not cover this X post in the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was posted. Schedule it for Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
+    );
+    // Still ahead of its time: as its pane says it, with Change time, and nothing said to be posted or not.
+    expect(planHoldRefusal({ network: 'x', publishAt: '2026-12-12T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
+      'Your plan does not cover this X post in the month ending Mon, Dec 14, 3:32 PM (Los Angeles time). Nothing was changed. Change its time to Mon, Dec 14, 3:32 PM or later, or move it to drafts.',
     );
     // Its month is over: a new one has room, so no day is offered.
     expect(planHoldRefusal({ network: 'x', publishAt: '2026-11-10T09:00:00.000Z' }, builder, now, 'America/Los_Angeles')).toBe(
-      "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.",
+      'Your plan did not cover this X post at its time. Nothing was posted. Schedule it again, or move it to drafts.',
     );
   });
 
@@ -597,18 +628,24 @@ describe('plans through the API and the worker', () => {
     const LA = 'America/Los_Angeles';
     const until = new Date('2026-12-14T17:30:00.000Z');
     expect(leftOutReason('x', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: LA, now })).toEqual({
-      reason: 'Your plan has no X posts left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      reason: 'Your plan does not cover more X posts until Mon, Dec 14, 9:30 AM (Los Angeles time).',
       more: 'Schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
     expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until }, false, false, { timeZone: LA, now })).toEqual({
       reason: 'You have no X posts with links left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
       more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
+    // The plan's count of posts with links (plans on): the plan's words, as for its posts.
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until, planCount: true }, false, false, { timeZone: LA, now })).toEqual({
+      reason: 'Your plan does not cover more X posts with links until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
+    });
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until: null, planCount: true }, false, false, { timeZone: LA, now }).reason).toBe("Your plan does not cover more X posts with links in this post's month.");
     // No zone yet (Register 11 Dec, 10): universal time, named.
-    expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan has no posts left until Mon, Dec 14, 5:30 PM (universal time).');
+    expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan does not cover more posts until Mon, Dec 14, 5:30 PM (universal time).');
     // No day known: the post's own month, never "this month".
     expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until: null }, false, false, { timeZone: LA, now })).toEqual({
-      reason: "Your plan's posts for this post's month are used.",
+      reason: "Your plan does not cover more posts in this post's month.",
       more: 'Choose a later time.',
     });
   });
@@ -705,7 +742,7 @@ describe('plans through the API and the worker', () => {
     expect(added.body.leftOut).toEqual([]);
   });
 
-  it('after a smaller plan, a waiting post can still be edited and moved within its month; a move into a full month is refused', async () => {
+  it('after a smaller plan, a change to a waiting post is never refused for the plan: the posts past it wait; new words that add a link past the plan are still refused', async () => {
     const maya = await api.person();
     await onPlans([[maya, 'builder']]);
     const x = await account(maya, 'x', 'maya');
@@ -717,11 +754,18 @@ describe('plans through the API and the worker', () => {
     const madeSky = await draft(maya, 'the 21st');
     const onSky = expectStatus(await maya.agent.post(`/api/drafts/${madeSky.id}/schedule`).send({ revision: madeSky.revision, publishAt: at.toISOString(), socialAccountIds: [sky] }), 201).body.posts[0].id as string;
     await onPlans([[maya, 'free']]);
-    // Same month: an X post and the 21st Bluesky post both move; the plan bites at publish and for new posts.
-    expect((await maya.agent.patch(`/api/posts/${onX}`).send({ publishAt: ahead(1, 12).toISOString() })).status).toBe(200);
-    expect((await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(1, 12).toISOString() })).status).toBe(200);
+    // Same month: an X post and the 21st Bluesky post both move, and wait for the plan (Free has no X, and 15 posts
+    // elsewhere: this one is now the latest of 21).
+    const movedX = await maya.agent.patch(`/api/posts/${onX}`).send({ publishAt: ahead(1, 12).toISOString() });
+    expect(movedX.status, JSON.stringify(movedX.body)).toBe(200);
+    expect(movedX.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan' });
+    const movedSky = await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(1, 12).toISOString() });
+    expect(movedSky.status, JSON.stringify(movedSky.body)).toBe(200);
+    expect(movedSky.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan' });
+    expect((await heldForPlan(maya)).filter((row) => row.network === 'bluesky').length).toBe(6);
     // New words that add a link, on Builder's 25 of 25 with links: still counted.
     await onPlans([[maya, 'builder']]);
+    expect(await settleAs(maya)).toEqual({ released: 7, held: 0 });
     await seed(maya, x, 'x', 25, ahead(1, 11), { text: (i) => `link ${i} https://builtiz.com`, stepMs: 3_600_000 });
     const [dX] = await handle.db.select().from(drafts).where(eq(drafts.id, madeX.id));
     expect((await maya.agent.patch(`/api/drafts/${madeX.id}`).send({ title: '', text: 'now with https://builtiz.com', revision: dX!.revision })).status).toBe(200);
@@ -730,10 +774,11 @@ describe('plans through the API and the worker', () => {
     expect(linked.status, JSON.stringify(linked.body)).toBe(400);
     expect(JSON.stringify(linked.body)).toContain('posts with links');
     await onPlans([[maya, 'free']]);
-    // Into another month that is full: refused.
+    // Into another month that is full: moved, and it waits for the plan there.
     await seed(maya, sky, 'bluesky', 15, ahead(2, 10), { status: 'scheduled', stepMs: 60_000 });
-    const refused = await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(2, 12).toISOString() });
-    expect(refused.status).toBe(400);
+    const across = await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(2, 12).toISOString() });
+    expect(across.status, JSON.stringify(across.body)).toBe(200);
+    expect(across.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', publishAt: ahead(2, 12).toISOString() });
   });
 
   it('a reconnect does not count posts held for a plan among the posts that need a new time', async () => {
@@ -748,18 +793,18 @@ describe('plans through the API and the worker', () => {
     expect(again).toMatchObject({ kind: 'connected', stillOnHold: 1 });
   });
 
-  it('after Pro to Builder with more than 150 X posts waiting, new words that add a link past 25 are still refused', async () => {
+  it('after Pro to Builder, new words that add a link past 25 are still refused, and with more than 150 X posts waiting an edit leaves the latest waiting for the plan', async () => {
     const maya = await api.person();
     await onPlans([[maya, 'pro']]);
     const x = await account(maya, 'x', 'maya');
     const at = ahead(1, 28);
-    await seed(maya, x, 'x', 160, at, { status: 'scheduled', stepMs: 3 * 3_600_000 });
+    await seed(maya, x, 'x', 100, at, { status: 'scheduled', stepMs: 3 * 3_600_000 });
     await seed(maya, x, 'x', 25, new Date(at.getTime() - 30 * 60_000), { text: (i) => `link ${i} https://builtiz.com`, stepMs: 3 * 3_600_000, status: 'scheduled' });
     const made = await draft(maya, 'plain words');
     const postId = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(at.getTime() - 3 * 86_400_000).toISOString(), socialAccountIds: [x] }), 201).body.posts[0].id as string;
     await onPlans([[maya, 'builder']]);
     const [d] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
-    // New words without a link: the plan's month being full does not refuse an edit.
+    // New words without a link: never refused for the plan's count of posts.
     expect((await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'other plain words', revision: d!.revision })).status).toBe(200);
     const [d2] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
     expect((await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d2!.revision })).status).toBe(200);
@@ -770,6 +815,16 @@ describe('plans through the API and the worker', () => {
     const linked = await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d3!.revision });
     expect(linked.status, JSON.stringify(linked.body)).toBe(400);
     expect(JSON.stringify(linked.body)).toContain('posts with links');
+    // 30 more waiting, later than all: 156 on Builder's 150. The next edit is saved, and the latest 6 wait for the plan.
+    const lateFrom = new Date(at.getTime() + 2 * 3_600_000);
+    await seed(maya, x, 'x', 30, lateFrom, { status: 'scheduled', stepMs: 60_000 });
+    const [d4] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
+    expect((await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'plain again', revision: d4!.revision })).status).toBe(200);
+    const [d5] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
+    const edited = await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d5!.revision });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body).toMatchObject({ state: 'scheduled', text: 'plain again' });
+    expect((await heldForPlan(maya)).map((row) => row.publishAt.toISOString())).toEqual([0, 1, 2, 3, 4, 5].map((i) => new Date(lateFrom.getTime() - i * 60_000).toISOString()));
   });
 
   it("a post held for a plan is not among an account's posts on hold, in the list or the reconnect email's count", async () => {
@@ -839,7 +894,7 @@ describe('plans through the API and the worker', () => {
   });
   }
 
-  it('on Free, an X post kept from a bigger plan can have its words edited with the link it had; adding a link says X needs a plan', async () => {
+  it('on Free, an X post left waiting from a bigger plan: adding a link says X needs a plan; any other change is saved and the X posts then wait for the plan', async () => {
     const maya = await api.person();
     await onPlans([[maya, 'builder']]);
     const x = await account(maya, 'x', 'maya');
@@ -855,20 +910,25 @@ describe('plans through the API and the worker', () => {
       const [d2] = await handle.db.select().from(drafts).where(eq(drafts.id, draftId));
       return maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d2!.revision });
     };
-    // New words, the same link: adds nothing to any count, so Free's 0 posts with links does not refuse it.
-    expect((await edit(linked.id, linkedPost, 'please read https://builtiz.com')).status).toBe(200);
-    // The whole post's Update too.
-    const [d] = await handle.db.select().from(drafts).where(eq(drafts.id, linked.id));
-    expectStatus(await maya.agent.patch(`/api/drafts/${linked.id}`).send({ title: '', text: 'do read https://builtiz.com', revision: d!.revision }), 200);
-    const [d2] = await handle.db.select().from(drafts).where(eq(drafts.id, linked.id));
-    expectStatus(await maya.agent.post(`/api/drafts/${linked.id}/update`).send({ revision: d2!.revision }), 200);
-    // A new time in the same month, link and all.
-    expect((await maya.agent.patch(`/api/posts/${linkedPost}`).send({ publishAt: new Date(at.getTime() + 60_000).toISOString() })).status).toBe(200);
     // Adding a link the post lacked: X needs a plan, never "used all your X posts with links".
     const added = await edit(plain.id, plainPost, 'now https://builtiz.com');
     expect(added.status, JSON.stringify(added.body)).toBe(400);
     expect(added.body.message).toBe('X needs a plan. The post was not changed. Post it on your other networks.');
-    expect((await handle.db.select().from(posts).where(eq(posts.id, linkedPost)))[0]!.text).toBe('do read https://builtiz.com');
+    // New words, the same link: adds nothing to any count, so Free's 0 posts with links does not refuse it. The
+    // change is saved, and the plan then covers what it covers: on Free no X post, so both wait for it.
+    const edited = await edit(linked.id, linkedPost, 'please read https://builtiz.com');
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body).toMatchObject({ text: 'please read https://builtiz.com', state: 'on_hold', problem: 'needs_plan' });
+    expect((await heldForPlan(maya)).map((row) => row.id).sort()).toEqual([linkedPost, plainPost].sort());
+    // Held for the plan, its words no longer change: the plan's own sentence.
+    const again = await edit(linked.id, linkedPost, 'do read https://builtiz.com');
+    expect(again.status, JSON.stringify(again.body)).toBe(409);
+    expect(again.body.message).toBe('Your plan does not cover this post. Nothing was changed. Move it to drafts, or choose a plan.');
+    // A new time still moves it, link and all; it stays waiting for the plan.
+    const moved = await maya.agent.patch(`/api/posts/${linkedPost}`).send({ publishAt: new Date(at.getTime() + 60_000).toISOString() });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan' });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, linkedPost)))[0]!.text).toBe('please read https://builtiz.com');
   });
 
   it("after Builder to a plan with fewer links, a waiting post's words can change while it keeps its link", async () => {
@@ -900,7 +960,7 @@ describe('plans through the API and the worker', () => {
     try {
       const refused = await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, now: true, socialAccountIds: [sky] });
       expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-      expect(refused.body.message).toContain('Your plan has no posts left');
+      expect(refused.body.message).toContain('Your plan does not cover more posts');
     } finally {
       vi.useRealTimers();
     }
@@ -1070,7 +1130,7 @@ describe('plans through the API and the worker', () => {
     expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'sixteenth' }], edge))[0]).toMatchObject({ leftOut: null, planUses: { used: 1, of: 15 } });
     // A post weeks ahead: the month by its days, from and to, with the zone once.
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [sky] }), 400);
-    expect(refused.body.message).toBe(`Your plan has no posts left from ${dayTime(start, LA)} to ${cityTime(edge, LA)}. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
+    expect(refused.body.message).toBe(`Your plan does not cover more posts from ${dayTime(start, LA)} to ${cityTime(edge, LA)}. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
     expect(refused.body.message).toContain('3:32 PM (Los Angeles time)');
     expect(refused.body.message).not.toContain('universal time');
   });
@@ -1197,7 +1257,7 @@ describe('plans through the API and the worker', () => {
     expect((await check(sam, second.id, [{ socialAccountId: samX, text: 'see builtiz.com' }], new Date(lastOfFebruary.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', until: lastOfFebruary.toISOString() } });
   });
 
-  it('a new time inside the same plan month adds nothing; across its edge into a full month it is refused', async () => {
+  it('a new time is never refused for the plan: inside a month that is past it, or across its edge into a full month, the latest post waits', async () => {
     const maya = await api.person();
     await onPlans([[maya, 'free']], '2026-01-14T15:32:00.000Z');
     const sky = await account(maya, 'bluesky', 'maya');
@@ -1207,18 +1267,26 @@ describe('plans through the API and the worker', () => {
     const made = await draft(maya, 'mine');
     const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(start.getTime() + 2 * DAY).toISOString(), socialAccountIds: [sky] }), 201);
     const postId = scheduled.body.posts[0].id as string;
-    // The month full without it too (15 others, as after a smaller count since): a time inside the month keeps its
-    // place, because it was counted there already. Without `keeps` this move would be refused.
-    await seed(maya, sky, 'bluesky', 1, new Date(start.getTime() + 3 * DAY), { status: 'scheduled' });
-    expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() - 60_000).toISOString() }), 200);
-    // The next month full: across the edge is refused.
+    // The month full without it too (15 others, as after a smaller count since). An earlier time keeps it among the
+    // month's first 15, and the latest of the 16 waits for the plan instead.
+    const sixteenth = new Date(start.getTime() + 3 * DAY);
+    await seed(maya, sky, 'bluesky', 1, sixteenth, { status: 'scheduled' });
+    const earlier = expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(start.getTime() + 2 * DAY - 60_000).toISOString() }), 200);
+    expect(earlier.body).toMatchObject({ state: 'scheduled' });
+    expect((await heldForPlan(maya)).map((row) => row.publishAt.toISOString())).toEqual([sixteenth.toISOString()]);
+    // Moved to the month's last minute it is the latest itself: it waits, and the other goes back to waiting.
+    const last = expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() - 60_000).toISOString() }), 200);
+    expect(last.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', planUntil: edge.toISOString() });
+    expect((await heldForPlan(maya)).map((row) => row.id)).toEqual([postId]);
+    // The next month full: across the edge it is moved, and waits for the plan there, till that month's end.
     await seed(maya, sky, 'bluesky', 15, new Date(edge.getTime() + DAY), { status: 'scheduled', stepMs: -3_600_000 });
-    const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() + 2 * DAY).toISOString() });
-    expect(moved.status, JSON.stringify(moved.body)).toBe(400);
-    expect(moved.body.message).toContain(`to ${cityTime(next, null)}. Nothing was changed.`);
+    const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(edge.getTime() + 20 * DAY).toISOString() });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', planUntil: next.toISOString() });
+    expect((await heldForPlan(maya)).map((row) => row.id)).toEqual([postId]);
   });
 
-  it("X's twin: a full plan month on X, a waiting X post moved inside the same month is still allowed; a new one there is refused", async () => {
+  it("X's twin: a full plan month on X, a waiting X post moved behind the others in it waits for the plan; a new one there is refused", async () => {
     const maya = await api.person();
     await onPlans([[maya, undefined]]);
     const startsAt = new Date(Date.now() - 10 * DAY);
@@ -1230,13 +1298,14 @@ describe('plans through the API and the worker', () => {
     const made = await draft(maya, 'mine on X');
     const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 9 * DAY).toISOString(), socialAccountIds: [x] }), 201);
     const postId = scheduled.body.posts[0].id as string;
-    // The month full without it too (150 others): a time inside the period keeps its place. Without `keeps` this
-    // move would be refused.
+    // The month full without it too (150 others): a time inside the period is never refused, and behind the others
+    // it is the one the plan does not cover.
     await seed(maya, x, 'x', 1, new Date(Date.now() + 10 * DAY), { status: 'scheduled' });
     const other = await draft(maya, 'a new one');
     expect((await check(maya, other.id, [{ socialAccountId: x, text: 'a new one' }], new Date(endsAt.getTime() - DAY)))[0]).toMatchObject({ leftOut: { problem: 'plan_used', until: endsAt.toISOString() } });
     expectStatus(await maya.agent.patch(`/api/posts/${postId}`).send({ publishAt: new Date(endsAt.getTime() - DAY).toISOString() }), 200);
-    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'scheduled', publishAt: new Date(endsAt.getTime() - DAY) });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'on_hold', problem: 'needs_plan', publishAt: new Date(endsAt.getTime() - DAY) });
+    expect((await heldForPlan(maya)).map((row) => row.id)).toEqual([postId]);
   });
 
   it('a claim racing a renewal counts by the new period: the plan is read again under its lock', async () => {
@@ -1293,6 +1362,169 @@ describe('plans through the API and the worker', () => {
     }
   });
 
+  it("a claim racing the end of a plan holds the post: the plan is read again under its lock, and nothing is sent past it", async () => {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    await subscribe(maya, { startsAt, endsAt: addMonths(startsAt, 1) });
+    const x = await connectedX(maya);
+    const post = await dueOnX(maya, x.id, 'racing the end of the plan');
+    const client = await handle.pool.connect();
+    let claim: Promise<string> | undefined;
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      // The claim reads the plan while it is still Builder, then waits for the plan's lock.
+      expect(await networks.billing!.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'builder' });
+      claim = publishPost(deps, post.id);
+      await waitingOnPlanLock();
+      // The end lands meanwhile (a refund, a chargeback, a cancel at once): the account is on Free, which has no X.
+      await client.query("update subscriptions set status = 'canceled', stopped_at = now() where account_id = $1", [maya.accountId]);
+      await client.query('commit');
+      expect(await claim).toBe('on_hold');
+    } finally {
+      // A failed step leaves the transaction open with the plan's lock: end it, so nothing later waits on it.
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+      await claim?.catch(() => undefined);
+    }
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post.id)))[0]).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    expect(stand.posts.filter((one) => one.text === 'racing the end of the plan')).toHaveLength(0);
+    // Delivered again: still nothing.
+    expect(await publishPost(deps, post.id)).toBe('skipped');
+    expect(stand.posts.filter((one) => one.text === 'racing the end of the plan')).toHaveLength(0);
+  });
+
+  /** A post held for the plan on an X account that needs reconnecting, on a paid plan that is back: it waits for the reconnect. */
+  async function heldThenPlanBack(text: string) {
+    const maya = await api.person();
+    await onPlans([[maya, undefined]]);
+    const startsAt = new Date(Date.now() - 20 * DAY);
+    await subscribe(maya, { startsAt, endsAt: addMonths(startsAt, 1) });
+    const x = await connectedX(maya);
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [post] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text, publishAt: new Date(Date.now() + 2 * 3_600_000), socialAccountId: x.id, network: 'x', status: 'on_hold', problem: 'needs_plan' }).returning();
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, x.id));
+    const read = async () => { const row = (await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0]!; return `${row.status}:${row.problem}`; };
+    expect(await releasePlanHolds(handle.db, queue, maya.accountId)).toBe(0);
+    expect(await read()).toBe('on_hold:needs_reconnecting');
+    // The person's way back from X, ready to land: the request that reconnects the account.
+    const started = expectStatus(await maya.agent.post('/api/social-accounts/x/start').send({ socialAccountId: x.id }), 200);
+    const page = await fetch(started.body.address, { redirect: 'manual' });
+    const back = new URL(page.headers.get('location')!);
+    const land = () => maya.agent.get(`${back.pathname}${back.search}`).then((response) => response);
+    const end = (client: { query: (text: string, values: unknown[]) => Promise<unknown> }) => client.query("update subscriptions set status = 'canceled', stopped_at = now() where account_id = $1", [maya.accountId]);
+    const claimNow = async () => {
+      await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, post!.id));
+      return publishPost(deps, post!.id);
+    };
+    const settle = () => settlePlanPosts({ db: handle.db, queue, billing: networks.billing! }, maya.accountId);
+    return { maya, x, post: post!, read, land, end, claimNow, settle, sent: () => stand.posts.filter((one) => one.text === text).length };
+  }
+
+  /** Waits until a backend of this database waits on a row another transaction holds. */
+  async function waitingOnARow() {
+    for (let tries = 0; tries < 200; tries += 1) {
+      // A wait for a row of `social_accounts` shows as a tuple lock on it, or as a wait for the transaction that holds the row.
+      const result = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_locks where not granted and pid in (select pid from pg_stat_activity where datname = current_database()) and (locktype = 'transactionid' or (locktype = 'tuple' and relation = 'social_accounts'::regclass))");
+      if (result.rows[0]!.waiting > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('Nothing waited on a row.');
+  }
+
+  it('a reconnect that read the plan as paid, then the plan ends and is settled, then the reconnect schedules the post: the claim holds it, and nothing is sent', async () => {
+    const { x, read, land, end, claimNow, settle, sent } = await heldThenPlanBack('reconnect read the plan as paid');
+    const client = await handle.pool.connect();
+    let landing: ReturnType<typeof land> | undefined;
+    try {
+      // The reconnect has read the plan (paid) and waits for the social account's row, held here.
+      await client.query('begin');
+      await client.query('select 1 from social_accounts where id = $1 for update', [x.id]);
+      landing = land();
+      await waitingOnARow();
+      // The plan ends meanwhile, and its settle runs: the post waits for a reconnect, not for the plan, so nothing changes.
+      await end(handle.pool);
+      expect(await settle()).toEqual({ released: 0, held: 0 });
+      expect(await read()).toBe('on_hold:needs_reconnecting');
+      await client.query('commit');
+      expectStatus(await landing, 303);
+    } finally {
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+      await landing?.catch(() => undefined);
+    }
+    // Scheduled by the reconnect, on Free (it shows so until its time); the claim asks the plan and holds it.
+    expect(await read()).toBe('scheduled:null');
+    expect(await claimNow()).toBe('on_hold');
+    expect(await read()).toBe('on_hold:needs_plan');
+    expect(sent()).toBe(0);
+  });
+
+  it("a reconnect that lands while the ended plan's settle waits for the plan's lock: the settle then holds the post the reconnect scheduled, ahead of its time", async () => {
+    const { maya, read, land, end, claimNow, settle, sent } = await heldThenPlanBack('reconnect before the settle');
+    await end(handle.pool);
+    const client = await handle.pool.connect();
+    let settling: ReturnType<typeof settle> | undefined;
+    try {
+      await client.query('begin');
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+      settling = settle();
+      await waitingOnPlanLock();
+      // The reconnect takes no plan lock: it lands and schedules the post while the settle waits. The settle's wait
+      // must end within the database's 5-second lock timeout, so nothing slow goes between here and the commit.
+      expectStatus(await land(), 303);
+      expect(await read()).toBe('scheduled:null');
+      await client.query('commit');
+      expect(await settling).toEqual({ released: 0, held: 1 });
+    } finally {
+      await client.query('rollback').catch(() => undefined);
+      client.release();
+      await settling?.catch(() => undefined);
+    }
+    expect(await read()).toBe('on_hold:needs_plan');
+    expect(await claimNow()).toBe('skipped');
+    expect(sent()).toBe(0);
+  });
+
+  it("the ended plan's settle arriving while the reconnect holds the post's row yields at once and is tried again: the post is then held, never left scheduled past the plan", async () => {
+    const { read, land, end, claimNow, settle, sent } = await heldThenPlanBack('settle meets the reconnect');
+    await end(handle.pool);
+    // The reconnect is stopped inside its transaction, after it wrote the post's row (scheduled) and before it commits:
+    // at the job it queues for the post.
+    let reached!: () => void;
+    const atTheJob = new Promise<void>((resolve) => (reached = resolve));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const real = queue.schedulePublish.bind(queue);
+    const spy = vi.spyOn(queue, 'schedulePublish').mockImplementation(async (...args: Parameters<typeof real>) => {
+      reached();
+      await gate;
+      return real(...args);
+    });
+    let landing: ReturnType<typeof land> | undefined;
+    try {
+      landing = land();
+      await atTheJob;
+      // The settle never waits for a post's row: it ends this try at once, as a retry for its caller.
+      await expect(settle()).rejects.toMatchObject({ kind: 'retry', message: "an account's post was being changed while its plan was settled" });
+      await expect(settle()).rejects.toBeInstanceOf(ProviderError);
+      // Not committed yet: nobody else sees the reconnect's write.
+      expect(await read()).toBe('on_hold:needs_reconnecting');
+    } finally {
+      open();
+      spy.mockRestore();
+      await landing?.catch(() => undefined);
+    }
+    expectStatus(await landing!, 303);
+    expect(await read()).toBe('scheduled:null');
+    // The caller's next try (the event's job, the sweep) holds it ahead of its time.
+    expect(await settle()).toEqual({ released: 0, held: 1 });
+    expect(await read()).toBe('on_hold:needs_plan');
+    expect(await claimNow()).toBe('skipped');
+    expect(sent()).toBe(0);
+  });
+
   it('a connect racing a smaller plan counts by the new plan: the limits are read again under its lock', async () => {
     const maya = await api.person();
     await onPlans([[maya, undefined]]);
@@ -1341,6 +1573,17 @@ describe('plans through the API and the worker', () => {
     expect(expectStatus(await maya.agent.get(`/api/posts/${post.id}`), 200).body).toMatchObject({ state: 'on_hold', problem: 'needs_plan', planUntil: endsAt.toISOString() });
     const shown = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
     expect(shown.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    // Its row in the Scheduled list and in the Calendar's read says it too, so Change time can name the day from a row.
+    const listed = expectStatus(await maya.agent.get('/api/posts?view=scheduled'), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(listed.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    // And the draft as a save answers it, which the open post's pane then shows.
+    const read = expectStatus(await maya.agent.get(`/api/drafts/${post.draftId}`), 200).body as { revision: number };
+    const saved = expectStatus(await maya.agent.patch(`/api/drafts/${post.draftId}`).set('x-builtiz-client', 'web').send({ revision: read.revision, title: 'A new title' }), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(saved.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    const chosen = expectStatus(await maya.agent.put(`/api/drafts/${post.draftId}/social-accounts`).set('x-builtiz-client', 'web').send({ socialAccountIds: [x.id] }), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(chosen.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
+    const range = expectStatus(await maya.agent.get(`/api/posts?from=${encodeURIComponent(new Date(Date.now() - DAY).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 40 * DAY).toISOString())}`), 200).body as { posts: Array<{ id: string; planUntil?: string }> };
+    expect(range.posts.find((one) => one.id === post.id)?.planUntil).toBe(endsAt.toISOString());
     // On a plan with no X, no day: no X posts come back when that month ends.
     await onPlans([[maya, 'free']]);
     await handle.db.update(subscriptions).set({ status: 'canceled', stoppedAt: new Date(Date.now() - DAY) }).where(eq(subscriptions.accountId, maya.accountId));

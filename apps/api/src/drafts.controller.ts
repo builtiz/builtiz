@@ -18,7 +18,8 @@ import {
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
-import { SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import { DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import type { MediaChange, MediaChoiceChange } from './media/draft-media.js';
 import { refusalSentence } from './networks/schedule-checks.js';
 import { chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
 import { characters, isStorableText } from './draft-input.js';
@@ -51,6 +52,51 @@ function parseVersions(value: unknown): VersionChange | undefined {
     versions[network as SocialNetwork] = text;
   }
   return versions;
+}
+
+/** Reads `media`: the draft's images in order, each with its description. */
+function parseMedia(value: unknown): MediaChange | undefined {
+  if (value === undefined) return undefined;
+  const unread = () => new BadRequestException('Builtiz couldn\'t read the images. Send `media` as a list like `[{ "id": "…", "description": "…" }]`. Nothing was saved.');
+  if (!Array.isArray(value)) throw unread();
+  if (value.length > DRAFT_MEDIA_MAX) throw new BadRequestException(`A draft can have at most ${DRAFT_MEDIA_MAX} images. Nothing was saved.`);
+  const images: MediaChange = [];
+  for (const one of value) {
+    if (typeof one !== 'object' || one === null) throw unread();
+    const { id, description } = one as Record<string, unknown>;
+    if (typeof id !== 'string' || !UUID.test(id) || !isStorableText(description)) throw unread();
+    if (characters(description) > MEDIA_DESCRIPTION_MAX) throw new BadRequestException(`An image description can have at most ${MEDIA_DESCRIPTION_MAX.toLocaleString('en-US')} characters. Nothing was saved.`);
+    if (images.some((image) => image.id === id.toLowerCase())) throw new BadRequestException('An image can be on a draft once. Nothing was saved.');
+    images.push({ id: id.toLowerCase(), description });
+  }
+  return images;
+}
+
+/** Reads `mediaChoices`: per network, only some images, the words alone, or `null` for the first images it takes. */
+function parseMediaChoices(value: unknown): MediaChoiceChange | undefined {
+  if (value === undefined) return undefined;
+  const send = 'Send `mediaChoices` like `{ "bluesky": { "mode": "chosen", "mediaIds": ["…"] }, "x": { "mode": "none" } }`, or `null` for a network\'s first images.';
+  const unread = () => new BadRequestException(`Builtiz couldn't read the image choices. ${send} Nothing was saved.`);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw unread();
+  const choices: MediaChoiceChange = {};
+  for (const [network, choice] of Object.entries(value)) {
+    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network)) throw new BadRequestException(`Builtiz has no network called ${JSON.stringify(network.slice(0, 40))}. ${send} Nothing was saved.`);
+    if (choice === null) {
+      choices[network as SocialNetwork] = null;
+      continue;
+    }
+    if (typeof choice !== 'object' || Array.isArray(choice)) throw unread();
+    const { mode, mediaIds } = choice as Record<string, unknown>;
+    if (mode === 'none') choices[network as SocialNetwork] = { mode: 'none' };
+    // `first` is what a network with no choice does: the choice is removed, and the draft answers none for it.
+    else if (mode === 'first') choices[network as SocialNetwork] = null;
+    else if (mode === 'chosen') {
+      if (!Array.isArray(mediaIds) || mediaIds.length > DRAFT_MEDIA_MAX || !mediaIds.every((id) => typeof id === 'string' && UUID.test(id))) throw unread();
+      if (mediaIds.length === 0) throw new BadRequestException('Choose at least one image, or post the words alone. Nothing was saved.');
+      choices[network as SocialNetwork] = { mode: 'chosen', mediaIds: (mediaIds as string[]).map((id) => id.toLowerCase()) };
+    } else throw unread();
+  }
+  return choices;
 }
 
 /** Reads `title` and `text` from a request. Both are optional; a wrong type or an over-long value is refused. */
@@ -128,7 +174,11 @@ export class DraftsController {
   async read(@Req() request: object, @Param('id') id: string): Promise<Draft> {
     const draft = UUID.test(id) ? await readDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
-    // A post held for a plan says the day its plan month ends (`Post.planUntil`).
+    return this.shown(request, draft);
+  }
+
+  /** The draft as every answer shows it: a post held for a plan says the day its plan month ends (`Post.planUntil`). */
+  private async shown(request: object, draft: Draft): Promise<Draft> {
     return { ...draft, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), draft.posts) };
   }
 
@@ -137,6 +187,8 @@ export class DraftsController {
   async update(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Draft> {
     const { fields, title, text } = parseContent(body);
     const versions = parseVersions(fields.versions);
+    const media = parseMedia(fields.media);
+    const mediaChoices = parseMediaChoices(fields.mediaChoices);
     const { revision } = fields;
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1 || revision > REVISION_MAX) {
       throw new BadRequestException(
@@ -149,14 +201,17 @@ export class DraftsController {
       ...(title !== undefined ? { title } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(versions !== undefined ? { versions } : {}),
+      ...(media !== undefined ? { media } : {}),
+      ...(mediaChoices !== undefined ? { mediaChoices } : {}),
     });
     if (result.kind === 'not_found') throw notFound();
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.${result.more ? ` ${result.more}` : ''}`);
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(
         'This draft was changed somewhere else after you opened it. Your changes were not saved. Read the draft again, then save.',
       );
     }
-    return result.draft;
+    return this.shown(request, result.draft);
   }
 
   /**
@@ -173,7 +228,7 @@ export class DraftsController {
     const result = await chooseSocialAccounts(this.db, currentAccount(request), id.toLowerCase(), (ids as string[]).map((value) => value.toLowerCase()));
     if (result.kind === 'not_found') throw notFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was saved.'));
-    return result.draft;
+    return this.shown(request, result.draft);
   }
 
   /** Undoes a delete: the draft is back in the list as it was. */
@@ -182,7 +237,7 @@ export class DraftsController {
   async restore(@Req() request: object, @Param('id') id: string): Promise<Draft> {
     const draft = UUID.test(id) ? await restoreDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
-    return draft;
+    return this.shown(request, draft);
   }
 
   @Delete(':id')

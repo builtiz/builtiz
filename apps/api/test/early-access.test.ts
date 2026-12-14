@@ -139,6 +139,15 @@ describe('refusing what is not an email address', () => {
     expect(await rows()).toHaveLength(0);
   });
 
+  it('through the proxy with no caller named, the caller\'s count is skipped: the proxy\'s address is everyone\'s', async () => {
+    const unnamed = (email: string) => request(api.app.getHttpServer()).post('/api/early-access').set('x-builtiz-proxy-secret', SECRET).set('origin', api.config.appUrl).send({ email });
+    for (let n = 0; n <= EARLY_ACCESS_LIMITS.perAddress; n += 1) expect((await unnamed(`maya-${n}@example.com`)).status).toBe(200);
+    // A named caller is still counted, and cannot switch it off by sending the mark.
+    const named = (email: string) => unnamed(email).set('x-builtiz-client-ip', '203.0.113.30').set('x-builtiz-address-unnamed', '1');
+    for (let n = 0; n < EARLY_ACCESS_LIMITS.perAddress; n += 1) expect((await named(`noor-${n}@example.com`)).status).toBe(200);
+    expect((await named('noor-last@example.com')).status).toBe(429);
+  });
+
   it('is refused without the proxy, like every route on the hosted copy', async () => {
     const answer = await request(api.app.getHttpServer()).post('/api/early-access').send({ email: 'maya@example.com' });
     expect(answer.status).toBe(403);

@@ -193,7 +193,7 @@ describe('when the sign-in check itself fails', () => {
     const context = { switchToHttp: () => ({ getRequest: () => ({ method: 'GET', path: '/api/drafts', headers: {} }), getResponse: () => ({ append: () => undefined }) }) };
     await expect(guard.canActivate(context as never)).rejects.toMatchObject({
       status: 503,
-      message: 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.',
+      message: "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.",
     });
     await person.agent.get('/api/me').expect(200);
   });

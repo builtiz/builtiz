@@ -484,12 +484,19 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };
         }
       }
-      if (outcome.kind !== 'rejected') return outcome;
+      if (outcome.kind === 'unknown') return outcome;
       // A refusal of a container that is published after all (a second publish, which Meta does not document): the
       // engine's check settles it as posted, never as failed.
       // Refused when the container reads clearly as not published, or is gone; a published or unreadable one is unclear.
+      // A limit is read the same way (audit, 13 Dec): "limited" puts the post back to Scheduled as unsent, where Move
+      // to drafts and Schedule again would send it a second time under a new key. So it is a limit only when the
+      // container says it was not published. That Threads stores a post and still answers a limit is not seen, only
+      // not ruled out. "Not ready" (9007) and a refused sign-in are read the same way (review, 13 Dec): both leave the
+      // post as unsent too. A sign-in refused at the read as well is the same answer twice, so it stands and the post
+      // waits for the person to reconnect.
       try {
         const read = await statusOf(ctx, containerId);
+        if (outcome.kind === 'auth' && 'kind' in read && read.kind === 'auth') return outcome;
         if ('kind' in read || read.status === 'PUBLISHED') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : read.status.toLowerCase()}` };
       } catch {
         return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };

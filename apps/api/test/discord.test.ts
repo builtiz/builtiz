@@ -184,7 +184,7 @@ describe('connecting Discord', () => {
     const person = await api.person();
     const [row] = await handle.db
       .insert(socialAccounts)
-      .values({ accountId: person.accountId, network: 'bluesky', networkAccountId: 'did:plc:abc', handle: 'maya.bsky.social', name: 'Maya' })
+      .values({ accountId: person.accountId, network: 'bluesky', networkAccountId: 'did:plc:abc', handle: 'maya.example', name: 'Maya' })
       .returning();
     expectStatus(await person.agent.put(`/api/social-accounts/${row!.id}/name`).send({ name: 'Other' }), 404);
   });

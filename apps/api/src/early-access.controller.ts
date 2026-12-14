@@ -1,3 +1,4 @@
+import { ADDRESS_UNNAMED_HEADER } from './request-limit.js';
 import { BadRequestException, Body, Controller, HttpCode, HttpException, HttpStatus, Inject, Post, Req, Res } from '@nestjs/common';
 import { earlyAccessEmail, type EarlyAccessSaved } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
@@ -37,7 +38,10 @@ export class EarlyAccessController {
   async save(@Req() request: HttpRequest, @Res({ passthrough: true }) response: HttpResponse, @Body() body: unknown): Promise<EarlyAccessSaved> {
     // Set for every call before the routes (app.module.ts): the proxy's word for the caller, else the connection's.
     const caller = request.headers[CLIENT_ADDRESS_HEADER];
-    const mine = await countCaller(this.db, typeof caller === 'string' ? caller : '', this.config.secret);
+    // Through the proxy with no caller named, the address is the proxy's own and everyone's: not counted
+    // (request-limit.ts). Everyone's count below still holds.
+    const unnamed = request.headers[ADDRESS_UNNAMED_HEADER] !== undefined;
+    const mine = unnamed ? ({ allowed: true } as const) : await countCaller(this.db, typeof caller === 'string' ? caller : '', this.config.secret);
     if (!mine.allowed) refuse(response, mine, 'Builtiz got too many email addresses from here. Yours was not saved. Try again in 1 hour.');
     const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const email = earlyAccessEmail(fields.email);

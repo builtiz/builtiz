@@ -1,5 +1,6 @@
 import type { Post } from '@builtiz/db';
 import { SendError } from './http-client.js';
+import type { TestNetworkPrepared } from './networks/network-router.js';
 import type { NetworkAdapter } from './publisher.js';
 
 /**
@@ -12,8 +13,11 @@ export type FakeStep = 'ok' | 'not_sent' | 'rejected' | 'lost_reply' | 'unknown_
 /** Stands in for X, LinkedIn and Bluesky in tests, in the same process. Checks are exact, like Bluesky's. */
 export class FakeNetwork implements NetworkAdapter {
   readonly name = 'fake';
-  /** Every post the network stored, in order. */
-  readonly published: Array<{ postId: string; at: Date }> = [];
+  /**
+   * Every post the network stored, in order. `images`: what it was given of a post with images, in the post's
+   * order (the file's id, its description and its size, never its bytes: this lives in the worker's memory).
+   */
+  readonly published: Array<{ postId: string; at: Date; images?: Array<{ id: string; description: string; contentType: string; bytes: number }> }> = [];
   calls = 0;
   private readonly script: FakeStep[] = [];
   private failingReads = 0;
@@ -34,10 +38,13 @@ export class FakeNetwork implements NetworkAdapter {
     return this.published.filter((p) => p.postId === postId).length;
   }
 
-  async publish(post: Post): Promise<{ externalId: string }> {
+  async publish(post: Post, _signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string }> {
     this.calls += 1;
     const step = this.script.shift() ?? 'ok';
-    const store = () => this.published.push({ postId: post.id, at: new Date() });
+    // The images the engine read and checked for this post (network-router.ts, `prepare`), when it has any.
+    const media = (prepared as Partial<TestNetworkPrepared> | undefined)?.media;
+    const images = media?.map((image) => ({ id: image.id, description: image.description, contentType: image.contentType, bytes: image.bytes?.length ?? 0 }));
+    const store = () => this.published.push({ postId: post.id, at: new Date(), ...(images?.length ? { images } : {}) });
     switch (step) {
       case 'ok':
         store();

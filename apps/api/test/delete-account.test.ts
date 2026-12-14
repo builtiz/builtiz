@@ -29,6 +29,11 @@ const TABLES: Record<string, string | null> = {
   draft_texts: 'select count(*) from draft_texts t join drafts d on d.id = t.draft_id where d.account_id = $1',
   draft_versions: 'select count(*) from draft_versions v join drafts d on d.id = v.draft_id where d.account_id = $1',
   draft_social_accounts: 'select count(*) from draft_social_accounts x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  media: 'select count(*) from media where account_id = $1',
+  draft_media: 'select count(*) from draft_media x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  draft_media_choices: 'select count(*) from draft_media_choices x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  draft_media_networks: 'select count(*) from draft_media_networks x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  post_media: 'select count(*) from post_media x join posts p on p.id = x.post_id where p.account_id = $1',
   posts: 'select count(*) from posts where account_id = $1',
   publish_attempts: 'select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = $1',
   social_accounts: 'select count(*) from social_accounts where account_id = $1',
@@ -60,6 +65,10 @@ const TABLES: Record<string, string | null> = {
   // Neither names an account or email, so a deletion cannot find one person's rows there.
   auth_rate_limits: null,
   early_access_limits: null,
+  // Counts of calls (call-limit.ts): a key holds an account's or an assistant's id (random, and the log of deletions
+  // keeps a deleted account's id anyway), or an HMAC of a caller's address or of an address a sign-in email went to, with a number.
+  // No email as written, no content; a row is deleted two days after its window began, an email's an hour after.
+  call_limits: null,
   // Builtiz's own: when its background jobs ran, its app at each Mastodon server, and servers it holds posts for.
   job_runs: null,
   server_apps: null,
@@ -69,6 +78,9 @@ const TABLES: Record<string, string | null> = {
   // Each webhook the payment provider sent: kept, its account emptied (`on delete set null`), with no payload or
   // person data, so the record of what was received stands. The test below checks the account is gone from it.
   billing_events: null,
+  // Stored files still to remove from storage: a key each, and nothing of a person. A deleted account's files are
+  // written here by the deletion itself (the test below checks them).
+  storage_deletions: null,
 };
 
 let handle: DbHandle;
@@ -89,7 +101,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await forgetEveryone(handle);
-  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${serverApps}, ${earlyAccessSignups}, ${deletedAccounts} cascade`);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${serverApps}, ${earlyAccessSignups}, ${deletedAccounts}, storage_deletions cascade`);
   vi.restoreAllMocks();
 });
 afterAll(async () => {
@@ -158,6 +170,13 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await schedulePost(person, { text: 'Second post.', publishAt: new Date(Date.now() + 7_200_000) });
   const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, person.accountId)).limit(1);
   await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome) values ($1, 'done', 'posted')`, [post!.id]);
+  // Two images: one stored and on the draft (chosen for Bluesky) and on a post, one whose upload never finished.
+  const stored = await handle.pool.query(`insert into media (account_id, content_type, bytes, width, height, etag, storage_key, received_at, uploaded_at) values ($1, 'image/jpeg', 10, 1, 1, 'e', $2, now(), now()) returning id`, [person.accountId, `images/${randomUUID()}.jpg`]);
+  await handle.pool.query(`insert into media (account_id) values ($1)`, [person.accountId]);
+  await handle.pool.query(`insert into draft_media (draft_id, media_id, position) values ($1, $2, 0)`, [draft.body.id, stored.rows[0].id]);
+  await handle.pool.query(`insert into draft_media_choices (draft_id, network, mode) values ($1, 'bluesky', 'chosen')`, [draft.body.id]);
+  await handle.pool.query(`insert into draft_media_networks (draft_id, network, media_id) values ($1, 'bluesky', $2)`, [draft.body.id, stored.rows[0].id]);
+  await handle.pool.query(`insert into post_media (post_id, media_id, position) values ($1, $2, 0)`, [post!.id, stored.rows[0].id]);
   await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
   await handle.db.insert(connectStarts).values({ accountId: person.accountId, network: 'linkedin', stateHash: randomUUID() });
   await handle.pool.query(
@@ -200,16 +219,25 @@ describe('delete-account', () => {
     for (const [table, count] of Object.entries(adaBefore)) expect(count, table).toBeGreaterThan(0);
     const signOut = vi.spyOn(networks.connectors.bluesky, 'signOut');
     const totalBefore = await totals();
+    const adaFiles = (await handle.pool.query(`select 'uploads/' || id::text as key from media where account_id = $1 union all select storage_key from media where account_id = $1 and storage_key is not null`, [ada.accountId])).rows.map((row: { key: string }) => row.key);
+    expect(adaFiles).toHaveLength(3);
+
+    // The dry run marks no file.
+    await deleteAccount(handle.db, networks, ada.email, { confirm: false });
+    expect((await handle.pool.query('select count(*) from storage_deletions')).rows[0].count).toBe('0');
 
     const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
 
     expect(report.kind).toBe('deleted');
     if (report.kind !== 'deleted') return;
     expect(report.accountId).toBe(ada.accountId);
+    // Ada's stored files, and no one else's, are written down to be removed from storage.
+    const marked = (await handle.pool.query('select storage_key from storage_deletions')).rows.map((row: { storage_key: string }) => row.storage_key);
+    expect(marked.sort()).toEqual(adaFiles.sort());
     // Each whole table lost exactly Ada's rows, and the tables that hold no one's rows did not change.
     const totalAfter = await totals();
     for (const table of Object.keys(TABLES)) {
-      const expected = table === 'deleted_accounts' ? 1 : TABLES[table] ? -(adaBefore[table] ?? 0) : 0;
+      const expected = table === 'deleted_accounts' ? 1 : table === 'storage_deletions' ? adaFiles.length : TABLES[table] ? -(adaBefore[table] ?? 0) : 0;
       expect(totalAfter[table]! - totalBefore[table]!, table).toBe(expected);
     }
     // The report counts what went, table by table, and names nothing else.

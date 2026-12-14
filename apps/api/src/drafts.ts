@@ -3,6 +3,7 @@ import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, 
 import type { Refusal } from './networks/schedule-checks.js';
 import { readForNewPost } from './networks/social-accounts.js';
 import { notConnected, readPostsOfDraft, refuseTwoOnOne } from './posts.js';
+import { DraftRefused, readDraftMedia, readMediaChoices, saveDraftMedia, type MediaChange, type MediaChoiceChange } from './media/draft-media.js';
 import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 
 export type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
@@ -42,6 +43,7 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     .innerJoin(socialAccounts, eq(socialAccounts.id, draftSocialAccounts.socialAccountId))
     .where(and(eq(draftSocialAccounts.draftId, id), ne(socialAccounts.status, 'disconnected')))
     .orderBy(asc(draftSocialAccounts.createdAt), asc(draftSocialAccounts.socialAccountId));
+  const images = await readDraftMedia(db, id);
   return {
     id: row.id,
     title: row.title,
@@ -52,6 +54,8 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     posts: await readPostsOfDraft(db, accountId, id),
+    media: images,
+    mediaChoices: images.length > 0 ? await readMediaChoices(db, id, images.map((image) => image.id)) : {},
   };
 }
 
@@ -186,7 +190,9 @@ export type SaveResult =
   | { kind: 'saved'; draft: Draft }
   | { kind: 'not_found' }
   /** The draft was saved by someone else after the caller read it. Nothing was changed. */
-  | { kind: 'changed_elsewhere' };
+  | { kind: 'changed_elsewhere' }
+  /** An image or a choice the save named cannot be used (not ready, deleted, not on the draft). Nothing was changed. */
+  | { kind: 'refused'; reason: string; more?: string };
 
 /**
  * Saves a change only if the draft is still at the revision the caller read.
@@ -201,10 +207,16 @@ export async function saveDraft(
   /** `versions`: a network's own words; `null` removes them, so the network posts the shared words again. */
   change: DraftChange,
 ): Promise<SaveResult> {
-  return inTransaction(db, async ({ db: tx }) => saveDraftIn(tx, accountId, id, change));
+  try {
+    return await inTransaction(db, async ({ db: tx }) => saveDraftIn(tx, accountId, id, change));
+  } catch (error) {
+    // Everything the save wrote is undone with its transaction.
+    if (error instanceof DraftRefused) return { kind: 'refused', reason: error.reason, ...(error.more ? { more: error.more } : {}) };
+    throw error;
+  }
 }
 
-/** A change to a draft's words, named by the revision it is made on. */
+/** A change to a draft's words and images, named by the revision it is made on. */
 export type DraftChange = {
   title?: string;
   text?: string;
@@ -212,10 +224,17 @@ export type DraftChange = {
   revision: number;
   /** An AI assistant's proposed time (`null` removes it). Saved with the words, at the same revision. */
   proposedPublishAt?: Date | null;
+  /** The draft's images, in order: the list replaces the one before. Left out: the images stay as they are. */
+  media?: MediaChange;
+  /** How a network takes the images; `null` goes back to the first ones it can take. */
+  mediaChoices?: MediaChoiceChange;
 };
 
-/** `saveDraft` inside a transaction the caller holds. */
-export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string, change: DraftChange): Promise<SaveResult> {
+/**
+ * `saveDraft` inside a transaction the caller holds. A save that names `media` or `mediaChoices` can throw
+ * `DraftRefused`, which must undo the caller's transaction (`saveDraft` does); no other caller sends them.
+ */
+export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string, change: DraftChange): Promise<Exclude<SaveResult, { kind: 'refused' }>> {
   {
     const [row] = await tx
       .update(drafts)
@@ -249,6 +268,7 @@ export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string,
           .onConflictDoUpdate({ target: [draftVersions.draftId, draftVersions.network], set: { text } });
       }
     }
+    if (change.media !== undefined || change.mediaChoices !== undefined) await saveDraftMedia(tx, accountId, id, change.media, change.mediaChoices);
     const draft = await readDraft(tx, accountId, id);
     if (!draft) throw new Error('The saved draft could not be read back.');
     return { kind: 'saved', draft };
