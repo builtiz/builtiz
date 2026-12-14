@@ -99,8 +99,8 @@ export default function PrivacyPage() {
                 {mastodon ? (
                   <li>
                     Mastodon: your Mastodon address, display name, picture and account ID. Also the sign-in Mastodon gives Builtiz when you allow it
-                    there. That sign-in lets Builtiz read those details, read your newest posts and post as you, and nothing more. Builtiz reads only
-                    your newest posts, to check that a post it sent arrived. To let you connect, Builtiz registers itself as an app on Mastodon. It does
+                    there. That sign-in lets Builtiz read those details and your newest posts, and post as you, with your images. It allows
+                    nothing more. Builtiz reads only your newest posts, to check that a post it sent arrived. To let you connect, Builtiz registers itself as an app on Mastodon. It does
                     so once for each part after the last @, such as mastodon.social. It keeps that app's details, which name Builtiz, not you.
                   </li>
                 ) : null}
