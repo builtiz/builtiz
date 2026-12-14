@@ -6,7 +6,7 @@
  * Kept in `draft_network_details.details` and copied to `posts.network_details` at approval, with the names below
  * (docs/research/2026-12-14-editor/design.md, "Data, in plain words").
  */
-import { TIKTOK_PHOTO_TITLE_MAX } from './rules.js';
+import { TIKTOK_PHOTO_TITLE_MAX } from './rules.ts';
 
 /** TikTok's own values for who can see a post. */
 export const TIKTOK_VISIBILITIES = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'] as const;
