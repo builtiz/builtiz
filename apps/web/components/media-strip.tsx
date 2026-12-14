@@ -101,8 +101,9 @@ export function MediaStrip({
   // On a touch screen a tile is 96 px, so its 44 px × keeps to the corner and a tap on the middle opens the image.
   const tile = phone ? 'size-[72px] pointer-coarse:size-24' : 'size-[88px] pointer-coarse:size-24';
   const images = ticks ? RULES[network].images : undefined;
-  // Ticked as many as the network takes: the others cannot be ticked, and the reason is written under the strip.
-  const full = ticks && editable && !canTick && images !== undefined && media.some((image) => !going?.has(image.id)) ? `${RULES[network].name} takes ${images.max} images. Untick one first.` : null;
+  // Ticked as many as the network takes: the others cannot be ticked, and what to do is written under the strip (the
+  // composer's line under it already says how many the network takes).
+  const full = ticks && editable && !canTick && images !== undefined && media.some((image) => !going?.has(image.id)) ? 'Untick one to choose another.' : null;
   const addTile =
     editable && !ticks && room > 0 ? (
       <button
