@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import type { VideoConverter, VideoFacts } from './video.js';
+import { VIDEO_MAX_DURATION_MS } from '@builtiz/contracts';
+import { VideoRefused, type VideoConverter, type VideoFacts } from './video.js';
 
 /**
  * FFmpeg on the worker (Register 13 Dec 2026, 12): reads a video's facts with `ffprobe` and converts it with
@@ -23,6 +24,17 @@ const FPS_MAX = 60;
 const PROBE_MS = 30_000;
 /** Stays under the video queue's one-hour ceiling, so the run ends here, in words, rather than being cut. */
 const CONVERT_MS = 55 * 60_000;
+/**
+ * The most pixels a picture of a video may have: a phone's 4K (3,840 by 2,160) and a little more. Larger is refused
+ * before anything is decoded, so a crafted file cannot take the worker's memory or hours of its time.
+ */
+export const VIDEO_MAX_PIXELS = 4096 * 2304;
+/**
+ * The stored file is cut at Builtiz's longest length (a container can say it is shorter than it is) and at a size
+ * no real conversion reaches (8 Mb/s for 10 minutes is 600 MB), so neither its time nor its size can run away.
+ */
+const OUTPUT_SECONDS_MAX = VIDEO_MAX_DURATION_MS / 1000 + 1;
+const OUTPUT_BYTES_MAX = 1_500_000_000;
 
 interface Probed {
   durationMs: number;
@@ -36,11 +48,12 @@ interface Probed {
   audio: string | null;
 }
 
-type Run = { code: number | null; out: string; err: string };
+type Run = { code: number | null; out: string; err: string; timedOut: boolean };
 
 function run(program: string, args: string[], ms: number, signal?: AbortSignal): Promise<Run> {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    // Nothing of the worker's environment (the keys that open people's sign-ins among it) reaches FFmpeg.
+    const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } });
     let out = '';
     let err = '';
     child.stdout.on('data', (part: Buffer) => {
@@ -49,9 +62,15 @@ function run(program: string, args: string[], ms: number, signal?: AbortSignal):
     child.stderr.on('data', (part: Buffer) => {
       if (err.length < 10_000) err += part.toString();
     });
+    let timedOut = false;
     const stop = () => child.kill('SIGKILL');
-    const timer = setTimeout(stop, ms);
-    signal?.addEventListener('abort', stop, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, ms);
+    // A run stopped before it began is stopped at once: an abort already sent never fires again.
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
     child.on('error', (error) => {
       clearTimeout(timer);
       reject(error);
@@ -59,7 +78,7 @@ function run(program: string, args: string[], ms: number, signal?: AbortSignal):
     child.on('close', (code) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', stop);
-      resolve({ code, out, err });
+      resolve({ code, out, err, timedOut });
     });
   });
 }
@@ -116,11 +135,13 @@ export function ffmpegConverter(): VideoConverter {
     name: 'ffmpeg',
     async probe(path, signal) {
       const facts = await probed(path, signal);
+      if (facts && facts.width * facts.height > VIDEO_MAX_PIXELS) throw new VideoRefused('too_many_pixels');
       return facts ? shown(facts) : null;
     },
     async convert(input, output, _facts, signal) {
       const facts = await probed(input, signal);
       if (!facts) throw new Error('the video could not be read again');
+      if (facts.width * facts.height > VIDEO_MAX_PIXELS) throw new VideoRefused('too_many_pixels');
       const keep = ['-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn'];
       const convert = storable(facts)
         ? ['-c', 'copy']
@@ -130,7 +151,9 @@ export function ffmpegConverter(): VideoConverter {
             ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-profile:v', 'high', '-threads', '1'],
             ...['-c:a', 'aac', '-b:a', '128k', '-ac', '2'],
           ];
-      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-i', input, ...keep, ...convert, '-movflags', '+faststart', '-f', 'mp4', output], CONVERT_MS, signal);
+      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-i', input, ...keep, ...convert, '-t', String(OUTPUT_SECONDS_MAX), '-fs', String(OUTPUT_BYTES_MAX), '-movflags', '+faststart', '-f', 'mp4', output], CONVERT_MS, signal);
+      // Converting it would take longer than Builtiz gives one video: trying again would take as long.
+      if (result.timedOut) throw new VideoRefused('video_too_slow');
       if (result.code !== 0) throw new Error(`ffmpeg stopped (${result.code ?? 'killed'}): ${result.err.trim().slice(0, 300)}`);
       const made = await probed(output, signal);
       if (!made) throw new Error('the converted video could not be read');

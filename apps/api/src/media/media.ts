@@ -80,6 +80,21 @@ export async function readMedia(db: Reader, accountId: string, id: string): Prom
 
 /** How many uploads one account can have open (started, not yet checked) at once. */
 export const OPEN_UPLOADS_MAX = 40;
+/** And how many of them videos: each can be 1 GB, and storage holds an open upload until the sweep. */
+export const OPEN_VIDEOS_MAX = 3;
+
+/**
+ * Whether a file of `bytes` still fits in its account's 5 GB, beside the files already kept. Run in the transaction
+ * that marks the file kept: the account's row is locked, so files checked at once cannot each see room.
+ */
+export async function fitsInAccount(tx: TxDatabase, accountId: string, id: string, bytes: number): Promise<boolean> {
+  await tx.execute(sql`select 1 from accounts where id = ${accountId} for update`);
+  const [kept] = await tx
+    .select({ bytes: sql<string>`coalesce(sum(${media.bytes}), 0)::text` })
+    .from(media)
+    .where(and(eq(media.accountId, accountId), isNull(media.deletedAt), isNull(media.problem), isNotNull(media.uploadedAt), sql`${media.id} <> ${id}`));
+  return Number(kept?.bytes ?? 0) + bytes <= STORED_BYTES_MAX;
+}
 
 /**
  * The most images Builtiz keeps for one account, whichever comes first: 2,000 files or 5 GB (coordinator's call, 14
@@ -103,13 +118,14 @@ export async function startUpload(db: Database, storage: Storage, accountId: str
     const [counts] = await tx
       .select({
         open: sql<number>`count(*) filter (where ${media.uploadedAt} is null)::int`,
+        openVideos: sql<number>`count(*) filter (where ${media.uploadedAt} is null and ${media.kind} = 'video')::int`,
         kept: sql<number>`count(*)::int`,
         bytes: sql<string>`coalesce(sum(${media.bytes}), 0)::text`,
       })
       .from(media)
       .where(and(eq(media.accountId, accountId), isNull(media.deletedAt), isNull(media.problem)));
     if ((counts?.kept ?? 0) >= STORED_IMAGES_MAX || Number(counts?.bytes ?? 0) + bytes > STORED_BYTES_MAX) return 'full' as const;
-    if ((counts?.open ?? 0) >= OPEN_UPLOADS_MAX) return undefined;
+    if ((counts?.open ?? 0) >= OPEN_UPLOADS_MAX || (video && (counts?.openVideos ?? 0) >= OPEN_VIDEOS_MAX)) return undefined;
     const [created] = await tx.insert(media).values({ accountId, kind: video ? 'video' : 'image' }).returning();
     if (!created) throw new Error('Insert returned no row.');
     return created;
@@ -208,6 +224,7 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
   await db.insert(storageDeletions).values({ storageKey });
   const etag = await storage.put(storageKey, converted.bytes, converted.contentType);
   const kept = await inTransaction(db, async ({ db: tx }) => {
+    if (!(await fitsInAccount(tx, row.accountId, id, converted.bytes.length))) return 'full' as const;
     const stored = await tx
       .update(media)
       .set({ contentType: converted.contentType, bytes: converted.bytes.length, width: converted.width, height: converted.height, etag, storageKey, uploadedAt: sql`now()` })
@@ -224,6 +241,7 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
     if (taken.length === 0) throw new Error('the stored file was swept while it was being checked');
     return true;
   });
+  if (kept === 'full') return refuse(db, storage, id, 'account_full');
   if (!kept) return;
   await db.insert(storageDeletions).values(uploadToRemove(id));
   await storage.remove(uploadKey(id));

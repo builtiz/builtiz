@@ -114,6 +114,14 @@ describe('POST /api/media with a video: an upload in parts', () => {
     expect(await handle.db.select().from(media)).toHaveLength(0);
   });
 
+  it('lets one account have at most 3 videos uploading at once', async () => {
+    for (let i = 0; i < 3; i += 1) await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(201);
+    const refused = await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(429);
+    expect(refused.body.message).toBe('Too many videos are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.');
+    // Images still upload.
+    await me.agent.post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201);
+  });
+
   it('counts a video in the account’s 5 GB', async () => {
     await handle.db.insert(media).values({ accountId: me.accountId, bytes: 5_000_000_000 - 1000, uploadedAt: sql`now()` });
     await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 1001 }).expect(507);
@@ -179,6 +187,22 @@ describe('checking a video on the worker', () => {
       expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem });
       expect(files().has(uploadKey(started.media.id))).toBe(false);
     }
+    expect([...files().keys()].filter((key) => key.startsWith('videos/'))).toHaveLength(0);
+  });
+
+  it('a video the converter cannot finish in time is refused, not tried again', async () => {
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 3000, width: 640, height: 360, refuse: 'video_too_slow' }));
+    await checkVideo(deps(), started.media.id);
+    expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'video_too_slow' });
+  });
+
+  it('refuses a video that no longer fits in the account’s 5 GB once converted, and keeps no file of it', async () => {
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 3000, width: 640, height: 360 }));
+    // Filled meanwhile, by files checked while this one was uploading.
+    await handle.db.insert(media).values({ accountId: me.accountId, bytes: 5_000_000_000 - 10, uploadedAt: sql`now()` });
+    await checkVideo(deps(), started.media.id);
+    expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'account_full' });
+    await removeDeletedFiles({ db: handle.db, storage }, 0);
     expect([...files().keys()].filter((key) => key.startsWith('videos/'))).toHaveLength(0);
   });
 

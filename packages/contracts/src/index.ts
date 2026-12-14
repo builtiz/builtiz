@@ -64,7 +64,7 @@ export const MEDIA_STATES = ['uploading', 'checking', 'ready', 'refused'] as con
 export type MediaState = (typeof MEDIA_STATES)[number];
 
 /** Why a file was refused. The web app has a sentence for each (docs/ui-copy.md). */
-export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing', 'not_a_video', 'video_too_long', 'video_too_short'] as const;
+export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing', 'not_a_video', 'video_too_long', 'video_too_short', 'video_too_slow', 'account_full'] as const;
 export type MediaProblem = (typeof MEDIA_PROBLEMS)[number];
 
 /** The types a browser may upload. What Builtiz stores is a JPEG, a PNG or a GIF. */

@@ -66,7 +66,7 @@ export class MediaController {
     if (started === 'full') {
       throw new HttpException('Your account has 2,000 images or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes an image 30 days after nothing uses it.', 507);
     }
-    if (started === 'too_many') throw new HttpException('Too many images are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.', 429);
+    if (started === 'too_many') throw new HttpException(`Too many ${video ? 'videos' : 'images'} are still uploading. Nothing was uploaded. Wait for them to finish, then add this one again.`, 429);
     return started;
   }
 

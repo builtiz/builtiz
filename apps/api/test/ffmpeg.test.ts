@@ -81,10 +81,43 @@ describe('FFmpeg on the worker', () => {
     expect(facts).toMatchObject({ width: 1080, height: 1920 });
   });
 
+  it('refuses a picture larger than a phone’s 4K before decoding it', async () => {
+    const input = clip('huge.mp4', { seconds: 1, size: '4320x2432' });
+    await expect(converter.probe(input)).rejects.toMatchObject({ problem: 'too_many_pixels' });
+  });
+
   it('stops when the run is stopped', async () => {
     const input = clip('long.mov', { seconds: 20, size: '1280x720', codec: 'libx265', extra: ['-tag:v', 'hvc1'] });
+    const facts = (await converter.probe(input))!;
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 300);
-    await expect(converter.convert(input, at('long-out.mp4'), (await converter.probe(input))!, stop.signal)).rejects.toThrow(/killed/);
+    const started = Date.now();
+    await expect(converter.convert(input, at('long-out.mp4'), facts, stop.signal)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(3000);
+    // One stopped before it began does not run at all.
+    const before = Date.now();
+    await expect(converter.convert(input, at('long-out2.mp4'), facts, AbortSignal.abort())).rejects.toThrow();
+    expect(Date.now() - before).toBeLessThan(1000);
+  });
+});
+
+describe('what FFmpeg is given', () => {
+  it('none of the worker’s environment: the keys that open sign-ins never reach a program reading a person’s file', async () => {
+    // A stand-in ffprobe, first on the PATH, that writes down the environment it was started with.
+    const bin = join(folder, 'bin');
+    await (await import('node:fs/promises')).mkdir(bin);
+    await writeFile(join(bin, 'ffprobe'), `#!/bin/sh\nenv > "${join(folder, 'seen-env')}"\nexit 1\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    process.env.TOKEN_KEYS = 'secret-value-for-the-test';
+    try {
+      expect(await converter.probe(at('a.mp4'))).toBeNull();
+    } finally {
+      process.env.PATH = path;
+      delete process.env.TOKEN_KEYS;
+    }
+    const seen = (await import('node:fs/promises')).readFile(join(folder, 'seen-env'), 'utf8');
+    expect(await seen).toContain('PATH=');
+    expect(await seen).not.toContain('secret-value-for-the-test');
   });
 });

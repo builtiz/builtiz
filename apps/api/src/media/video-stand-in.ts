@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import type { VideoConverter, VideoFacts } from './video.js';
+import type { MediaProblem } from '@builtiz/contracts';
+import { VideoRefused, type VideoConverter, type VideoFacts } from './video.js';
 
 /**
  * A stand-in for FFmpeg, for tests and local runs without it: a "video" is a file that starts with `BUILTIZ-VIDEO `
@@ -14,6 +15,8 @@ export interface StandInFacts {
   height: number;
   /** The conversion fails part way, as a crash or a full disk would. */
   failConvert?: boolean;
+  /** The conversion refuses the video for a reason trying again cannot change (FFmpeg's time limit). */
+  refuse?: MediaProblem;
 }
 
 /** A stand-in video with these facts, padded to `bytes` when given. */
@@ -43,6 +46,7 @@ export function videoStandIn(): VideoConverter {
       const facts = await factsOf(input);
       if (!facts) throw new Error('not a stand-in video');
       if (facts.failConvert) throw new Error('the stand-in conversion failed part way');
+      if (facts.refuse) throw new VideoRefused(facts.refuse);
       await writeFile(output, Buffer.from(`STAND-IN MP4 ${JSON.stringify(facts)}\n`));
       return { durationMs: facts.durationMs, width: facts.width, height: facts.height };
     },

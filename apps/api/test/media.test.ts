@@ -543,3 +543,14 @@ describe('images on a draft', () => {
     await someoneElse.agent.get(`/api/media/${image.id}/file`).expect(404);
   });
 });
+
+describe('the account’s 5 GB, when the check stores a file', () => {
+  it('refuses an image that no longer fits once converted, because others were kept meanwhile, and keeps no file of it', async () => {
+    const sent = await upload(me, await photo());
+    await handle.db.insert(media).values({ accountId: me.accountId, bytes: STORED_BYTES_MAX - 10, uploadedAt: sql`now()` });
+    await checkUpload({ db: handle.db, storage }, sent.id);
+    expect((await http().get(`/api/media/${sent.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'account_full' });
+    await removeDeletedFiles({ db: handle.db, storage }, 0);
+    expect([...files().keys()].filter((key) => key.startsWith('images/'))).toHaveLength(0);
+  });
+});
