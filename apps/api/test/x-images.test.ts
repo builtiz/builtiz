@@ -260,7 +260,7 @@ describe('images on X', () => {
 });
 
 // Until X's price for a post with images is read, X counts it as a post with a link (coordinator's call, 14 Dec 2026,
-// founder to confirm): the 25 a month without a plan, and a plan's posts with links.
+// founder confirmed 14 Dec): the 25 a month without a plan, and a plan's posts with links.
 describe('an X post with images counts as a post with a link', () => {
   let seeded = 0;
   beforeEach(() => {
@@ -325,7 +325,7 @@ describe('an X post with images counts as a post with a link', () => {
   });
 });
 
-// Coordinator's call, 14 Dec 2026 (founder to confirm): X with images is read once more before a post that failed as
+// Coordinator's call, 14 Dec 2026, founder confirmed 14 Dec: X with images is read once more before a post that failed as
 // not found is replaced (`readAgainBeforeNewPost: 'with_images'`), as Mastodon is: a post of images may be listed late.
 describe('a post with images that failed as not found on X', () => {
   async function failedAsNotFound(text: string, list: Array<{ id: string; description: string }>) {

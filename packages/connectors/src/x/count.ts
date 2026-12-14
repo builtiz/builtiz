@@ -70,7 +70,7 @@ function asciiHost(host: string): string | null {
 /**
  * Whether X counts a post among the posts with links: a link in its words, or any image. Whether X bills a post with
  * images as a post with a link ($0.20) or as a plain post is not read yet; until it is, a post with images is counted
- * as one (coordinator's call, 14 Dec 2026, founder to confirm). The one rule every count of X's posts uses.
+ * as one (coordinator's call, 14 Dec 2026, founder confirmed 14 Dec). The one rule every count of X's posts uses.
  */
 export function xCountsAsLinkPost(text: string, imageCount = 0): boolean {
   return imageCount > 0 || xLinks(text).length > 0;
