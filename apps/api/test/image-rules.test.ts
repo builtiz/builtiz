@@ -69,6 +69,19 @@ describe('imageProblems: what stops a network taking a post\'s images', () => {
     expect(imageProblems('test', [image('a'), gif], '')).toEqual([{ kind: 'gif_not_alone' }]);
   });
 
+  it('refuses a photo longer than the network\'s shape allows (Telegram: 20 to 1), with its place; never a GIF, or one of unknown size', () => {
+    expect(imageProblems('telegram', [image('a', { width: 2000, height: 100 })], '')).toEqual([]);
+    expect(imageProblems('telegram', [image('a', { width: 800, height: 600 }), image('b', { width: 100, height: 2001 })], '')).toEqual([{ kind: 'shape_not_taken', position: 2, max: 20 }]);
+    expect(imageProblems('telegram', [image('g', { contentType: 'image/gif', width: 4000, height: 100 })], '')).toEqual([]);
+    expect(imageProblems('telegram', [image('a')], '')).toEqual([]);
+    expect(imageProblems('discord', [image('a', { width: 4000, height: 100 })], '')).toEqual([]);
+  });
+
+  it('counts a Telegram caption with images at 1,024, as Telegram counts (UTF-16 units)', () => {
+    expect(imageProblems('telegram', [image('a')], 'x'.repeat(1024))).toEqual([]);
+    expect(imageProblems('telegram', [image('a')], '🚀'.repeat(513))).toEqual([{ kind: 'text_too_long', max: 1024, length: 1026 }]);
+  });
+
   it('counts the words against the shorter limit a post with images has', () => {
     expect(imageProblems('test', [image('a')], 'x'.repeat(200))).toEqual([]);
     expect(imageProblems('test', [image('a')], 'x'.repeat(201))).toEqual([{ kind: 'text_too_long', max: 200, length: 201 }]);

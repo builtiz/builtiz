@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
+import { randomUUID } from 'node:crypto';
+import { connectors as realConnectors, type Connector, type Content, type ContentMedia, type Outcome } from '@builtiz/connectors';
 import { startDiscordStandIn, type DiscordChannel, type DiscordStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -51,11 +53,81 @@ async function discordHarness(): Promise<Harness> {
     creates: () => stand.sends,
     refreshes: () => refreshes,
     records: ({ text }) => stand.messagesIn(channel.channelId, text),
+    images: {
+      inCreate: true,
+      uploads: () => stand.messages.reduce((sum, message) => sum + message.files.length, 0),
+      descriptions: ({ text }) => stand.messages.find((message) => message.channelId === channel.channelId && message.content === text)?.files.map((file) => file.description ?? ''),
+      refuseNextImage: () => stand.next('file_too_big'),
+    },
     close: () => stand.close(),
   };
 }
 
-describeConnector('Discord', discordHarness);
+describeConnector('Discord', discordHarness, { images: true });
+
+describe('Discord images, against the stand-in', () => {
+  let dc: DiscordStandIn;
+  let channel: DiscordChannel;
+  let send: (content: Content) => Promise<Outcome>;
+
+  beforeAll(async () => {
+    dc = await startDiscordStandIn();
+    channel = dc.addChannel('images');
+    const real = realConnectors({ discord: { clientId: dc.clientId, clientSecret: dc.clientSecret, authUrl: dc.url, apiUrl: dc.url } }).discord;
+    const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+    const verifier = 'images-verifier-0123456789-0123456789-0123456789';
+    const page = await fetch(real.signInAddress!({ state: 'images-state-0123456789', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url') }), { redirect: 'manual' });
+    const connection = await real.finishConnect!({ code: new URL(page.headers.get('location')!).searchParams.get('code')!, returnTo, codeVerifier: verifier }, base);
+    const ctx = { ...base, account: connection.account, secrets: connection.secrets };
+    send = async (content) => {
+      const prepared = await real.prepare(ctx, content);
+      if ('kind' in prepared) return prepared;
+      return real.publish(ctx, prepared.prepared, 'key');
+    };
+  });
+  afterAll(() => dc.close());
+
+  const picture = async (description: string, contentType: 'image/jpeg' | 'image/png' | 'image/gif' = 'image/jpeg'): Promise<ContentMedia> => {
+    const made = sharp({ create: { width: 64, height: 48, channels: 3, background: '#aa3366' } });
+    const bytes = new Uint8Array(await (contentType === 'image/gif' ? made.gif() : contentType === 'image/png' ? made.png() : made.jpeg()).toBuffer());
+    return { id: randomUUID(), contentType, width: 64, height: 48, description, bytes };
+  };
+  const last = () => dc.messages.at(-1)!;
+
+  it('sends the words and every image in one call, each with its description, in order, pinging nobody', async () => {
+    const before = dc.sends;
+    const outcome = await send({ text: 'Three pictures @everyone', media: [await picture('First'), await picture('Second', 'image/png'), await picture('Third', 'image/gif')] });
+    expect(outcome).toMatchObject({ kind: 'posted', externalId: last().id });
+    expect(dc.sends - before).toBe(1);
+    expect(last().content).toBe('Three pictures @everyone');
+    expect(last().body.allowed_mentions).toEqual({ parse: [] });
+    expect(last().files.map((file) => [file.filename, file.contentType, file.description])).toEqual([
+      ['image-1.jpg', 'image/jpeg', 'First'],
+      ['image-2.png', 'image/png', 'Second'],
+      ['image-3.gif', 'image/gif', 'Third'],
+    ]);
+  });
+
+  it('an image with no description is sent without one; a post of images alone has no words', async () => {
+    expect(await send({ text: '', media: [await picture('')] })).toMatchObject({ kind: 'posted' });
+    expect(last().content).toBe('');
+    expect(last().files).toEqual([expect.not.objectContaining({ description: expect.anything() })]);
+  });
+
+  it('a file Discord calls invalid fails the post saying an image was not taken, not as words refused', async () => {
+    const count = dc.messages.length;
+    dc.next('file_invalid');
+    expect(await send({ text: 'Odd', media: [await picture('Odd')] })).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(dc.messages.length).toBe(count);
+  });
+
+  it('an image Discord refuses for its size fails the post as too large, not as words too long', async () => {
+    const count = dc.messages.length;
+    dc.next('file_too_big');
+    expect(await send({ text: 'Big', media: [await picture('Big')] })).toMatchObject({ kind: 'rejected', problem: 'image_too_large' });
+    expect(dc.messages.length).toBe(count);
+  });
+});
 
 let handle: DbHandle;
 let queue: Queue;

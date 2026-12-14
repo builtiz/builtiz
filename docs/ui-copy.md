@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 13 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 14 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -355,6 +355,7 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | An image changed or is gone | An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again. |
 | An image cannot be made small enough for the network | Builtiz couldn't make an image small enough for {Bluesky}. Nothing was posted. Use a smaller image, then schedule it again. |
 | A post has more images than the network takes (a backstop) | {Bluesky} takes up to {4} images in a post. Nothing was posted. Remove some, then schedule it again. ("1 image" when the most is 1) |
+| An image the network can't take (`image_refused`: refused by the network for its kind or shape, or by Builtiz's own check before the send) | {Telegram} can't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again. |
 | A post has images where Builtiz sends none (a backstop) | Builtiz can't post images on {X} yet. Nothing was posted. Remove the images, then schedule it again. |
 | Too many uploads open at once, on the file's row in the composer | {name} wasn't uploaded. Too many images are uploading. Try again when they finish. |
 | Uploading past the most images Builtiz keeps (API) | Your account has 2,000 files or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes a file 30 days after nothing uses it. |
@@ -392,7 +393,7 @@ Builtiz says "image", never "media", "attachment" or "photo", and "description" 
 | This copy stores no images | This copy of Builtiz isn't set up to store images. |
 | A network takes fewer images | {Bluesky} posts the first 4 images · Link: Choose |
 | In a network's own tab | Uses the shared words · Write a {Bluesky} version · {Bluesky} takes 4 images. The ticked ones post there. · A tick's name: Image 2, goes to {Bluesky} · On an image left out: Not on {Bluesky} |
-| A network left out for its images | Builtiz can't post images on {X} yet. · On {Bluesky}, a GIF must be the only image. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
+| A network left out for its images | Builtiz can't post images on {X} yet. · On {Bluesky}, a GIF must be the only image. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Image 2 is too long and narrow for {Telegram}. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
 | The check before Schedule | 2 images have no description · Link: Add (it opens the first of them) |
 | An assistant reads a draft with images | Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed. |
 

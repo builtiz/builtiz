@@ -63,6 +63,9 @@ describe('what the screen says about a network and its images', () => {
     expect(undescribedLine(['bluesky'], { media: [image('a')] })).toBe('1 image has no description');
     expect(undescribedLine(['bluesky'], { media: [image('a', { description: 'A chart' })] })).toBeNull();
     expect(undescribedLine(['bluesky'], { media: six, mediaChoices: { bluesky: { mode: 'none' } } })).toBeNull();
+    // Telegram shows no description: nothing to add for it alone; with Bluesky too, the line counts Bluesky's.
+    expect(undescribedLine(['telegram'], { media: [image('a')] })).toBeNull();
+    expect(undescribedLine(['telegram', 'bluesky'], { media: [image('a')] })).toBe('1 image has no description');
   });
 });
 

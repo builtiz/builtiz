@@ -32,6 +32,11 @@ export interface ImageRules {
   descriptionMax: number | null;
   /** The most characters of the words when the post has images, where that differs (Telegram's caption: 1,024). */
   textMaxWithImages?: number;
+  /**
+   * The most a photo's longer side may be over its shorter one, where the network limits it (Telegram: 20). A GIF is
+   * not held to it.
+   */
+  maxRatio?: number;
   /** An animated GIF: `no` not taken, `alone` only as the post's one image (X), `any` like a photo. */
   gif: 'no' | 'alone' | 'any';
   /**
