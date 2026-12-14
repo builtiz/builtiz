@@ -124,6 +124,17 @@ export async function linkedinHarness(): Promise<Harness> {
     creates: () => stand.creates,
     refreshes: () => 0,
     records: ({ text }) => stand.postsOf('urn:li:person:aBc123', text),
+    images: {
+      // Upload starts for the post's images; a post's link card would count too, and these posts have none.
+      uploads: () => stand.uploads,
+      // The post's own content: `media` (one image) or `multiImage` (2 to 20), each image's `altText`, in order.
+      descriptions: ({ text }) => {
+        const post = stand.posts.find((one) => one.author === 'urn:li:person:aBc123' && one.commentary === text);
+        return post ? (post.images ?? []).map((image) => image.altText) : undefined;
+      },
+      failNextUpload: () => stand.failUploads(1, 502),
+      forgetUploads: () => stand.next('image_gone'),
+    },
     close: () => stand.close(),
   };
 }

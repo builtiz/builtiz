@@ -5,6 +5,7 @@ import {
   SignInEnded,
   type Connection,
   type Connector,
+  type CallContext,
   type HttpAnswer,
   type Outcome,
 } from '../contract.js';
@@ -53,6 +54,16 @@ const CALL_TIMEOUT_MS = 10_000;
 const PREVIEW_IMAGE_BYTES = 5_000_000;
 /** What LinkedIn says a sign-in lasts when its answer does not say: 60 days. */
 const SIGN_IN_SECONDS = 60 * 86_400;
+/** One image's bytes, PUT to LinkedIn. */
+const UPLOAD_MS = 60_000;
+/** How often an image's state is read while LinkedIn processes it. */
+const READY_POLL_MS = 1_000;
+/**
+ * LinkedIn may refuse a sign-in with only `w_member_social` the read of an image's state ("tokens with only
+ * w_member_social permissions would be unable to perform a GET call for rest/images"). Then Builtiz waits this long
+ * once, and posts. Not measured on a real account yet.
+ */
+const UNREAD_WAIT_MS = 5_000;
 
 function body(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -163,7 +174,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
     // the person can remove Builtiz on LinkedIn too, under Settings, Data privacy, Permitted services.
     async signOut() {},
 
-    async prepare(ctx, content, signal) {
+    async prepare(ctx, content, signal, _postKey, uploadSignal) {
       if (overLimit('linkedin', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length LinkedIn takes' };
       const post: Record<string, unknown> = {
         author: ctx.secrets.author,
@@ -173,6 +184,23 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
         lifecycleState: 'PUBLISHED',
         isReshareDisabledByAuthor: false,
       };
+      // A post's images, each uploaded before the create and waited for while LinkedIn processes it
+      // (`waitUntilReady`); one that does not go up stops the post, which never goes without an image the person
+      // approved. One image goes as `media`, 2 to 20 as `multiImage`; a post holds images or a link card, not both.
+      const images = content.media ?? [];
+      if (images.length > 0) {
+        const imageUrns: string[] = [];
+        for (const [at, image] of images.entries()) {
+          if (!image.bytes) return { kind: 'not_sent', detail: `image ${at + 1} came without its bytes` };
+          const uploaded = await uploadPostImage(ctx, config, { bytes: image.bytes, contentType: image.contentType }, at + 1, uploadSignal ?? signal);
+          if (typeof uploaded !== 'string') return uploaded;
+          imageUrns.push(uploaded);
+        }
+        // "None if empty": an image with no description sends no altText.
+        const one = (id: string, at: number) => ({ id, ...(images[at]!.description ? { altText: images[at]!.description } : {}) });
+        post.content = imageUrns.length === 1 ? { media: one(imageUrns[0]!, 0) } : { multiImage: { images: imageUrns.map(one) } };
+        return { prepared: { post, imageUrns } };
+      }
       // LinkedIn reads no link sent through its API, so the first link gets a card Builtiz builds. A page that
       // gives nothing means no card: the link stays in the text.
       const first = findMarks(content.text).find((mark) => mark.kind === 'link');
@@ -210,7 +238,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
         const put = await ctx.http.request({
           method: 'PUT',
           url: uploadUrl,
-          headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ''}`, 'content-type': image.mimeType },
+          headers: { ...uploadHeaders(config, uploadUrl, ctx.secrets.accessToken), 'content-type': image.mimeType },
           bytes: image.bytes,
           timeoutMs: CALL_TIMEOUT_MS,
           maxBytes: 100_000,
@@ -218,6 +246,33 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
         });
         if (put.status < 200 || put.status >= 300) throw new Error(`upload ${detail(put)}`);
         return urn;
+      }
+    },
+
+    /**
+     * LinkedIn processes an image after its bytes arrive (PROCESSING, then AVAILABLE or PROCESSING_FAILED), and a post
+     * made before then may never show. Each image's state is read until it is ready, on the engine's wait clock.
+     */
+    async waitUntilReady(ctx, prepared, _postKey, signal) {
+      const urns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
+      for (const [at, urn] of urns.entries()) {
+        for (;;) {
+          let answer: HttpAnswer;
+          try {
+            answer = await ctx.http.request({ method: 'GET', url: api(`/rest/images/${encodeURIComponent(urn)}`), headers: headers(ctx.secrets.accessToken), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000, signal });
+          } catch (error) {
+            if (signal.aborted) throw error;
+            await pause(READY_POLL_MS, signal);
+            continue;
+          }
+          // A sign-in LinkedIn will not let read an image's state: one fixed wait for all of them, then the post.
+          if (answer.status === 403) return void (await pause(UNREAD_WAIT_MS, signal));
+          if (answer.status === 401) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: `image ${at + 1}: ${detail(answer)}` };
+          const status = answer.status === 200 ? body(answer).status : undefined;
+          if (status === 'AVAILABLE') break;
+          if (status === 'PROCESSING_FAILED') return { kind: 'rejected', problem: 'refused', detail: `image ${at + 1}: LinkedIn could not process it` };
+          await pause(READY_POLL_MS, signal);
+        }
       }
     },
 
@@ -236,7 +291,15 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
         const message = error instanceof Error ? error.message : String(error);
         return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
       }
-      return classifyLinkedInCreate(answer, ctx.now());
+      const outcome = classifyLinkedInCreate(answer, ctx.now());
+      // A create refused for one of this try's images (gone, or not ready after all): LinkedIn writes nothing on a 4xx,
+      // and the next try uploads them again. What LinkedIn answers here is not documented; this reads its codes.
+      const urns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
+      if (outcome.kind === 'rejected' && urns.length > 0 && answer.status >= 400 && answer.status < 500) {
+        const said = `${String(body(answer).code ?? '')} ${String(body(answer).message ?? '')}`;
+        if (/INVALID_URN_ID|NOT_FOUND/.test(said) || urns.some((urn) => said.includes(urn))) return { kind: 'not_sent', staleMedia: true, detail: outcome.detail };
+      }
+      return outcome;
     },
 
     async deletePost(ctx, externalId) {
@@ -280,4 +343,70 @@ export function classifyLinkedInCreate(answer: HttpAnswer, now: Date): Outcome {
   if (answer.status >= 500 || answer.status === 408 || answer.status === 409) return { kind: 'unknown', detail: text };
   // 400, 413, 422, and 426 (the version Builtiz sends has ended): refused, nothing written. Support reads `detail`.
   return { kind: 'rejected', problem: 'refused', detail: text };
+}
+
+/**
+ * The person's token goes with an image's bytes ("The upload call requires a valid OAuth token"), but only to
+ * LinkedIn itself: an `uploadUrl` on https at linkedin.com, or on the API's own address (a stand-in).
+ */
+function uploadHeaders(config: LinkedInConfig, uploadUrl: string, token: string | undefined): Record<string, string> {
+  let to: URL;
+  try {
+    to = new URL(uploadUrl);
+  } catch {
+    return {};
+  }
+  const linkedin = to.protocol === 'https:' && (to.hostname === 'linkedin.com' || to.hostname.endsWith('.linkedin.com'));
+  return linkedin || to.origin === new URL(config.apiUrl).origin ? { authorization: `Bearer ${token ?? ''}` } : {};
+}
+
+/** One image of a post: `initializeUpload`, then its bytes. Answers the image's URN, or what stops the post. */
+async function uploadPostImage(ctx: CallContext, config: LinkedInConfig, image: { bytes: Uint8Array; contentType: string }, position: number, signal?: AbortSignal): Promise<string | Exclude<Outcome, { kind: 'posted' }>> {
+  const api = (path: string) => `${config.apiUrl}${path}`;
+  let start: HttpAnswer;
+  try {
+    start = await ctx.http.request({
+      method: 'POST',
+      url: api('/rest/images?action=initializeUpload'),
+      headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ''}`, 'linkedin-version': config.version, 'x-restli-protocol-version': '2.0.0', 'content-type': 'application/json' },
+      json: { initializeUploadRequest: { owner: ctx.secrets.author } },
+      timeoutMs: CALL_TIMEOUT_MS,
+      maxBytes: 100_000,
+      ...(signal ? { signal } : {}),
+    });
+  } catch (error) {
+    return { kind: 'not_sent', detail: `image ${position}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const value = start.status === 200 ? (body(start).value as Record<string, unknown> | undefined) : undefined;
+  const uploadUrl = value?.uploadUrl;
+  const urn = value?.image;
+  if (start.status !== 200) return classifyLinkedInUpload(start, ctx.now(), position);
+  if (typeof uploadUrl !== 'string' || typeof urn !== 'string' || !/^urn:li:image:[A-Za-z0-9_-]+$/.test(urn)) return { kind: 'not_sent', detail: `image ${position}: the upload's start answered no address (${detail(start)})` };
+  let put: HttpAnswer;
+  try {
+    put = await ctx.http.request({ method: 'PUT', url: uploadUrl, headers: { ...uploadHeaders(config, uploadUrl, ctx.secrets.accessToken), 'content-type': image.contentType }, bytes: image.bytes, timeoutMs: UPLOAD_MS, maxBytes: 100_000, ...(signal ? { signal } : {}) });
+  } catch (error) {
+    return { kind: 'not_sent', detail: `image ${position}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (put.status < 200 || put.status >= 300) return classifyLinkedInUpload(put, ctx.now(), position);
+  return urn;
+}
+
+/** What each answer to an image upload means for the post (LinkedIn's Assets API error table). Nothing is posted. */
+export function classifyLinkedInUpload(answer: HttpAnswer, now: Date, position: number): Exclude<Outcome, { kind: 'posted' }> {
+  const text = `image ${position}: ${detail(answer)}`;
+  if (answer.status === 401 || answer.status === 403) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  if (answer.status === 429) return { kind: 'limited', retryAt: nextUtcMidnight(now), detail: text };
+  // Too large, a type LinkedIn does not take, or an image it cannot read: refused as it is.
+  if (answer.status === 400 || answer.status === 413 || answer.status === 415 || answer.status === 422) return { kind: 'rejected', problem: 'refused', detail: text };
+  return { kind: 'not_sent', detail: text };
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('stopped'));
+    const stop = () => (clearTimeout(timer), reject(new Error('stopped')));
+    const timer = setTimeout(() => (signal.removeEventListener('abort', stop), resolve()), ms);
+    signal.addEventListener('abort', stop, { once: true });
+  });
 }

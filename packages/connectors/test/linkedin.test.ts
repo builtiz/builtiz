@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyLinkedInCreate, connectors, countText, linkedinConnector, LINKEDIN_DEFAULTS, overLimit, postAddress, RULES, SignInEnded, toLittleText, type HttpAnswer } from '../src/index.js';
+import { classifyLinkedInCreate, classifyLinkedInUpload, connectors, countText, linkedinConnector, LINKEDIN_DEFAULTS, overLimit, postAddress, RULES, SignInEnded, toLittleText, type HttpAnswer } from '../src/index.js';
 
 const answer = (status: number, json: unknown = {}, headers: Record<string, string> = {}): HttpAnswer => ({ status, headers, body: Buffer.from(JSON.stringify(json)) });
 const now = new Date('2026-11-23T15:30:00Z');
@@ -110,3 +110,42 @@ describe('what each LinkedIn answer to a create means', () => {
     expect(postAddress('urn:li:share:1')).toBe('https://www.linkedin.com/feed/update/urn:li:share:1/');
   });
 });
+
+describe('images on LinkedIn', () => {
+  const now = new Date('2026-12-14T10:00:00Z');
+  const image = { id: 'm1', contentType: 'image/jpeg', width: 40, height: 40, description: 'A cat', bytes: new Uint8Array([0xff, 0xd8, 0xff, 1]) };
+
+  /** Runs `prepare` with one image, LinkedIn answering this upload address; answers the PUT's headers. */
+  async function putHeaders(uploadUrl: string) {
+    const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];
+    const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
+    const http = {
+      request: async (call: { method: string; url: string; headers?: Record<string, string> }) => {
+        calls.push({ method: call.method, url: call.url, headers: call.headers ?? {} });
+        if (call.method === 'POST') return answer(200, { value: { uploadUrl, image: 'urn:li:image:C4E1' } });
+        return answer(201);
+      },
+    };
+    const ctx = { http, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 'the-token', author: 'urn:li:person:a' } };
+    const prepared = await connector.prepare!(ctx as never, { text: 'Hi', media: [image] } as never, undefined, 'key');
+    expect('prepared' in prepared && (prepared.prepared.post as { content: unknown }).content).toEqual({ media: { id: 'urn:li:image:C4E1', altText: 'A cat' } });
+    return calls.find((call) => call.method === 'PUT')!.headers;
+  }
+
+  it("sends the person's token with an image's bytes only to LinkedIn itself", async () => {
+    expect((await putHeaders('https://www.linkedin.com/dms-uploads/abc')).authorization).toBe('Bearer the-token');
+    expect((await putHeaders('https://elsewhere.example/dms-uploads/abc')).authorization).toBeUndefined();
+    expect((await putHeaders('http://www.linkedin.com/dms-uploads/abc')).authorization).toBeUndefined();
+    expect((await putHeaders('https://linkedin.com.elsewhere.example/up')).authorization).toBeUndefined();
+  });
+
+  it('what each answer to an upload means: nothing is posted, and the detail names the image', () => {
+    expect(classifyLinkedInUpload(answer(401), now, 2)).toMatchObject({ kind: 'auth', expired: false, problem: 'needs_reconnecting' });
+    expect(classifyLinkedInUpload(answer(403), now, 2)).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
+    expect(classifyLinkedInUpload(answer(429), now, 2)).toMatchObject({ kind: 'limited', retryAt: new Date('2026-12-15T00:01:00Z') });
+    for (const status of [400, 413, 415, 422]) expect(classifyLinkedInUpload(answer(status), now, 2)).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    for (const status of [500, 502, 503]) expect(classifyLinkedInUpload(answer(status), now, 2).kind).toBe('not_sent');
+    expect(classifyLinkedInUpload(answer(413), now, 2).detail).toMatch(/^image 2: /);
+  });
+});
+

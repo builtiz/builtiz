@@ -5,7 +5,8 @@ import type { AddressInfo } from 'node:net';
 /**
  * A small stand-in for LinkedIn, for tests and local demos: its sign-in page
  * (with Allow and Cancel, to press by hand), the token exchange, the person's
- * id and name, the Posts API and the image upload, in the shapes read from
+ * id and name, the Posts API and image uploads (initializeUpload, the PUT with the token, an image's status while
+ * it processes, one image or 2 to 20 on a post), in the shapes read from
  * LinkedIn's documentation on 23 Nov 2026. It keeps a ledger of every post it
  * stored, so a test counts what "LinkedIn" really has; `GET /ledger` answers
  * the same ledger to a test in another process. It is never used in production.
@@ -22,7 +23,21 @@ export type LinkedInCreateStep =
   | 'revoked'
   | 'limited'
   | 'refused'
-  | 'forbidden';
+  | 'forbidden'
+  /** Every image no post uses is gone before the create checks the post's images (400 `INVALID_URN_ID`). */
+  | 'image_gone';
+
+/** One uploaded image, as `GET /rest/images/{urn}` answers it. */
+export interface LinkedInStandInImage {
+  urn: string;
+  owner: string;
+  status: 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PROCESSING_FAILED';
+  bytes: number;
+  /** When processing ends (ms since the epoch); PROCESSING until then. */
+  readyAt: number;
+  /** The post that holds it, once one does. */
+  postId: string | null;
+}
 
 export interface LinkedInPerson {
   sub: string;
@@ -34,7 +49,7 @@ export interface LinkedInStandIn {
   clientId: string;
   clientSecret: string;
   /** Every post stored, in order. */
-  posts: Array<{ id: string; author: string; commentary: string; article?: Record<string, unknown> }>;
+  posts: Array<{ id: string; author: string; commentary: string; article?: Record<string, unknown>; images?: Array<{ id: string; altText: string }> }>;
   /** How many create calls arrived, and image uploads. */
   creates: number;
   uploads: number;
@@ -50,6 +65,18 @@ export interface LinkedInStandIn {
   /** Ask the next sign-in to leave posting unticked. */
   denyPostingOnce(): void;
   postsOf(author: string, text?: string): number;
+  /** Every image upload started, by URN. */
+  images: Map<string, LinkedInStandInImage>;
+  /** How long an image stays PROCESSING after its bytes arrive, in ms (default 300). */
+  processingMs: number;
+  /** The next this many uploads fail in processing (PROCESSING_FAILED), as a file LinkedIn cannot read does. */
+  failProcessing: number;
+  /** `GET /rest/images` refuses a sign-in with only `w_member_social` (403), as LinkedIn's page says it may. */
+  imageReadsRefused: boolean;
+  /** The next `count` image PUTs answer this status and keep nothing. */
+  failUploads(count: number, status: number): void;
+  /** The image PUTs that arrived with the bearer token, and without it. */
+  uploadTokens: { with: number; without: number };
   /** A page to link to, with a title, a description and an image. */
   pageUrl: string;
   close(): Promise<void>;
@@ -65,6 +92,7 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
   const codes = new Map<string, { sub: string; redirectUri: string; scope: string; at: number }>();
   const tokens = new Map<string, { sub: string; scope: string }>();
   const uploads = new Map<string, string>();
+  const uploadFaults: number[] = [];
   const script: LinkedInCreateStep[] = [];
   let current: string | undefined;
   let denyPosting = false;
@@ -89,6 +117,12 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
     next: (...steps) => void script.push(...steps),
     revokeAll: () => tokens.clear(),
     denyPostingOnce: () => void (denyPosting = true),
+    images: new Map(),
+    processingMs: 300,
+    imageReadsRefused: false,
+    failProcessing: 0,
+    failUploads: (count, status) => void uploadFaults.push(...Array.from({ length: count }, () => status)),
+    uploadTokens: { with: 0, without: 0 },
     postsOf: (author, text) => stand.posts.filter((p) => p.author === author && (text === undefined || p.commentary === text)).length,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
@@ -136,7 +170,7 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
       // that every sign-in stops working.
       if (url.pathname === '/control/next' && req.method === 'POST') {
         const step = url.searchParams.get('step') as LinkedInCreateStep | null;
-        if (!step || !['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'forbidden'].includes(step)) return send(res, 400, { message: 'unknown step' });
+        if (!step || !['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'forbidden', 'image_gone'].includes(step)) return send(res, 400, { message: 'unknown step' });
         stand.next(step);
         return send(res, 200, { next: step });
       }
@@ -199,13 +233,52 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
         return send(res, 200, { sub: person.sub, name: person.name, given_name: person.name.split(' ')[0], locale: { country: 'US', language: 'en' }, picture: `https://media.licdn.example/${person.sub}.png` });
       }
       if (url.pathname === '/rest/images' && url.searchParams.get('action') === 'initializeUpload') {
-        if (!bearer(req)) return error(res, 401, 'REVOKED_ACCESS_TOKEN', 'The token used in the request has been revoked by the user', 65601);
+        const who = bearer(req);
+        if (!who) return error(res, 401, 'REVOKED_ACCESS_TOKEN', 'The token used in the request has been revoked by the user', 65601);
+        let asked: Record<string, unknown> = {};
+        try {
+          asked = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
+        } catch {
+          return error(res, 400, 'BAD_REQUEST', 'Malformed JSON');
+        }
+        const owner = (asked.initializeUploadRequest as { owner?: unknown } | undefined)?.owner;
+        // "For images with member URN owners, the caller must match the image owner."
+        if (owner !== `urn:li:person:${who.sub}`) return error(res, 403, 'ACCESS_DENIED', 'Caller is not the owner of the image');
         stand.uploads += 1;
         const id = `urn:li:image:D4E${stand.uploads}`;
         uploads.set(String(stand.uploads), id);
+        stand.images.set(id, { urn: id, owner: String(owner), status: 'WAITING_UPLOAD', bytes: 0, readyAt: 0, postId: null });
         return send(res, 200, { value: { uploadUrlExpiresAt: Date.now() + 86_400_000, uploadUrl: `${stand.url}/upload/${stand.uploads}`, image: id } });
       }
-      if (url.pathname.startsWith('/upload/') && req.method === 'PUT') return send(res, 201, '');
+      if (url.pathname.startsWith('/upload/') && req.method === 'PUT') {
+        // "The upload call requires a valid OAuth token in the 'Authorization' header."
+        if (req.headers.authorization) stand.uploadTokens.with += 1;
+        else stand.uploadTokens.without += 1;
+        if (!bearer(req)) return error(res, 401, 'REVOKED_ACCESS_TOKEN', 'The token used in the request has been revoked by the user', 65601);
+        const fault = uploadFaults.shift();
+        if (fault !== undefined) return error(res, fault, 'UPLOAD_FAILED', 'The upload failed');
+        const image = stand.images.get(uploads.get(url.pathname.slice('/upload/'.length)) ?? '');
+        if (!image) return error(res, 404, 'NOT_FOUND', 'no such upload');
+        image.bytes = raw.length;
+        // JPEG, PNG and GIF only; anything else fails in processing, as LinkedIn says ("unsupported file format").
+        const known = raw.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) || raw.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) || raw.subarray(0, 3).toString('latin1') === 'GIF';
+        const fails = stand.failProcessing > 0;
+        if (fails) stand.failProcessing -= 1;
+        image.status = known && !fails ? 'PROCESSING' : 'PROCESSING_FAILED';
+        image.readyAt = Date.now() + stand.processingMs;
+        return send(res, 201, '');
+      }
+      if (url.pathname.startsWith('/rest/images/') && req.method === 'GET') {
+        const who = bearer(req);
+        if (!who) return error(res, 401, 'REVOKED_ACCESS_TOKEN', 'The token used in the request has been revoked by the user', 65601);
+        if (!req.headers['linkedin-version']) return error(res, 400, 'VERSION_MISSING', 'A version must be present.');
+        // "tokens with only w_member_social permissions would be unable to perform a GET call for rest/images"
+        if (stand.imageReadsRefused) return error(res, 403, 'ACCESS_DENIED', 'Accessing this image resource is forbidden. Please check your permissions for this resource');
+        const image = stand.images.get(decodeURIComponent(url.pathname.slice('/rest/images/'.length)));
+        if (!image) return error(res, 404, 'NOT_FOUND', 'Could not find entity');
+        if (image.status === 'PROCESSING' && Date.now() >= image.readyAt) image.status = 'AVAILABLE';
+        return send(res, 200, { id: image.urn, owner: image.owner, status: image.status });
+      }
       if (url.pathname === '/rest/posts' && req.method === 'POST') {
         stand.creates += 1;
         const step = script.shift() ?? 'ok';
@@ -223,10 +296,33 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
           return error(res, 400, 'BAD_REQUEST', 'Malformed JSON');
         }
         if (body.author !== `urn:li:person:${token.sub}`) return error(res, 403, 'ACCESS_DENIED', 'Member does not match the author');
+        const content = (body.content ?? {}) as { article?: Record<string, unknown>; media?: { id?: unknown; altText?: unknown }; multiImage?: { images?: unknown } };
+        const named: Array<{ id: string; altText: string }> = [];
+        if (content.media) named.push({ id: String(content.media.id), altText: typeof content.media.altText === 'string' ? content.media.altText : '' });
+        if (content.multiImage) {
+          const list = Array.isArray(content.multiImage.images) ? (content.multiImage.images as Array<{ id?: unknown; altText?: unknown }>) : [];
+          // "Minimum of 2 images and maximum of 20 images."
+          if (list.length < 2 || list.length > 20) return error(res, 422, 'UNPROCESSABLE_ENTITY', 'ERROR :: /content/multiImage/images :: must hold 2 to 20 images');
+          for (const one of list) named.push({ id: String(one.id), altText: typeof one.altText === 'string' ? one.altText : '' });
+        }
+        if (step === 'image_gone') for (const [urn, one] of stand.images) if (!one.postId) stand.images.delete(urn);
+        for (const one of named) {
+          const image = stand.images.get(one.id);
+          if (!image || image.owner !== body.author) return error(res, 400, 'INVALID_URN_ID', `The URN ID provided is invalid: ${one.id}`);
+          if (one.altText.length > 4086) return error(res, 422, 'UNPROCESSABLE_ENTITY', 'ERROR :: altText :: is too long');
+          if (image.status === 'PROCESSING' && Date.now() >= image.readyAt) image.status = 'AVAILABLE';
+          // What LinkedIn does with a post whose image is not ready is not documented: the stand-in refuses it.
+          if (image.status !== 'AVAILABLE') return error(res, 422, 'UNPROCESSABLE_ENTITY', `ERROR :: ${one.id} :: is not available`);
+        }
         postCounter += 1n;
         const id = `urn:li:share:${postCounter}`;
-        const article = (body.content as { article?: Record<string, unknown> } | undefined)?.article;
-        stand.posts.push({ id, author: String(body.author), commentary: String(body.commentary), ...(article ? { article } : {}) });
+        const article = content.article;
+        for (const one of named) {
+          const image = stand.images.get(one.id)!;
+          image.status = 'AVAILABLE';
+          image.postId = id;
+        }
+        stand.posts.push({ id, author: String(body.author), commentary: String(body.commentary), ...(article ? { article } : {}), ...(named.length > 0 ? { images: named } : {}) });
         if (step === 'lost_reply') return void req.socket.destroy();
         return send(res, 201, '', { 'x-restli-id': id, 'content-type': 'application/json' });
       }

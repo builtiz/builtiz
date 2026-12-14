@@ -93,11 +93,11 @@ describe('Schedule copies the images onto the post', () => {
     expect(idsOf((await scheduleOn(first, null).expect(201)).body.posts[0])).toEqual(all.slice(0, 4));
 
     const x = await account('x');
-    const linkedin = await account('linkedin');
-    // X posts the words alone; LinkedIn's images are not built, and it has no choice: the press is refused whole.
+    const threads = await account('threads');
+    // X posts the words alone; Threads' images are not built, and it has no choice: the press is refused whole.
     const draft = await draftWith(all, { mediaChoices: { x: { mode: 'none' } } });
-    const refused = await scheduleOn(draft, [x, linkedin]).expect(400);
-    expect(refused.body.message).toBe("Builtiz can't post images on LinkedIn yet. Nothing was scheduled. Post the words alone on LinkedIn, or leave it out.");
+    const refused = await scheduleOn(draft, [x, threads]).expect(400);
+    expect(refused.body.message).toBe("Builtiz can't post images on Threads yet. Nothing was scheduled. Post the words alone on Threads, or leave it out.");
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
     const [post] = (await scheduleOn(draft, [x]).expect(201)).body.posts as contracts.Post[];
     expect(post!.network).toBe('x');
