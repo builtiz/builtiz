@@ -31,7 +31,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 - The launch list's sentence (2 Dec 2026): new addresses read "Builtiz emails you when it opens, and may ask you up to 3 short questions before then." Addresses already on the list keep the sentence they agreed to (it is stored with each address).
 - Public pages, decided 2 Dec 2026: a page per live network, two free tools (the first, the Mastodon character limit lookup, built 9 Dec), a page per tested assistant, all hand-written (`docs/site-guide.md`). No translation before launch.
 - AI drafting is not built. The second headline ("Posts from what you shipped, in your voice.") switches on by a setting once it is.
-- The code is AGPL-3.0 and goes public at launch.
+- The code is AGPL-3.0 and public on GitHub (since 14 Dec 2026).
 
 ## Brand Commitments
 
