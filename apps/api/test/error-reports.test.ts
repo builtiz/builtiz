@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
 import { billingFor, liveNeedsErrorReports } from '../src/billing/plans.js';
+import { EmailCapReached } from '../src/sign-in/mailer.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -122,6 +123,17 @@ describe('error reports', () => {
     for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
   });
 
+  it('reports a reached email cap by its code and its own route', async () => {
+    sentry.envelopes.length = 0;
+    reportError(new EmailCapReached('hour', 200), { where: 'api', route: 'email-cap', each: true });
+    reportError(new EmailCapReached('day', 1000), { where: 'worker', route: 'email-cap', each: true });
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
+      ['EmailCapReached', 'code EMAIL_CAP_HOUR', { where: 'api', route: 'email-cap' }],
+      ['EmailCapReached', 'code EMAIL_CAP_DAY', { where: 'worker', route: 'email-cap' }],
+    ]);
+  });
+
   it('sends the same billing alarm twice in a row twice: the second may be another person, and Sentry would drop it as a repeat', async () => {
     sentry.envelopes.length = 0;
     for (let i = 0; i < 2; i += 1) reportBillingAlarm('BILLING_SET_ASIDE');
@@ -235,7 +247,7 @@ describe('error reports', () => {
         for (const path of [`/api/drafts?note=${CANARY}`, '/api/drafts', '/api/posts']) {
           const answer = await person.agent.get(path);
           expect(answer.status).toBe(503);
-          expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+          expect(answer.body.message).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
         }
       } finally {
         await handle.db.execute(sql`alter table auth_sessions_away rename to auth_sessions`);
@@ -279,7 +291,7 @@ describe('error reports', () => {
         return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
       },
     });
-    const health = new HealthController(failing);
+    const health = new HealthController(failing, 0);
     for (let i = 0; i < 3; i += 1) await expect(health.readyz()).rejects.toMatchObject({ status: 503 });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sentry.envelopes).toEqual([]);

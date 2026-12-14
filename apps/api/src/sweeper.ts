@@ -24,6 +24,8 @@ export interface SweepResult {
   spaced: number;
   /** Posts more than 24 hours late put on hold for the person. */
   tooLate: number;
+  /** Posts more than 24 hours late put on hold because their network was still asking Builtiz to wait. */
+  limited: number;
   /** Posts more than 24 hours late whose last try was "not sent", failed. */
   unreachable: number;
   /** Unconfirmed posts given a fresh check. */
@@ -88,15 +90,22 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
   // ended "not sent", made after the time it has now and within the last `STILL_TRYING_HOURS`, is failed: Builtiz
   // was still trying and could not post it. Any other waits on hold, and the person is asked: never tried, tried
   // only long ago or before a new time (Builtiz was the late one), or made to wait by its network or by Builtiz.
+  // One the publisher marked `limited` whose last try ended with the network asking Builtiz to wait, however long
+  // ago (LinkedIn names the next 00:01 UTC), is held for that reason
+  // (`limited_too_late`), so the person is not told Builtiz was late (Register 13 Dec).
   // Whatever `not_before` says: no later try helps. Not while Builtiz paused posting: on a restored copy such a post
   // may be on its network, and the settle step (restore-settle.ts) reads it there before anyone is told anything.
-  type Stopped = { id: string; account_id: string; network: string; status: 'failed' | 'on_hold'; at: Date };
+  type Stopped = { id: string; account_id: string; network: string; status: 'failed' | 'on_hold'; problem: string; at: Date };
   const stopped = deps.paused?.() ? [] : await inTransaction(deps.db, async ({ executor }) => {
     const { rows } = await executor.executeSql(
       `with late as (
          select p.id,
            (select case when a.claimed_at >= p.publish_at and a.claimed_at > now() - make_interval(hours => $3) then a.outcome end
-            from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last
+            from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) as last,
+           -- The publisher wrote "limited" on the post, no later try ended another way, and the wait the network named
+           -- is not long over: its network is why it waits, however long ago that try was (a network may name a wait
+           -- of many hours). A wait that ended hours ago with no try since is Builtiz being late.
+           (p.problem = 'limited' and p.not_before > now() - make_interval(hours => $3) and (select a.outcome from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) = 'limited') as waits
          from posts p
          where p.status = 'scheduled' and p.social_account_id is not null
            and p.publish_at <= now() - make_interval(hours => $1)
@@ -105,11 +114,11 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          for update of p skip locked)
        update posts set
          status = case when late.last = 'not_sent' then 'failed' else 'on_hold' end,
-         problem = case when late.last = 'not_sent' then 'network_unreachable' else 'too_late' end,
+         problem = case when late.last = 'not_sent' then 'network_unreachable' when late.waits then 'limited_too_late' else 'too_late' end,
          not_before = null
        from late
        where posts.id = late.id and posts.status = 'scheduled'
-       returning posts.id, posts.account_id, posts.network, posts.status, now() as at`,
+       returning posts.id, posts.account_id, posts.network, posts.status, posts.problem, now() as at`,
       [TOO_LATE_HOURS, LATE_BATCH, STILL_TRYING_HOURS],
     );
     return rows as Stopped[];
@@ -118,14 +127,16 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
   for (const r of stopped) {
     const at = new Date(r.at);
     if (r.status === 'failed') sendEvent(deps.db, r.account_id, 'post_failed', { post_id: r.id, network: countedNetwork(r.network), reason: 'network_unreachable', retryable: true }, { seed: `late:${r.id}:${at.toISOString()}`, at });
-    else sendEvent(deps.db, r.account_id, 'post_on_hold', { post_id: r.id, network: countedNetwork(r.network), reason: 'too_late' }, { seed: `late:${r.id}:${at.toISOString()}`, at });
+    else sendEvent(deps.db, r.account_id, 'post_on_hold', { post_id: r.id, network: countedNetwork(r.network), reason: r.problem === 'limited_too_late' ? 'limited_too_late' : 'too_late' }, { seed: `late:${r.id}:${at.toISOString()}`, at });
     const told = late.get(r.account_id) ?? { accountId: r.account_id, tooLate: 0, unreachable: 0 };
     if (r.status === 'failed') told.unreachable += 1;
+    else if (r.problem === 'limited_too_late') told.limitedOn = { ...told.limitedOn, [r.network]: (told.limitedOn?.[r.network] ?? 0) + 1 };
     else told.tooLate += 1;
     late.set(r.account_id, told);
   }
-  const tooLate = stopped.filter((r) => r.status === 'on_hold').length;
-  const unreachable = stopped.length - tooLate;
+  const limited = stopped.filter((r) => r.problem === 'limited_too_late').length;
+  const tooLate = stopped.filter((r) => r.status === 'on_hold').length - limited;
+  const unreachable = stopped.length - tooLate - limited;
 
   // The steps after the stop run inside one function, so the people whose posts were stopped are told even when a
   // later step fails (a lock that times out, a dropped connection): the next sweep finds nothing left to stop, and
@@ -158,7 +169,9 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
              slot as (
                select n.id, f.at + make_interval(mins => $4 * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
                from need n join first f on f.social_account_id = n.social_account_id)
-             update posts set not_before = slot.at, requeued_at = now()
+             -- A wait its network asked for ended over 10 minutes ago: the new moment is Builtiz's own, so the post no
+             -- longer says its network asked it to wait (the late stop reads that mark).
+             update posts set not_before = slot.at, requeued_at = now(), problem = case when posts.problem = 'limited' then null else posts.problem end
              from slot
              where posts.id = slot.id and posts.status = 'scheduled'
              returning posts.id, posts.social_account_id as lane, posts.not_before`,
@@ -202,7 +215,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
 
   try {
     const { requeued, spaced, checks } = await rest();
-    return { released, unconfirmed, requeued, spaced, tooLate, unreachable, checks };
+    return { released, unconfirmed, requeued, spaced, tooLate, limited, unreachable, checks };
   } finally {
     // Told last, one account at a time: a slow mail server holds up no post, and a failure to tell never undoes the sweep.
     for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));

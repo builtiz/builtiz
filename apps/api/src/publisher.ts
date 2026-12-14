@@ -51,6 +51,8 @@ export interface LateTold {
   accountId: string;
   tooLate: number;
   unreachable: number;
+  /** Posts put on hold because their network kept asking Builtiz to wait (`limited_too_late`), by network. Absent when there are none; never counted in `tooLate`. */
+  limitedOn?: Record<string, number>;
 }
 
 export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';

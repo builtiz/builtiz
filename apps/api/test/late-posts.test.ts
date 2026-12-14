@@ -3,6 +3,7 @@ import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
+import { SendError } from '../src/http-client.js';
 import { emailLatePosts, latePostsEmail } from '../src/late-posts-email.js';
 import { claimPost, publishPost, type LateTold, type PublisherDeps } from '../src/publisher.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
@@ -171,17 +172,68 @@ describe('24 hours late', () => {
     expect(await publishPost(deps(), over)).toBe('skipped');
   });
 
+  it('a wait that ended, then a new moment from the sweep: the moment is Builtiz\'s own, so the post is late, not waiting on its network', async () => {
+    // The worker came back at hour 23: the late drain gives the post a moment and takes the network's mark off.
+    const place = await socialAccount();
+    const drained = await latePost(place, 23 * 60 + 50, { notBeforeMinutesAgo: 200 });
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'limited', now() - interval '4 hours')`, [drained]);
+    await handle.pool.query(`update posts set problem = 'limited' where id = $1`, [drained]);
+    await sweep(deps());
+    expect(await read(drained)).toMatchObject({ status: 'scheduled', problem: null });
+    expect((await read(drained)).notBefore).not.toBeNull();
+    await handle.pool.query(`update posts set publish_at = now() - interval '24 hours 5 minutes' where id = $1`, [drained]);
+    expect(await sweep(deps())).toMatchObject({ tooLate: 1, limited: 0 });
+    expect(await read(drained)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
+  });
+
   it('a post whose last try was not sent is Failed; a wait the network asked for ends on hold', async () => {
     const place = await socialAccount();
     const unreachable = await latePost(place, 24 * 60 + 5, { notBeforeMinutesAgo: -30 });
     await handle.db.insert(publishAttempts).values({ postId: unreachable, phase: 'done', outcome: 'limited' });
     await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'not_sent', now() + interval '1 second')`, [unreachable]);
-    const limited = await latePost(place, 24 * 60 + 5, { notBeforeMinutesAgo: -30 });
-    await handle.db.insert(publishAttempts).values({ postId: limited, phase: 'done', outcome: 'limited' });
+    // The publisher writes `limited` on the post when its network asks Builtiz to wait (publisher.ts).
+    const limitedPost = async (claimedAgo: string, more: { notBeforeMinutesAgo?: number } = {}) => {
+      const id = await latePost(place, 24 * 60 + 5, more);
+      await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'limited', now() - $2::interval)`, [id, claimedAgo]);
+      await handle.pool.query(`update posts set problem = 'limited' where id = $1`, [id]);
+      return id;
+    };
+    const limited = await limitedPost('5 minutes', { notBeforeMinutesAgo: -30 });
+    // A network that names a long wait (LinkedIn: the next 00:01 UTC) was last tried many hours ago, and is still the reason.
+    const longWait = await limitedPost('20 hours', { notBeforeMinutesAgo: -30 });
+    // A wait followed by a later try that ended another way is not why the post is late: Builtiz was. The post still
+    // carries `limited` from the earlier try, so the last try decides.
+    const longAgo = await limitedPost('10 hours', { notBeforeMinutesAgo: -30 });
+    await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome, claimed_at) values ($1, 'done', 'not_sent', now() - interval '5 hours')`, [longAgo]);
+    // So is a wait that ended hours ago with nothing tried since (the worker was down): the network is no longer asking.
+    const over = await limitedPost('10 hours', { notBeforeMinutesAgo: 181 });
+    // Written by the publisher itself, not by this test: the network answers "wait", and the post carries it.
+    // LinkedIn's kind of wait: the network names a time many hours on.
+    class Waiting extends FakeNetwork {
+      override async publish(): Promise<{ externalId: string }> {
+        throw new SendError('limited', 'answered 429', 429, { retryAt: new Date(Date.now() + 20 * 3_600_000) });
+      }
+    }
+    const stand = new Waiting();
+    // On another social account of the same account, so the spacing of late posts on one does not hold this try back.
+    const [other] = await handle.db.insert(socialAccounts).values({ accountId: place.accountId, network: 'mastodon', networkAccountId: `mastodon:other:${Math.random()}`, handle: 'other' }).returning();
+    const real = await latePost(other!, 2);
+    expect(await publishPost(deps({ network: stand }), real)).toBe('limited');
+    expect(await read(real)).toMatchObject({ status: 'scheduled', problem: 'limited' });
+    await handle.pool.query(`update posts set publish_at = now() - interval '24 hours 5 minutes' where id = $1`, [real]);
+    await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '6 hours' where post_id = $1`, [real]);
     const result = await sweep(deps());
-    expect(result).toMatchObject({ tooLate: 1, unreachable: 1 });
+    expect(result).toMatchObject({ tooLate: 2, limited: 3, unreachable: 1 });
+    expect(await read(real)).toMatchObject({ status: 'on_hold', problem: 'limited_too_late', notBefore: null });
+    expect(await read(over)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
+    expect(await read(longWait)).toMatchObject({ status: 'on_hold', problem: 'limited_too_late', notBefore: null });
     expect(await read(unreachable)).toMatchObject({ status: 'failed', problem: 'network_unreachable' });
-    expect(await read(limited)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
+    // On hold either way (Register 13 Dec, 18), but for its own reason, so the person is told what happened.
+    expect(await read(limited)).toMatchObject({ status: 'on_hold', problem: 'limited_too_late', notBefore: null });
+    expect(await read(longAgo)).toMatchObject({ status: 'on_hold', problem: 'too_late' });
+    expect(told).toEqual([{ accountId: place.accountId, tooLate: 2, unreachable: 1, limitedOn: { mastodon: 3 } }]);
+    // Nothing sends it later: the claim refuses it like any post that late.
+    expect(await publishPost(deps(), limited)).toBe('skipped');
   });
 
   it('tells each account once for the sweep, with its counts, and says nothing at the next sweep', async () => {
@@ -305,6 +357,23 @@ describe('24 hours late', () => {
     const failed = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 2, appUrl: 'https://app.example' });
     expect(failed.subject).toBe('2 posts were not posted');
     expect(failed.text).toBe('2 posts failed, because Builtiz could not post them for 24 hours. Nothing was posted.\n\nOpen Failed to schedule them again, or move them to drafts:\n\nhttps://app.example/?view=failed');
+  });
+
+  it('the email names the network that was still asking Builtiz to wait, and never says Builtiz was late for those posts', () => {
+    const one = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { bluesky: 1 }, appUrl: 'https://app.example' });
+    expect(one.subject).toBe('1 post was not posted');
+    expect(one.text).toBe('Builtiz could not post 1 post for 24 hours, because Bluesky was still asking it to wait. Nothing was posted.\n\nOpen Scheduled to give it a new time, or move it to drafts:\n\nhttps://app.example/?view=scheduled');
+    // Several networks: one whole sentence that names none, never a list put together from names.
+    const mixed = latePostsEmail({ to: 'maya@example.com', tooLate: 1, unreachable: 1, limitedOn: { x: 2, mastodon: 1 }, appUrl: 'https://app.example' });
+    expect(mixed.subject).toBe('5 posts were not posted');
+    expect(mixed.text).toBe(
+      'Builtiz could not post 3 posts for 24 hours, because their networks were still asking it to wait. Builtiz was more than 24 hours late with 1 post, so it did not post it. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts. The failed ones are under Failed:\n\nhttps://app.example/?view=scheduled',
+    );
+    const two = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { linkedin: 2 }, appUrl: 'https://app.example' });
+    expect(two.text.startsWith('Builtiz could not post 2 posts for 24 hours, because LinkedIn was still asking it to wait. Nothing was posted.')).toBe(true);
+    // A network this copy does not know by name is not named, and no capital lands in the middle of the sentence.
+    const unknown = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { someday: 1 }, appUrl: 'https://app.example' });
+    expect(unknown.text.startsWith('Builtiz could not post 1 post for 24 hours, because its network was still asking it to wait. Nothing was posted.')).toBe(true);
   });
 
   it('emails every owner of the account and nobody else, and a mail service that refuses is logged, not thrown', async () => {
