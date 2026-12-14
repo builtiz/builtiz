@@ -36,4 +36,16 @@ Measured 14 Dec 2026 on a laptop (Apple silicon), ten stored images of the worst
 
 ## Threads
 
-Filled in with the Threads pull request.
+Read 14 Dec 2026 from Meta's Threads docs: Posts (`developers.facebook.com/docs/threads/posts`), the publishing reference (`/documentation/threads/reference/publishing`), Troubleshooting (`/docs/threads/troubleshooting`) and the overview (`/documentation/threads/overview.md`). Not documented means not found there.
+
+- **Image container:** `POST /{user-id}/threads` with `media_type=IMAGE` and `image_url` (required); `text` optional. Alt text is `alt_text`: "The maximum length of `alt_text` is 1,000 characters" (how it is counted is not documented).
+- **Files:** "JPEG and PNG image types", at most 8 MB, at least 320 px wide (narrower is scaled up), over 4096 × 4096 scaled down, aspect ratio at most 10:1, sRGB (others converted). WebP is not documented; a GIF is not an image here (only GIPHY GIFs on text posts). Builtiz's choice: JPEG and PNG as stored, anything else (WebP, a still GIF) and anything over 8,000,000 bytes fitted to a JPEG; no GIF on Threads; a ratio over 10 refused before the send, in words.
+- **How Meta fetches it:** "it must be on a public server." HTTPS, redirects, headers, the fetcher's user agent and when the fetch happens are not documented. The ~30 s wait "to fully process the upload" and the IN_PROGRESS to FINISHED status suggest the fetch happens after the container is made and before publish (an inference). A third party (Ayrshare) names the `facebookexternalhit` user agent and says robots.txt or a firewall that blocks it fails the fetch. Builtiz's choice: the address answers from the claim until the post leaves `publishing`, so it covers every step.
+- **Carousel:** one container per item with `is_carousel_item=true`, then a parent with `media_type=CAROUSEL` and `children` (ids, comma-separated), then publish the parent. 2 to 20 items; `text` on the parent. Alt text on each item is implied ("an image or video"), never shown: unverified.
+- **Lifetime and status:** a container not published within 24 hours is EXPIRED. Status: IN_PROGRESS, FINISHED, PUBLISHED, ERROR, EXPIRED (`GET /{container-id}?fields=status,error_message`). No `error_message` value is specific to images.
+- **Waiting:** "Wait about 30 seconds before publishing"; polling is documented at "once per minute, for no more than 5 minutes". Builtiz keeps its own wait (a read every few seconds, inside `publishWaitSeconds`).
+- **Limits:** 250 published posts a profile in 24 hours, a carousel counting as one; no separate limit on making containers. Text 500 for any post (the same limit for image posts is implied, not stated); at most 5 links.
+- **Errors:** no numeric table for Threads. Instagram's (a different API on the same pipeline) has 2207052 "media could not be fetched", 2207004 over 8 MiB, 2207005 unsupported format, 2207027 not ready: hints only.
+- **Publishing twice:** "Sending the `POST /{threads-user-id}/threads_publish` request again with the same `creation_id` doesn't publish it again", it "returns the ID of the existing post" (written about a PUBLISHED container; two calls at once are not covered). The claim stays the only gate.
+
+Live asks (stand-ins cannot answer them; the founder's account, with his yes): whether Meta's fetcher reaches the app's address (robots, firewall), whether it sends HEAD or Range requests, whether a parent takes children still IN_PROGRESS, whether item containers can be reused under a new parent, and how `alt_text` is counted.
