@@ -66,9 +66,9 @@ function said(
   if (leftOut.problem === 'plan_used') {
     const what = network === 'x' ? `${name} posts` : 'posts';
     const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
-    if (from) return { fact: `Your plan has no ${what} left from ${from} to ${until}, so ${outcome}.`, action: 'Choose an earlier or later time.' };
-    if (until) return { fact: `Your plan has no ${what} left until ${until}, so ${outcome}.`, action: 'Choose a later time.' };
-    return { fact: `Your plan's ${what} for this post's month are used, so ${outcome}.`, action: 'Choose a later time.' };
+    if (from) return { fact: `Your plan does not cover more ${what} from ${from} to ${until}, so ${outcome}.`, action: 'Choose an earlier or later time.' };
+    if (until) return { fact: `Your plan does not cover more ${what} until ${until}, so ${outcome}.`, action: 'Choose a later time.' };
+    return { fact: `Your plan does not cover more ${what} in this post's month, so ${outcome}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
     const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';

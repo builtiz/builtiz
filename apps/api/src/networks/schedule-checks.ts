@@ -168,8 +168,8 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   const month = monthWords(check, said);
   if (check.problem === 'plan_used') {
     const what = network === 'x' ? 'X posts' : 'posts';
-    if (!month) return { reason: `Your plan's ${what} for this post's month are used.`, more: 'Choose a later time.' };
-    return { reason: `Your plan has no ${what} left ${month.span}.`, more: `Schedule it for ${month.again} or later.` };
+    if (!month) return { reason: `Your plan does not cover more ${what} in this post's month.`, more: 'Choose a later time.' };
+    return { reason: `Your plan does not cover more ${what} ${month.span}.`, more: `Schedule it for ${month.again} or later.` };
   }
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.

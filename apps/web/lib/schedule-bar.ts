@@ -150,7 +150,7 @@ export function openTimeWithRoom(offered: number, known: readonly FullMonth[], z
 
 /** The second line when the open time was moved past a full month: why it is so far away. */
 export function roomFromWords(until: number, zone: string, now: number): string {
-  return `Your plan does not cover more posts before ${whenWords(until, zone, now)}. This is the first open time after that.`;
+  return `Your plan does not cover more posts until ${whenWords(until, zone, now)}. This is the first open time after that.`;
 }
 
 // ---------------------------------------------------------------------------------------------------------

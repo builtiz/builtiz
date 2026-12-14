@@ -477,7 +477,7 @@ describe('one account taken off a post', () => {
     lastSaid()[1].undo!();
     await answered();
     // No zone here to say a day in: the month is not named by its end.
-    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, or move it to drafts.');
+    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     expect(lastSaid()[1].tone).toBe('done');
     // Back and covered: nothing more is said.
     say.mockClear();
@@ -724,7 +724,7 @@ describe('the "now on hold" message for other posts a change left waiting for th
   it('is said for the post, stays until closed, and closes when the person then moves that very post', async () => {
     const post = postOf(HELD);
     await answerNames([post]);
-    expect(lastSaid()[0]).toMatch(/^Your X post for .+ is now on hold\. Your plan does not cover it in the month ending .+\. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then\. You can change its time, or move it to drafts\.$/);
+    expect(lastSaid()[0]).toMatch(/^Your X post for .+ is now on hold\. Your plan does not cover it in the month ending .+\. Builtiz posts it at its time if your plan covers it by then\. You can change its time, or move it to drafts\.$/);
     expect(lastSaid()[1]).toMatchObject({ id: 'also-held', tone: 'news', duration: Number.POSITIVE_INFINITY });
     expect(postChanged).toHaveBeenCalledWith(post, false, 'owner');
     expect(dismissed).not.toHaveBeenCalledWith('also-held');

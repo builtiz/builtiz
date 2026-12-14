@@ -307,7 +307,7 @@ describe('plans through the API and the worker', () => {
     // Scheduling it anyway is refused in the API's words.
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: start.toISOString(), socialAccountIds: [sky] }), 400);
     // The month by its days: the post is two months ahead, so "until" would wrongly say the days before are full too.
-    expect(refused.body.message).toBe(`Your plan has no posts left from ${dayTime(start, null)} to ${said(ahead(3, 1, 0))}. Nothing was scheduled. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
+    expect(refused.body.message).toBe(`Your plan does not cover more posts from ${dayTime(start, null)} to ${said(ahead(3, 1, 0))}. Nothing was scheduled. Schedule it for ${dayTime(ahead(3, 1, 0), null)} or later.`);
   });
 
   it('one press to two networks with one post left on Free: the first goes, the second is left out by name', async () => {
@@ -626,7 +626,7 @@ describe('plans through the API and the worker', () => {
     const LA = 'America/Los_Angeles';
     const until = new Date('2026-12-14T17:30:00.000Z');
     expect(leftOutReason('x', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: LA, now })).toEqual({
-      reason: 'Your plan has no X posts left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      reason: 'Your plan does not cover more X posts until Mon, Dec 14, 9:30 AM (Los Angeles time).',
       more: 'Schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
     expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until }, false, false, { timeZone: LA, now })).toEqual({
@@ -634,10 +634,10 @@ describe('plans through the API and the worker', () => {
       more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
     // No zone yet (Register 11 Dec, 10): universal time, named.
-    expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan has no posts left until Mon, Dec 14, 5:30 PM (universal time).');
+    expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan does not cover more posts until Mon, Dec 14, 5:30 PM (universal time).');
     // No day known: the post's own month, never "this month".
     expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until: null }, false, false, { timeZone: LA, now })).toEqual({
-      reason: "Your plan's posts for this post's month are used.",
+      reason: "Your plan does not cover more posts in this post's month.",
       more: 'Choose a later time.',
     });
   });
@@ -952,7 +952,7 @@ describe('plans through the API and the worker', () => {
     try {
       const refused = await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, now: true, socialAccountIds: [sky] });
       expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-      expect(refused.body.message).toContain('Your plan has no posts left');
+      expect(refused.body.message).toContain('Your plan does not cover more posts');
     } finally {
       vi.useRealTimers();
     }
@@ -1122,7 +1122,7 @@ describe('plans through the API and the worker', () => {
     expect((await check(maya, made.id, [{ socialAccountId: sky, text: 'sixteenth' }], edge))[0]).toMatchObject({ leftOut: null, planUses: { used: 1, of: 15 } });
     // A post weeks ahead: the month by its days, from and to, with the zone once.
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [sky] }), 400);
-    expect(refused.body.message).toBe(`Your plan has no posts left from ${dayTime(start, LA)} to ${cityTime(edge, LA)}. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
+    expect(refused.body.message).toBe(`Your plan does not cover more posts from ${dayTime(start, LA)} to ${cityTime(edge, LA)}. Nothing was scheduled. Schedule it for ${dayTime(edge, LA)} or later.`);
     expect(refused.body.message).toContain('3:32 PM (Los Angeles time)');
     expect(refused.body.message).not.toContain('universal time');
   });

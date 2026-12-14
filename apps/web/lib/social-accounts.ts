@@ -484,10 +484,11 @@ export interface PostLineWords {
 type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
 
 /**
- * What every sentence about a post waiting for the plan promises, and no more: what makes the plan cover it by its
- * time. Said as a condition, never as a step to take: no earlier post may still be waiting.
+ * What every sentence about a post waiting for the plan promises, and no more. It names no way the plan comes to
+ * cover it (an earlier post moved, a bigger plan): each can be untrue for the post at hand, and the steps the person
+ * can take follow it as actions.
  */
-export const POSTS_IF_COVERED = 'Builtiz posts it at its time if an earlier post moves to drafts or to another month by then.';
+export const POSTS_IF_COVERED = 'Builtiz posts it at its time if your plan covers it by then.';
 
 /**
  * When the plan month a held post was counted in ends, in the person's zone ("Mon, Dec 14, 9:30 AM"): the month is

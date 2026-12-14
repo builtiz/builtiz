@@ -99,7 +99,7 @@ describe('the words after an action', () => {
 
   it('say the plan, never a reconnect, for a post a move or an Undo left waiting for the plan', () => {
     const held = { ...post({ network: 'x' }), state: 'on_hold' as const, problem: 'needs_plan' as const, planUntil: '2026-12-14T17:30:00.000Z' };
-    const why = 'Your plan does not cover this X post in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, or move it to drafts.';
+    const why = 'Your plan does not cover this X post in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.';
     expect(scheduledSentence(held, LA, NOW)).toBe(`On hold. ${why}`);
     expect(movedSentence(held, LA, NOW)).toBe(`Moved to Sun, Nov 22, 9:00 AM (Los Angeles time), and on hold. ${why}`);
     expect(planHoldSentence(held, LA, NOW)).toBe(`On hold. ${why}`);
@@ -109,7 +109,7 @@ describe('the words after an action', () => {
     const { planUntil: _none, ...bare } = held;
     expect(scheduledSentence(bare, LA, NOW)).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts.');
     // The Undo of Move to drafts has no time zone to say the day in.
-    expect(planHoldSentence(held, null, NOW)).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, or move it to drafts.');
+    expect(planHoldSentence(held, null, NOW)).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     // Among several posts, it names itself.
     expect(scheduledAllSentence([post({ network: 'bluesky' }), held], LA, NOW)).toBe(`Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time) on Bluesky. The X post is on hold. ${why}`);
     // A post that waits or is held for another reason has no such sentence.
@@ -211,16 +211,16 @@ describe('a post on hold', () => {
 
   it('a change that left other posts waiting for the plan says which: one by its network and time, several by their count; none for posts sent back to waiting', () => {
     const held = { state: 'on_hold' as const, problem: 'needs_plan' as const, network: 'x' as const, publishAt: '2026-11-22T17:00:00.000Z', planUntil: '2026-12-14T17:30:00.000Z' };
-    expect(alsoHeldSentence([held], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, or move it to drafts.');
+    expect(alsoHeldSentence([held], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     // With no month from the API (a plan with no X), nothing is promised.
     expect(alsoHeldSentence([{ ...held, planUntil: undefined }], LA, NOW)).toBe('Your X post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it. Nothing was posted. Move it to drafts.');
     // Two posts; one post on two accounts is one post.
-    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd2', network: 'bluesky' as const }], LA, NOW)).toBe('2 other posts are now on hold. Your plan does not cover them in their month. Builtiz posts each at its time if an earlier post moves to drafts or to another month by then. You can change their times, or move them to drafts.');
+    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd2', network: 'bluesky' as const }], LA, NOW)).toBe('2 other posts are now on hold. Your plan does not cover them in their month. Builtiz posts each at its time if your plan covers it by then. You can change their times, or move them to drafts.');
     // One can take a new time and one cannot: neither is told its only step is a move to drafts.
     expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd2', planUntil: undefined }], LA, NOW)).toBe('2 other posts are now on hold. Your plan does not cover them. Nothing was posted. You can change the time of some, or move them to drafts.');
     // None can: a plan with no X.
     expect(alsoHeldSentence([{ ...held, draftId: 'd1', planUntil: undefined }, { ...held, draftId: 'd2', planUntil: undefined }], LA, NOW)).toBe('2 other posts are now on hold. Your plan does not cover them. Nothing was posted. Move them to drafts.');
-    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd1', network: 'bluesky' as const }], LA, NOW)).toBe('Another post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if an earlier post moves to drafts or to another month by then. You can change its time, or move it to drafts.');
+    expect(alsoHeldSentence([{ ...held, draftId: 'd1' }, { ...held, draftId: 'd1', network: 'bluesky' as const }], LA, NOW)).toBe('Another post for Sun, Nov 22, 9:00 AM (Los Angeles time) is now on hold. Your plan does not cover it in the month ending Mon, Dec 14, 9:30 AM. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     // Change time says from which day the plan covers a time; nothing for a post that is not held for the plan.
     expect(planRoomNote([held], LA, NOW)).toBe('Your plan does not cover this post before Mon, Dec 14, 9:30 AM. Choose a time after that.');
     expect(planRoomNote([held, { ...held, network: 'bluesky' as const, planUntil: '2026-12-20T17:30:00.000Z' }], LA, NOW)).toBe('Your plan does not cover this post before Sun, Dec 20, 9:30 AM. Choose a time after that.');

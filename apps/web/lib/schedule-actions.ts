@@ -162,7 +162,7 @@ export function rowActions(post: Pick<Post, 'state'> & Partial<Pick<Post, 'probl
 
 type MaybeHeld = Partial<Pick<Post, 'state' | 'network' | 'problem' | 'planUntil'>>;
 
-const EACH_POSTS_IF_COVERED = 'Builtiz posts each at its time if an earlier post moves to drafts or to another month by then.';
+const EACH_POSTS_IF_COVERED = 'Builtiz posts each at its time if your plan covers it by then.';
 
 /**
  * Why a post a change left waiting for the plan waits (the plan covers a month's earliest posts, and after a new
