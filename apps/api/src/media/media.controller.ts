@@ -6,7 +6,7 @@ import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { Response } from 'express';
 import { currentAccount } from '../account.js';
 import { DB, QUEUE, STORAGE } from '../tokens.js';
-import { deleteMedia, readMedia, startUpload, uploadDone } from './media.js';
+import { deleteMedia, readMedia, startUpload, uploadDone, whyInUse, type InUse } from './media.js';
 import type { Storage } from './storage.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -20,6 +20,14 @@ export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
  * then says it is done; the worker checks and converts it. Every route needs a signed-in person, and an id that is
  * not the account's answers "not found".
  */
+/** Why a file was not deleted, and what to do. */
+const IN_USE: Record<InUse, string> = {
+  draft: 'This image is on a draft. Nothing was deleted. Remove it from the draft first.',
+  deleted_draft: 'This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow.',
+  post: 'This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first.',
+  failed_post: "This image is on a post that didn't post. Nothing was deleted. Move that post to drafts, then remove the image there.",
+};
+
 @Controller('media')
 export class MediaController {
   constructor(
@@ -93,6 +101,6 @@ export class MediaController {
   async remove(@Req() request: object, @Param('id') id: string): Promise<void> {
     const result = UUID.test(id) ? await deleteMedia(this.db, currentAccount(request), id) : 'not_found';
     if (result === 'not_found') throw notFound();
-    if (result === 'in_use') throw new ConflictException('This image is on a draft or a post that has not posted yet. Nothing was deleted. Remove it there first.');
+    if (result === 'in_use') throw new ConflictException(IN_USE[await whyInUse(this.db, currentAccount(request), id)]);
   }
 }

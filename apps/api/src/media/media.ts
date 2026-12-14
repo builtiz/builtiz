@@ -220,6 +220,22 @@ export async function deleteMedia(db: Database, accountId: string, id: string): 
   return inTransaction(db, async ({ db: tx }) => deleteIf(tx, ownMedia(accountId, id), notUsed));
 }
 
+/** What keeps a file from being deleted, for the sentence that says so: the first found, in this order. */
+export type InUse = 'draft' | 'deleted_draft' | 'post' | 'failed_post';
+
+/** Why the person's file is in use (`notUsed`), read after a delete was refused. */
+export async function whyInUse(db: Database, accountId: string, id: string): Promise<InUse> {
+  const result = await db.execute<{ draft: boolean; deleted_draft: boolean; post: boolean }>(sql`select
+    exists (select 1 from draft_media dm join drafts d on d.id = dm.draft_id where dm.media_id = ${id} and d.account_id = ${accountId} and d.deleted_at is null) as draft,
+    exists (select 1 from draft_media dm join drafts d on d.id = dm.draft_id where dm.media_id = ${id} and d.account_id = ${accountId} and d.deleted_at > now() - interval '1 day') as deleted_draft,
+    exists (select 1 from post_media pm join posts p on p.id = pm.post_id where pm.media_id = ${id} and p.account_id = ${accountId} and p.status in ('scheduled', 'on_hold', 'publishing', 'unconfirmed')) as post`);
+  const row = result.rows[0];
+  if (row?.draft) return 'draft';
+  if (row?.deleted_draft) return 'deleted_draft';
+  if (row?.post) return 'post';
+  return 'failed_post';
+}
+
 /**
  * Locks the account's ready files with these ids, for a draft or post about to point at them, and answers the ones
  * it found. A delete of one of them waits for this transaction, then sees what it wrote; one deleted first is not

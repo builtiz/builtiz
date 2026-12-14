@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as contracts from '@builtiz/contracts';
 import { UPLOAD_CONTENT_TYPES as RULES_UPLOAD_TYPES, IMAGE_UPLOAD_MAX_BYTES as RULES_UPLOAD_MAX, DRAFT_IMAGES_MAX, IMAGE_DESCRIPTION_MAX } from '@builtiz/connectors/rules';
-import { draftMedia, drafts, media, MEDIA_DESCRIPTION_MAX, storageDeletions, type DbHandle } from '@builtiz/db';
+import { draftMedia, drafts, media, MEDIA_DESCRIPTION_MAX, postMedia, posts, storageDeletions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
@@ -273,8 +273,22 @@ describe('DELETE /api/media/:id', () => {
     const draft = await newDraft();
     await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: image.id, description: '' }] }).expect(200);
     const refused = await http().delete(`/api/media/${image.id}`).expect(409);
-    expect(refused.body.message).toBe('This image is on a draft or a post that has not posted yet. Nothing was deleted. Remove it there first.');
+    expect(refused.body.message).toBe('This image is on a draft. Nothing was deleted. Remove it from the draft first.');
     await http().get(`/api/media/${image.id}/file`).expect(200);
+  });
+
+  it('refused for a draft deleted in the last day, and for a post: each says why, and what to do', async () => {
+    const image = await ready();
+    const draft = await newDraft();
+    await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: image.id, description: '' }] }).expect(200);
+    await handle.db.update(drafts).set({ deletedAt: sql`now()` }).where(eq(drafts.id, draft.id));
+    expect((await http().delete(`/api/media/${image.id}`).expect(409)).body.message).toBe('This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow.');
+    await handle.db.delete(draftMedia).where(eq(draftMedia.mediaId, image.id));
+    const [post] = await handle.db.insert(posts).values({ accountId: me.accountId, draftId: draft.id, text: 'Words', publishAt: new Date(Date.now() + 3_600_000), status: 'scheduled' }).returning();
+    await handle.db.insert(postMedia).values({ postId: post!.id, mediaId: image.id, position: 0 });
+    expect((await http().delete(`/api/media/${image.id}`).expect(409)).body.message).toBe('This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first.');
+    await handle.db.update(posts).set({ status: 'failed', problem: 'refused' }).where(eq(posts.id, post!.id));
+    expect((await http().delete(`/api/media/${image.id}`).expect(409)).body.message).toBe("This image is on a post that didn't post. Nothing was deleted. Move that post to drafts, then remove the image there.");
   });
 
   it('raced against adding the file to a draft, never leaves a draft with a deleted file', async () => {
