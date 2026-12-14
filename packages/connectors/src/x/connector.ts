@@ -12,6 +12,7 @@ import {
   type ScheduleCheck,
   type ScheduleInput,
 } from '../contract.js';
+import { imageFilename, multipart } from '../multipart.js';
 import { overLimit } from '../rules.js';
 import { xLinks } from './count.js';
 import { X_FIRST_WEEK, X_RULES } from './rules.js';
@@ -78,6 +79,10 @@ const LIMIT_WAIT_MS = 15 * 60_000;
 /** X's own account problem (no credit, a cap) is looked at again after an hour. */
 const HELD_WAIT_MS = 60 * 60_000;
 const FIRST_WEEK_MS = X_FIRST_WEEK.days * 86_400_000;
+/** One image's upload (`POST /2/media/upload`, the bytes in the request). */
+const UPLOAD_MS = 60_000;
+/** The longest X is waited on between two reads of a GIF's processing, whatever `check_after_secs` says. */
+const STATUS_WAIT_MAX_MS = 5_000;
 /** How far back X refuses the same words as a duplicate. */
 const DUPLICATE_WINDOW_MS = 86_400_000;
 
@@ -109,6 +114,8 @@ function folded(text: string): string {
 }
 
 const T_CO = /https:\/\/t\.co\/[A-Za-z0-9]+/g;
+/** The media link X may write after a post's words: one t.co link at the very end, after a space or alone. */
+const MEDIA_LINK_AT_END = /(^|\s)https:\/\/t\.co\/[A-Za-z0-9]+$/;
 
 /**
  * Whether X's text of a post is the words Builtiz sent. X writes every link it finds as a t.co link and escapes `&`,
@@ -280,10 +287,65 @@ export function xConnector(config: XConfig): Connector {
     },
 
 
-    async prepare(_ctx, content) {
+    async prepare(ctx, content, signal, _postKey, uploadSignal) {
       if (overLimit('x', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length X takes' };
+      const images = content.media ?? [];
       // X builds the card for a link itself, from the page: nothing to prepare but the words.
-      return { prepared: { post: { text: content.text } } };
+      if (images.length === 0) return { prepared: { post: { text: content.text } } };
+      // Each image goes up before the post is armed; one that does not stops the post, which never goes without an
+      // image the person approved. Its description goes as alt text only when it has one: X bills each call
+      // ($0.005). Nothing is kept for a retry: every try uploads again (X's "Your media IDs are invalid." cannot say
+      // whether an upload is gone or refused, so a kept one could not be told apart).
+      const mediaIds: string[] = [];
+      const processing: string[] = [];
+      for (const [at, image] of images.entries()) {
+        if (!image.bytes) return { kind: 'not_sent', detail: `image ${at + 1} came without its bytes` };
+        const uploaded = await uploadXImage(ctx, api, image, at + 1, uploadSignal ?? signal);
+        if ('kind' in uploaded) return uploaded;
+        mediaIds.push(uploaded.id);
+        if (uploaded.processing) processing.push(uploaded.id);
+        if (image.description) {
+          const described = await describeXImage(ctx, api, uploaded.id, image.description, at + 1, uploadSignal ?? signal);
+          if (described) return described;
+        }
+      }
+      // With images, words may be left out; X takes a post of images alone without `text`.
+      const post = { ...(content.text === '' ? {} : { text: content.text }), media: { media_ids: mediaIds } };
+      return { prepared: { post, ...(processing.length > 0 ? { processing } : {}) } };
+    },
+
+    /**
+     * A GIF is processed after it arrives (`processing_info` in the upload's answer): its state is read until it
+     * succeeded, on the engine's wait clock, as long as X asks between reads (`check_after_secs`, at most 5 seconds).
+     */
+    async waitUntilReady(ctx, prepared, _postKey, signal) {
+      const ids = Array.isArray(prepared.processing) ? (prepared.processing as string[]) : [];
+      for (const id of ids) {
+        for (;;) {
+          let answer: HttpAnswer;
+          try {
+            const url = new URL(api('/2/media/upload'));
+            url.searchParams.set('command', 'STATUS');
+            url.searchParams.set('media_id', id);
+            answer = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000, signal });
+          } catch (error) {
+            if (signal.aborted) throw error;
+            await pause(1_000, signal);
+            continue;
+          }
+          const position = (prepared.post as { media?: { media_ids?: string[] } }).media?.media_ids?.indexOf(id) ?? -1;
+          const which = `image ${position + 1}`;
+          if (answer.status === 429) return { kind: 'limited', retryAt: new Date(ctx.now().getTime() + LIMIT_WAIT_MS), detail: `${which}: ${detail(answer)}` };
+          // Nothing was posted: the next try renews the pass, or uploads again.
+          if (answer.status === 401 || answer.status === 404) return { kind: 'not_sent', detail: `${which}: ${detail(answer)}` };
+          const info = answer.status === 200 ? ((body(answer).data as Record<string, unknown> | undefined)?.processing_info as Record<string, unknown> | undefined) : undefined;
+          // No `processing_info` left: the upload is ready ("If not, the media is ready to use").
+          if (answer.status === 200 && (!info || info.state === 'succeeded')) break;
+          if (info?.state === 'failed') return { kind: 'rejected', problem: 'refused', detail: `${which}: X could not process it` };
+          const after = typeof info?.check_after_secs === 'number' ? info.check_after_secs * 1000 : 1_000;
+          await pause(Math.min(Math.max(after, 500), STATUS_WAIT_MAX_MS), signal);
+        }
+      }
     },
 
     async publish(ctx, prepared): Promise<Outcome> {
@@ -301,7 +363,10 @@ export function xConnector(config: XConfig): Connector {
         const message = error instanceof Error ? error.message : String(error);
         return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
       }
-      return classifyXCreate(answer, ctx.now(), ctx.account.handle);
+      const outcome = classifyXCreate(answer, ctx.now(), ctx.account.handle);
+      // X's one answer for media it will not post ("Your media IDs are invalid.", seen for a gone upload, a file too
+      // large and one still processing) is a 400: refused as it is (classifyXCreate), never sent again every try.
+      return outcome;
     },
 
     async deletePost(ctx, externalId) {
@@ -313,15 +378,21 @@ export function xConnector(config: XConfig): Connector {
      * The account's posts from a few seconds before the post's time, newest first, looked through for the same
      * words. "Absent" only once every post since then was read; past the read budget, Builtiz cannot say, and the
      * person is asked. A read that failed throws, so the check is tried again.
+     *
+     * A post with images is ours only when X lists as many images on it (`attachments`). X may write a media link
+     * (`https://t.co/…`) after its words (not stated in X's v2 pages): the words match with or without it. The same
+     * words with another number of images, or a post of images alone, cannot be told apart: the person is asked.
      */
-    async findPost(ctx, { text, sentAfter }) {
+    async findPost(ctx, { text, sentAfter, imageCount = 0 }) {
+      const wordless = imageCount > 0 && text.trim() === '';
+      let otherImages = false;
       const since = new Date(Math.floor((sentAfter.getTime() - CHECK_SLACK_MS) / 1000) * 1000).toISOString().replace('.000Z', 'Z');
       let next: string | undefined;
       for (let page = 0; page < CHECK_PAGES; page += 1) {
         const url = new URL(api(`/2/users/${encodeURIComponent(ctx.account.networkAccountId)}/tweets`));
         url.searchParams.set('max_results', String(CHECK_PAGE));
         url.searchParams.set('start_time', since);
-        url.searchParams.set('tweet.fields', 'created_at');
+        url.searchParams.set('tweet.fields', imageCount > 0 ? 'created_at,attachments' : 'created_at');
         if (next) url.searchParams.set('pagination_token', next);
         const answer = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
         // A pass that ran out early: the engine renews and reads again. Never "cannot check": before a retry that sends.
@@ -336,14 +407,27 @@ export function xConnector(config: XConfig): Connector {
         // A page listing fewer posts than X counted, or a post without its id or words, cannot prove anything absent.
         if (data.length < listed || data.some((post) => typeof post.id !== 'string' || typeof post.text !== 'string')) throw new Error(`posts ${detail(answer)}: list incomplete`);
         for (const post of data) {
-          if (typeof post.id === 'string' && typeof post.text === 'string' && matchesXText(text, post.text)) {
-            return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
+          if (typeof post.id !== 'string' || typeof post.text !== 'string') continue;
+          if (imageCount === 0) {
+            if (matchesXText(text, post.text)) return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
+            continue;
           }
+          const keys = (post.attachments as { media_keys?: unknown } | undefined)?.media_keys;
+          const count = Array.isArray(keys) ? keys.length : 0;
+          const bare = post.text.replace(MEDIA_LINK_AT_END, '');
+          // Images alone: any post of as many images and no words may be another; never taken as ours.
+          if (wordless) {
+            if (count === imageCount && bare.trim() === '') return 'cannot_check';
+            continue;
+          }
+          if (!matchesXText(text, bare) && !matchesXText(text, post.text)) continue;
+          if (count === imageCount) return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
+          otherImages = true;
         }
         // A page X answered only in part cannot prove the post is not there.
         if (json.errors !== undefined) throw new Error(`posts ${detail(answer)}: answered in part`);
         next = typeof meta.next_token === 'string' && meta.next_token !== '' ? meta.next_token : undefined;
-        if (!next) return 'absent';
+        if (!next) return otherImages ? 'cannot_check' : 'absent';
       }
       return 'cannot_check';
     },
@@ -437,3 +521,63 @@ export function classifyXCreate(answer: HttpAnswer, now: Date, username = ''): O
   // 400 (too long, invalid), 404 and the rest: refused, nothing written. Support reads `detail`.
   return { kind: 'rejected', problem: 'refused', detail: text };
 }
+
+/** One image to X: its bytes in one request, as `tweet_image` or `tweet_gif`. Answers its id, or what stops the post. */
+async function uploadXImage(ctx: CallContext, api: (path: string) => string, image: { bytes?: Uint8Array; contentType: string }, position: number, signal?: AbortSignal): Promise<{ id: string; processing: boolean } | Exclude<Outcome, { kind: 'posted' }>> {
+  const category = image.contentType === 'image/gif' ? 'tweet_gif' : 'tweet_image';
+  const form = await multipart({ media_category: category }, [{ name: 'media', filename: imageFilename(position - 1, image.contentType), contentType: image.contentType, bytes: image.bytes! }]);
+  let answer: HttpAnswer;
+  try {
+    answer = await ctx.http.request({ method: 'POST', url: api('/2/media/upload'), headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ''}`, 'content-type': form.contentType }, bytes: form.bytes, timeoutMs: UPLOAD_MS, maxBytes: 100_000, ...(signal ? { signal } : {}) });
+  } catch (error) {
+    return { kind: 'not_sent', detail: `image ${position}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (answer.status === 200 || answer.status === 201) {
+    const data = body(answer).data as Record<string, unknown> | undefined;
+    const id = data?.id;
+    if (typeof id !== 'string' || !/^[0-9]{1,19}$/.test(id)) return { kind: 'not_sent', detail: `image ${position}: uploaded without an id (${detail(answer)})` };
+    const info = data?.processing_info as Record<string, unknown> | undefined;
+    return { id, processing: Boolean(info && info.state !== 'succeeded') };
+  }
+  return classifyXUpload(answer, ctx.now(), position);
+}
+
+/** An image's description as X's alt text (`POST /2/media/metadata`). Answers nothing when it went, or what stops the post. */
+async function describeXImage(ctx: CallContext, api: (path: string) => string, id: string, text: string, position: number, signal?: AbortSignal): Promise<Exclude<Outcome, { kind: 'posted' }> | undefined> {
+  let answer: HttpAnswer;
+  try {
+    answer = await ctx.http.request({ method: 'POST', url: api('/2/media/metadata'), headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ''}`, 'content-type': 'application/json' }, json: { id, metadata: { alt_text: { text } } }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000, ...(signal ? { signal } : {}) });
+  } catch (error) {
+    return { kind: 'not_sent', detail: `image ${position} description: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (answer.status === 200 || answer.status === 201) return undefined;
+  return classifyXUpload(answer, ctx.now(), position);
+}
+
+/** What each answer to an image's upload or alt text means for the post. Nothing is posted. */
+export function classifyXUpload(answer: HttpAnswer, now: Date, position: number): Exclude<Outcome, { kind: 'posted' }> {
+  const text = `image ${position}: ${detail(answer)}`;
+  // The pass ended: renewed once, and the post prepared again.
+  if (answer.status === 401) return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
+  if (answer.status === 402) return { kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };
+  if (answer.status === 429) {
+    const reset = Number(answer.headers['x-rate-limit-reset']);
+    const at = Number.isFinite(reset) && reset * 1000 > now.getTime() ? new Date(reset * 1000 + 1000) : new Date(now.getTime() + LIMIT_WAIT_MS);
+    return { kind: 'limited', retryAt: at, detail: text };
+  }
+  // The sign-in lacks the media permission, or X refuses the account: the person reconnects.
+  if (answer.status === 403) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  // Too large, a type X does not take, or a file it cannot read: refused as it is.
+  if (answer.status === 400 || answer.status === 413 || answer.status === 415 || answer.status === 422) return { kind: 'rejected', problem: 'refused', detail: text };
+  return { kind: 'not_sent', detail: text };
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('stopped'));
+    const stop = () => (clearTimeout(timer), reject(new Error('stopped')));
+    const timer = setTimeout(() => (signal.removeEventListener('abort', stop), resolve()), ms);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+}
+

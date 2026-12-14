@@ -37,11 +37,21 @@ async function xHarness(): Promise<Harness> {
     creates: () => stand.creates,
     refreshes: () => stand.refreshes,
     records: ({ text }) => stand.postsOf('4242', text),
+    images: {
+      uploads: () => stand.uploads,
+      // Each image's alt text as X holds it; an image sent without a description holds none.
+      descriptions: ({ text }) => {
+        const post = stand.posts.find((one) => one.authorId === '4242' && one.text === text);
+        return post ? (post.mediaIds ?? []).map((id) => stand.media.get(id)?.altText ?? '') : undefined;
+      },
+      failNextUpload: () => stand.failUploads(1, 503),
+      // No `forgetUploads`: X answers a gone upload as it answers a refused one, and the post fails (below).
+    },
     close: () => stand.close(),
   };
 }
 
-describeConnector('X', xHarness);
+describeConnector('X', xHarness, { images: true });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Through the API and the worker

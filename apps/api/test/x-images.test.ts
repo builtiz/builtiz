@@ -1,0 +1,221 @@
+import { randomUUID } from 'node:crypto';
+import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
+import { connectStarts, drafts, heldNetworks, media, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage, type Storage } from '../src/media/storage.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import type { Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * Images on X, from the draft to the post X stores: each image goes up by `POST /2/media/upload` (one request,
+ * `tweet_image` or `tweet_gif`), its description by `POST /2/media/metadata` only when it has one ($0.005 a call), a
+ * GIF is waited for while X processes it, and the post names them in `media.media_ids`. Against a stand-in X in the
+ * shapes read from X's media and post pages (docs/research/2026-12-14-media-and-networks/slice-2-images-gaps.md).
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: XStandIn;
+let files: StorageStandIn;
+let storage: Storage;
+let networks: Networks;
+let deps: PublisherDeps;
+let me: TestPerson;
+let accountId: string;
+const AUTHOR = '1001';
+
+const flat = (width: number, height: number, shade = 120) => sharp({ create: { width, height, channels: 3, background: { r: 20, g: shade, b: 220 } } }).jpeg().toBuffer();
+const moving = async () => {
+  const frame = (colour: string) => sharp({ create: { width: 40, height: 40, channels: 3, background: colour } }).raw().toBuffer();
+  return sharp(Buffer.concat([await frame('#ff0000'), await frame('#0000ff')]), { raw: { width: 40, height: 80, channels: 3, pageHeight: 40 } }).gif({ loop: 0 }).toBuffer();
+};
+
+async function stored(bytes: Buffer, width: number, height: number, contentType = 'image/jpeg'): Promise<string> {
+  const storageKey = `images/${randomUUID()}`;
+  const etag = await storage.put(storageKey, bytes, contentType);
+  const [row] = await handle.db.insert(media).values({ accountId: me.accountId, contentType, bytes: bytes.length, width, height, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
+  return row!.id;
+}
+async function images(count: number, describe = (at: number) => `Image ${at + 1}`) {
+  const list: Array<{ id: string; description: string }> = [];
+  for (let at = 0; at < count; at += 1) list.push({ id: await stored(await flat(40 + at, 40), 40 + at, 40), description: describe(at) });
+  return list;
+}
+async function gif(description = 'A moving square') {
+  return [{ id: await stored(await moving(), 40, 40, 'image/gif'), description }];
+}
+async function scheduled(text: string, list: Array<{ id: string; description: string }>) {
+  const draft = (await me.agent.post('/api/drafts').send({ text }).expect(201)).body;
+  const saved = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: list }).expect(200)).body;
+  return me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: saved.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] });
+}
+const postId = (answer: { status: number; body: { posts?: Array<{ id: string }> } }) => {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body.posts![0]!.id;
+};
+async function send(id: string) {
+  await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000), notBefore: null }).where(eq(posts.id, id));
+  return publishPost(deps, id);
+}
+const read = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+/** X's posts with these words: each image's alt text, in the post's order ('' where none was sent). */
+const held = (text: string) => stand.posts.filter((post) => post.authorId === AUTHOR && post.text === text).map((post) => (post.mediaIds ?? []).map((id) => stand.media.get(id)?.altText ?? ''));
+
+async function connect(person: TestPerson): Promise<string> {
+  const started = (await person.agent.post('/api/social-accounts/x/start').send({}).expect(200)).body;
+  const page = await fetch(started.address, { redirect: 'manual' });
+  const back = new URL(page.headers.get('location')!);
+  const landed = await person.agent.get(`${back.pathname}${back.search}`).expect(303);
+  return new URL(landed.headers.location!, 'http://builtiz.test').searchParams.get('connected')!;
+}
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startXStandIn();
+  stand.addPerson(AUTHOR, 'maya_builds', 'Maya Chen');
+  files = await startStorageStandIn();
+  storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
+  // As the hosted copy: X's caps on.
+  networks = { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_DEV_URL: stand.url, X_POSTING_CLIENT_ID: stand.clientId, X_POSTING_CLIENT_SECRET: stand.clientSecret, X_POST_CAPS: 'on' }), storage };
+  deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+  api = await testApp(handle, queue, { networks, storage });
+});
+beforeEach(async () => {
+  await handle.db.execute(sql`truncate table ${posts}, ${drafts}, ${media}, ${socialAccounts}, ${connectStarts}, ${heldNetworks} cascade`);
+  stand.posts.length = 0;
+  stand.media.clear();
+  stand.creates = 0;
+  stand.uploads = 0;
+  stand.metadataCalls = 0;
+  stand.processingMs = 300;
+  stand.failProcessing = 0;
+  stand.mediaLinkInText = true;
+  stand.listLagMs = 0;
+  me = await api.person();
+  accountId = await connect(me);
+});
+afterAll(async () => {
+  await api.close();
+  await stand.close();
+  await files.stop();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+describe('images on X', () => {
+  it('one image: uploaded, its description sent as alt text, then the post names it, once', async () => {
+    const id = postId(await scheduled('One picture', await images(1)));
+    expect(await send(id)).toBe('posted');
+    expect(held('One picture')).toEqual([['Image 1']]);
+    expect([stand.creates, stand.uploads, stand.metadataCalls]).toEqual([1, 1, 1]);
+  });
+
+  it('up to 4 images, in the draft\'s order; an image with no description costs no alt-text call', async () => {
+    const id = postId(await scheduled('Four pictures', await images(4, (at) => (at === 2 ? '' : `Image ${at + 1}`))));
+    expect(await send(id)).toBe('posted');
+    expect(held('Four pictures')).toEqual([['Image 1', 'Image 2', '', 'Image 4']]);
+    // Alt text is billed ($0.005 a call): none for the empty one.
+    expect([stand.uploads, stand.metadataCalls]).toEqual([4, 3]);
+  });
+
+  it('a draft of 5 images sends X its first 4', async () => {
+    const id = postId(await scheduled('Five pictures', await images(5)));
+    expect(await send(id)).toBe('posted');
+    expect(held('Five pictures')).toEqual([['Image 1', 'Image 2', 'Image 3', 'Image 4']]);
+  });
+
+  it('a description longer than X takes (1,000) is refused at Schedule, and nothing is sent', async () => {
+    const [one] = await images(1);
+    const refused = await scheduled('Long', [{ id: one!.id, description: 'd'.repeat(1001) }]);
+    expect(refused.status).toBe(400);
+    expect(stand.uploads).toBe(0);
+  });
+
+  it('a GIF goes as tweet_gif and is waited for while X processes it, then posts once', async () => {
+    stand.processingMs = 2_500;
+    const started = Date.now();
+    const id = postId(await scheduled('A moving picture', await gif()));
+    expect(await send(id)).toBe('posted');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500);
+    expect([...stand.media.values()].map((one) => one.category)).toEqual(['tweet_gif']);
+    expect([stand.creates, held('A moving picture')]).toEqual([1, [['A moving square']]]);
+  });
+
+  it('a GIF X could not process fails the post, and nothing is posted', async () => {
+    stand.failProcessing = 1;
+    const id = postId(await scheduled('A broken GIF', await gif()));
+    expect(await send(id)).toBe('failed');
+    expect(await read(id)).toMatchObject({ status: 'failed', problem: 'refused' });
+    expect(stand.creates).toBe(0);
+  });
+
+  it('an upload X limits makes the post wait; one it refuses fails the post: neither posts', async () => {
+    const limited = postId(await scheduled('Limited', await images(1)));
+    stand.failUploads(1, 429);
+    expect(await send(limited)).toBe('limited');
+    const refused = postId(await scheduled('Refused', await images(1)));
+    stand.failUploads(1, 400);
+    expect(await send(refused)).toBe('failed');
+    expect(await read(refused)).toMatchObject({ status: 'failed', problem: 'refused' });
+    expect(stand.posts).toHaveLength(0);
+  });
+
+  it('"Your media IDs are invalid." fails the post: X gives it for a gone, too large or unready upload alike, so it is not tried again', async () => {
+    const id = postId(await scheduled('Invalid media', await images(1)));
+    stand.next('media_invalid');
+    expect(await send(id)).toBe('failed');
+    expect(await read(id)).toMatchObject({ status: 'failed', problem: 'refused' });
+    expect([stand.creates, stand.posts.length]).toEqual([1, 0]);
+  });
+
+  it('a lost reply is read back by the words and the number of images, with the media link X adds to the text', async () => {
+    const id = postId(await scheduled('Lost picture', await images(2)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('posted');
+    expect(await read(id)).toMatchObject({ status: 'posted' });
+    expect([stand.creates, stand.posts.length]).toEqual([1, 1]);
+  });
+
+  it('the same words with another number of images go to the person: an image may have been removed on X', async () => {
+    const id = postId(await scheduled('Two or one', await images(2)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    // The post X holds lost an image since (as a person can edit a post's media on X).
+    const post = stand.posts.find((one) => one.text === 'Two or one')!;
+    post.mediaIds = post.mediaIds!.slice(0, 1);
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
+  it('a lost reply of a post with images and no words is never matched to another such post: the person is asked', async () => {
+    stand.postByHand(AUTHOR, '', new Date(), ['1']);
+    const id = postId(await scheduled('', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
+  it('an image over 5 MB is made smaller for X before it is uploaded', async () => {
+    const noise = sharp(Buffer.from(Array.from({ length: 1800 * 1800 * 3 }, () => Math.floor(Math.random() * 256))), { raw: { width: 1800, height: 1800, channels: 3 } });
+    const big = await noise.png().toBuffer();
+    expect(big.length).toBeGreaterThan(5_000_000);
+    const id = postId(await scheduled('Big picture', [{ id: await stored(big, 1800, 1800, 'image/png'), description: 'Big' }]));
+    expect(await send(id)).toBe('posted');
+    expect([...stand.media.values()][0]!.bytes).toBeLessThanOrEqual(5_000_000);
+  });
+});

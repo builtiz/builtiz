@@ -39,9 +39,26 @@ export type XCreateStep =
   /** 429 `usage-capped`: the app's cap for the period. */
   | 'capped'
   /** 403 duplicate content, for words posted on the account longer ago than any post Builtiz reads. */
-  | 'duplicate';
+  | 'duplicate'
+  /** 400 "Your media IDs are invalid.": X's one answer for an upload it will not post (gone, too large, not ready). */
+  | 'media_invalid';
 
-const STEPS: readonly XCreateStep[] = ['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'suspended', 'credits', 'spam', 'mention', 'capped', 'duplicate'];
+const STEPS: readonly XCreateStep[] = ['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'suspended', 'credits', 'spam', 'mention', 'capped', 'duplicate', 'media_invalid'];
+
+/** An upload X holds: `POST /2/media/upload`, alt text by `POST /2/media/metadata`, named by a post's `media.media_ids`. */
+export interface XStandInMedia {
+  id: string;
+  owner: string;
+  category: string;
+  contentType: string;
+  bytes: number;
+  /** A GIF is processed after it arrives (`processing_info`); a photo is ready at once. */
+  state: 'pending' | 'in_progress' | 'succeeded' | 'failed';
+  readyAt: number;
+  altText?: string;
+  /** The post that uses it: X takes an upload in one post only. */
+  postId?: string;
+}
 
 export interface XPerson {
   id: string;
@@ -56,6 +73,8 @@ export interface XStoredPost {
   authorId: string;
   text: string;
   createdAt: Date;
+  /** The uploads the post names, in order. */
+  mediaIds?: string[];
 }
 
 export interface XStandIn {
@@ -92,7 +111,23 @@ export interface XStandIn {
   /** Posts by an author, or by an author with these exact words. */
   postsOf(authorId: string, text?: string): number;
   /** Adds a post straight into an account, as if the person posted it on X themselves. */
-  postByHand(authorId: string, text: string, at?: Date): XStoredPost;
+  postByHand(authorId: string, text: string, at?: Date, mediaIds?: string[]): XStoredPost;
+  /** Uploads by id. */
+  media: Map<string, XStandInMedia>;
+  /** Uploads X stored, and `POST /2/media/metadata` calls ($0.005 each). */
+  uploads: number;
+  metadataCalls: number;
+  /** How long a GIF stays in processing, in milliseconds (default 300). */
+  processingMs: number;
+  /** The next this many GIFs fail in processing. */
+  failProcessing: number;
+  /** The next `count` uploads answer `status` and store nothing. */
+  failUploads(count: number, status: number): void;
+  /**
+   * Whether X writes a media link (`https://t.co/…`) after the words of a post with media when it lists it. Not
+   * stated in X's v2 pages; on by default, so the read-back is tested against it.
+   */
+  mediaLinkInText: boolean;
   close(): Promise<void>;
 }
 
@@ -119,6 +154,8 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
   let denyPosting = false;
   let idCounter = 1_990_000_000_000_000_000n;
   let cost = 0;
+  const uploadFaults: number[] = [];
+  let mediaCounter = 1_870_000_000_000_000_000n;
 
   const stand: XStandIn = {
     url: '',
@@ -150,9 +187,16 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
     hasGrant: (id) => [...refreshTokens.values()].some((held) => held.id === id),
     denyPostingOnce: () => void (denyPosting = true),
     postsOf: (authorId, text) => stand.posts.filter((post) => post.authorId === authorId && (text === undefined || post.text === text)).length,
-    postByHand(authorId, text, at = new Date()) {
+    media: new Map(),
+    uploads: 0,
+    metadataCalls: 0,
+    processingMs: 300,
+    failProcessing: 0,
+    mediaLinkInText: true,
+    failUploads: (count, status) => void uploadFaults.push(...Array.from({ length: count }, () => status)),
+    postByHand(authorId, text, at = new Date(), mediaIds) {
       idCounter += 1n;
-      const post = { id: String(idCounter), authorId, text, createdAt: at };
+      const post: XStoredPost = { id: String(idCounter), authorId, text, createdAt: at, ...(mediaIds && mediaIds.length > 0 ? { mediaIds } : {}) };
       stand.posts.push(post);
       return post;
     },
@@ -311,6 +355,60 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         if (fields.includes('subscription_type')) data.subscription_type = person.subscription;
         return send(res, 200, { data });
       }
+      if (url.pathname === '/2/media/upload' && req.method === 'POST') {
+        const token = bearer(req);
+        if (!token) return unauthorized(res);
+        if (!token.scope.split(' ').some((scope) => scope === 'media.write' || scope === 'media')) return problem(res, 403, 'Forbidden', 'You are not permitted to perform this action.', 'about:blank');
+        const fault = uploadFaults.shift();
+        if (fault === 429) return problem(res, 429, 'Too Many Requests', 'Too Many Requests', 'rate-limit-exceeded', { 'x-rate-limit-reset': String(Math.floor(Date.now() / 1000) + 900) });
+        if (fault) return problem(res, fault, fault >= 500 ? 'Service Unavailable' : 'Invalid Request', 'One or more parameters to your request was invalid.', fault >= 500 ? 'about:blank' : 'invalid-request');
+        const fields = formFields(raw, req.headers['content-type'] ?? '');
+        const file = fields.media;
+        const category = fields.media_category?.bytes.toString('utf8') ?? '';
+        if (!file || file.bytes.length === 0 || !['tweet_image', 'tweet_gif'].includes(category)) return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
+        if (file.bytes.length > 5_000_000) return problem(res, 400, 'Invalid Request', 'File size exceeds 5242880 bytes.', 'invalid-request');
+        const head = file.bytes.subarray(0, 4).toString('latin1');
+        const contentType = head.startsWith('\xff\xd8') ? 'image/jpeg' : head === '\x89PNG' ? 'image/png' : head.startsWith('GIF8') ? 'image/gif' : '';
+        if (!contentType) return problem(res, 400, 'Invalid Request', 'Unsupported media type.', 'invalid-request');
+        mediaCounter += 1n;
+        const id = String(mediaCounter);
+        const gif = category === 'tweet_gif';
+        const fails = gif && stand.failProcessing > 0;
+        if (fails) stand.failProcessing -= 1;
+        stand.uploads += 1;
+        stand.media.set(id, { id, owner: token.id, category, contentType, bytes: file.bytes.length, state: gif ? (fails ? 'failed' : 'pending') : 'succeeded', readyAt: gif ? Date.now() + stand.processingMs : 0 });
+        const data: Record<string, unknown> = { id, media_key: `3_${id}`, size: file.bytes.length, expires_after_secs: 86_400 };
+        if (gif) data.processing_info = { state: 'pending', check_after_secs: 1 };
+        return send(res, 200, { data });
+      }
+      if (url.pathname === '/2/media/upload' && req.method === 'GET') {
+        const token = bearer(req);
+        if (!token) return unauthorized(res);
+        const one = stand.media.get(url.searchParams.get('media_id') ?? '');
+        if (url.searchParams.get('command') !== 'STATUS' || !one || one.owner !== token.id) return problem(res, 404, 'Not Found Error', 'Could not find the resource.', 'resource-not-found');
+        const state = one.state === 'failed' ? 'failed' : Date.now() >= one.readyAt ? 'succeeded' : 'in_progress';
+        const info: Record<string, unknown> = { state };
+        if (state === 'in_progress') info.check_after_secs = 1;
+        if (state === 'failed') info.error = { code: 1, name: 'InvalidMedia', message: 'Unsupported video format' };
+        return send(res, 200, { data: { id: one.id, media_key: `3_${one.id}`, processing_info: info } });
+      }
+      if (url.pathname === '/2/media/metadata' && req.method === 'POST') {
+        stand.metadataCalls += 1;
+        cost += 0.005;
+        const token = bearer(req);
+        if (!token) return unauthorized(res);
+        let body: { id?: unknown; metadata?: { alt_text?: { text?: unknown } } };
+        try {
+          body = JSON.parse(raw.toString('utf8')) as typeof body;
+        } catch {
+          return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
+        }
+        const one = stand.media.get(String(body.id ?? ''));
+        const alt = body.metadata?.alt_text?.text;
+        if (!one || one.owner !== token.id || typeof alt !== 'string' || alt.length > 1000) return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
+        one.altText = alt;
+        return send(res, 200, { data: { id: one.id, associated_metadata: { alt_text: { text: alt } } } });
+      }
       if (url.pathname === '/2/tweets' && req.method === 'POST') {
         stand.creates += 1;
         const step = script.shift() ?? 'ok';
@@ -332,14 +430,31 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
           return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
         }
         const unknown = Object.keys(body).filter((key) => !['text', 'media', 'reply', 'reply_settings', 'for_super_followers_only'].includes(key));
-        if (step === 'refused' || typeof body.text !== 'string' || unknown.length > 0) return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
-        const text = body.text;
+        // `text` may be left out of a post with media.
+        if (step === 'refused' || (typeof body.text !== 'string' && !(body.text === undefined && body.media !== undefined)) || unknown.length > 0) return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
+        const text = typeof body.text === 'string' ? body.text : '';
         const person = people.get(token.id)!;
+        // `media.media_ids`: 1 to 20 uploads of this person, ready, used in no other post; a GIF goes alone. X's answer
+        // for a wrong one is its generic "Your media IDs are invalid." (seen for unknown, too large and still processing).
+        let mediaIds: string[] = [];
+        if (body.media !== undefined) {
+          const ids = (body.media as { media_ids?: unknown }).media_ids;
+          const invalid = () => send(res, 400, { errors: [{ parameters: { 'media.media_ids': ids }, message: 'Your media IDs are invalid.' }], title: 'Invalid Request', detail: 'One or more parameters to your request was invalid.', type: 'https://api.x.com/2/problems/invalid-request' });
+          if (step === 'media_invalid') return invalid();
+          if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || !ids.every((id) => typeof id === 'string')) return invalid();
+          const held = ids.map((id) => stand.media.get(id as string));
+          const ready = (one: XStandInMedia | undefined) => one && one.owner === token.id && !one.postId && (one.category !== 'tweet_gif' || (one.state !== 'failed' && Date.now() >= one.readyAt));
+          if (!held.every(ready)) return invalid();
+          if (held.some((one) => one!.category === 'tweet_gif') && held.length > 1) return invalid();
+          mediaIds = ids as string[];
+        }
+        if (text === '' && mediaIds.length === 0) return problem(res, 400, 'Invalid Request', 'One or more parameters to your request was invalid.', 'invalid-request');
         if (person.subscription === 'None' && xWeightedLength(text) > 280) return problem(res, 400, 'Invalid Request', 'Your Tweet text is too long. For more information on how X counts characters, see https://docs.x.com/fundamentals/counting-characters.', 'invalid-request');
-        if (stand.posts.some((post) => post.authorId === token.id && post.text === text && Date.now() - post.createdAt.getTime() < 86_400_000)) {
+        if (text !== '' && stand.posts.some((post) => post.authorId === token.id && post.text === text && Date.now() - post.createdAt.getTime() < 86_400_000)) {
           return problem(res, 403, 'Forbidden', 'You are not allowed to create a Tweet with duplicate content.', 'about:blank');
         }
-        const post = stand.postByHand(token.id, text);
+        const post = stand.postByHand(token.id, text, new Date(), mediaIds);
+        for (const id of mediaIds) stand.media.get(id)!.postId = post.id;
         cost += xLinks(text).length > 0 ? 0.2 : 0.015;
         if (step === 'lost_reply') return void req.socket.destroy();
         return send(res, 201, { data: { id: post.id, text: asX(text), edit_history_tweet_ids: [post.id] } });
@@ -365,7 +480,13 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         const meta: Record<string, unknown> = { result_count: page.length };
         if (skip + max < shown.length) meta.next_token = String(skip + max);
         if (page.length === 0) return send(res, 200, { meta });
-        return send(res, 200, { data: page.map((post) => ({ id: post.id, text: asX(post.text), created_at: post.createdAt.toISOString(), edit_history_tweet_ids: [post.id] })), meta });
+        const withAttachments = (url.searchParams.get('tweet.fields') ?? '').split(',').includes('attachments');
+        const listed = (post: XStoredPost) => {
+          const media = post.mediaIds ?? [];
+          const shownText = media.length > 0 && stand.mediaLinkInText ? `${asX(post.text)}${post.text === '' ? '' : ' '}https://t.co/${randomBytes(5).toString('hex')}` : asX(post.text);
+          return { id: post.id, text: shownText, created_at: post.createdAt.toISOString(), edit_history_tweet_ids: [post.id], ...(withAttachments && media.length > 0 ? { attachments: { media_keys: media.map((id) => `3_${id}`) } } : {}) };
+        };
+        return send(res, 200, { data: page.map(listed), meta });
       }
       const deleting = /^\/2\/tweets\/([0-9]+)$/.exec(url.pathname);
       if (deleting && req.method === 'DELETE') {
@@ -383,4 +504,27 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
   await new Promise<void>((resolve) => server.listen(options.port ?? 0, '127.0.0.1', resolve));
   stand.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return stand;
+}
+
+/** The fields of a `multipart/form-data` body, by name. */
+function formFields(body: Buffer, contentType: string): Record<string, { bytes: Buffer; contentType: string }> {
+  const boundary = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const fields: Record<string, { bytes: Buffer; contentType: string }> = {};
+  if (!boundary) return fields;
+  const mark = Buffer.from(`--${boundary[1] ?? boundary[2]}`);
+  let at = body.indexOf(mark);
+  while (at !== -1) {
+    const start = at + mark.length;
+    const next = body.indexOf(mark, start);
+    if (next === -1) break;
+    const part = body.subarray(start + 2, next - 2);
+    const split = part.indexOf('\r\n\r\n');
+    if (split !== -1) {
+      const head = part.subarray(0, split).toString('utf8');
+      const name = /name="([^"]+)"/.exec(head)?.[1];
+      if (name) fields[name] = { bytes: part.subarray(split + 4), contentType: /content-type:\s*([^\r\n]+)/i.exec(head)?.[1]?.trim() ?? 'text/plain' };
+    }
+    at = next;
+  }
+  return fields;
 }
