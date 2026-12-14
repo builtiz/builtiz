@@ -77,13 +77,15 @@ jobs:
       # FFmpeg, as the image has it (Dockerfile): apps/api/test/ffmpeg.test.ts converts real videos with it. Every part
       # installs it, because which part holds that file changes as files are added. Twice Ubuntu's Azure mirror held a
       # part until the job's limit (once stalled, once at 50 KB/s), so FFmpeg's packages are kept in GitHub's cache, one
-      # copy per runner image: most runs never reach a mirror. The image's name and version come from the runner's own
-      # environment (the workflow's env context does not hold them); without them the step fails, never a fixed key.
+      # copy per runner image and processor: most runs never reach a mirror. The image's name and version come from the
+      # runner's own environment (the workflow's env context does not hold them); without them the step fails, never a
+      # fixed key.
       - name: FFmpeg cache key
         id: ffmpeg-key
         run: |
-          test -n "$ImageOS" && test -n "$ImageVersion" || { echo "::error::The runner gives no ImageOS or ImageVersion"; exit 1; }
-          echo "key=ffmpeg-debs-$ImageOS-$ImageVersion" | tee -a "$GITHUB_OUTPUT"
+          test -n "$ImageOS" && test -n "$ImageVersion" && test -n "$RUNNER_ARCH" || { echo "::error::The runner gives no ImageOS, ImageVersion or RUNNER_ARCH"; exit 1; }
+          echo "key=ffmpeg-debs-$ImageOS-$ImageVersion-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+          echo "key: ffmpeg-debs-$ImageOS-$ImageVersion-$RUNNER_ARCH"
       - name: FFmpeg packages from the cache
         id: ffmpeg-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -119,7 +121,9 @@ jobs:
             echo "save=true" >> "$GITHUB_OUTPUT"
           fi
           sudo dpkg -i "$debs"/*.deb > /dev/null
-          ffmpeg -version | head -1
+          # No pipe, which would hide a failure: a missing or broken ffmpeg fails the step here.
+          version=$(ffmpeg -version)
+          echo "${version%%$'\n'*}"
       # Saved at once, so a test that fails later still leaves the packages for the next run. Parts that download at
       # the same moment race to save one key; the losers only warn.
       - name: FFmpeg packages to the cache
