@@ -578,3 +578,19 @@ describe('what a proxy says when the API did not answer', () => {
     expect(notReachedLine(new DOMException('aborted', 'AbortError'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
   });
 });
+
+describe('Names and tags for the editor', () => {
+  it('passes on the name search and the tag list, each by its one method', () => {
+    expect(planCall(call('POST', 'name-suggestions'))).toEqual({ kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' });
+    expect(planCall(call('GET', 'tags'))).toEqual({ kind: 'forward', path: '/api/tags', hasBody: false, search: 'none' });
+    expect(forwarded('GET', 'name-suggestions')).toBe('refused 404');
+    expect(forwarded('POST', 'tags')).toBe('refused 404');
+    expect(forwarded('GET', 'tags/more')).toBe('refused 404');
+    expect(forwarded('POST', 'name-suggestions/more')).toBe('refused 404');
+  });
+
+  it('checks the name search like every call that sends a body', () => {
+    expect(forwarded('POST', 'name-suggestions', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'name-suggestions', { origin: 'https://evil.example' })).toBe('refused 403');
+  });
+});

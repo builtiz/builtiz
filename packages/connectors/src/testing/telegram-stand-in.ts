@@ -44,6 +44,10 @@ export interface TelegramStandInMessage {
   botId: number;
   /** The words: a text message's, or a photo's caption ('' when it has none). */
   text: string;
+  /** Bold and italic as sent (`entities`), when any were. */
+  entities?: Array<{ type: string; offset: number; length: number }>;
+  /** Set only if a sender used `parse_mode`; Builtiz never does. */
+  parseMode?: string;
   at: Date;
   deleted: boolean;
   /** The photo or GIF of the message, when it has one. */
@@ -144,7 +148,26 @@ const SENDS = new Set(['sendMessage', 'sendPhoto', 'sendAnimation', 'sendMediaGr
  * What one send would store, a message per item, or Telegram's words for why it is refused. A file is a multipart part
  * named by the field itself (`photo`, `animation`) or by `attach://<name>` in an album item.
  */
-function sendItems(name: string, body: Record<string, unknown>, files: Parts): Array<{ text: string; file?: TelegramStandInFile }> | string {
+/** Bold and italic as sent: Telegram checks each lies inside the words, counted in UTF-16 units. `null` when one does not. */
+function readEntities(value: unknown, text: string): TelegramStandInMessage['entities'] | null | undefined {
+  if (value === undefined) return undefined;
+  let list: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(list)) return null;
+  const entities = list as Array<{ type?: unknown; offset?: unknown; length?: unknown }>;
+  const bad = entities.some((e) => typeof e.type !== 'string' || typeof e.offset !== 'number' || typeof e.length !== 'number' || e.offset < 0 || e.length < 1 || e.offset + e.length > text.length);
+  return bad ? null : (list as NonNullable<TelegramStandInMessage['entities']>);
+}
+
+type SendItem = { text: string; file?: TelegramStandInFile; entities?: NonNullable<TelegramStandInMessage['entities']> };
+
+function sendItems(name: string, body: Record<string, unknown>, files: Parts): SendItem[] | string {
   const photo = (ref: unknown, kind: TelegramStandInFile['kind']): TelegramStandInFile | string => {
     const part = typeof ref === 'string' && ref.startsWith('attach://') ? files.get(ref.slice('attach://'.length)) : undefined;
     if (!part) return 'wrong file identifier/HTTP URL specified';
@@ -159,7 +182,9 @@ function sendItems(name: string, body: Record<string, unknown>, files: Parts): A
     const text = String(body.text ?? '');
     if (text.trim() === '') return 'message text is empty';
     if (text.length > 4096) return 'message is too long';
-    return [{ text }];
+    const entities = readEntities(body.entities, text);
+    if (entities === null) return "can't parse entities";
+    return [{ text, ...(entities ? { entities } : {}) }];
   }
   if (name === 'sendPhoto' || name === 'sendAnimation') {
     const kind = name === 'sendPhoto' ? 'photo' : 'animation';
@@ -169,7 +194,9 @@ function sendItems(name: string, body: Record<string, unknown>, files: Parts): A
     if (typeof file === 'string') return file;
     const text = caption(body.caption);
     if (text === null) return 'message caption is too long';
-    return [{ text, file }];
+    const entities = readEntities(body.caption_entities, text);
+    if (entities === null) return "can't parse entities";
+    return [{ text, file, ...(entities ? { entities } : {}) }];
   }
   let media: unknown;
   try {
@@ -178,14 +205,16 @@ function sendItems(name: string, body: Record<string, unknown>, files: Parts): A
     return 'can\'t parse media JSON object';
   }
   if (!Array.isArray(media) || media.length < 2 || media.length > 10) return 'wrong number of media in the album';
-  const items: Array<{ text: string; file: TelegramStandInFile }> = [];
+  const items: SendItem[] = [];
   for (const item of media as Array<Record<string, unknown>>) {
     if (item.type !== 'photo') return 'wrong media type in the album';
     const file = photo(item.media, 'photo');
     if (typeof file === 'string') return file;
     const text = caption(item.caption);
     if (text === null) return 'message caption is too long';
-    items.push({ text, file });
+    const entities = readEntities(item.caption_entities, text);
+    if (entities === null) return "can't parse entities";
+    items.push({ text, file, ...(entities ? { entities } : {}) });
   }
   return items;
 }
@@ -382,7 +411,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         const sent = items.map((item) => {
           const messageId = (lastId.get(chat.id) ?? 0) + 1;
           lastId.set(chat.id, messageId);
-          const message: TelegramStandInMessage = { chatId: chat.id, messageId, botId: bot.id, text: item.text, at, deleted: false, ...(item.file ? { file: item.file } : {}), ...(mediaGroupId ? { mediaGroupId } : {}) };
+          const message: TelegramStandInMessage = { chatId: chat.id, messageId, botId: bot.id, text: item.text, at, deleted: false, ...(item.file ? { file: item.file } : {}), ...(item.entities ? { entities: item.entities } : {}), ...(body.parse_mode !== undefined ? { parseMode: String(body.parse_mode) } : {}), ...(mediaGroupId ? { mediaGroupId } : {}) };
           stand.messages.push(message);
           return message;
         });
