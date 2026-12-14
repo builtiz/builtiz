@@ -33,7 +33,7 @@ describe("YouTube's details", () => {
 });
 
 describe("YouTube's video rules", () => {
-  const video = (durationMs: number) => ({ id: 'v', kind: 'video' as const, contentType: 'video/mp4', width: 1080, height: 1920, durationMs });
+  const video = (durationMs: number) => ({ id: 'v', kind: 'video' as const, contentType: 'video/mp4', width: 1080, height: 1920, durationMs, description: '' });
   it('needs one video', () => {
     expect(imageProblems('youtube', [], 'words')[0]).toEqual({ kind: 'video_needed' });
     expect(imageProblems('youtube', [video(5_000), video(5_000)], 'words')[0]).toEqual({ kind: 'too_many_videos', max: 1 });
