@@ -298,11 +298,13 @@ export const emails = {
    * A security email: another computer signed in to Builtiz's command line, already connected on the account. Every
    * computer shares one "Command line", so without this a code someone sent the person, typed and allowed, is silent.
    */
-  commandLineSignedIn: (to: string, input: { settingsLink: string }): Email => ({
+  commandLineSignedIn: (to: string, input: { settingsLink: string; mayDoMore?: boolean }): Email => ({
     to,
     security: 'command-line-signed-in',
     subject: "A computer signed in to Builtiz's command line",
-    text: `A computer signed in to Builtiz's command line on your account, with a code you allowed.\n\nIf you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:\n\n${input.settingsLink}`,
+    text: `A computer signed in to Builtiz's command line on your account, with a code you allowed.${
+      input.mayDoMore ? ' It may now do more than before, on every computer signed in.' : ''
+    }\n\nIf you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:\n\n${input.settingsLink}`,
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,

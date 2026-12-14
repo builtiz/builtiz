@@ -196,12 +196,15 @@ export class AssistantsController {
       throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
     }
     if (allowed === 'request_ended') throw new BadRequestException(CODE_ENDED);
-    if (allowed.wasConnected && !allowed.widened && this.config.mail) {
-      void this.mailer.send(emails.commandLineSignedIn(who.email, { settingsLink: `${this.config.appUrl}/settings#ai-assistants` })).catch(() => undefined);
-    }
-    if (allowed.widened && this.config.mail) {
-      const email = emails.assistantMayDoMore(who.email, { name: client.name, address: client.address, canPost, settingsLink: `${this.config.appUrl}/settings#ai-assistants` });
-      void this.mailer.send(email).catch(() => undefined);
+    if (this.config.mail) {
+      const settingsLink = `${this.config.appUrl}/settings#ai-assistants`;
+      // Every computer shares one "Command line": another one signing in is always told, with what it may now do.
+      const email = allowed.wasConnected
+        ? emails.commandLineSignedIn(who.email, { settingsLink, mayDoMore: allowed.widened })
+        : allowed.widened
+          ? emails.assistantMayDoMore(who.email, { name: client.name, address: client.address, canPost, settingsLink })
+          : undefined;
+      if (email) void this.mailer.send(email).catch(() => console.error(`[api] An email could not be sent: ${email.subject}`));
     }
     return { allowed: true };
   }

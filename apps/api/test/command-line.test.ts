@@ -298,6 +298,17 @@ describe('allowing a code', () => {
     expect(told).toHaveLength(1);
     expect(told[0]!.subject).toBe("A computer signed in to Builtiz's command line");
     expect(told[0]!.text).toMatch(/If you did not run builtiz login yourself/);
+    expect(told[0]!.text).not.toMatch(/may now do more/);
+  });
+
+  it('says so in that same email when the new computer was allowed to do more', async () => {
+    const ada = await api.person();
+    await signInTerminal(ada, { canPost: false });
+    const before = api.mailer.sent.length;
+    await signInTerminal(ada, { canPost: true });
+    const told = api.mailer.sent.slice(before).filter((mail) => mail.to === ada.email);
+    expect(told.map((mail) => mail.subject)).toEqual(["A computer signed in to Builtiz's command line"]);
+    expect(told[0]!.text).toMatch(/It may now do more than before, on every computer signed in\./);
   });
 });
 
@@ -310,6 +321,20 @@ describe('after signing in', () => {
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     await callMcp(accessToken, toolCall('list_drafts')).expect(401);
     await tool().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: renewed.body.refresh_token, client_id: COMMAND_LINE_CLIENT_ID, resource: TEST_MCP_URL }).expect(400);
+  });
+
+  it('builtiz logout on one computer leaves the others signed in', async () => {
+    const ada = await api.person();
+    const first = await signInTerminal(ada);
+    const second = await signInTerminal(ada);
+    // What logout does: renew, then hand the fresh key back.
+    const renew = (refreshToken: string) => tool().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: COMMAND_LINE_CLIENT_ID, resource: TEST_MCP_URL });
+    const fresh = await renew(first.refreshToken).expect(200);
+    await tool().post('/api/auth/oauth2/revoke').type('form').send({ token: fresh.body.refresh_token, token_type_hint: 'refresh_token', client_id: COMMAND_LINE_CLIENT_ID }).expect(200);
+    await callMcp(second.accessToken, toolCall('list_drafts')).expect(200);
+    await renew(second.refreshToken).expect(200);
+    // Last: a key used after it was handed back reads as stolen, and ends every computer's.
+    await renew(fresh.body.refresh_token).expect(400);
   });
 
   it('a code allowed and then disconnected before the command line collected it gives no key', async () => {
