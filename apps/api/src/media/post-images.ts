@@ -2,7 +2,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { media, postMedia, posts, type Database } from '@builtiz/db';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { TokenKeys } from '../networks/secrets.js';
-import { IMAGE_MAX_BYTES } from './convert.js';
+import { IMAGE_MAX_BYTES, oneAtATime } from './convert.js';
 import { fitImage } from './send-media.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
 
@@ -45,15 +45,20 @@ export async function postImage(db: Database, storage: Storage | null, keys: Tok
     .where(and(eq(postMedia.postId, postId), eq(postMedia.mediaId, mediaId), eq(posts.status, 'publishing'), isNull(media.deletedAt), isNotNull(media.uploadedAt)));
   const rules = row ? (RULES as Record<string, (typeof RULES)[keyof typeof RULES] | undefined>)[row.network]?.images : undefined;
   if (!row || !rules?.byAddress || !row.storageKey || !row.etag || !row.contentType || row.bytes === null || !row.width || !row.height) return null;
-  let stored: Awaited<ReturnType<Storage['get']>>;
-  try {
-    stored = await storage.get(row.storageKey, IMAGE_MAX_BYTES);
-  } catch (error) {
-    if (error instanceof ObjectTooLarge) return null;
-    throw error;
-  }
-  // Only the file that was checked: the same mark of its bytes and the same size.
-  if (!stored || stored.object.etag !== row.etag || stored.body.length !== Number(row.bytes)) return null;
-  const fitted = await fitImage({ bytes: stored.body, contentType: row.contentType, width: row.width, height: row.height }, rules.maxBytes);
-  return fitted ? { bytes: fitted.bytes, contentType: fitted.contentType } : null;
+  const { storageKey, etag, contentType, width, height } = row;
+  // One file at a time in this process, as everywhere a picture is opened (convert.ts): a network fetches a carousel's
+  // twenty images at once, and an opened picture can take far more memory than its file.
+  return oneAtATime(async () => {
+    let stored: Awaited<ReturnType<Storage['get']>>;
+    try {
+      stored = await storage.get(storageKey, IMAGE_MAX_BYTES);
+    } catch (error) {
+      if (error instanceof ObjectTooLarge) return null;
+      throw error;
+    }
+    // Only the file that was checked: the same mark of its bytes and the same size.
+    if (!stored || stored.object.etag !== etag || stored.body.length !== Number(row.bytes)) return null;
+    const fitted = await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes);
+    return fitted ? { bytes: fitted.bytes, contentType: fitted.contentType } : null;
+  });
 }

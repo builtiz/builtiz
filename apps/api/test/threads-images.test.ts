@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { connectors as realConnectors, type CallContext, type Connector, type Content, type ContentMedia, type Outcome } from '@builtiz/connectors';
+import { classifyThreadsAnswer, connectors as realConnectors, type CallContext, type Connector, type Content, type ContentMedia, type Outcome } from '@builtiz/connectors';
 import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
 import { accounts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -151,6 +151,23 @@ describe('Threads images, the connector against the stand-in', () => {
     expect(stand.posts.length).toBe(before);
   });
 
+  it('an earlier container that fails is not blamed on the image: that try sends nothing, the next makes a new container', async () => {
+    const one = await image();
+    missing.add(pathOf(one));
+    stand.fetchDelayMs = 300;
+    const first = await connector.prepare(ctx, { text: 'Fetched late', media: [one] }, undefined, 'builtiz-key-late', AbortSignal.timeout(30_000));
+    if ('kind' in first) throw new Error(first.kind);
+    // The next try finds it still being fetched, and uses it again.
+    const again = await connector.prepare(ctx, { text: 'Fetched late', media: [one] }, undefined, first.postKey!, AbortSignal.timeout(30_000));
+    if ('kind' in again) throw new Error(again.kind);
+    expect(again.postKey).toBe(first.postKey);
+    expect(await connector.waitUntilReady!(ctx, again.prepared, again.postKey!, AbortSignal.timeout(10_000))).toMatchObject({ kind: 'not_sent' });
+    // A container of its own that fails is the image's.
+    const before = stand.posts.length;
+    expect((await send({ text: 'Fetched late', media: [one] }, first.postKey!)).outcome).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(stand.posts.length).toBe(before);
+  });
+
   it("an image's address never reaches a detail, even when Threads repeats it", async () => {
     stand.echoAddress = true;
     const one = await image();
@@ -163,6 +180,9 @@ describe('Threads images, the connector against the stand-in', () => {
     const refused = (await send({ text: 'Too long', media: [long, await image()] })).outcome;
     expect(refused).toMatchObject({ kind: 'rejected', problem: 'image_refused', detail: expect.stringMatching(/^image 1: /) });
     expect(JSON.stringify(refused)).not.toContain(pathOf(long));
+    // Repeated URL-encoded, or without its start.
+    const scrubbed = classifyThreadsAnswer({ status: 400, headers: {}, body: Buffer.from(JSON.stringify({ error: { code: 100, message: `bad ${encodeURIComponent(long.url!)} and ${pathOf(long)}` } })) }, 'container', new Date());
+    expect(scrubbed.detail).not.toContain('mark-');
   });
 
   it('a GIF, or an image with no address, is never sent', async () => {

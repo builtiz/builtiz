@@ -141,7 +141,10 @@ function scrub(words: string): string {
     .replace(/\b(?:TH|EAA)(?=[A-Z_-]*[a-z0-9])[A-Za-z0-9_-]{16,}/g, '[token]')
     .replace(/\b[0-9a-f]{32}\b/gi, '[secret]')
     // An image's address holds a mark that stands for a key (`ContentMedia.url`): Meta may repeat it in its words.
-    .replace(/\bhttps?:\/\/\S+/gi, '[address]');
+    .replace(/\bhttps?:\/\/\S+/gi, '[address]')
+    // Also when repeated URL-encoded, or without its start.
+    .replace(/\bhttps?%3A%2F%2F\S+/gi, '[address]')
+    .replace(/\S*post-images\S*/gi, '[address]');
 }
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
@@ -527,6 +530,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         // One image that failed (Threads could not fetch it, or refused it) is that image's problem; a carousel's
         // items were each waited for before it was made, so a carousel that fails says no image.
         const images = typeof prepared.images === 'number' ? prepared.images : Number(containerOf(postKey)?.images?.split('x')[0] ?? 0);
+        // A container with images from an earlier try (no `madeAt`): Threads may have fetched while that post was not
+        // being sent, and found nothing. Not the image's fault, so the next try makes a new container.
+        if (read.status === 'ERROR' && images > 0 && typeof prepared.madeAt !== 'number') return { kind: 'not_sent', detail: `the earlier container failed: ${read.error ?? 'UNKNOWN'}` };
         if (read.status === 'ERROR') return { kind: 'rejected', problem: images === 1 ? 'image_refused' : 'refused', detail: `${images === 1 ? 'image 1: ' : ''}the container failed: ${read.error ?? 'UNKNOWN'}` };
         if (read.status === 'EXPIRED' || read.status === 'GONE') return { kind: 'not_sent', detail: `the container is ${read.status.toLowerCase()}` };
         if (read.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the container is already published' };
