@@ -32,6 +32,12 @@ export function imageProblemOn(network: PostNetwork, draft: Pictured, text: stri
   return imageProblems(network, imagesOn(network, draft), text)[0] ?? null;
 }
 
+/** A length of time in words: "12 hours", "1 second". */
+function spanWords(ms: number): string {
+  const [count, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, 'hour'] : ms % 60_000 === 0 ? [ms / 60_000, 'minute'] : [Math.round(ms / 1000), 'second'];
+  return `${number(count)} ${unit}${count === 1 ? '' : 's'}`;
+}
+
 /** A network's image problem as the left-out list says it. */
 export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): string {
   const name = RULES[network].name;
@@ -50,6 +56,14 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `Image ${problem.position} is too long and narrow for ${name}.`;
     case 'too_many':
       return `${name} takes up to ${number(problem.max)} images in a post.`;
+    case 'video_needed':
+      return `${name} needs a video.`;
+    case 'too_many_videos':
+      return `${name} takes one video in a post.`;
+    case 'video_too_long':
+      return `${name} takes videos up to ${spanWords(problem.maxMs)} long.`;
+    case 'video_too_short':
+      return `${name} takes videos at least ${spanWords(problem.minMs)} long.`;
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return `${name} is ${number(over)} ${over === 1 ? 'character' : 'characters'} over with images, so this will not post there.`;
@@ -64,6 +78,12 @@ export function imageTag(problem: ImageProblem): string {
       return 'Images';
     case 'video_not_taken':
       return 'Video';
+    case 'video_needed':
+      return 'No video';
+    case 'video_too_long':
+      return 'Too long';
+    case 'video_too_short':
+      return 'Too short';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':

@@ -10,7 +10,7 @@ import { shownName } from '../lib/shown-name';
  * mark is black (X, Threads) is drawn in ink, so it shows in a dark look too. The colours are the networks' rules
  * (`color`). Decoration: the words beside a mark say which network it is.
  */
-export const NETWORK_COLORS = { bluesky: RULES.bluesky.color!, linkedin: RULES.linkedin.color!, mastodon: RULES.mastodon.color!, telegram: RULES.telegram.color!, discord: RULES.discord.color! } as const;
+export const NETWORK_COLORS = { bluesky: RULES.bluesky.color!, linkedin: RULES.linkedin.color!, mastodon: RULES.mastodon.color!, telegram: RULES.telegram.color!, discord: RULES.discord.color!, youtube: RULES.youtube.color! } as const;
 
 /** Bluesky's butterfly. */
 export function BlueskyMark({ className }: { className?: string }) {
@@ -75,6 +75,15 @@ export function DiscordMark({ className }: { className?: string }) {
   );
 }
 
+/** YouTube's play button in its red, the triangle cut out, from simple-icons (CC0). */
+export function YoutubeMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill={NETWORK_COLORS.youtube} aria-hidden="true" className={className}>
+      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+    </svg>
+  );
+}
+
 /**
  * The mark of each place a post can go. The names people see come from the networks' rules
  * (`@builtiz/connectors/rules`), so a network has one name everywhere. A new network is one row here.
@@ -88,6 +97,7 @@ const MARKS: Record<Network, ComponentType<{ className?: string }>> = {
   threads: ThreadsMark,
   telegram: TelegramMark,
   discord: DiscordMark,
+  youtube: YoutubeMark,
 };
 
 /** A network's mark alone, for a row or a chip that names the network in words beside it. */

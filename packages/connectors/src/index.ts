@@ -7,6 +7,7 @@ import type { Network } from './rules.js';
 import { TELEGRAM_DEFAULTS, telegramConnector, type TelegramConfig } from './telegram/index.js';
 import { THREADS_DEFAULTS, threadsConnector, type ThreadsConfig } from './threads/index.js';
 import { X_DEFAULTS, xConnector, type XConfig } from './x/index.js';
+import { YOUTUBE_DEFAULTS, youtubeConnector, type YoutubeConfig } from './youtube/index.js';
 
 export * from './contract.js';
 export * from './rules.js';
@@ -17,6 +18,7 @@ export * from './mastodon/index.js';
 export * from './threads/index.js';
 export * from './telegram/index.js';
 export * from './discord/index.js';
+export * from './youtube/index.js';
 export { buildLinkPreview, readPage } from './link-preview.js';
 export { notBuiltConnector } from './not-built.js';
 
@@ -33,6 +35,8 @@ export interface ConnectorsConfig {
   telegram?: Partial<TelegramConfig>;
   /** Builtiz's Discord application; without it Discord is not offered. */
   discord?: Partial<DiscordConfig>;
+  /** Builtiz's Google project for YouTube; without it YouTube is not offered. */
+  youtube?: Partial<YoutubeConfig>;
 }
 
 /**
@@ -48,5 +52,6 @@ export function connectors(config: ConnectorsConfig = {}): Record<Network, Conne
     threads: threadsConnector({ appId: '', appSecret: '', ...THREADS_DEFAULTS, ...config.threads }),
     telegram: telegramConnector({ ...TELEGRAM_DEFAULTS, ...config.telegram }),
     discord: discordConnector({ clientId: '', clientSecret: '', ...DISCORD_DEFAULTS, ...config.discord }),
+    youtube: youtubeConnector({ clientId: '', clientSecret: '', ...YOUTUBE_DEFAULTS, ...config.youtube }),
   };
 }

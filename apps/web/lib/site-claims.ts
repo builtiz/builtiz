@@ -36,6 +36,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   telegram: 'live',
   // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
   discord: 'live',
+  // Built on stand-ins; off on the hosted copy until Builtiz's Google project passes its live check.
+  youtube: 'hidden',
 };
 
 /**

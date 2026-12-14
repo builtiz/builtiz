@@ -31,7 +31,7 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * already connected keeps posting and can still be reconnected.
  * VIDEO_OFFERED: "on" lets people add videos, on every network that takes them (the video base, 14 Dec 2026). Off by
  * default in code: uploads take images only, and a video already kept stays where it is.
- * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
+ * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL, YOUTUBE_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
  * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
  * so the connect by address can be tried by hand before Mastodon is built (`pnpm --filter @builtiz/api run
@@ -47,7 +47,7 @@ export function onThisMachine(url: string): boolean {
   }
 }
 
-const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
+const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'YOUTUBE_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
 
 /**
  * `createNetworks` for the API and the worker. The made-up address network lives with the test stand-ins, so it is
@@ -74,6 +74,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
   const x = { clientId: value('X_POSTING_CLIENT_ID'), clientSecret: value('X_POSTING_CLIENT_SECRET') };
   const threads = { appId: value('THREADS_APP_ID'), appSecret: value('THREADS_APP_SECRET') };
   const discord = { clientId: value('DISCORD_POSTING_CLIENT_ID'), clientSecret: value('DISCORD_POSTING_CLIENT_SECRET') };
+  const youtube = { clientId: value('YOUTUBE_CLIENT_ID'), clientSecret: value('YOUTUBE_CLIENT_SECRET') };
   const all = connectors({
     ...(dev.BLUESKY_DEV_URL ? { bluesky: { handleLookupUrl: dev.BLUESKY_DEV_URL, plcUrl: `${dev.BLUESKY_DEV_URL}/plc` } } : {}),
     linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
@@ -87,6 +88,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
     // Each person brings their own bot, so Telegram needs no app values of Builtiz's.
     telegram: dev.TELEGRAM_DEV_URL ? { apiUrl: dev.TELEGRAM_DEV_URL } : {},
     discord: { ...discord, ...(dev.DISCORD_DEV_URL ? { authUrl: dev.DISCORD_DEV_URL, apiUrl: dev.DISCORD_DEV_URL } : {}) },
+    youtube: { ...youtube, ...(dev.YOUTUBE_DEV_URL ? { authUrl: dev.YOUTUBE_DEV_URL, tokenUrl: dev.YOUTUBE_DEV_URL, apiUrl: dev.YOUTUBE_DEV_URL } : {}) },
   });
   if (dev.ADDRESS_NETWORK_DEMO_URL) {
     if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
@@ -101,6 +103,8 @@ export function createNetworks(env: Record<string, string | undefined> = process
     threads: Boolean(threads.appId && threads.appSecret),
     telegram: value('TELEGRAM_OFFERED') === 'on',
     discord: Boolean(discord.clientId && discord.clientSecret) && value('DISCORD_OFFERED') === 'on',
+    // Off until the founder's Google steps and live check are done; the gate per account then opens it to his own.
+    youtube: Boolean(youtube.clientId && youtube.clientSecret) && value('YOUTUBE_OFFERED') === 'on',
   };
   // A network whose connector is not built yet is never offered, whatever the environment holds.
   const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);
