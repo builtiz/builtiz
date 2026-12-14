@@ -19,6 +19,11 @@ export function placesToCheck(
   return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
 }
 
+/** Whether the person's plan left the account out (its posts, its posts with links, or no X on it), not the account's own count. */
+export function leftOutByPlan(leftOut: PlaceCheck['leftOut']): boolean {
+  return leftOut !== null && (leftOut.problem === 'plan_used' || leftOut.problem === 'needs_plan' || (leftOut.problem === 'allowance_used' && leftOut.planCount === true));
+}
+
 /**
  * Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. With
  * the person's zone, it says when posts come back in their own time: X counts its days in UTC, and a month is the

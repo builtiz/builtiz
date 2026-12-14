@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkKey, leftOutSentence, placesToCheck, spendWords, usesWords } from './schedule-checks';
+import { checkKey, leftOutByPlan, leftOutSentence, placesToCheck, spendWords, usesWords } from './schedule-checks';
 
 describe('the check before Schedule', () => {
   it('asks only about connected accounts on a network that counts, with the words each would post', () => {
@@ -14,6 +14,7 @@ describe('the check before Schedule', () => {
 
   it('says why an account is left out, with the fix, and what a post uses of the allowance', () => {
     // The plan's count (plans on): the plan's words, never the account's.
+    expect([leftOutByPlan({ problem: 'allowance_used', until: null, planCount: true }), leftOutByPlan({ problem: 'allowance_used', until: null }), leftOutByPlan({ problem: 'plan_used', until: null }), leftOutByPlan({ problem: 'needs_plan', until: null }), leftOutByPlan({ problem: 'daily_cap', until: null }), leftOutByPlan(null)]).toEqual([true, false, true, true, false, false]);
     expect(leftOutSentence('x', { problem: 'allowance_used', until: null, planCount: true }, '@maya')).toBe("Your plan does not cover more X posts with links in this post's month, so this will not post on X. Remove the link, or choose a later time.");
     expect(leftOutSentence('x', { problem: 'allowance_used', until: '2026-12-01T00:00:00.000Z', planCount: true }, '@maya', false, { zone: 'America/Los_Angeles', now: Date.parse('2026-11-20T12:00:00.000Z') })).toBe('Your plan does not cover more X posts with links until Mon, Nov 30, 4:00 PM, so this will not post on X. Remove the link, or choose a later time.');
     expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. Remove the link, or choose a later time.");
