@@ -140,16 +140,61 @@ describe('The cap on emails', () => {
     expect(api.lines.filter((line) => line.includes('sent past the cap'))).toHaveLength(4);
     // Any other email is still held.
     await expect(api.mailer.send(email(1))).rejects.toBeInstanceOf(EmailCapReached);
-    // A signed-in person can send these in a loop (change the password again and again), so only 5 an hour to one
-    // address pass a reached cap; the rest are held like any other email. Another address still gets its own.
+    // A signed-in person can send these in a loop (change the password again and again), so one address gets 5 an
+    // hour, counted from the first; the rest are not sent. Another address still gets its own.
     for (let n = 0; n < 2; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
-    await expect(api.mailer.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toBeInstanceOf(EmailCapReached);
-    await expect(api.mailer.send(emails.assistantConnected('Ada@Builtiz.test', assistant))).rejects.toBeInstanceOf(EmailCapReached);
+    await expect(api.mailer.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    await expect(api.mailer.send(emails.assistantConnected('Ada+x@Builtiz.test', assistant))).rejects.toBeInstanceOf(EmailRecipientCapReached);
     await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
     expect(api.inner.sent).toHaveLength(8);
-    // Below the cap nothing is counted by address: a person's own emails are not.
-    expect(Object.keys(await counts()).filter((key) => key.startsWith('email-to:'))).toHaveLength(2);
     expect(api.lines.join(' ')).not.toContain('@builtiz.test');
+  });
+
+  it('security emails to one address: 5 an hour and 10 a day from the first one, and the ones over it never spend the shared budget', async () => {
+    let api = process_({ perHour: 100, perDay: 100 });
+    const sent = () => api.inner.sent.length;
+    const loop = async (times: number) => {
+      const outcomes: string[] = [];
+      for (let n = 0; n < times; n += 1) outcomes.push(await api.mailer.send(emails.passwordChanged('ada@builtiz.test')).then(() => 'sent', (error: Error) => error.name));
+      return outcomes;
+    };
+    // The cap is far away: counted by address all the same, so a loop cannot fill everyone's budget.
+    expect(await loop(8)).toEqual([...Array<string>(5).fill('sent'), ...Array<string>(3).fill('EmailRecipientCapReached')]);
+    expect(await counts()).toMatchObject({ 'email-hour': 5, 'email-day': 5 });
+    expect(api.alarms).toEqual([]);
+    expect(api.lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(3);
+    // The next hour: 5 more, and that is the day's 10 for this address.
+    // (A process remembers a refusal until its window ends, so the next hour is another process here.)
+    const nextHour = async () => {
+      await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key = ${recipientKey('ada@builtiz.test', SECRET, 'security')}`);
+      api = process_({ perHour: 100, perDay: 100 });
+    };
+    await nextHour();
+    expect(await loop(6)).toEqual([...Array<string>(5).fill('sent'), 'EmailRecipientCapReached']);
+    await nextHour();
+    expect(await loop(2)).toEqual(['EmailRecipientCapReached', 'EmailRecipientCapReached']);
+    expect(await counts()).toMatchObject({ 'email-hour': 10, 'email-day': 10 });
+    // Another person's security email still goes.
+    await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    expect(sent()).toBe(1);
+    // The day's hash is kept a day, not two like other counts: gone at 25 hours, there at 23.
+    const day = recipientKey('ada@builtiz.test', SECRET, 'security-day');
+    expect(day.startsWith('email-to-day:')).toBe(true);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '23 hours' where key = ${day}`);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '25 hours' where key = ${recipientKey('bea@builtiz.test', SECRET, 'security-day')}`);
+    await callLimits(handle.db).take('anything', 5, 60);
+    await expect.poll(async () => Object.keys(await counts()).filter((key) => key.startsWith('email-to-day:'))).toEqual([day]);
+  });
+
+  it('the worker\'s mailer counts no address: a security email from it is an email like any other, held at the cap', async () => {
+    const inner = memoryMailer();
+    const lines: string[] = [];
+    const worker = cappedMailer(inner, callLimits(handle.db), { perHour: 1, perDay: 5, signInPerHour: 5, signInPerDay: 5 }, () => undefined, (line) => lines.push(line));
+    await worker.send(emails.passwordChanged('ada@builtiz.test'));
+    await expect(worker.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    expect(inner.sent).toHaveLength(1);
+    expect(Object.keys(await counts()).filter((key) => key.startsWith('email-to'))).toEqual([]);
+    expect(lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(1);
   });
 
   it('one address gets at most 5 of those emails an hour, whoever asks; the refused ones count nowhere and report nothing', async () => {
@@ -196,10 +241,10 @@ describe('The cap on emails', () => {
 
   it('a person\'s own emails are never held by the cap for one address', async () => {
     const api = process_({ perHour: 50, perDay: 50 });
-    for (let n = 0; n < 8; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
-    for (let n = 0; n < 8; n += 1) await api.mailer.send({ to: 'ada@builtiz.test', subject: 'An AI assistant scheduled a post', text: 'x' });
+    // Undo, late posts, reconnect: nobody can cause these for someone else, and no address is kept for them.
+    for (let n = 0; n < 16; n += 1) await api.mailer.send({ to: 'ada@builtiz.test', subject: 'An AI assistant scheduled a post', text: 'x' });
     expect(api.inner.sent).toHaveLength(16);
-    expect(Object.keys(await counts()).some((key) => key.startsWith('email-to:'))).toBe(false);
+    expect(Object.keys(await counts()).some((key) => key.startsWith('email-to'))).toBe(false);
   });
 
   it('a count for one address that cannot be made sends the email, and says so in the log', async () => {

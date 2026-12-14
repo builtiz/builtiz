@@ -238,6 +238,8 @@ describe('Calls a minute to the API', () => {
     await direct('203.0.113.10').expect(200);
     await direct('203.0.113.11').expect(429);
     expect(await rows()).toHaveLength(1);
+    // Nor is the "no caller named" mark: sent straight at the API it switches no count off.
+    await request(api!.app.getHttpServer()).get('/api/sign-in-options').set('x-builtiz-address-unnamed', '1').expect(429);
     await api.close();
     api = undefined;
   });

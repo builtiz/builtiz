@@ -18,8 +18,8 @@ export interface Email {
   anyoneCanAsk?: 'link' | 'notice';
   /**
    * An email that tells a person their account changed in a way an attacker would want kept quiet (password changed,
-   * an AI assistant connected or allowed more). It passes a reached cap, sent, counted and reported, for the first
-   * few an hour to one address (`EMAILS_TO_ONE_ADDRESS_PER_HOUR`): a signed-in person can cause them at will.
+   * an AI assistant connected or allowed more). One address gets a few an hour and a day, counted from the
+   * first (a signed-in person can cause them at will); those pass a reached cap, sent, counted and reported.
    */
   security?: true;
 }
@@ -59,6 +59,11 @@ export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 30, perDay: 50, signInPe
 export const EMAILS_TO_ONE_ADDRESS_PER_HOUR = 5;
 const HOUR_SECONDS = 3600;
 
+/** Security emails (`Email.security`) that one address gets at most in a day. */
+export const SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY = 10;
+/** What is counted for one address: sign-in links, sign-in notices, security emails by the hour and by the day (that last one is kept a day, `email-to-day:`). */
+export type RecipientCount = 'link' | 'notice' | 'security' | 'security-day';
+
 /**
  * An email address as that count keeps it: a keyed hash, so the table holds no address, deleted when its hour ends
  * (`email-to:` in call-limit.ts). The count is by mailbox: `Ada@x.com ` and `ada@x.com` are one, and so is
@@ -66,13 +71,13 @@ const HOUR_SECONDS = 3600;
  * address a thousand ways. Dots stay: only some services read them as nothing. The email is still sent to the address
  * as written.
  */
-export function recipientKey(to: string, secret: string, kind: 'link' | 'notice' | 'security' = 'link'): string {
+export function recipientKey(to: string, secret: string, kind: RecipientCount = 'link'): string {
   const address = to.trim().toLowerCase();
   const at = address.lastIndexOf('@');
   const plus = address.indexOf('+');
   // A + after the @ is the domain's; one with nothing before it leaves no mailbox to count by.
   const mailbox = plus > 0 && plus < at ? `${address.slice(0, plus)}${address.slice(at)}` : address;
-  return `email-to:${createHmac('sha256', secret).update(`${kind}\n${mailbox}`).digest('hex')}`;
+  return `${kind === 'security-day' ? 'email-to-day:' : 'email-to:'}${createHmac('sha256', secret).update(`${kind}\n${mailbox}`).digest('hex')}`;
 }
 
 /** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
@@ -124,10 +129,11 @@ export class EmailRecipientCapReached extends Error {
  *   over it are logged, count nowhere else and are not reported, since a stranger can cause them at will. Without
  *   `recipientKey` (the worker, which sends none of these) that count is not made.
  * - Every other email counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
- * - A security email (`Email.security`) passes a reached cap: sent, counted until the cap is reached, reported. Only
- *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour to one address pass, counted under `recipientKey` from the moment a cap
- *   is reached, since a signed-in person can cause them in a loop (change the password again and again); the ones
- *   over it are held like any other email. Without `recipientKey` (the worker, which sends none) they are held.
+ * - A security email (`Email.security`) is counted by address from the first one, under `recipientKey`:
+ *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and `SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY` a day, since a signed-in
+ *   person can cause them in a loop. The ones over it are logged, count nowhere else and are not reported. The ones
+ *   within it pass a reached cap: sent, counted until the cap is reached, reported. Without `recipientKey` (the
+ *   worker, which sends none) it is an email like any other.
  *
  * An email over a cap is never dropped in silence: each one is logged by its subject (Builtiz's own words, never an
  * address), `alarm` is told once per window in each process (the error report, so a person hears), and `send` throws
@@ -139,7 +145,7 @@ export function cappedMailer(
   caps: EmailCaps,
   alarm: (reached: EmailCapReached) => void,
   log: (line: string) => void = console.error,
-  recipientKey?: (to: string, kind: 'link' | 'notice' | 'security') => string,
+  recipientKey?: (to: string, kind: RecipientCount) => string,
 ): Mailer {
   const budgets = {
     all: [
@@ -166,9 +172,25 @@ export function cappedMailer(
           throw new EmailRecipientCapReached();
         }
       }
+      if (email.security && recipientKey) {
+        // From the first one, not only at a cap: a signed-in person can cause these in a loop (change the password
+        // again and again), and the ones over the count must not spend the budget everyone's emails share.
+        const within = async (kind: 'security' | 'security-day', most: number, seconds: number) =>
+          limits.take(recipientKey(email.to, kind), most, seconds).then(
+            (taken) => taken.allowed,
+            (error: unknown) => {
+              uncounted(error);
+              return true;
+            },
+          );
+        const allowed = (await within('security', EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)) && (await within('security-day', SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY, 86_400));
+        if (!allowed) {
+          log(`[mail] NOT SENT, one address already got its security emails for now (${EMAILS_TO_ONE_ADDRESS_PER_HOUR} an hour, ${SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY} a day): "${email.subject}"`);
+          throw new EmailRecipientCapReached();
+        }
+      }
       const budget = email.anyoneCanAsk ? 'sign-in' : 'all';
       let past: string | undefined;
-      let passes: boolean | undefined;
       for (const { window, key, cap, seconds } of budgets[budget]) {
         const told = limits.refused(key) !== undefined;
         let allowed = true;
@@ -187,13 +209,10 @@ export function cappedMailer(
           past ??= which;
           continue;
         }
+        // Already counted by address (above), so no loop of them can come through here.
         if (email.security && recipientKey) {
-          // Asked once per email, at the first cap it passes.
-          passes ??= await limits.take(recipientKey(email.to, 'security'), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS).then((taken) => taken.allowed, () => true);
-          if (passes) {
-            past ??= which;
-            continue;
-          }
+          past ??= which;
+          continue;
         }
         log(`[mail] NOT SENT, ${which}: "${email.subject}"`);
         throw reached;

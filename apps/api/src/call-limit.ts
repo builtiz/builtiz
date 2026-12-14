@@ -71,7 +71,8 @@ export function callLimits(db: Database): CallLimits {
     cleaned = Date.now();
     void Promise.resolve(
       db.execute(sql`delete from call_limits where window_started_at < now() - make_interval(days => ${KEPT_DAYS})
-        or (key like ${`${SOON_DELETED_PREFIX}%`} and window_started_at < now() - interval '1 hour')`),
+        or (key like ${`${SOON_DELETED_PREFIX}%`} and window_started_at < now() - interval '1 hour')
+        or (key like 'email-to-day:%' and window_started_at < now() - interval '1 day')`),
     ).catch((error: unknown) =>
       console.error(`[limits] old counts were not deleted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`),
     );
