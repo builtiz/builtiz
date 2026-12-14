@@ -42,21 +42,28 @@ jobs:
 
   api-tests:
     # The API's tests against real Postgres: about 10 minutes one file at a time, because every file shares one
-    # database. Here they run as four parts at once, each part on a database of its own in the same server; vitest's
-    # --shard splits the files, so a new test file always lands in one part.
+    # database. Here they run as four parts at once, each on a machine and database of its own (one machine for all
+    # four was measured: they fight over its two cores and take as long). vitest's --shard splits the files, so a new
+    # test file always lands in one part.
+    name: api-tests (part ${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:17
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: builtiz
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      PARTS: 4
+      DATABASE_URL: postgresql://postgres@localhost:5432/builtiz
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -67,27 +74,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Each part's output is kept in a file and printed whole once it ends. The step fails if any part fails.
-      - name: API tests, in parts at once
-        run: |
-          echo "cores: $(nproc)"
-          pids=()
-          for part in $(seq 1 "$PARTS"); do
-            psql -h localhost -U postgres -c "create database builtiz_$part"
-            DATABASE_URL="postgresql://postgres@localhost:5432/builtiz_$part" \
-              pnpm --filter @builtiz/api exec vitest run --shard="$part/$PARTS" > "api-tests-$part.log" 2>&1 &
-            pids+=($!)
-          done
-          failed=0
-          for part in $(seq 1 "$PARTS"); do
-            status=0
-            wait "${pids[$((part - 1))]}" || status=$?
-            echo "::group::API tests, part $part of $PARTS (exit $status)"
-            cat "api-tests-$part.log"
-            echo "::endgroup::"
-            if [ "$status" -ne 0 ]; then echo "::error::API tests, part $part of $PARTS, failed"; failed=1; fi
-          done
-          exit "$failed"
+      - run: pnpm --filter @builtiz/api exec vitest run --shard=${{ matrix.part }}/4
 
   names:
     # The founder's name never reaches GitHub (docs/public-repo.md): the pull request's commit messages and its title.
