@@ -147,6 +147,13 @@ describe('words written in braces and in a question, in the copy check (13 Dec s
     }
   });
 
+  it("reads every word of the home page's list and every label in the list of pages, short or not, as they were read in the page", () => {
+    const home = "export const HOME_WORDS = { questionsTitle: 'Channel questions', cost: { link: 'See channel plans' }, sample: { rows: [{ state: 'scheduled' }], tryAgain: (network: string) => `Try that channel on ${network}` } } as const;\n";
+    const map = "export const pages = [{ href: '/networks', label: 'Channels', all: 'All channels' }];\nconst own = (group: string, title: string) => ({ group, title });\nexport const g = own('legal', 'Channel rules');\n";
+    const result = check({ 'apps/web/lib/site-claims.ts': home, 'apps/web/lib/site-map.ts': map });
+    expect(result.errors.filter((line) => /"channels?" is not a word users see/i.test(line))).toHaveLength(6);
+  });
+
   it('leaves a value built only from code, which holds no words of its own', () => {
     const result = check({ 'apps/web/components/home-words.tsx': 'export const H = ({ place }: { place: string }) => <p>{`${place[0].toUpperCase()}${place.slice(1)}`}</p>;\n' });
     expect(result.errors).toEqual([]);

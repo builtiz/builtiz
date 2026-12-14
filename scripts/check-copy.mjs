@@ -153,6 +153,10 @@ const SETTINGS_STEP_LABELS = ['Add custom connector', 'OAuth', 'HTTP (HTTP or Se
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
+// Words that were text in a page and moved into lib/ (13 Dec site audit): the home page's list, and the labels in the
+// list of pages (a page's label, its group's "All …" link, a footer group's title). Read whatever their shape.
+const WORD_LISTS = { 'apps/web/lib/site-claims.ts': 'HOME_WORDS' };
+const WORD_FIELDS = { 'apps/web/lib/site-map.ts': /^(label|all|title)$/ };
 const TELEGRAM_FILES = new Set(['apps/web/components/telegram-dialog.tsx', 'apps/web/lib/telegram-connect.ts']);
 const TELEGRAM_REFUSALS_FILE = 'apps/api/src/telegram-connect.controller.ts';
 const TELEGRAM_REFUSALS = 'TELEGRAM_REFUSALS';
@@ -390,7 +394,23 @@ if (ts) {
     const fileKey = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
-    const visit = (n, inRefusals = false) => {
+    const visit = (n, inRefusals = false, whole = false) => {
+      // The home page's words (WORD_LISTS) and the list of pages' labels (WORD_FIELDS) were text in a page, read whatever
+      // their shape; moved into lib/, they are read the same way, short labels too, so no word escapes by moving.
+      if (WORD_LISTS[libPath] && ts.isVariableDeclaration(n) && n.name.getText() === WORD_LISTS[libPath]) {
+        ts.forEachChild(n, (child) => visit(child, inRefusals, true));
+        return;
+      }
+      // A sample post's state is a code, and its times are the sample's own, drawn as data.
+      if (whole && ts.isPropertyAssignment(n) && /^(state|when|failedAt)$/.test(n.name.getText())) return;
+      const field =
+        WORD_FIELDS[libPath] &&
+        ((ts.isPropertyAssignment(n) && WORD_FIELDS[libPath].test(n.name.getText()) && n.initializer) ||
+          (ts.isCallExpression(n) && n.expression.getText() === 'own' && n.arguments[1]));
+      if (field) {
+        const label = literalText(field);
+        if (label !== null && !isSentence(label.trim())) checkText(`${relative(root, file)}:${lineOf(src, n)}`, fileKey, label.trim());
+      }
       // Telegram's refusals, and only they, say Telegram's words in the API.
       if (libPath === TELEGRAM_REFUSALS_FILE && ts.isVariableDeclaration(n) && n.name.getText() === TELEGRAM_REFUSALS) {
         ts.forEachChild(n, (child) => visit(child, true));
@@ -404,7 +424,7 @@ if (ts) {
       // A line an assistant prints is its words, drawn quoted on its page: only the quoted labels above may hold a barred word.
       const printed = literal !== null && fileKey === 'site.assistants.page' && ts.isPropertyAssignment(n.parent) && n.parent.name.getText() === 'prints';
       const text = printed ? `"${literal.trim()}"` : literal;
-      if (text !== null && isSentence(text.trim())) {
+      if (text !== null && (isSentence(text.trim()) || (whole && text.trim() !== ''))) {
         checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
         if (alsoKey) checkText(`${relative(root, file)}:${lineOf(src, n)}`, alsoKey, text.trim());
       }
@@ -413,7 +433,7 @@ if (ts) {
         const subject = literalText(n.initializer);
         if (subject !== null) checkText(`${relative(root, file)}:${lineOf(src, n)}`, 'email.subject', subject);
       }
-      ts.forEachChild(n, (child) => visit(child, inRefusals));
+      ts.forEachChild(n, (child) => visit(child, inRefusals, whole));
     };
     visit(src);
   }
