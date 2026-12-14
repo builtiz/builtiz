@@ -212,6 +212,25 @@ describe('The cap on emails', () => {
     expect(lines.join(' ')).not.toContain('ada@');
   });
 
+  it('a +tag is the same mailbox: tagged spellings of one address share its 5 an hour; dots and other mailboxes do not', async () => {
+    expect(recipientKey('Ada+One@Builtiz.test ', SECRET)).toBe(recipientKey('ada@builtiz.test', SECRET));
+    expect(recipientKey('ada+a+b@builtiz.test', SECRET)).toBe(recipientKey('ada@builtiz.test', SECRET));
+    // Only some mail services read dots as nothing, so a dot stays; a + after the @ is part of the domain.
+    expect(recipientKey('a.da@builtiz.test', SECRET)).not.toBe(recipientKey('ada@builtiz.test', SECRET));
+    expect(recipientKey('ada@builtiz+x.test', SECRET)).not.toBe(recipientKey('ada@builtiz.test', SECRET));
+    expect(recipientKey('adab@builtiz.test', SECRET)).not.toBe(recipientKey('ada@builtiz.test', SECRET));
+    // A tag with nothing before it is not stripped to an empty mailbox shared by everyone at that domain.
+    expect(recipientKey('+x@builtiz.test', SECRET)).not.toBe(recipientKey('+y@builtiz.test', SECRET));
+    const api = process_({ perHour: 100, perDay: 100 });
+    for (let n = 0; n < 5; n += 1) await api.mailer.send(emails.resetPassword(`ada+${n}@builtiz.test`, 'https://app.builtiz.test/r'));
+    await expect(api.mailer.send(emails.resetPassword('ada+again@builtiz.test', 'https://app.builtiz.test/r'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    await expect(api.mailer.send(emails.resetPassword('ada@builtiz.test', 'https://app.builtiz.test/r'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    await api.mailer.send(emails.resetPassword('a.da@builtiz.test', 'https://app.builtiz.test/r'));
+    expect(api.inner.sent).toHaveLength(6);
+    // The email itself still goes to the address as written.
+    expect(api.inner.sent[0]?.to).toBe('ada+0@builtiz.test');
+  });
+
   it('the hash of an address is deleted when its hour ends, not kept two days like other counts', async () => {
     await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
     await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.confirm('bea@builtiz.test', 'https://app.builtiz.test/c'));

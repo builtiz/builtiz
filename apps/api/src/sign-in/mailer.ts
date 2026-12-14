@@ -61,11 +61,18 @@ const HOUR_SECONDS = 3600;
 
 /**
  * An email address as that count keeps it: a keyed hash, so the table holds no address, deleted when its hour ends
- * (`email-to:` in call-limit.ts). `Ada@x.com ` and `ada@x.com` are one address; `ada+1@x.com` is another, as the mail
- * service sees it.
+ * (`email-to:` in call-limit.ts). The count is by mailbox: `Ada@x.com ` and `ada@x.com` are one, and so is
+ * `ada+anything@x.com`, since mail services deliver a +tag to the same inbox and a stranger could otherwise write one
+ * address a thousand ways. Dots stay: only some services read them as nothing. The email is still sent to the address
+ * as written.
  */
 export function recipientKey(to: string, secret: string, kind: 'link' | 'notice' | 'security' = 'link'): string {
-  return `email-to:${createHmac('sha256', secret).update(`${kind}\n${to.trim().toLowerCase()}`).digest('hex')}`;
+  const address = to.trim().toLowerCase();
+  const at = address.lastIndexOf('@');
+  const plus = address.indexOf('+');
+  // A + after the @ is the domain's; one with nothing before it leaves no mailbox to count by.
+  const mailbox = plus > 0 && plus < at ? `${address.slice(0, plus)}${address.slice(at)}` : address;
+  return `email-to:${createHmac('sha256', secret).update(`${kind}\n${mailbox}`).digest('hex')}`;
 }
 
 /** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
