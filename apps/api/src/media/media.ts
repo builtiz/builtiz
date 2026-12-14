@@ -31,6 +31,15 @@ const SWEEP_BATCH = 200;
 
 /** Where the browser sends a file, before it is checked. */
 export const uploadKey = (id: string): string => `uploads/${id}`;
+/**
+ * The upload's own file, written down to remove once its address has run out (`UPLOAD_SECONDS`): until then a PUT
+ * to the address writes it again, after it was checked, refused or deleted. Removing it now as well is still right.
+ */
+const uploadToRemove = (id: string) => ({
+  storageKey: uploadKey(id),
+  // The address was made with the row: it runs out `UPLOAD_SECONDS` after that, and the file goes from then on.
+  createdAt: sql`greatest(now(), (select ${media.createdAt} from ${media} where ${media.id} = ${id}) + make_interval(secs => ${UPLOAD_SECONDS}))`,
+});
 /** The API's own address for a stored file, answered only to its signed-in owner. */
 export const fileUrl = (id: string): string => `/api/media/${id}/file`;
 
@@ -120,6 +129,7 @@ async function refuse(db: Database, storage: Storage, id: string, problem: Media
     .update(media)
     .set({ problem, receivedAt: sql`coalesce(${media.receivedAt}, now())` })
     .where(and(eq(media.id, id), isNull(media.uploadedAt), isNull(media.problem)));
+  await db.insert(storageDeletions).values(uploadToRemove(id));
   await storage.remove(uploadKey(id));
 }
 
@@ -172,7 +182,9 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
     if (taken.length === 0) throw new Error('the stored file was swept while it was being checked');
     return true;
   });
-  if (kept) await storage.remove(uploadKey(id));
+  if (!kept) return;
+  await db.insert(storageDeletions).values(uploadToRemove(id));
+  await storage.remove(uploadKey(id));
 }
 
 /**
@@ -211,7 +223,7 @@ async function deleteIf(tx: TxDatabase, where: ReturnType<typeof and>, unless: R
     .where(and(eq(media.id, own.id), isNull(media.deletedAt), unless))
     .returning({ id: media.id, storageKey: media.storageKey });
   if (!gone) return 'in_use';
-  await tx.insert(storageDeletions).values([{ storageKey: uploadKey(gone.id) }, ...(gone.storageKey ? [{ storageKey: gone.storageKey }] : [])]);
+  await tx.insert(storageDeletions).values([{ storageKey: uploadKey(gone.id) }, uploadToRemove(gone.id), ...(gone.storageKey ? [{ storageKey: gone.storageKey }] : [])]);
   return 'deleted';
 }
 

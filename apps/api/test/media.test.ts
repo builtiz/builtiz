@@ -19,6 +19,8 @@ let bare: TestApp;
 let stand: StorageStandIn;
 let storage: Storage;
 let me: TestPerson;
+/** What the sweep may remove now: not the upload addresses' own files, written down to go once each address runs out. */
+const dueNow = async () => (await handle.db.select().from(storageDeletions)).filter((row) => row.removedAt === null && row.createdAt.getTime() <= Date.now());
 let someoneElse: TestPerson;
 const http = () => me.agent;
 const files = () => stand.bucket('files');
@@ -201,7 +203,7 @@ describe('the check of an upload (the worker job)', () => {
     expect(stored.body.length).toBe(row!.bytes);
     expect(stored.body.includes(Buffer.from('TestCam'))).toBe(false);
     expect(files().has(uploadKey(sent.id))).toBe(false);
-    expect(await handle.db.select().from(storageDeletions)).toHaveLength(0);
+    expect(await dueNow()).toHaveLength(0);
     // The file is answered to its owner, with its stored type.
     const file = await http().get(`/api/media/${sent.id}/file`).buffer(true).parse((response, done) => {
       const parts: Buffer[] = [];
@@ -253,6 +255,44 @@ describe('the check of an upload (the worker job)', () => {
   });
 });
 
+describe('an upload address used again', () => {
+  // The address stays good for its 15 minutes after the file was checked, refused or deleted. A second PUT to it
+  // writes the upload again; it is written down to remove once the address has run out, never left in storage.
+  async function putAgain(id: string) {
+    await storage.put(uploadKey(id), await photo(), 'image/jpeg');
+    expect(files().has(uploadKey(id))).toBe(true);
+  }
+  async function afterTheAddressRunsOut(id: string) {
+    expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBeGreaterThanOrEqual(0);
+    // Not before the address has run out: a PUT then would only write it again.
+    expect(files().has(uploadKey(id))).toBe(true);
+    await handle.db.update(storageDeletions).set({ createdAt: sql`now() - interval '1 minute'` }).where(eq(storageDeletions.storageKey, uploadKey(id)));
+    await removeDeletedFiles({ db: handle.db, storage }, 0);
+    expect(files().has(uploadKey(id))).toBe(false);
+  }
+
+  it('after the file was checked', async () => {
+    const image = await ready();
+    await putAgain(image.id);
+    await afterTheAddressRunsOut(image.id);
+  });
+
+  it('after the file was refused', async () => {
+    const sent = await upload(me, Buffer.from('not a picture at all'));
+    await checkUpload({ db: handle.db, storage }, sent.id);
+    await putAgain(sent.id);
+    await afterTheAddressRunsOut(sent.id);
+  });
+
+  it('after the file was deleted', async () => {
+    const image = await ready();
+    await http().delete(`/api/media/${image.id}`).expect(204);
+    await removeDeletedFiles({ db: handle.db, storage }, 0);
+    await putAgain(image.id);
+    await afterTheAddressRunsOut(image.id);
+  });
+});
+
 describe('DELETE /api/media/:id', () => {
   it('deletes a file nothing uses, and its stored file goes after that has committed', async () => {
     const image = await ready();
@@ -265,7 +305,7 @@ describe('DELETE /api/media/:id', () => {
     expect(files().has(row!.storageKey!)).toBe(true);
     expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBeGreaterThan(0);
     expect(files().size).toBe(0);
-    expect((await handle.db.select().from(storageDeletions)).filter((row) => row.removedAt === null)).toHaveLength(0);
+    expect(await dueNow()).toHaveLength(0);
   });
 
   it('refuses while a draft carries the file, and says where to remove it', async () => {
@@ -352,10 +392,10 @@ describe('the sweep of files', () => {
     // Two keys (the upload's and the stored file's), three tries each.
     stand.failNext(/^DELETE /, 500, 6);
     expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBe(0);
-    expect(await handle.db.select().from(storageDeletions)).toHaveLength(2);
+    expect(await dueNow()).toHaveLength(2);
     await removeDeletedFiles({ db: handle.db, storage }, 0);
     // With a backup bucket the rows stay, marked removed, until the copies' 7 days end (media-backup.test.ts).
-    expect((await handle.db.select().from(storageDeletions)).filter((row) => row.removedAt === null)).toHaveLength(0);
+    expect(await dueNow()).toHaveLength(0);
     expect(files().size).toBe(0);
   });
 });
