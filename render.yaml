@@ -84,6 +84,14 @@ services:
         sync: false
       - key: DISCORD_OFFERED # "on" offers Connect Discord (on since its live check passed). Off, channels already connected keep posting
         sync: false
+      - key: TIKTOK_CLIENT_KEY # Builtiz's TikTok app. With both, a TikTok account already connected can post and reconnect
+        sync: false
+      - key: TIKTOK_CLIENT_SECRET
+        sync: false
+      - key: TIKTOK_OFFERED # "on" offers Connect TikTok. Off until TikTok approves the app
+        sync: false
+      - key: TIKTOK_AUDITED # "on" once TikTok's audit passes: posts may be public. Off, posts are visible only to the person
+        sync: false
       # Measurement (docs/measurement-setup.md, steps 2 and 5). Each is off until its value is set in the dashboard.
       - key: SENTRY_DSN # Error reports to Sentry (EU). The same value on the API and the worker
         sync: false
@@ -142,6 +150,14 @@ services:
       - key: DISCORD_POSTING_CLIENT_SECRET
         sync: false
       - key: DISCORD_OFFERED # The same value as on the API
+        sync: false
+      - key: TIKTOK_CLIENT_KEY # The same values as on the API
+        sync: false
+      - key: TIKTOK_CLIENT_SECRET
+        sync: false
+      - key: TIKTOK_OFFERED # The same value as on the API
+        sync: false
+      - key: TIKTOK_AUDITED # The same value as on the API
         sync: false
       - key: OWNER_EMAIL # Told once when Builtiz's own account at a network cannot post (X out of credit). Needs the mail settings below
         sync: false

@@ -216,6 +216,39 @@ Built 8 Dec 2026 (`packages/connectors/src/discord/`) against a stand-in (`testi
 
 **Still not confirmed on Discord:** whether Discord's page offers forum channels for `webhook.incoming` (a send there is refused and held, as above); that a deleted webhook answers 404 with 10015; that the Developer Terms and Policy (unread here: their pages refused automated reads) allow keeping the webhook as Builtiz does.
 
+### TikTok
+
+Built 14 Dec 2026 (`packages/connectors/src/tiktok/`) against a stand-in (`testing/tiktok-stand-in.ts`), read from TikTok's developer pages on 13 and 14 Dec 2026 (`docs/research/2026-12-14-yt-tiktok-ig/tiktok.md`). Not offered: `TIKTOK_OFFERED` is off until TikTok approves the app, and no live check has run (it needs the founder's sandbox app and a verified address prefix).
+
+- **Connect.** TikTok's page (`/v2/auth/authorize/`, `client_key`, scopes `user.info.basic,video.publish`; no PKCE on the web), then the code's exchange at `/v2/oauth/token/` (a form with the app's key and secret). A sign-in without `video.publish` is `posting_not_allowed`. The account is the person's `open_id`; its @name, nickname and picture come from `creator_info/query`. Disconnect revokes the token (`/v2/oauth/revoke/`).
+- **Renewal** (`renewal: 'builtiz'`): the access token lasts about a day, so it is renewed when under 10 minutes are left, and quietly after 30 days unused. TikTok's refresh token changes at each renewal and the old one is refused, so the new one is saved under the account's row lock in the same transaction that read the old one (a test runs two renewals at once). Builtiz stores `expires_in` and `refresh_expires_in` from each answer and hard-codes neither. A refresh token TikTok refuses (`invalid_grant`) or past its end needs reconnecting; no answer, a 429 or a 5xx while the access token still works waits (`RenewalDeferred`).
+- **Posting** is Direct Post, in two steps. `prepare` reads `creator_info/query` (what this account may choose today), checks the person's TikTok choices (`content.networkDetails`, read by `readTikTokDetails`) against it, and builds the body: one video (`/v2/post/publish/video/init/`) or 1 to 35 photos (`/v2/post/publish/content/init/`, `media_type: PHOTO`, the title up to 90 characters), both `PULL_FROM_URL`: TikTok fetches the files from Builtiz's address (`ContentMedia.url`), which must sit on a prefix verified in TikTok's portal. `publish` sends it and answers `processing` with TikTok's `publish_id` as the post's key: TikTok has taken the post and fetches and processes it after.
+- **Processing** (`Outcome.processing`, 14 Dec 2026): the post shows as Checking ("TikTok is still processing this post"), and the engine asks `checkProcessing` (`/v2/post/publish/status/fetch/`): `pending` while TikTok works (asked again after 30 seconds, then 2 minutes after the first 5, then 15 after the first hour), posted at `PUBLISH_COMPLETE`, failed with `video_refused` (format, length, frame rate, size) or `fetch_failed` (the pull failed). A lost answer to the create leaves Builtiz's own key, which TikTok cannot be asked about: `cannot_check`, so the person settles it ("It's on TikTok" / "It's not there"); it is never sent again.
+- **Holds before anything is sent** (`Outcome.held`, on hold with the account still connected): `account_not_private` (a public account before the approval, or TikTok's `unaudited_client_can_only_post_to_private_accounts`), `network_choice_changed` (a visibility the account no longer offers, comments, Duet or Stitch the account turned off, a video longer than it may post, branded content visible only to the person, or no choices saved), `cannot_post_now` (TikTok's `spam_risk_*` caps). The hold happens at the post's time, so a reconnect never sends it again; the person fixes what the line says and schedules it again.
+- **Before the audit** (`TIKTOK_AUDITED` off) the only visibility offered is `SELF_ONLY`, and only to a private account: posts are visible only to the person, who makes one public in the TikTok app.
+- **Rules** (`tiktok/rules.ts`): 2,200 characters (UTF-16 units), a video or images and never both (`needsMedia`, `imagesOrVideo`), 35 images of 20 MB, no GIF, videos of 1 second to 10 minutes and 1 GB. No link preview.
+
+| TikTok answers | Builtiz does |
+|---|---|
+| 200 with a `publish_id` | Checking (`processing`), then posted or failed by its status |
+| `access_token_invalid` | Renews once and sends again; then needs reconnecting |
+| `scope_not_authorized`, `scope_permission_missed` | Needs reconnecting |
+| `spam_risk_user_banned_from_posting` | The account cannot post: on hold, `account_cannot_post` |
+| `spam_risk_too_many_posts`, `spam_risk_too_many_pending_share` | On hold, `cannot_post_now` |
+| `unaudited_client_can_only_post_to_private_accounts` | On hold, `account_not_private` |
+| `privacy_level_option_mismatch` | On hold, `network_choice_changed` |
+| `reached_active_user_cap` (the app's people for the day, 5 before the audit) | Builtiz's own: stays scheduled until the next UTC day (`held_by_builtiz`) |
+| `url_ownership_unverified` (Builtiz's address prefix not verified) | Builtiz's own: stays scheduled and tries again later (`held_by_builtiz`) |
+| `rate_limit_exceeded`, 429 | Waits |
+| Any other 4xx | Refused |
+| 5xx, no answer, a cut answer | Unclear: the person is asked; never sent again |
+
+**Tests:** `packages/connectors/test/tiktok.test.ts` (the rules, the choices against `creator_info`, every row above, the connect, a code used twice, renewal and its rotation, the video and photo bodies, a pull that fails, a lost answer, no address or token in a detail), `apps/api/test/processing.test.ts` (the engine's `processing`, `pending`, failed and `held`, on the fake connector) and `apps/api/test/tiktok.test.ts` (through the API: offered only with `TIKTOK_OFFERED`, reconnectable without it, the connect, Cancel, posting unticked, two renewals at once, a refresh token refused). `pnpm --filter @builtiz/api run tiktok-stand-in` runs the stand-in for a demo (port 4680; Allow and Cancel to press by hand; it fetches each media address it is given).
+
+**Against real TikTok:** `pnpm --filter @builtiz/api run tiktok-live-check` uses a TikTok account already connected in Builtiz. Without flags it reads the sign-in's permissions and ends, and what the account may choose. `--post` (with `TIKTOK_VIDEO_URL` on a verified prefix, and `TIKTOK_VIDEO_SECONDS`) sends one video visible only to the person and follows it to done; `--second-init` sends the same post again to learn whether TikTok makes two; `--renew` renews now. Passed against the stand-in on 14 Dec 2026.
+
+**Not built yet:** the TikTok tab in the composer (the choices TikTok's guidelines ask to show), its 9:16 preview, the video path from the engine to a connector, `posts.network_details` and its plumbing into `Content.networkDetails`, and an address TikTok can pull a video from (the web app's proxy caps an answer at 4 MiB and 60 seconds). Until they land TikTok cannot post from Schedule.
+
 ## Images (13 Dec 2026)
 
 A network takes images once its `rules.ts` has `images` (how many, the most bytes of one, the description's length, whether a GIF is taken, and `keptSeconds` where the network keeps an upload). Until then a post with images is not scheduled to it. The engine's part (`apps/api/src/media/send-media.ts`, `network-router.ts`) is the same for every network:

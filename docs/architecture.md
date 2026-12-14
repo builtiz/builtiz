@@ -60,6 +60,8 @@ Outcomes of a try:
 | Sign-in refused | The network refused the sign-in before writing anything. A pass that only ended is renewed and the post sent once more first | `on_hold`; the social account needs reconnecting |
 | Limited | The network refused before writing anything and named a time | Back to `scheduled`, not before that time, with a fresh job |
 | Held by Builtiz | Builtiz's own account at the network cannot post (see "The shared base for more networks") | Stays `scheduled` until the retry time |
+| Processing (14 Dec 2026, TikTok) | The network took the post and finishes it later; it answers an id of its own | `unconfirmed` with that id as the post's key, written in the same update, and a check job. The check asks the connector's `checkProcessing` (in place of `findPost`): `pending` keeps it `unconfirmed` and queues the next check (30 seconds, then 2 minutes after the first 5, then 15 after the first hour; `processingWait`); found is `posted`; a failure the network names (`video_refused`, `fetch_failed`) is `failed` with that problem. The sweeper's 24 hours still hand it to the person |
+| Held for the person (14 Dec 2026, TikTok) | Read before anything was sent: the account cannot take this post as the person set it up (`network_choice_changed`, `account_not_private`, `cannot_post_now`) | `on_hold` with that problem; the social account stays connected, nothing is armed. The hold comes at the post's time, so a reconnect never sends it; the person fixes it and schedules it again |
 
 ### After a restore (13 Dec 2026)
 
