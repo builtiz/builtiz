@@ -75,8 +75,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # FFmpeg, as the image has it (Dockerfile): apps/api/test/ffmpeg.test.ts converts real videos with it. Every part
-      # installs it, because which part holds that file changes as files are added.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # installs it, because which part holds that file changes as files are added. An install takes 10 to 36 s; once a
+      # mirror stalled and held a part until the job's limit. So each try stops after 2 minutes, and a third failed try
+      # fails the step, which ffmpeg -version then proves installed.
+      - name: Install FFmpeg
+        timeout-minutes: 7
+        run: |
+          for try in 1 2 3; do
+            if timeout 120 sh -c 'sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 ffmpeg'; then
+              break
+            fi
+            echo "::warning::FFmpeg install, try $try of 3, failed or ran past 2 minutes"
+            if [ "$try" = 3 ]; then exit 1; fi
+          done
+          ffmpeg -version | head -1
       - run: pnpm --filter @builtiz/api exec vitest run --shard=${{ matrix.part }}/4
 
   api-tests-done:
