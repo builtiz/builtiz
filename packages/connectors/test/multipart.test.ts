@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { multipart } from '../src/multipart';
+import { multipart } from '../src/multipart.js';
 
 describe('a multipart body built by hand', () => {
   it('reads back as the same fields and files, byte for byte, with words that need care', async () => {
