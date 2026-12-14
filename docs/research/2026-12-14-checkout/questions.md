@@ -1,6 +1,6 @@
 # Checkout: questions for the founder
 
-As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `facts.md` (A.x checkout, B.x managing a plan, C.x this session's and the review's reading); the design is `brief.md`; the cases are `stress-cases.md`. Already decided and not asked again: the prices, Free with no trial, the 14-day refund, founding members at 40% and 20% (Register 12 Dec, 5), 7 days of the full plan after a failed payment (8 Dec, 8), payment only in the app (8 Dec, 8), and pause at the end of Paddle's retries with Paddle sending the payment emails (19 Nov). The last one needs Paddle's Payment Recovery turned on, since without it Paddle cancels instead of pausing (C.4); the brief follows it as decided (`brief.md`, section 5). Names of tables and fields are decided in the brief. The connected pieces in `brief.md`, section 8, need your yes too. Each answer becomes its own Register row before code is built on it.
+As of 14 Dec 2026. One batch of five, asked once on 13 Dec and answered by the founder on 14 Dec (each answer below its question, and each a Register row of 14 Dec). Facts and sources are in `facts.md` (A.x checkout, B.x managing a plan, C.x this session's and the review's reading); the design is `brief.md`; the cases are `stress-cases.md`. Already decided and not asked again: the prices, Free with no trial, the 14-day refund, founding members at 40% and 20% (Register 12 Dec, 5; replaced on 14 Dec by answer 1), 7 days of the full plan after a failed payment (8 Dec, 8), payment only in the app (8 Dec, 8), and pause at the end of Paddle's retries with Paddle sending the payment emails (19 Nov). The last one needs Paddle's Payment Recovery turned on, since without it Paddle cancels instead of pausing (C.4); the brief follows it as decided (`brief.md`, section 5). Names of tables and fields are decided in the brief. The connected pieces in `brief.md`, section 8, need your yes too. Each answer becomes its own Register row before code is built on it.
 
 ## 1. How does checkout charge 40% or 20% right, on the first payment?
 
@@ -22,6 +22,8 @@ As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `fact
 
 **Recommendation: A.** It is the only option where Paddle itself prices the first charge from the country the person pays from, so the number they agree to is the number they pay, with no step in the browser that can miss. What would change it: the sandbox showing that a server-made transaction does not re-price on a country change (then A still works with checkouts opened from prices, and the binding check reads the price); or you preferring one sentence on the page (D). **Confidence: 75%.**
 
+**Answer (14 Dec 2026): changed.** The founding offer is 25% off the first 3 months, the same in every country: "If we go more cheaper, we will loose serious audience." Yearly gets the same value: about 7.5% off the first year (Builder about $268, Pro about $453): "Same value on yearly." One Paddle discount per billing interval, on top of Paddle's country prices, so no founding prices and no end-of-year swap. This replaces the 12 Dec "40% / 20%" decision; the options above are kept as asked.
+
 ## 2. When someone moves to a smaller plan, or from yearly to monthly, when does it apply?
 
 **Why you:** it decides whether a person can lose money in a credit, what happens to posts already scheduled, and what the terms promise.
@@ -37,6 +39,8 @@ As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `fact
 
 **Recommendation: A.** What would change it: the sandbox showing Paddle's "bill next period" mode already keeps the old plan until renewal (B.11 U1), which makes A cheaper, not different. **Confidence: 70%.**
 
+**Answer (14 Dec 2026): A, "End of period".** A downgrade or a move from yearly to monthly takes effect at the end of the paid period, switched by Builtiz, with a refund if the switch is missed. This replaces the 8 Dec "applies at once".
+
 ## 3. What does a founding member keep through a plan change, a cancel and a return?
 
 **Why you:** these are money promises written into the terms; the 19 Nov and 12 Dec rows say "the first year" but not what happens when the plan changes inside it.
@@ -50,6 +54,8 @@ As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `fact
 | C. As A, but a cancel ends it for good, and the place goes back to the 200 | Places go to people who stay | A returning member pays more than they were promised for the first year | About 1 day |
 
 **Recommendation: A.** What would change it: wanting the 200 places to turn over (then C). **Confidence: 65%.**
+
+**Answer (14 Dec 2026): "3 months from first pay".** The discount runs 3 months from the first payment, whatever changes; a cancel does not pause it; a return after it ends pays the full price.
 
 ## 4. How are prices shown with tax?
 
@@ -65,6 +71,8 @@ As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `fact
 
 **Recommendation: A.** What would change it: advice that the pricing page is fine as it is (then C, unchanged). **Confidence: 55%.**
 
+**Answer (14 Dec 2026): A, "Total with tax".** Each visitor sees their total with tax; the charge is as today. This replaces the 25 Nov "plus tax where it applies".
+
 ## 5. The price-talk offer: how does it work now that the founding discount is 40%?
 
 **Why you:** the offer was set before the founding discount changed, and Paddle allows one discount at a time.
@@ -78,3 +86,5 @@ As of 13 Dec 2026. One batch of five, asked once. Facts and sources are in `fact
 | C. No card: Builder's limits set by hand for 3 months on a Free account, then a normal founding checkout | No card up front | Builtiz must remember to end it; no Paddle reminder | About half a day |
 
 **Recommendation: A.** What would change it: wanting no card for the free months (then C). **Confidence: 60%.**
+
+**Answer (14 Dec 2026): "3 free + 3 at 25%".** The private price-talk offer is 3 free months, then 3 months at 25% off, then the full price.

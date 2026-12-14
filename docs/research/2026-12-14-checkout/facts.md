@@ -1,6 +1,6 @@
 # Checkout: facts sheet
 
-As of 13 Dec 2026. Facts only, with sources and dates; no recommendations (those are in `brief.md` and `questions.md`). Read from Paddle's own docs, API reference, changelog, help centre, buyer refund policy, the live `paddle.js`, the `@paddle/paddle-js` package and Paddle's Next.js starter kit, by two research agents on 13 Dec 2026. Nobody signed in to Paddle; no account was touched. It builds on `docs/research/2026-12-08-billing/study.md` (8 Dec) and says where today's docs differ from it.
+As of 14 Dec 2026. Facts only, with sources and dates; no recommendations (those are in `brief.md` and `questions.md`). Read from Paddle's own docs, API reference, changelog, help centre, buyer refund policy, the live `paddle.js`, the `@paddle/paddle-js` package and Paddle's Next.js starter kit, by two research agents on 13 Dec 2026. Nobody signed in to Paddle; no account was touched. It builds on `docs/research/2026-12-08-billing/study.md` (8 Dec) and says where today's docs differ from it.
 
 Labels: "Observed" is seen in a file or code, not stated in docs. "Inference" is the reader's own reading. "UNVERIFIED" is not settled by any page read; each says what would settle it. Part A is the checkout side, Part B managing a paid plan. Part C holds two facts read by this session.
 
@@ -773,7 +773,7 @@ No 2026 entry changes proration rules, dunning retries or refund approval.
 - **U16. Failed charge at the end of a card-required trial.** Not read. Presumably the normal `past_due` path; not confirmed.
 - **Pages that would not load as Markdown.** `build/subscriptions/customer-portal-upgrades-downgrades.md` and `build/trials/cardless-trials.md` returned 404; they were read through the HTML page or docs-search excerpts instead.
 
-# Part C. Read by this session (13 Dec 2026)
+# Part C. Read by this session (13 and 14 Dec 2026)
 
 ### C.1 Prices shown to consumers in the EU and the UK
 
@@ -807,4 +807,11 @@ No 2026 entry changes proration rules, dunning retries or refund approval.
 - **`updateCheckout()` takes a discount.** "Use `Paddle.Checkout.updateCheckout()` to dynamically update the items list, discount, and customer information for an open checkout", with `discountId` or `discountCode`, and the full items list each time. https://developer.paddle.com/paddle-js/methods/paddle-checkout-updatecheckout. VERIFIED. Not stated: whether Pay is held while an update is on its way, and whether it works on a checkout opened by `transactionId` (A.10, 4). UNVERIFIED.
 - **No country lock.** The prefill guide, `Paddle.Checkout.open()` and `updateCheckout()` let Builtiz fill in the country only with an email or customer id ("You can't prefill only a country or address"), and with everything filled in "customers land on a screen where all they need to do is enter their payment details". None names a setting that stops the person changing the country. https://developer.paddle.com/build/checkout/prefill-checkout-properties. Whether the country can be changed after a prefill: UNVERIFIED (A.10, 1).
 - **Country prices re-price inside checkout.** "When opening a checkout, Paddle uses geolocation to estimate where a customer is buying from. If a customer changes the preselected country, Paddle gets localized prices for the country they selected." Order: the country price override, then automatic conversion, then the base price. https://developer.paddle.com/build/products/offer-localized-pricing. VERIFIED for a checkout opened with prices; for a server-made transaction with an `address_id`, UNVERIFIED (A.10, 11).
-- **Arithmetic (ours):** founding prices at 60% of the list are $17.40 and $174 (Builder), $29.40 and $294 (Pro). India and Brazil founding prices are 80% of that country's override. A single 40% discount on India's half price would give 30% of the list price instead.
+- **Arithmetic (ours, for the 13 Dec options; superseded by C.6):** founding prices at 60% of the list would have been $17.40 and $174 (Builder), $29.40 and $294 (Pro). A single 40% discount on India's half price would give 30% of the list price.
+
+### C.6 The founding offer the founder chose (14 Dec 2026), worked out
+
+- **Answer 1:** 25% off the first 3 months, the same everywhere; yearly gets the same value. Monthly: Builder $21.75 for 3 payments, then $29; Pro $36.75, then $49. Yearly: 3 x 25% x $29 = $21.75 off $290, which is 7.5%: $268.25; Pro 3 x 25% x $49 = $36.75 off $490, also 7.5%: $453.25. Because both are percentages, Paddle applies them to whatever country price it picks (A.1.5, A.5.2), so the first charge is what checkout showed in every country.
+- **At Paddle:** two discounts, 25% with `maximum_recurring_intervals: 3` (restricted to the two monthly prices) and 7.5% with `maximum_recurring_intervals: 1` (the two yearly prices) (A.5.1, A.5.2). Paddle ends each by billing periods; no swap or correction by Builtiz.
+- **The months left** after a move to yearly or a return inside the 3 months: 2.5% of a yearly price for each month left (one month at 25% of a monthly price is 2.5% of the yearly price, since the yearly price is 10 monthly prices). How Paddle counts a discount after an item change, and whether a replaced discount applies to the immediate charge, is UNVERIFIED (C.4; `brief.md` section 6, check 6).
+
