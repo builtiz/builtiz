@@ -131,8 +131,11 @@ export interface Refusal {
   more?: string | undefined;
 }
 
+/** A refusal that did something itself (read-before-new-post.ts): `outcome` is said in place of the caller's own. */
+export type RefusalWithOutcome = Refusal & { outcome?: string | undefined };
+
 /** The refusal as one sentence: what happened, what was done (or not), what to do. */
-export const refusalSentence = (refusal: Refusal, outcome: string): string => [refusal.reason, outcome, refusal.more].filter(Boolean).join(' ');
+export const refusalSentence = (refusal: RefusalWithOutcome, outcome: string): string => [refusal.reason, refusal.outcome ?? outcome, refusal.more].filter(Boolean).join(' ');
 
 /** How a refusal names a person's time: "Thu, Jan 14, 3:32 PM (Los Angeles time)", in universal time with no zone. */
 export interface Said {

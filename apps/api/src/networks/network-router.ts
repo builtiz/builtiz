@@ -1,7 +1,7 @@
 import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
 import { RULES } from '@builtiz/connectors/rules';
 import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
-import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, saveUploads } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
@@ -255,14 +255,15 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * (Schedule again, or Move to drafts and then Schedule) after a try that may have reached the network, newest
    * first. "May have reached" is what it is for a post's own earlier tries (`prepare`): any armed try, or, on a
    * network that refuses before it writes (X), an armed try with no answer or a lost one. One with no key was never
-   * prepared for this account, so nothing of it was sent.
+   * prepared for this account, so nothing of it was sent. A post the person said is not on the network
+   * (`not_on_network`, "It's not there") is settled by their answer and not read for.
    */
   async function replacedPosts(post: Post, connector: Connector): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'publishAt'>>> {
     if (!post.socialAccountId) return [];
     const siblings = await db
       .select({ id: posts.id, postKey: posts.postKey, text: posts.text, publishAt: posts.publishAt })
       .from(posts)
-      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey), isNull(posts.foundAbsentAt)))
+      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey), isNull(posts.foundAbsentAt), or(isNull(posts.problem), ne(posts.problem, 'not_on_network'))))
       .orderBy(desc(posts.createdAt));
     const reached = [];
     for (const sibling of siblings) {

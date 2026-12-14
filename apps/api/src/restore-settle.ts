@@ -155,7 +155,7 @@ export function restoreEmail(input: { to: string; backupAt: Date; timeZone: stri
   const { held, checking } = input;
   const later = input.later ?? 0;
   const lines = [
-    `Builtiz had a problem with its data and went back to a copy made ${when} (${city}). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled.`,
+    `Builtiz had a problem with its data and went back to a copy made ${when} (${city}). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled. Sorry.`,
     held === 1
       ? '1 post due soon is on hold. Builtiz paused posting for it, because you may have changed or posted it since. Open it. If it is still right and not on its network yet, press "Post as planned". If not, move it to drafts.'
       : held > 1
@@ -166,7 +166,7 @@ export function restoreEmail(input: { to: string; backupAt: Date; timeZone: stri
       : checking > 1
         ? `${checking} posts whose time has passed are being checked with their networks. Each one that is already there shows as posted. Each one Builtiz cannot find waits for you. Builtiz does not post any of them again by itself.`
         : null,
-    later > 0 ? `${held + checking > 0 ? 'Posts due later keep their times' : 'Your scheduled posts keep their times'}. If you changed or unscheduled one after that time, change it again. Look them over:` : 'Open Builtiz to see them:',
+    later > 0 ? `${held + checking > 0 ? 'Posts due later keep their times' : 'Your scheduled posts keep their times'}. If you changed or unscheduled one after that time, change it again. Check them:` : 'Open Builtiz to see them:',
   ].filter((line) => line !== null);
   return {
     to: input.to,

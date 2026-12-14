@@ -20,6 +20,7 @@ import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
+import { READ_FIRST_MS, readBeforeNewPost } from './read-before-new-post.js';
 import { UndoLinksController } from './undo-links.controller.js';
 import { settleAfterChange, settleAfterChangeKnown } from './billing/billing-job.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
@@ -106,6 +107,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
       queue: deps.queue,
       mailer: deps.mailer,
       check: placeChecker(deps.networks),
+      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant', deps.queue),
       changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
       settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
     },

@@ -36,6 +36,11 @@ export function setOpenDraftPosts(draftId: string, posts: readonly Post[]): void
   if (onScreenSaver?.snapshot().id === draftId) onScreenSaver.setPosts(posts);
 }
 
+/** The id of the draft that is open on screen, or null. */
+export function openDraftId(): string | null {
+  return onScreenSaver?.snapshot().id ?? null;
+}
+
 /** The posts of the draft that is open on screen. */
 export function openDraftPosts(): Post[] {
   return onScreenSaver?.snapshot().posts ?? [];

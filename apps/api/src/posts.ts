@@ -1,5 +1,5 @@
 import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
-import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
 import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -7,6 +7,7 @@ import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-
 import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
 import { nothingCanStillPost } from './late-success.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -231,7 +232,7 @@ export type ScheduleResult =
   /** A chosen place's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
   /** `more`: what to do, said after "Nothing was scheduled." */
-  | { kind: 'refused'; reason: string; more?: string };
+  | { kind: 'refused'; reason: string; outcome?: string | undefined; more?: string | undefined };
 
 /**
  * The sentence for a Schedule that wrote nothing, said the same way by the route, Approve all and an assistant's
@@ -283,7 +284,11 @@ export async function schedule(
   check?: CheckPlace,
   /** Scheduled by an AI assistant after the person's yes in the chat (assistant-posting.ts). Left out: the person. */
   by?: ScheduledBy,
+  /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
+  readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
+  const read = await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
+  if (read && 'refusal' in read) return { kind: 'refused', ...read.refusal };
   // The posts this press wrote, for the event sent once the press has committed.
   let scheduled: ScheduledPost[] = [];
   const result = await undoneAs(() =>
@@ -409,7 +414,7 @@ export async function schedule(
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))
+            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
           if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: 'not_yet' });
@@ -589,18 +594,40 @@ export type CancelResult =
   | { kind: 'not_found' }
   | { kind: 'too_late'; post: Post }
   /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
-  | { kind: 'not_yet' };
+  | { kind: 'not_yet' }
+  /** Failed as "not found" on a network that is read again first, and this caller did not read it (or not this post). */
+  | { kind: 'needs_read'; network: SocialNetwork };
 
-export async function cancel(db: Database, accountId: string, id: string): Promise<CancelResult> {
+/**
+ * A post that failed as "not found" on a network that can show a post late (`readAgainBeforeNewPost`, Mastodon) is
+ * set aside, by Schedule again or Move to drafts, only when the caller just read the network and it clearly did not
+ * have that post (`readAbsent`, the ids read-before-new-post.ts answers; Register 13 Dec 2026, 42). Any other such
+ * post stays: "not yet". By id, never a yes for the whole press: a post that failed as not found after the read
+ * began was not read.
+ */
+const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost);
+const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
+  if (READ_AGAIN_NETWORKS.length === 0) return sql`true`;
+  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+  return readAbsent.length > 0 ? sql`(not ${unread} or ${inArray(posts.id, [...readAbsent])})` : sql`not ${unread}`;
+};
+
+export async function cancel(db: Database, accountId: string, id: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))))
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
   if (!post) return { kind: 'not_found' };
-  return post.state === 'failed' || post.state === 'on_hold' ? { kind: 'not_yet' } : { kind: 'too_late', post };
+  if (post.state !== 'failed' && post.state !== 'on_hold') return { kind: 'too_late', post };
+  // Waiting 15 minutes does not help a post that only a read can release: the caller says so in its own words.
+  const [unread] = await db
+    .select({ network: posts.network })
+    .from(posts)
+    .where(and(ownPost(accountId, id), eq(posts.status, 'failed'), nothingCanStillPost, sql`not ${readOrNotNeeded(readAbsent)}`));
+  return unread?.network && unread.network !== 'test' ? { kind: 'needs_read', network: unread.network as SocialNetwork } : { kind: 'not_yet' };
 }
 
 export type SettleResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_unclear'; post: Post };
@@ -947,7 +974,7 @@ export type CancelDraftResult =
  * does not come back, so its failed post stays in Failed instead of being lost (Undo cannot bring a failed post
  * back). Posts that stay are answered.
  */
-export async function cancelDraft(db: Database, accountId: string, draftId: string): Promise<CancelDraftResult> {
+export async function cancelDraft(db: Database, accountId: string, draftId: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelDraftResult> {
   return inTransaction(db, async ({ db: tx }) => {
     const [draft] = await tx
       .select({ id: drafts.id })
@@ -971,7 +998,7 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
     const failed = await tx
       .update(posts)
       .set({ status: 'canceled', canceledAt: sql`now()` })
-      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, sql`not ${started}`))
+      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, readOrNotNeeded(readAbsent), sql`not ${started}`))
       .returning({ id: posts.id });
     const canceled = [...moved, ...failed].map((row) => row.id);
     const kept = await readPostsOfDraft(tx, accountId, draftId);

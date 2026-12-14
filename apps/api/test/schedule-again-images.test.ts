@@ -405,6 +405,16 @@ describe('the read before an image post goes again', () => {
     expect(asked).toEqual([(await read(second)).postKey]);
   });
 
+  it('an earlier post the person said is not on the network is not read for: their answer settles it', async () => {
+    await connected('exact');
+    const first = await tried('unknown_unsent');
+    // "It's not there", pressed by the person (posts.ts `settle`).
+    await handle.db.update(posts).set({ status: 'failed', problem: 'not_on_network' }).where(eq(posts.id, first.id));
+    const second = await scheduledAgain(await read(first.id));
+    expect(await publishPost(deps, second)).toBe('posted');
+    expect(fake.lastLookup).toBeUndefined();
+  });
+
   it('an earlier post read as absent while its try could still land is read for again', async () => {
     await connected('exact');
     const first = await tried('unknown_unsent');

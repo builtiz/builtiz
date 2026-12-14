@@ -57,6 +57,12 @@ export interface MastodonStandIn {
   /** Who is signed in on a server's page in the browser; with `autoAllow` the page answers at once for them. */
   signInAs(host: string, username: string): void;
   autoAllow: boolean;
+  /** While true, reading an account's posts answers 503: a server that cannot be read just now. */
+  readsDown: boolean;
+  /** Reading an account's posts answers only after this long: a slow server. */
+  readDelayMs: number;
+  /** How many reads of an account's posts have arrived, counted before any wait. */
+  reads: number;
   /** Every token of a server stops working, as when the person removes Builtiz in their settings. */
   revokeAll(host?: string): void;
   /** The account is waiting for approval: `verify_credentials` answers 403. */
@@ -174,6 +180,9 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
     creates: 0,
     verifies: 0,
     autoAllow: false,
+    readsDown: false,
+    readDelayMs: 0,
+    reads: 0,
     now: () => new Date(Date.now() + skew),
     advance: (ms) => void (skew += ms),
     next: (...steps) => void script.push(...steps),
@@ -372,6 +381,9 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
       }
       const statuses = /^\/api\/v1\/accounts\/([^/]+)\/statuses$/.exec(path);
       if (request.method === 'GET' && statuses) {
+        stand.reads += 1;
+        if (stand.readsDown) return json(response, 503, { error: 'Service Unavailable' });
+        if (stand.readDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, stand.readDelayMs));
         if (request.headers.authorization && !who) return invalid();
         if (who && !has('read:statuses')) return outside();
         const owner = byId(statuses[1]!);
