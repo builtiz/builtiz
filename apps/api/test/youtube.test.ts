@@ -289,13 +289,16 @@ describe('YouTube posting, exactly once', () => {
     expect(yt.videos).toHaveLength(0);
   });
 
-  it("waits a day when the channel's own upload limit is reached", async () => {
+  it("waits 23 hours when the channel's own upload limit is reached, so it is tried again before it is a day late", async () => {
     const { id } = await videoPost();
     yt.nextStart('channel_limit');
+    const before = Date.now();
     await publishPost(deps, id);
     const post = await row(id);
     expect(post.status).toBe('scheduled');
-    expect(post.notBefore!.getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    expect(post.notBefore!.getTime()).toBeGreaterThanOrEqual(before + 23 * 3_600_000 - 1_000);
+    // The engine hands a post to the person 24 hours after its time: the retry must come first.
+    expect(post.notBefore!.getTime()).toBeLessThan(post.publishAt.getTime() + 24 * 3_600_000);
     expect(yt.videos).toHaveLength(0);
   });
 

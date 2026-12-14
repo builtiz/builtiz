@@ -97,4 +97,47 @@ describe('YouTube details on a draft, and at Schedule', () => {
     expect(post!.networkDetails).toEqual({ videoTitle: 'Week 12', visibility: 'private', madeForKids: true, madeWithAi: true });
     expect(post!.uploadSessionUrl).toBeNull();
   });
+
+  /**
+   * A post back in the queue partway through its upload (the check found the upload waiting for the rest) keeps the
+   * upload's address. Changed words, details or video, or another channel, must never be sent into that upload: the
+   * rest of one file after the start of another, or one channel's upload under another's sign-in.
+   */
+  describe('a post partway through its upload, then changed', () => {
+    async function partwayPost(me: TestPerson) {
+      const { channel, video } = await channelAndVideo(me);
+      const draft = await draftWithVideo(me, video.id);
+      const saved = await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, networkDetails: { youtube: { videoTitle: 'Week 12', visibility: 'public', madeForKids: false } } }).expect(200);
+      const scheduled = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: saved.body.revision, publishAt: later(), socialAccountIds: [channel.id] }).expect(201);
+      const id = scheduled.body.posts[0].id as string;
+      await handle.db.update(posts).set({ uploadSessionUrl: 'sealed-upload-address' }).where(eq(posts.id, id));
+      const changed = await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: saved.body.revision, networkDetails: { youtube: { videoTitle: 'Week 13', visibility: 'public', madeForKids: false } } }).expect(200);
+      return { id, draftId: draft.id, revision: changed.body.revision as number, channel };
+    }
+    const session = async (id: string) => (await handle.db.select({ at: posts.uploadSessionUrl, details: posts.networkDetails }).from(posts).where(eq(posts.id, id)))[0]!;
+
+    it('Update post forgets the upload, so the next try opens a new one with the new title', async () => {
+      const me = await api.person();
+      const { id, revision } = await partwayPost(me);
+      await me.agent.post(`/api/posts/${id}/update`).send({ revision }).expect(200);
+      expect(await session(id)).toMatchObject({ at: null, details: { videoTitle: 'Week 13' } });
+    });
+
+    it('Update post for the whole post forgets it too', async () => {
+      const me = await api.person();
+      const { id, draftId, revision } = await partwayPost(me);
+      await me.agent.post(`/api/drafts/${draftId}/update`).send({ revision }).expect(200);
+      expect(await session(id)).toMatchObject({ at: null, details: { videoTitle: 'Week 13' } });
+    });
+
+    it('moving it to another channel forgets it; keeping the same channel keeps it', async () => {
+      const me = await api.person();
+      const { id, channel } = await partwayPost(me);
+      await me.agent.patch(`/api/posts/${id}`).send({ socialAccountId: channel.id }).expect(200);
+      expect((await session(id)).at).toBe('sealed-upload-address');
+      const [other] = await handle.db.insert(socialAccounts).values({ accountId: me.accountId, network: 'youtube', networkAccountId: `UCother${me.accountId.slice(0, 16)}`, handle: 'secondchannel' }).returning();
+      await me.agent.patch(`/api/posts/${id}`).send({ socialAccountId: other!.id }).expect(200);
+      expect((await session(id)).at).toBeNull();
+    });
+  });
 });

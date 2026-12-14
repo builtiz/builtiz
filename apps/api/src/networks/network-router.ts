@@ -447,13 +447,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // `formatted`: the person used Bold or Italic, so a network sent marks as entities (Telegram) reads them.
       let video;
       if (videoRow) {
+        if (!networks.storage) throw new SendError('not_sent', 'the post has a video and no storage is set up here');
         try {
-          video = videoToSend(networks.storage!, videoRow);
+          video = videoToSend(networks.storage, videoRow);
         } catch (error) {
           if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
           throw error;
         }
-        if (!networks.storage) throw new SendError('not_sent', 'the post has a video and no storage is set up here');
       }
       const content = {
         text: post.text,

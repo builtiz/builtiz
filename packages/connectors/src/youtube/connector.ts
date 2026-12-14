@@ -60,8 +60,11 @@ const RENEW_BEFORE_MS = 5 * 60_000;
 const UPLOADS_READ = 50;
 /** YouTube's times are whole seconds; a post's time is to the millisecond. */
 const CLOCK_SLACK_MS = 5_000;
-/** How long Builtiz waits after the channel's own daily limit (`uploadLimitExceeded`): YouTube names no time. */
-const CHANNEL_LIMIT_MS = 24 * 3_600_000;
+/**
+ * How long Builtiz waits after the channel's own daily limit (`uploadLimitExceeded`): YouTube names no time. Under a
+ * day, so a post refused at its time is tried once more before it is 24 hours late (the engine then asks the person).
+ */
+const CHANNEL_LIMIT_MS = 23 * 3_600_000;
 
 function json(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -212,6 +215,8 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
 
   /** Sends the file from byte `start` to the end, to the same session. */
   async function sendBytes(ctx: CallContext, prepared: YoutubePrepared, start: number, signal?: AbortSignal): Promise<Outcome> {
+    // Every byte is there and the upload is not finished yet: there is no range left to send, so it is asked again later.
+    if (start >= prepared.total) return { kind: 'unknown', detail: 'the upload holds every byte and is not finished yet' };
     const length = prepared.total - start;
     let body: AsyncIterable<Uint8Array>;
     try {

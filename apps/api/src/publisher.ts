@@ -287,7 +287,7 @@ async function record(
         const reason = (more.problem ?? 'refused') as Problem;
         const [failed] = await db
           .update(posts)
-          .set({ status: 'failed', problem: reason, lastError: error })
+          .set({ status: 'failed', problem: reason, lastError: error, uploadSessionUrl: null })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ id: posts.id, at: sql<Date>`now()` });
         if (failed) {

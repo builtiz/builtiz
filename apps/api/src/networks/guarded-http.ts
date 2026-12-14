@@ -182,7 +182,11 @@ export function guardedHttp(options: GuardedHttpOptions = {}): Http {
       void (async () => {
         let sent = 0;
         for await (const piece of body) {
-          if (settled) return;
+          // An answer came before the whole body (a refusal mid-upload): the request is ended, not left half-written.
+          if (settled) {
+            writing.destroy();
+            return;
+          }
           sent += piece.length;
           if (sent > length) throw new Error('the file held more bytes than were said');
           // A connection that closes meanwhile ends the wait too; the call has failed then, and the loop stops.

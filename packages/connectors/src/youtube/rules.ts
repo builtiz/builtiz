@@ -43,7 +43,7 @@ export const YOUTUBE_RULES: NetworkRules = {
   signIn: 'network-page',
   renewal: 'builtiz',
   // Said beside Connect while Google's check of Builtiz is not done: its "unverified app" screen comes first.
-  beforeLeaving: 'Google will warn that Builtiz is not verified yet. Press Advanced, then the link to go on to Builtiz. Builtiz reads your channel and your newest uploads only to check that a video it sent arrived.',
+  beforeLeaving: 'Google will warn that Builtiz is not verified yet. Press Advanced, then the link that goes to Builtiz at the bottom. Builtiz reads your channel and your newest uploads only to check that a video it sent arrived.',
   removeAccessAt: 'https://myaccount.google.com/permissions',
   // YouTube's red (brand resources page).
   color: '#FF0000',

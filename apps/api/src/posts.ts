@@ -810,7 +810,8 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     const chosen = (await detailsOfDraft(tx, row.draftId))(network);
     if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
-    await tx.update(posts).set({ text, formatted, approvedAt: sql`now()`, ...detailsToCopy(chosen) }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    // An upload opened for the old words, video or channel is never finished with new ones: the next try opens a new one.
+    await tx.update(posts).set({ text, formatted, approvedAt: sql`now()`, ...detailsToCopy(chosen), uploadSessionUrl: null }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     await copyToPost(tx, accountId, id, pictured.images);
     // New words may spend an allowance the old ones did not (a link added on X); the old words say whether they do.
     const over = await overCount(tx, check, [id], true, new Map([[id, row.text]]));
@@ -879,7 +880,8 @@ export async function changeSocialAccount(
       .update(posts)
       // The key is the post's on one account: the same account chosen again keeps it, so an earlier try that reached
       // the network (a limit after it stored the post) is still found by it and never sent again (audit, 13 Dec).
-      .set({ socialAccountId: place.id, network: place.network, ...(place.id === row.socialAccountId ? {} : { postKey: null }), problem: null, notBefore: null })
+      // An upload opened on the old channel is never finished with another's sign-in.
+      .set({ socialAccountId: place.id, network: place.network, ...(place.id === row.socialAccountId ? {} : { postKey: null, uploadSessionUrl: null }), problem: null, notBefore: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
       .returning({ id: posts.id });
     if (moved) {
@@ -1084,7 +1086,8 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
     }
     for (const row of waiting) {
-      await tx.update(posts).set({ text: words(networkOf(row)), formatted: formatted(networkOf(row)), approvedAt: sql`now()`, ...detailsToCopy(details(networkOf(row))) }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
+      // An upload opened for the old words, video or channel is never finished with new ones: the next try opens a new one.
+      await tx.update(posts).set({ text: words(networkOf(row)), formatted: formatted(networkOf(row)), approvedAt: sql`now()`, ...detailsToCopy(details(networkOf(row))), uploadSessionUrl: null }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
       const pictured = images(networkOf(row), words(networkOf(row)));
       if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
     }
