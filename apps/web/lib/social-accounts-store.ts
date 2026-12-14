@@ -30,9 +30,11 @@ export interface SocialAccountsState {
   counted: SocialNetwork[];
   /** How many scheduled posts go to the test network. */
   onTestNetwork: number;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok). */
+  privateOnly: SocialNetwork[];
 }
 
-const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, images: false, videos: false, offered: ['bluesky'], onTestNetwork: 0, counted: [] });
+const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, images: false, videos: false, offered: ['bluesky'], onTestNetwork: 0, counted: [], privateOnly: [] });
 let state: SocialAccountsState = start();
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
@@ -85,7 +87,7 @@ export function loadSocialAccounts(quiet = false): void {
     (answer) => {
       // An answer for an account that is no longer the one signed in here is not theirs to see.
       if (mine !== asked || currentAccount() !== owner) return;
-      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, images: answer.images === true, videos: answer.videos === true, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted });
+      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, images: answer.images === true, videos: answer.videos === true, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted, privateOnly: answer.privateOnly ?? [] });
     },
     () => {
       if (mine !== asked || currentAccount() !== owner) return;

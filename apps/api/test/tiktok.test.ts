@@ -86,6 +86,20 @@ describe('connecting TikTok', () => {
     expect(none.reconnectable).not.toContain('tiktok');
   });
 
+  it('says TikTok posts only from a private account, visible only to the person, until TikTok approves Builtiz (TIKTOK_AUDITED)', async () => {
+    const person = await api.person();
+    expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.privateOnly).toEqual(['tiktok']);
+    expect(createNetworks({ ...env(), TIKTOK_OFFERED: 'on', TIKTOK_AUDITED: 'on' }).privateOnly).toEqual([]);
+    // Not offered, and no account here to reconnect: nothing to say.
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }).privateOnly).toEqual([]);
+    const approved = await testApp(handle, queue, { networks: createNetworks({ ...env(), TIKTOK_OFFERED: 'on', TIKTOK_AUDITED: 'on' }) });
+    try {
+      expect(expectStatus(await (await approved.person()).agent.get('/api/social-accounts'), 200).body.privateOnly).toBeUndefined();
+    } finally {
+      await approved.close();
+    }
+  });
+
   it('connects the person TikTok sends back, with their handle and name; the sign-in and the app secret are never shown or logged', async () => {
     const logs = vi.spyOn(console, 'log');
     const errors = vi.spyOn(console, 'error');

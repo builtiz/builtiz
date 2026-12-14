@@ -42,6 +42,8 @@ export interface Networks {
    * (`<NETWORK>_OFFERED=accounts`, `networks.ts`). Read with `offeredTo`, never alone.
    */
   offeredOnlyTo?: Partial<Record<Network, string[]>>;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok). */
+  privateOnly?: Network[];
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
