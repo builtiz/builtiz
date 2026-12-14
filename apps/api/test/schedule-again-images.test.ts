@@ -14,7 +14,7 @@ import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
-import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { checkPost, claimPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
@@ -212,6 +212,60 @@ describe('the read before an image post goes again', () => {
     expect(fake.lastLookup!.sentAfter.getTime()).toBe(earlier.publishAt.getTime());
     expect([fake.creates, fake.uploads.length, reads(), fake.posts.length]).toEqual([1, uploads, files_, 1]);
     expect(await read(again)).toMatchObject({ status: 'posted', externalId: `fake:${earlier.postKey}` });
+  });
+
+  it('a post found there takes the earlier post\'s key, words and images, changed since: it shows what is on the network', async () => {
+    await connected('exact');
+    const earlier = await tried('unknown_unsent');
+    landsLate(earlier);
+    // Before pressing Schedule again the person changed the words, took out the second image and added another.
+    const again = await scheduledAgain(earlier, 'Shipped today, at last.');
+    const [, second] = await images(again);
+    await handle.db.delete(postMedia).where(eq(postMedia.mediaId, second!.mediaId));
+    const added = await stored(social.accountId, 90);
+    await handle.db.insert(postMedia).values({ postId: again, mediaId: added.id, position: 1, description: 'A new one' });
+    const before = await images(earlier.id);
+    expect(await publishPost(deps, again)).toBe('posted');
+    expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
+    const posted = await read(again);
+    expect(posted).toMatchObject({ status: 'posted', postKey: earlier.postKey, text: earlier.text, externalId: `fake:${earlier.postKey}` });
+    // Its images are the earlier post's, as the network holds them: not the ones it never sent.
+    expect((await images(again)).map((one) => [one.mediaId, one.position, one.description])).toEqual(before.map((one) => [one.mediaId, one.position, one.description]));
+    // The earlier post is left as it was: set aside, never moved to posted.
+    expect(await read(earlier.id)).toMatchObject({ status: 'canceled', externalId: null });
+    expect(await images(earlier.id)).toHaveLength(before.length);
+  });
+
+  it('a stop after the try was armed and before "posted" was recorded: the check finds the earlier post, never fails it', async () => {
+    await connected('exact');
+    const earlier = await tried('unknown_unsent');
+    landsLate(earlier);
+    const again = await scheduledAgain(earlier);
+    const claimed = await claimPost(deps, again);
+    if (typeof claimed === 'string') throw new Error(claimed);
+    await deps.network.prepare!(claimed.post);
+    // Armed, then the worker stopped before recording: the sweeper marks the try unknown and the post unconfirmed.
+    await handle.db.update(publishAttempts).set({ phase: 'done', outcome: 'unknown', armedAt: sql`now()`, finishedAt: sql`now()` }).where(eq(publishAttempts.id, claimed.attemptId));
+    await handle.db.update(posts).set({ status: 'unconfirmed' }).where(eq(posts.id, again));
+    expect(await checkPost(deps, again)).toBe('posted');
+    expect(await read(again)).toMatchObject({ status: 'posted', externalId: `fake:${earlier.postKey}` });
+    expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
+  });
+
+  it('a stop before the try was armed: the next try finds the earlier post again and sends nothing', async () => {
+    await connected('exact');
+    const earlier = await tried('unknown_unsent');
+    landsLate(earlier);
+    const again = await scheduledAgain(earlier, 'Shipped today, at last.');
+    const claimed = await claimPost(deps, again);
+    if (typeof claimed === 'string') throw new Error(claimed);
+    await deps.network.prepare!(claimed.post);
+    // The worker stopped before arming: the sweeper puts the post back, as for any try left preparing.
+    await handle.db.update(publishAttempts).set({ phase: 'abandoned', finishedAt: sql`now()` }).where(eq(publishAttempts.id, claimed.attemptId));
+    await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, again));
+    expect(await publishPost(deps, again)).toBe('posted');
+    expect(await read(again)).toMatchObject({ status: 'posted', postKey: earlier.postKey, text: earlier.text });
+    expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
   });
 
   it('reads once and then sends, once, a post the network does not have', async () => {

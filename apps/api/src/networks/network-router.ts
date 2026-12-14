@@ -1,6 +1,6 @@
 import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
 import { RULES } from '@builtiz/connectors/rules';
-import { heldNetworks, inTransaction, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
+import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, saveUploads } from '../media/send-media.js';
@@ -270,6 +270,27 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     return reached;
   }
 
+  /**
+   * The post a new one replaces is on the network after all: the new post takes that post's key, words and images,
+   * in one transaction, only while it is still being sent with the key it had (a second run finds the earlier key
+   * already there). The earlier post is left as it was. Answers false when the post changed meanwhile.
+   */
+  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text'>): Promise<boolean> {
+    return inTransaction(db, async ({ db: tx }) => {
+      const [taken] = await tx
+        .update(posts)
+        .set({ postKey: earlier.postKey, text: earlier.text })
+        .where(and(eq(posts.id, postId), eq(posts.postKey, ownKey), eq(posts.status, 'publishing')))
+        .returning({ id: posts.id });
+      if (!taken) return false;
+      await tx.delete(postMedia).where(eq(postMedia.postId, postId));
+      await tx.execute(sql`
+        insert into post_media (post_id, media_id, position, description)
+        select ${postId}, media_id, position, description from post_media where post_id = ${earlier.id}`);
+      return true;
+    });
+  }
+
   /** A read with the sign-in given; a pass the network refused as ended is renewed once, under the row lock, and read again. */
   async function readOnce(account: SocialAccountRow, connector: Connector, ctx: CallContext, ask: Parameters<Connector['findPost']>[1]) {
     try {
@@ -379,8 +400,14 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           // sent and the person is asked to look, as for a lost reply.
           if (typeof found === 'object' && (await heldElsewhere(post, found.externalId))) found = 'cannot_check';
           if (found === 'cannot_check') throw new SendError('unknown', 'the post this one replaces may have posted, and the network cannot say', undefined, { problem: 'unclear' });
-          // The words the network holds are the earlier post's, when the person changed them since.
-          if (typeof found === 'object') return { ...unprepared, already: { ...found, ...(found.text === undefined && earlier.text !== post.text ? { text: earlier.text } : {}) } } satisfies Ready;
+          // The post on the network is the earlier one: this post takes its key, words and images, so it shows what
+          // went out, never words or images the person changed since and that were not sent. Saved before anything
+          // is armed, in one step and only while this post still has its own key: if this run stops after arming, the
+          // check reads by the earlier key and finds it; if it stops before, the next try finds it again here.
+          if (typeof found === 'object') {
+            if (!(await takeEarlier(post.id, postKey, earlier))) throw new SendError('not_sent', 'the post changed while it was being prepared');
+            return { ...unprepared, postKey: earlier.postKey!, already: found } satisfies Ready;
+          }
         }
       }
       // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After
