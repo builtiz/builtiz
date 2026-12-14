@@ -43,9 +43,11 @@ export interface Upload {
 export interface UploadDeps<F extends PickedFile = PickedFile> {
   api: {
     start(contentType: string, bytes: number): Promise<MediaUpload>;
-    put(uploadUrl: string, file: F, contentType: string, onProgress: (part: number) => void): Promise<void>;
+    put(uploadUrl: string, file: F, contentType: string, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
     done(id: string): Promise<Media>;
     read(id: string): Promise<Media>;
+    /** Deletes an upload the person stopped, so it holds no place among their open uploads. */
+    remove(id: string): Promise<void>;
   };
   /** The status of a refused call, or null when there was no answer. */
   statusOf(problem: unknown): number | null;
@@ -133,6 +135,8 @@ interface Item<F> extends Upload {
   ready: AttachedMedia | null;
   /** Goes up with every start, so an answer for an earlier try is ignored. */
   run: number;
+  /** Stops this run's upload to storage. */
+  stop: AbortController | null;
   busy: boolean;
 }
 
@@ -184,23 +188,35 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     show();
   }
 
+  /** An upload the person stopped is deleted; one that cannot be is cleared by the sweep after a day. */
+  const forget = (id: string) => void deps.api.remove(id).catch(() => undefined);
+
   async function run(item: Item<F>): Promise<void> {
     const mine = ++item.run;
     const current = () => items.includes(item) && item.run === mine;
     item.busy = true;
+    item.stop = new AbortController();
     try {
       if (!item.sent) {
         item.state = 'uploading';
         item.progress = 0;
         show();
         const started = await deps.api.start(item.contentType!, item.file.size);
+        // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
+        if (!items.includes(item)) return forget(started.media.id);
         if (!current()) return;
         item.mediaId = started.media.id;
-        await deps.api.put(started.uploadUrl, item.file, started.contentType, (part) => {
-          if (!current()) return;
-          item.progress = Math.max(item.progress, Math.min(1, part));
-          show();
-        });
+        await deps.api.put(
+          started.uploadUrl,
+          item.file,
+          started.contentType,
+          (part) => {
+            if (!current()) return;
+            item.progress = Math.max(item.progress, Math.min(1, part));
+            show();
+          },
+          item.stop.signal,
+        );
         if (!current()) return;
         item.sent = true;
       }
@@ -256,7 +272,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       const taking = files.slice(0, Math.max(0, room));
       for (const file of taking) {
         const contentType = uploadTypeOf(file);
-        const item: Item<F> = { key: deps.newKey(), name: file.name, state: 'waiting', progress: 0, problem: null, canRetry: false, preview: null, file, contentType, mediaId: null, sent: false, ready: null, run: 0, busy: false };
+        const item: Item<F> = { key: deps.newKey(), name: file.name, state: 'waiting', progress: 0, problem: null, canRetry: false, preview: null, file, contentType, mediaId: null, sent: false, ready: null, run: 0, busy: false, stop: null };
         if (!contentType) refuse(item, wrongType(file.name), false);
         else if (file.size > IMAGE_UPLOAD_MAX_BYTES) refuse(item, tooLarge(file.name), false);
         else item.preview = deps.preview(file);
@@ -276,6 +292,10 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       const item = items.find((one) => one.key === key);
       if (!item) return;
       items = items.filter((one) => one !== item);
+      // Stopped: the upload ends now and the file is deleted, whether it was uploading, checking or ready and waiting
+      // for an earlier one. Never handed to the draft.
+      item.stop?.abort();
+      if (item.mediaId) forget(item.mediaId);
       if (item.preview) deps.release(item.preview);
       handOver();
       pump();

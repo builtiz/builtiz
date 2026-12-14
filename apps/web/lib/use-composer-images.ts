@@ -7,7 +7,7 @@ import { addedSaid, movedImage, movedSaid, removedWords, withFirstImages, withIm
 import type { DraftSaver } from './draft-saver';
 import { ApiProblem } from './drafts-api';
 import { createImageUploads, isImageFile, notAddedSaid, uploadingSaid, type ImageUploads, type Upload } from './image-uploads';
-import { putFile, readMedia, startUpload, uploadDone } from './media-api';
+import { deleteMedia, putFile, readMedia, startUpload, uploadDone } from './media-api';
 import { say } from './toasts';
 
 /**
@@ -47,9 +47,10 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
         {
           api: {
             start: (contentType, bytes) => startUpload(contentType, bytes, owner),
-            put: (uploadUrl, file, contentType, onProgress) => putFile(uploadUrl, file, contentType, onProgress),
+            put: (uploadUrl, file, contentType, onProgress, signal) => putFile(uploadUrl, file, contentType, onProgress, signal),
             done: (id) => uploadDone(id, owner),
             read: (id) => readMedia(id, owner),
+            remove: (id) => deleteMedia(id, owner),
           },
           statusOf: (problem) => (problem instanceof ApiProblem ? problem.status : null),
           wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

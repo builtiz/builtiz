@@ -23,6 +23,7 @@ function setup(overrides: Partial<UploadDeps> = {}) {
   const fail = new Map<string, number | null>();
   const names = new Map<string, string>();
   let online = true;
+  let startHeld: (() => void) | boolean = false;
   let nextId = 1;
   let nextKey = 1;
   const media = (id: string, state: Media['state']): Media => ({ id, kind: 'image', state, problem: state === 'refused' ? problems.get(names.get(id)!) ?? 'not_an_image' : null, url: state === 'ready' ? `/api/media/${id}/file` : null, contentType: state === 'ready' ? 'image/jpeg' : null, width: state === 'ready' ? 40 : null, height: state === 'ready' ? 30 : null, bytes: state === 'ready' ? 900 : null });
@@ -34,12 +35,14 @@ function setup(overrides: Partial<UploadDeps> = {}) {
       async start(contentType, bytes) {
         calls.push(`start ${contentType} ${bytes}`);
         const id = `m${nextId++}`;
+        if (startHeld) await new Promise<void>((resolve) => (startHeld = resolve));
         return { media: media(id, 'uploading'), uploadUrl: `https://storage.test/${id}`, contentType: contentType as never, expiresAt: '2026-12-13T00:00:00.000Z' };
       },
-      async put(uploadUrl, picked, _contentType, onProgress) {
+      async put(uploadUrl, picked, _contentType, onProgress, signal) {
         const id = uploadUrl.split('/').pop()!;
         names.set(id, picked.name);
         calls.push(`put ${picked.name}`);
+        signal?.addEventListener('abort', () => calls.push(`aborted ${picked.name}`), { once: true });
         onProgress(0.5);
         if (fail.has(picked.name)) {
           const status = fail.get(picked.name)!;
@@ -56,6 +59,9 @@ function setup(overrides: Partial<UploadDeps> = {}) {
       async read(id) {
         calls.push(`read ${names.get(id)}`);
         return media(id, stateOf(id));
+      },
+      async remove(id) {
+        calls.push(`delete ${id}`);
       },
     },
     statusOf: (problem) => (problem instanceof Problem ? problem.status : null),
@@ -85,6 +91,8 @@ function setup(overrides: Partial<UploadDeps> = {}) {
     },
     failPut: (name: string, status: number | null) => void fail.set(name, status),
     setOnline: (value: boolean) => void (online = value),
+    holdStart: () => void (startHeld = true),
+    releaseStart: () => typeof startHeld === 'function' && startHeld(),
     tiles: () => uploads.snapshot().map((one) => [one.name, one.state] as const),
   };
 }
@@ -192,6 +200,43 @@ describe('an image on its way to a draft', () => {
     await settle();
     expect(t.ready).toEqual([]);
     expect(t.tiles()).toEqual([]);
+  });
+
+  it('"Stop adding" while a file uploads stops the upload and deletes it, so it holds no place among open uploads', async () => {
+    const t = setup();
+    t.hold('a.jpg');
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.uploads.remove('k1');
+    await settle();
+    expect(t.calls).toContain('aborted a.jpg');
+    expect(t.calls).toContain('delete m1');
+  });
+
+  it('"Stop adding" before Builtiz has answered with the upload\'s place: it is deleted once it answers, never sent', async () => {
+    const t = setup();
+    t.holdStart();
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.uploads.remove('k1');
+    t.releaseStart();
+    await settle();
+    expect(t.calls).toContain('delete m1');
+    expect(t.calls).not.toContain('put a.jpg');
+    expect(t.ready).toEqual([]);
+  });
+
+  it('"Stop adding" on a checked file still waiting for an earlier one: it is deleted, never handed to the draft', async () => {
+    const t = setup();
+    t.hold('a.jpg');
+    t.uploads.add([file('a.jpg'), file('b.jpg')], 10);
+    await settle();
+    // b.jpg is checked and ready, held back so the images join in the order picked.
+    t.uploads.remove('k2');
+    t.release('a.jpg');
+    await settle();
+    expect(t.calls).toContain('delete m2');
+    expect(t.ready.map((one) => one.id)).toEqual(['m1']);
   });
 
   it('sends a few files at once, and the next as each finishes', async () => {
