@@ -1124,6 +1124,35 @@ export const authOauthClientAssertions = pgTable('auth_oauth_client_assertions',
   expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
 }).enableRLS();
 
+/**
+ * A sign-in started in a terminal (`builtiz login`, RFC 8628): the code the person compares on Builtiz's screen
+ * (`user_code`) and the secret one the command line collects its key with (`device_code`). Lives 10 minutes; once
+ * the person allows it the command line collects its key once and the row is gone. Only Builtiz's own command line
+ * client may start one. Read and written by the sign-in library by property name, and by Builtiz's Allow.
+ */
+export const authDeviceCodes = pgTable(
+  'auth_device_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    deviceCode: text('device_code').notNull(),
+    userCode: text('user_code').notNull(),
+    /** The person who allowed it, set at Allow. */
+    userId: uuid('user_id').references(() => authUsers.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+    /** `pending`, `approved` or `denied`. */
+    status: text('status').notNull(),
+    lastPolledAt: timestamp('last_polled_at', { withTimezone: true, precision: 3 }),
+    pollingInterval: integer('polling_interval_ms'),
+    clientId: text('client_id'),
+    /** The scopes asked for, narrowed at Allow to what the person chose. */
+    scope: text('scopes'),
+    oauthClientId: text('oauth_client_id').references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    /** The MCP server's address: the one place its key is for. */
+    resources: text('resources').array(),
+  },
+  (t) => [uniqueIndex('auth_device_codes_device_code_unique').on(t.deviceCode), uniqueIndex('auth_device_codes_user_code_unique').on(t.userCode), index('auth_device_codes_expires_at_idx').on(t.expiresAt)],
+).enableRLS();
+
 /** The keys that sign assistants' access tokens. The private half is stored encrypted with the sign-in secret. */
 export const authSigningKeys = pgTable('auth_signing_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
