@@ -305,8 +305,12 @@ for (const all of commands(event?.tool_input?.command ?? '')) {
       const flag = /^(--body-file|-F)(?:=?(.*))?$/.exec(words[i]);
       if (!flag) continue;
       let file = flag[2] || words[i + 1] || '';
-      // `-` reads stdin: a redirect from a file (`< .e?v`, not a `<<` heredoc) is the file that gets posted.
-      if (file === '-') file = /(?:^|[^<])<\s*([^<\s;&|]+)/.exec(event?.tool_input?.command ?? '')?.[1] ?? '-';
+      // Stdin is posted as it is: only a heredoc in this command is plain text the person can read. A pipe or a
+      // redirect (`cat .e?v |`, `< .e?v`) can carry a secret, so a person decides.
+      if (['-', '/dev/stdin', '/dev/fd/0'].includes(file)) {
+        if (!(event?.tool_input?.command ?? '').includes('<<')) asks.push(`\`${words[i]} ${file}\` posts what reaches stdin, which is not a heredoc here.`);
+        continue;
+      }
       if (/[*?[$`]/.test(file)) asks.push(`\`${words[i]}\` names its file through the shell (${file}), so it could be a secret.`);
     }
   }
