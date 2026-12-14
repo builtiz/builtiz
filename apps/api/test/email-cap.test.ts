@@ -142,15 +142,16 @@ describe('The cap on emails', () => {
     await expect(api.mailer.send(email(1))).rejects.toBeInstanceOf(EmailCapReached);
     // A signed-in person can send these in a loop (change the password again and again), so one address gets 5 an
     // hour, counted from the first; the rest are not sent. Another address still gets its own.
-    for (let n = 0; n < 2; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
+    // (The first of each kind in a day is apart from that count: 3 of ada's 3 so far, so 5 more go.)
+    for (let n = 0; n < 5; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
     await expect(api.mailer.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
     await expect(api.mailer.send(emails.assistantConnected('Ada+x@Builtiz.test', assistant))).rejects.toBeInstanceOf(EmailRecipientCapReached);
     await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
-    expect(api.inner.sent).toHaveLength(8);
+    expect(api.inner.sent).toHaveLength(11);
     expect(api.lines.join(' ')).not.toContain('@builtiz.test');
   });
 
-  it('security emails to one address: 5 an hour and 10 a day from the first one, and the ones over it never spend the shared budget', async () => {
+  it('security emails to one address: the first of a kind in a day, then 5 an hour and 10 a day; the ones over it never spend the shared budget', async () => {
     let api = process_({ perHour: 100, perDay: 100 });
     const sent = () => api.inner.sent.length;
     const loop = async (times: number) => {
@@ -159,10 +160,10 @@ describe('The cap on emails', () => {
       return outcomes;
     };
     // The cap is far away: counted by address all the same, so a loop cannot fill everyone's budget.
-    expect(await loop(8)).toEqual([...Array<string>(5).fill('sent'), ...Array<string>(3).fill('EmailRecipientCapReached')]);
-    expect(await counts()).toMatchObject({ 'email-hour': 5, 'email-day': 5 });
+    expect(await loop(8)).toEqual([...Array<string>(6).fill('sent'), ...Array<string>(2).fill('EmailRecipientCapReached')]);
+    expect(await counts()).toMatchObject({ 'email-hour': 6, 'email-day': 6 });
     expect(api.alarms).toEqual([]);
-    expect(api.lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(3);
+    expect(api.lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(2);
     // The next hour: 5 more, and that is the day's 10 for this address.
     // (A process remembers a refusal until its window ends, so the next hour is another process here.)
     const nextHour = async () => {
@@ -173,7 +174,7 @@ describe('The cap on emails', () => {
     expect(await loop(6)).toEqual([...Array<string>(5).fill('sent'), 'EmailRecipientCapReached']);
     await nextHour();
     expect(await loop(2)).toEqual(['EmailRecipientCapReached', 'EmailRecipientCapReached']);
-    expect(await counts()).toMatchObject({ 'email-hour': 10, 'email-day': 10 });
+    expect(await counts()).toMatchObject({ 'email-hour': 11, 'email-day': 11 });
     // Another person's security email still goes.
     await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
     expect(sent()).toBe(1);
@@ -181,9 +182,26 @@ describe('The cap on emails', () => {
     const day = recipientKey('ada@builtiz.test', SECRET, 'security-day');
     expect(day.startsWith('email-to-day:')).toBe(true);
     await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '23 hours' where key = ${day}`);
-    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '25 hours' where key = ${recipientKey('bea@builtiz.test', SECRET, 'security-day')}`);
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '25 hours' where key = ${recipientKey('bea@builtiz.test', SECRET, 'security-first:password')}`);
     await callLimits(handle.db).take('anything', 5, 60);
-    await expect.poll(async () => Object.keys(await counts()).filter((key) => key.startsWith('email-to-day:'))).toEqual([day]);
+    await expect.poll(async () => Object.keys(await counts()).filter((key) => key.startsWith('email-to-day:')).sort()).toEqual([day, recipientKey('ada@builtiz.test', SECRET, 'security-first:password')].sort());
+  });
+
+  it('a takeover cannot be kept quiet by using up the count: after a run of password changes, the first "assistant connected" still goes', async () => {
+    const api = process_({ perHour: 100, perDay: 100 });
+    const assistant = { name: 'Claude', address: 'claude.ai', canPost: true, settingsLink: 'https://app.builtiz.test/settings' };
+    const outcome = (sending: Promise<void>) => sending.then(() => 'sent', (error: Error) => error.name);
+    for (let n = 0; n < 6; n += 1) expect(await outcome(api.mailer.send(emails.passwordChanged('ada@builtiz.test')))).toBe('sent');
+    expect(await outcome(api.mailer.send(emails.passwordChanged('ada@builtiz.test')))).toBe('EmailRecipientCapReached');
+    // The count is used up, in the same hour: each other kind's first email of the day still goes, once.
+    expect(await outcome(api.mailer.send(emails.assistantConnected('ada@builtiz.test', assistant)))).toBe('sent');
+    expect(await outcome(api.mailer.send(emails.assistantMayDoMore('Ada+x@builtiz.test', assistant)))).toBe('sent');
+    expect(await outcome(api.mailer.send(emails.assistantConnected('ada@builtiz.test', assistant)))).toBe('EmailRecipientCapReached');
+    expect(api.inner.sent.map((sent) => sent.subject).slice(-2)).toEqual([emails.assistantConnected('x', assistant).subject, emails.assistantMayDoMore('x', assistant).subject]);
+    // At a reached cap too: a first of its kind passes it like the rest.
+    const capped = process_({ perHour: 1, perDay: 100 });
+    expect(await outcome(capped.mailer.send(email(0)))).toBe('EmailCapReached');
+    expect(await outcome(capped.mailer.send(emails.assistantConnected('bea@builtiz.test', assistant)))).toBe('sent');
   });
 
   it('the worker\'s mailer counts no address: a security email from it is an email like any other, held at the cap', async () => {

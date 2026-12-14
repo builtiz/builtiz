@@ -21,7 +21,7 @@ export interface Email {
    * an AI assistant connected or allowed more). One address gets a few an hour and a day, counted from the
    * first (a signed-in person can cause them at will); those pass a reached cap, sent, counted and reported.
    */
-  security?: true;
+  security?: 'password' | 'assistant-connected' | 'assistant-more';
 }
 
 export interface Mailer {
@@ -62,7 +62,7 @@ const HOUR_SECONDS = 3600;
 /** Security emails (`Email.security`) that one address gets at most in a day. */
 export const SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY = 10;
 /** What is counted for one address: sign-in links, sign-in notices, security emails by the hour and by the day (that last one is kept a day, `email-to-day:`). */
-export type RecipientCount = 'link' | 'notice' | 'security' | 'security-day';
+export type RecipientCount = 'link' | 'notice' | 'security' | 'security-day' | `security-first:${NonNullable<Email['security']>}`;
 
 /**
  * An email address as that count keeps it: a keyed hash, so the table holds no address, deleted when its hour ends
@@ -77,7 +77,7 @@ export function recipientKey(to: string, secret: string, kind: RecipientCount = 
   const plus = address.indexOf('+');
   // A + after the @ is the domain's; one with nothing before it leaves no mailbox to count by.
   const mailbox = plus > 0 && plus < at ? `${address.slice(0, plus)}${address.slice(at)}` : address;
-  return `${kind === 'security-day' ? 'email-to-day:' : 'email-to:'}${createHmac('sha256', secret).update(`${kind}\n${mailbox}`).digest('hex')}`;
+  return `${kind === 'security-day' || kind.startsWith('security-first:') ? 'email-to-day:' : 'email-to:'}${createHmac('sha256', secret).update(`${kind}\n${mailbox}`).digest('hex')}`;
 }
 
 /** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
@@ -130,8 +130,9 @@ export class EmailRecipientCapReached extends Error {
  *   `recipientKey` (the worker, which sends none of these) that count is not made.
  * - Every other email counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
  * - A security email (`Email.security`) is counted by address from the first one, under `recipientKey`:
- *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and `SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY` a day, since a signed-in
- *   person can cause them in a loop. The ones over it are logged, count nowhere else and are not reported. The ones
+ *   the first of each kind in a day always goes, then `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and
+ *   `SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY` a day for all kinds together, since a signed-in person can cause them
+ *   in a loop. The ones over it are logged, count nowhere else and are not reported. The ones
  *   within it pass a reached cap: sent, counted until the cap is reached, reported. Without `recipientKey` (the
  *   worker, which sends none) it is an email like any other.
  *
@@ -175,7 +176,7 @@ export function cappedMailer(
       if (email.security && recipientKey) {
         // From the first one, not only at a cap: a signed-in person can cause these in a loop (change the password
         // again and again), and the ones over the count must not spend the budget everyone's emails share.
-        const within = async (kind: 'security' | 'security-day', most: number, seconds: number) =>
+        const within = async (kind: RecipientCount, most: number, seconds: number) =>
           limits.take(recipientKey(email.to, kind), most, seconds).then(
             (taken) => taken.allowed,
             (error: unknown) => {
@@ -183,7 +184,13 @@ export function cappedMailer(
               return true;
             },
           );
-        const allowed = (await within('security', EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)) && (await within('security-day', SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY, 86_400));
+        // The first of each kind in a day always goes, apart from the count below: "an AI assistant connected" is
+        // the alarm for a takeover, so nobody may silence it by using the count up with password changes first.
+        const first = await limits.take(recipientKey(email.to, `security-first:${email.security}`), 1, 86_400).then(
+          (taken) => taken.allowed,
+          () => false,
+        );
+        const allowed = first || ((await within('security', EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)) && (await within('security-day', SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY, 86_400)));
         if (!allowed) {
           log(`[mail] NOT SENT, one address already got its security emails for now (${EMAILS_TO_ONE_ADDRESS_PER_HOUR} an hour, ${SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY} a day): "${email.subject}"`);
           throw new EmailRecipientCapReached();
@@ -258,7 +265,7 @@ export const emails = {
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
   passwordChanged: (to: string, assistants = 0): Email => ({
     to,
-    security: true,
+    security: 'password',
     subject: 'Your Builtiz password changed',
     text: `Your Builtiz password was changed, and Builtiz signed out your other devices.${
       assistants === 1
@@ -274,7 +281,7 @@ export const emails = {
    */
   assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
-    security: true,
+    security: 'assistant-connected',
     // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
     subject: 'An AI assistant connected to Builtiz',
     // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
@@ -282,7 +289,7 @@ export const emails = {
   }),
   assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
-    security: true,
+    security: 'assistant-more',
     // Sent at Allow for an assistant already connected: what it may do changes at once.
     subject: 'An AI assistant may do more in Builtiz',
     text: `An AI assistant on your Builtiz account may now do more.\n\n${assistantLines(input)}`,
