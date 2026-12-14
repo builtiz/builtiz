@@ -72,4 +72,23 @@ Read 14 Dec 2026 from LinkedIn's Microsoft Learn pages at `?view=li-lms-2026-11`
 
 ## X (session B)
 
-Written with X's build, after LinkedIn's.
+Read 14 Dec 2026 from X's API pages (media upload, media metadata, create post, post lookup, pricing) and its help pages on media. The build is against a stand-in in these shapes.
+
+**What the build relies on, confirmed:**
+- An image goes up in one request: `POST /2/media/upload`, multipart with `media` and `media_category` (`tweet_image`, or `tweet_gif` for a GIF), up to 5 MB. The answer's `data.id` names it; a GIF may come back with `processing_info`, read by `GET /2/media/upload?command=STATUS&media_id=` until it succeeded (`check_after_secs` says when to ask again).
+- A description goes as alt text by `POST /2/media/metadata` `{ id, metadata: { alt_text: { text } } }`, at most 1,000 characters, billed $0.005 a call. Builtiz sends none for an empty description.
+- The post names its images in `media.media_ids`; `text` may be left out of a post with images. One animated GIF goes alone.
+- The sign-in already asks for `media.write` (since X's connect, #46): no reconnect is needed.
+- A post lookup with `tweet.fields=attachments` lists `attachments.media_keys`, so a lost reply is read back by its words and its number of images.
+
+**Open, and how the build treats each:**
+- **How many images.** X's pages now say a post may hold 20 photos, undated, and say nothing of accounts without Premium. Builtiz sends 4, as X long took, until a live post shows more work.
+- **The price of a post with images.** Whether X bills it as a post with a link ($0.20) or a plain one ($0.015) is not read. Until it is, it counts among the posts with links (coordinator's call, 14 Dec, founder to confirm): Schedule, the plan's claim and the settle all use one rule, `xCountsAsLinkPost`.
+- **"Your media IDs are invalid."** X gives this one 400 for an upload that is gone, too large or still processing. Builtiz keeps no upload for a retry (each try uploads again), so the answer fails the post rather than repeating a send that cannot pass.
+- **A media link in the listed text.** X may write a `https://t.co/…` link after the words of a post with images (not stated in the v2 pages). The read-back matches with or without it.
+- **A post with images listed late.** Not stated either way. As on Mastodon, a post with images that failed as not found is read once more before Schedule again or Move to drafts replaces it (`readAgainBeforeNewPost: 'with_images'`, coordinator's call, 14 Dec, founder to confirm).
+- **An upload's 403.** What X answers for a sign-in without the media permission is not read. Every 403 is answered as the create's are: Builtiz's app (`client-forbidden`) waits for Builtiz, a suspended account cannot post, the rest fail the post.
+
+**Measured against the stand-in:** four images over 5 MB each were made smaller, uploaded with 1,000-character alt text and posted in 0.5 seconds, inside the 150-second clock for images.
+
+**What a person can send:** 4 images of the draft's 10, descriptions of 1,000 characters (the draft's 4,000 is cut at Schedule: a longer one is refused there).

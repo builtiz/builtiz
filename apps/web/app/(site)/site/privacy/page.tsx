@@ -108,9 +108,9 @@ export default function PrivacyPage() {
                 {x ? (
                   <li>
                     X: your username, display name, picture and account ID. Also the sign-in X gives Builtiz when you allow it there.
-                    Builtiz uses that sign-in only to read those details, read your newest posts and post as you. It reads your newest posts
-                    only to check that a post it sent arrived. Builtiz renews the sign-in itself, so you stay connected. X's page also lists
-                    uploading media. Builtiz uploads none yet, and asks for this now so that adding images later needs no new sign-in.
+                    Builtiz uses that sign-in only to read those details, read your newest posts, post as you and upload images. It reads your
+                    newest posts only to check that a post it sent arrived. It uploads only the images you add to a post, with their
+                    descriptions. Builtiz renews the sign-in itself, so you stay connected.
                   </li>
                 ) : null}
                 {threads ? (

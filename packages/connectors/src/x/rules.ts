@@ -48,7 +48,7 @@ export const X_RULES: NetworkRules = {
   oneSignInPerPerson: true,
   refusesBeforeWriting: true,
   // X's page lists more than Builtiz uses: said before the person sees it.
-  beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet.",
+  beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. It uploads only the images you add to a post.",
   // X's mark is black; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-11-25',

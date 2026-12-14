@@ -210,6 +210,20 @@ describe('images on X', () => {
     expect(stand.creates).toBe(1);
   });
 
+  it('the worst case, measured: 4 images over 5 MB each are made smaller, uploaded and described well inside the 150-second clock', async () => {
+    const list: Array<{ id: string; description: string }> = [];
+    for (let at = 0; at < 4; at += 1) {
+      const big = await sharp(Buffer.from(Array.from({ length: 1800 * 1800 * 3 }, () => Math.floor(Math.random() * 256))), { raw: { width: 1800, height: 1800, channels: 3 } }).png().toBuffer();
+      list.push({ id: await stored(big, 1800, 1800, 'image/png'), description: 'd'.repeat(1000) });
+    }
+    const id = postId(await scheduled('Worst case', list));
+    const started = Date.now();
+    expect(await send(id)).toBe('posted');
+    const took = Date.now() - started;
+    expect(took).toBeLessThan(30_000);
+    expect([stand.uploads, stand.metadataCalls, stand.creates]).toEqual([4, 4, 1]);
+  }, 120_000);
+
   it('an image over 5 MB is made smaller for X before it is uploaded', async () => {
     const noise = sharp(Buffer.from(Array.from({ length: 1800 * 1800 * 3 }, () => Math.floor(Math.random() * 256))), { raw: { width: 1800, height: 1800, channels: 3 } });
     const big = await noise.png().toBuffer();
