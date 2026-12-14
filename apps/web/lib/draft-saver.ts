@@ -691,6 +691,9 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         (next.formattedWords === undefined || sameFormatted({ formattedWords: next.formattedWords, versions: next.versions ?? versions }, { formattedWords, versions }))
       )
         return;
+      // A network's formatted words taken away are saved at once: the API only ever adds a flag, so words written there
+      // again in the same save would keep it, and their stars would post as Bold or Italic.
+      const flagDropped = next.versions !== undefined && liveFormatted(formattedWords, versions).some((key) => key !== 'shared' && typeof next.versions![key] !== 'string');
       if (next.title !== undefined) title = next.title;
       if (next.text !== undefined) text = next.text;
       if (next.versions !== undefined) versions = { ...next.versions };
@@ -710,7 +713,8 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       show({ saveState: tooLong() ? 'too_long' : 'unsaved' });
       clearTimeout(saveTimer);
       clearTimeout(retryTimer);
-      saveTimer = setTimeout(() => void save(), saveAfterMs);
+      if (flagDropped) void save();
+      else saveTimer = setTimeout(() => void save(), saveAfterMs);
     },
 
     flush: () => save(),

@@ -101,13 +101,12 @@ export function nameSearcher(deps: NameSearchDeps, onAnswer: (query: string, gro
 
 /** What a screen reader hears once per search: "3 people on Bluesky", "2 people on Bluesky and 1 on Mastodon", "No one found". */
 export function namesFoundWords(groups: readonly NameSuggestionGroup[], networkName: (network: NameSuggestionGroup['network']) => string): string {
-  const found = groups.filter((group) => group.people.length > 0);
-  if (found.length === 0) return 'No one found';
-  return found
-    .map((group, index) => {
-      const count = group.people.length;
-      const who = index === 0 ? (count === 1 ? '1 person' : `${count} people`) : String(count);
-      return `${who} on ${networkName(group.network)}`;
-    })
-    .join(' and ');
+  // One count per network: two Mastodon accounts are one Mastodon to the person.
+  const counts = new Map<NameSuggestionGroup['network'], number>();
+  for (const group of groups) if (group.people.length > 0) counts.set(group.network, (counts.get(group.network) ?? 0) + group.people.length);
+  const [first, second] = [...counts];
+  if (!first) return 'No one found';
+  const who = first[1] === 1 ? '1 person' : `${first[1]} people`;
+  // Names are searched on two networks at most, Bluesky and Mastodon.
+  return second ? `${who} on ${networkName(first[0])} and ${second[1]} on ${networkName(second[0])}` : `${who} on ${networkName(first[0])}`;
 }

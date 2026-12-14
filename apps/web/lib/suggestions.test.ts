@@ -163,5 +163,15 @@ describe('what a screen reader hears once per search', () => {
       ),
     ).toBe('1 person on Bluesky and 2 on Mastodon');
     expect(namesFoundWords([{ socialAccountId: 'a', network: 'bluesky', people: [] }], name)).toBe('No one found');
+    // Two Mastodon accounts on different servers are one network to the person.
+    expect(
+      namesFoundWords(
+        [
+          { socialAccountId: 'a', network: 'mastodon', people: [{ name: 'a', handle: 'a@one.social' }] },
+          { socialAccountId: 'b', network: 'mastodon', people: [{ name: 'b', handle: 'b@two.social' }, { name: 'c', handle: 'c@two.social' }] },
+        ],
+        name,
+      ),
+    ).toBe('3 people on Mastodon');
   });
 });

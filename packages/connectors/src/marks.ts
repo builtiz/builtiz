@@ -185,7 +185,8 @@ export function telegramEntities(source: string, formatted: boolean): { text: st
 /**
  * What the Bold or Italic button does to the words and the selection (`start` to `end`, UTF-16 places). Inside a mark
  * of that kind, it takes the mark away; otherwise it wraps the selection, with spaces at its edges left outside, or
- * the word at the cursor when nothing is chosen, or puts an empty pair at the cursor to type into.
+ * the word at the cursor when nothing is chosen, or puts an empty pair at the cursor to type into. Each line of a
+ * choice is wrapped on its own; just outside marked words, the cursor goes back inside them.
  */
 export function toggleMark(source: string, start: number, end: number, kind: MarkKind): { text: string; start: number; end: number } {
   const size = SIZE[kind];
@@ -195,6 +196,20 @@ export function toggleMark(source: string, start: number, end: number, kind: Mar
     return { text: source.slice(0, start - size) + source.slice(start + size), start: start - size, end: start - size };
   }
   const { pairs } = pairsOf(source);
+  const ofKind = pairs.filter((pair) => pair.kind === kind);
+  // Just outside marked words with nothing chosen: back inside them, never a second pair against the first.
+  if (start === end) {
+    const after = ofKind.find((pair) => pair.close.end === start);
+    if (after) return { text: source, start: after.close.start, end: after.close.start };
+    const before = ofKind.find((pair) => pair.open.start === start);
+    if (before) return { text: source, start: before.open.end, end: before.open.end };
+  }
+  // The marked words chosen with their marks: the marks go.
+  const whole = ofKind.find((pair) => pair.open.start === start && pair.close.end === end);
+  if (whole) {
+    const text = source.slice(0, whole.open.start) + source.slice(whole.open.end, whole.close.start) + source.slice(whole.close.end);
+    return { text, start, end: end - 2 * size };
+  }
   const around = pairs
     .filter((pair) => pair.kind === kind && pair.open.end <= start && end <= pair.close.start)
     .sort((a, b) => b.open.end - a.open.end)[0];
@@ -213,6 +228,20 @@ export function toggleMark(source: string, start: number, end: number, kind: Mar
   } else {
     while (from < to && /\s/.test(source[from]!)) from += 1;
     while (to > from && /\s/.test(source[to - 1]!)) to -= 1;
+  }
+  if (source.slice(from, to).includes('\n')) {
+    // A mark ends at a new line: each line with words gets marks of its own.
+    const lines = source
+      .slice(from, to)
+      .split('\n')
+      .map((line) => {
+        const words = line.trim();
+        if (!words) return line;
+        const lead = line.length - line.trimStart().length;
+        return line.slice(0, lead) + marker + words + marker + line.slice(lead + words.length);
+      })
+      .join('\n');
+    return { text: source.slice(0, from) + lines + source.slice(to), start: from + size, end: from + lines.length - size };
   }
   const text = source.slice(0, from) + marker + source.slice(from, to) + marker + source.slice(to);
   if (start === end) return { text, start: start + size, end: end + size };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { marksOffered, marksShown, mentionNetworks, nameAccounts, strayMarks, strayMarksWords, withoutMarks, withoutMarksLabel } from './rich-words';
+import { whatFits, type TargetAccount } from './schedule-actions';
 
 describe('where Bold and Italic are offered', () => {
   it('in a Telegram or Discord tab with its own words, never one showing the shared words', () => {
@@ -37,9 +38,9 @@ describe('a network that would show the marks as stars', () => {
     expect(strayMarks(['telegram', 'x'], { ...words, versions: { x: 'own' } })).toEqual([]);
     expect(strayMarks(['telegram', 'x'], { ...words, formattedWords: [] })).toEqual([]);
     expect(strayMarks(['telegram', 'x'], { ...words, text: 'no marks *here' })).toEqual([]);
-    expect(strayMarksWords('x')).toBe('X would show the ** marks.');
-    expect(withoutMarksLabel('x')).toBe('Write an X version without them');
-    expect(withoutMarksLabel('linkedin')).toBe('Write a LinkedIn version without them');
+    expect(strayMarksWords('x')).toBe('X would show the stars around your bold or italic words.');
+    expect(withoutMarksLabel('x')).toBe('Write an X version');
+    expect(withoutMarksLabel('linkedin')).toBe('Write a LinkedIn version');
     expect(withoutMarks('Big **news** \\*')).toBe('Big news *');
   });
 });
@@ -64,5 +65,17 @@ describe('@names', () => {
       { id: 'm', network: 'mastodon' as const, state: 'connected' as const },
     ];
     expect(nameAccounts('shared', chosen, {}).map((one) => one.id)).toEqual(['m']);
+  });
+});
+
+describe('Telegram words that fit once the marks are taken out (review, 13 Dec)', () => {
+  const telegram: TargetAccount = { id: 't', network: 'telegram', handle: 'release_notes', name: 'Release notes', state: 'connected' };
+  // 4,096 letters, bold: 4,100 with the marks, 4,096 as Telegram counts them.
+  const bold = `**${'a'.repeat(4096)}**`;
+  it('are scheduled there, as the counter and the API say', () => {
+    expect(whatFits([telegram], { text: bold, versions: {}, formattedWords: ['shared'] }).left).toEqual([]);
+  });
+  it('still count every star where the person never used Bold or Italic', () => {
+    expect(whatFits([telegram], { text: bold, versions: {} }).left).toHaveLength(1);
   });
 });

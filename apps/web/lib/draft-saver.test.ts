@@ -1177,6 +1177,26 @@ describe('words the person used Bold or Italic in (Register 13 Dec, 51)', () => 
     expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', versions: { telegram: 'plain *star' }, revision: 5 });
   });
 
+  it("a network's formatted words taken away are saved at once, so words written again there are never read as formatted (review, 13 Dec)", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', versions: { telegram: '**b**' }, formattedVersions: ['telegram'], revision: 3 });
+    await saver.open('a');
+    // Taken away and written again faster than a save would wait.
+    saver.change({ versions: {} });
+    await settle(0);
+    saver.change({ versions: { telegram: 'plain *star' } });
+    await settle(800);
+    expect(server.drafts.get('a')?.versions).toEqual({ telegram: 'plain *star' });
+    expect(server.drafts.get('a')?.formattedVersions).toEqual([]);
+    // Undo of "Use the shared words again" puts formatted words back with their flag.
+    saver.change({ versions: {} });
+    await settle(0);
+    saver.change({ versions: { telegram: '**b**' }, formattedWords: ['telegram'] });
+    await settle(800);
+    expect(server.drafts.get('a')?.formattedVersions).toEqual(['telegram']);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', formattedWords: ['telegram'] });
+  });
+
   it('keeps the flag in the browser with unsaved words, and sends it after a reload', async () => {
     const { saver, server, kept } = setup();
     server.put({ id: 'a', text: 'shared', revision: 3 });

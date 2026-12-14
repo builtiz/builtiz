@@ -18,7 +18,7 @@ import { shownName } from './shown-name';
 type Words = { text: string; versions: DraftVersions; formattedWords?: ReadonlyArray<string> };
 
 /** Whether the words a network posts are formatted: its own words' flag, else the shared words'. */
-function formattedFor(network: PostNetwork, draft: Words): boolean {
+export function formattedFor(network: PostNetwork, draft: Words): boolean {
   const key = isSocial(network) && typeof draft.versions[network] === 'string' ? network : 'shared';
   return draft.formattedWords?.includes(key) ?? false;
 }

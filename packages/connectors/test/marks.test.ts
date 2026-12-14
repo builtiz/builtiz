@@ -154,6 +154,27 @@ describe('the Bold and Italic buttons', () => {
     expect(toggleMark('Release ****', 10, 10, 'bold')).toEqual({ text: 'Release ', start: 8, end: 8 });
   });
 
+  it('pressed just outside bold words, go back into them instead of adding marks that never read (review, 13 Dec)', () => {
+    // After the closing marks: back inside, so the next words are bold too; pressed again, out.
+    expect(toggleMark('**hello** x', 9, 9, 'bold')).toEqual({ text: '**hello** x', start: 7, end: 7 });
+    expect(toggleMark('x *hi*', 6, 6, 'italic')).toEqual({ text: 'x *hi*', start: 5, end: 5 });
+    // Before the opening marks: inside, at the start of the words.
+    expect(toggleMark('x **hello**', 2, 2, 'bold')).toEqual({ text: 'x **hello**', start: 4, end: 4 });
+  });
+
+  it('with the marked words chosen marks and all, take the marks away (review, 13 Dec)', () => {
+    expect(toggleMark('*ab*', 0, 4, 'italic')).toEqual({ text: 'ab', start: 0, end: 2 });
+    expect(toggleMark('x **ab** y', 2, 8, 'bold')).toEqual({ text: 'x ab y', start: 2, end: 4 });
+  });
+
+  it('wrap each line of a choice on its own, since a mark ends at a new line (review, 13 Dec)', () => {
+    const made = toggleMark('one\ntwo', 0, 7, 'bold');
+    expect(made).toEqual({ text: '**one**\n**two**', start: 2, end: 13 });
+    expect(readMarks(made.text).text).toBe('one\ntwo');
+    // An empty line between stays empty.
+    expect(toggleMark('a\n\nb', 0, 4, 'italic').text).toBe('*a*\n\n*b*');
+  });
+
   it('keep spaces at the edges of a choice outside the marks, so the marks still read', () => {
     expect(toggleMark('say it now', 3, 7, 'bold')).toEqual({ text: 'say **it** now', start: 6, end: 8 });
   });

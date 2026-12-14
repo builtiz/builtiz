@@ -325,11 +325,27 @@ class Choice extends MenuOption {
 const NETWORK_NAME = (network: NameSuggestionGroup['network']) => RULES[network].name;
 
 /**
- * The list under the cursor. Its box is the typeahead's own `listbox` (the words name it with `aria-controls` and the
- * row with `aria-activedescendant`); this names it, groups people by network, and reads each row whole.
+ * Lexical gives each box it draws a list in the role `listbox` and the name "Typeahead menu" as it attaches it to the
+ * page, and leaves some empty boxes behind: a screen reader would hear empty lists. The role and name are taken off
+ * as each box is attached; the list inside is the `listbox`, named by what it holds, and is there only while it shows.
  */
-function List({ container, label, options, selectedIndex, choose, highlight, empty }: { container: HTMLElement; label: string; options: Choice[]; selectedIndex: number | null; choose: (option: Choice) => void; highlight: (index: number) => void; empty: string | null }) {
-  useEffect(() => container.setAttribute('aria-label', label), [container, label]);
+function useQuietMenuBoxes() {
+  useEffect(() => {
+    const quiet = () => {
+      for (const box of document.body.querySelectorAll(':scope > [aria-label="Typeahead menu"]')) {
+        box.removeAttribute('aria-label');
+        box.removeAttribute('role');
+      }
+    };
+    quiet();
+    const watch = new MutationObserver(quiet);
+    watch.observe(document.body, { childList: true });
+    return () => watch.disconnect();
+  }, []);
+}
+
+/** The list under the cursor (the words point at its row with `aria-activedescendant`), people grouped by network, each row read whole. */
+function List({ label, options, selectedIndex, choose, highlight, empty }: { label: string; options: Choice[]; selectedIndex: number | null; choose: (option: Choice) => void; highlight: (index: number) => void; empty: string | null }) {
   const groups: Array<{ name: string | null; items: Array<{ option: Choice; index: number }> }> = [];
   options.forEach((option, index) => {
     const last = groups.at(-1);
@@ -337,7 +353,7 @@ function List({ container, label, options, selectedIndex, choose, highlight, emp
     else groups.push({ name: option.group, items: [{ option, index }] });
   });
   return (
-    <div className="z-50 mt-6 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border border-border bg-popover py-1 text-popover-foreground shadow-md">
+    <div role="listbox" aria-label={label} className="z-50 mt-6 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border border-border bg-popover py-1 text-popover-foreground shadow-md">
       {empty ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">{empty}</p>
       ) : (
@@ -465,6 +481,7 @@ export function NamesPlugin({ accounts, search, announce }: { accounts: Readonly
   const [found, setFound] = useState<{ query: string; groups: NameSuggestionGroup[] } | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const { marked, dismiss } = useMarkedQuery(nameQueryAt);
+  useQuietMenuBoxes();
   const query = typed ?? marked?.query ?? null;
   const ids = useMemo(() => accounts.map((account) => account.id), [accounts]);
   const searchRef = useRef(search);
@@ -500,7 +517,7 @@ export function NamesPlugin({ accounts, search, announce }: { accounts: Readonly
       ? (anchor, { selectedIndex, selectOptionAndCleanUp, setHighlightedIndex }) =>
           anchor.current
             ? createPortal(
-                <List container={anchor.current} label="People" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={answeredEmpty ? 'No one found' : null} />,
+                <List label="People" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={answeredEmpty ? 'No one found' : null} />,
                 anchor.current,
               )
             : null
@@ -529,6 +546,7 @@ export function TagsPlugin({ readTags }: { readTags: () => Promise<TagSuggestion
   const [tags, setTags] = useState<TagSuggestion[] | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const { marked, dismiss } = useMarkedQuery(tagQueryAt);
+  useQuietMenuBoxes();
   const query = typed ?? marked?.query ?? null;
   const asked = useRef(false);
   useEffect(() => {
@@ -541,7 +559,7 @@ export function TagsPlugin({ readTags }: { readTags: () => Promise<TagSuggestion
   const menuRenderFn: MenuRenderFn<Choice> | undefined =
     options.length > 0
       ? (anchor, { selectedIndex, selectOptionAndCleanUp, setHighlightedIndex }) =>
-          anchor.current ? createPortal(<List container={anchor.current} label="Your tags" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={null} />, anchor.current) : null
+          anchor.current ? createPortal(<List label="Your tags" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={null} />, anchor.current) : null
       : undefined;
   return (
     <>

@@ -402,11 +402,11 @@ Builtiz says "name" for an @name and "tag" for a #tag, never "mention", "handle"
 | Case | Words |
 |---|---|
 | The buttons on the tools line (Telegram and Discord only) | Bold · Italic · Titles: Bold (⌘B) · Bold (Ctrl B) · Italic (⌘I) · Italic (Ctrl I) |
-| The list after @ and two letters | Its name: People · One group per network when more than one is searched: Bluesky · Mastodon · An option: {Jo Lindqvist}, @{jo.bsky.social} · No one found |
+| The list after @ and 2 letters | Its name: People · One group per network when more than one is searched: Bluesky · Mastodon · An option: {Jo Lindqvist}, @{jo.bsky.social} · No one found |
 | The list after # and one letter | Its name: Your tags · An option: #{buildinpublic} |
-| Said to a screen reader once per search | 3 people on Bluesky · 1 person on Bluesky and 2 on Mastodon · No one found |
-| Shared words with marks, chosen for a network that shows stars | {X} would show the ** marks. · Fix: Write an {X} version without them |
-| API refusals | Builtiz couldn't search for this name. Nothing was changed. Send `query` with 2 to 64 characters and no @ or spaces, and `socialAccountIds` as a list. · Builtiz couldn't read `formatted`. Send `true` once Bold or Italic is used in the words, or leave it out. Nothing was saved. |
+| Said to a screen reader once per search | 3 people on Bluesky · 1 person on Bluesky and 2 on Mastodon (one count per network, however many accounts) · No one found |
+| Shared words with marks, chosen for a network that shows stars | {X} would show the stars around your bold or italic words. · Fix: Write an {X} version (its words are written without the marks) |
+| API refusals | Builtiz couldn't search for this name. Nothing was changed. Send `query` with 2 to 64 characters and no @ or spaces, and `socialAccountIds` as a list. · Builtiz couldn't read `formatted`. Send `true` once Bold or Italic is used in the words, or leave it out. Nothing was saved. · Builtiz couldn't read `formattedVersions`. Send `formattedVersions` as a list of networks, like `["telegram"]`. Nothing was saved. · Builtiz has no network called "{name}". … |
 
 ### Posting from the chat (4 Dec 2026, pull request 3)
 

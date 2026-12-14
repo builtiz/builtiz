@@ -3,6 +3,7 @@ import { isNameQuery, type NameSuggestions } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
 import { callLimitsOf } from './call-limit.js';
+import { TOO_MANY_REQUESTS } from './request-limit.js';
 import { outageOver, reportOutage } from './error-reports.js';
 import { suggestNames } from './name-suggestions.js';
 import type { Networks } from './networks/social-accounts.js';
@@ -41,7 +42,7 @@ export class NameSuggestionsController {
     outageOver('name-suggestions-count');
     if (!counted.allowed) {
       response.setHeader('retry-after', String(counted.retryAfterSeconds));
-      throw new HttpException({ message: 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.' }, HttpStatus.TOO_MANY_REQUESTS);
+      throw new HttpException({ message: TOO_MANY_REQUESTS }, HttpStatus.TOO_MANY_REQUESTS);
     }
     return { groups: await suggestNames({ db: this.db, networks: this.networks, limits }, accountId, query, ids) };
   }

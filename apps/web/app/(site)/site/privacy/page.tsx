@@ -68,7 +68,11 @@ export default function PrivacyPage() {
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
           {bluesky || mastodon ? (
             <P>
-              {`When you type @ and two letters, Builtiz sends those letters ${bluesky && mastodon ? 'to Bluesky, or to your own Mastodon server,' : bluesky ? 'to Bluesky' : 'to your own Mastodon server'} to find people you can name. Builtiz keeps nothing you type there and writes none of it to its logs.`}
+              {bluesky && mastodon
+                ? 'When a post goes to Bluesky or Mastodon and you type @ and 2 letters, Builtiz sends those letters to find people you can name: to Bluesky without your name, and to your Mastodon server with your sign-in.'
+                : bluesky
+                  ? 'When a post goes to Bluesky and you type @ and 2 letters, Builtiz sends those letters to Bluesky, without your name, to find people you can name.'
+                  : 'When a post goes to Mastodon and you type @ and 2 letters, Builtiz sends those letters to your Mastodon server, with your sign-in, to find people you can name.'}{" Builtiz doesn't keep these letters or write them to its logs."}
             </P>
           ) : null}
 

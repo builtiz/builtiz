@@ -35,17 +35,17 @@ export function marksShown(open: OpenWords, networks: readonly SocialNetwork[], 
 
 /**
  * The chosen networks that would show the shared words' marks as stars: the words are formatted and hold marks, and
- * the network takes none and has no words of its own. Each gets "X would show the ** marks." and a fix.
+ * the network takes none and has no words of its own. Each gets "X would show the stars around your bold or italic words." and a fix.
  */
 export function strayMarks(networks: readonly SocialNetwork[], words: { text: string; versions: DraftVersions; formattedWords: FormattedWords }): SocialNetwork[] {
   if (!words.formattedWords.includes('shared') || readMarks(words.text).marks.length === 0) return [];
   return goesTo('shared', networks, words.versions).filter((network) => RULES[network].marks === undefined);
 }
 
-/** "X would show the ** marks." */
-export const strayMarksWords = (network: SocialNetwork) => `${RULES[network].name} would show the ** marks.`;
-/** The fix: that network's own words, without the marks. */
-export const withoutMarksLabel = (network: SocialNetwork) => `${writeVersionLabel(network)} without them`;
+/** "X would show the stars around your bold or italic words." */
+export const strayMarksWords = (network: SocialNetwork) => `${RULES[network].name} would show the stars around your bold or italic words.`;
+/** The fix: that network's own words, written without the marks (the sentence before it says why). */
+export const withoutMarksLabel = writeVersionLabel;
 export const withoutMarks = (text: string) => wordsWithoutMarks(text, true);
 
 /** The networks an @name is marked for in the open words. */

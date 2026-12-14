@@ -451,6 +451,36 @@ describe('bold and italic on Telegram (Register 13 Dec, 51)', () => {
     expect(sent.parseMode).toBeUndefined();
   });
 
+  it('words formatted after Schedule reach the post with their flag: Update post, and Update all (review, 13 Dec)', async () => {
+    for (const how of ['post', 'draft'] as const) {
+      const { person, socialAccountId, draft } = await draftOn('plain words', {});
+      const scheduled = await person.agent
+        .post(`/api/drafts/${draft.id}/schedule`)
+        .send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [socialAccountId] })
+        .expect(201);
+      const postId = scheduled.body.posts[0].id as string;
+      expect(await row(postId)).toMatchObject({ formatted: false });
+      const edited = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: scheduled.body.draft?.revision ?? draft.revision, text: '**bold** words', formatted: true }).expect(200);
+      if (how === 'post') await person.agent.post(`/api/posts/${postId}/update`).send({ revision: edited.body.revision }).expect(200);
+      else await person.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: edited.body.revision }).expect(200);
+      expect(await row(postId)).toMatchObject({ formatted: true, text: '**bold** words' });
+    }
+  });
+
+  it('a post whose words are the same but newly formatted counts as changed, so Update offers it (review, 13 Dec)', async () => {
+    const { person, socialAccountId, draft } = await draftOn('**same** words', {});
+    const scheduled = await person.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [socialAccountId] })
+      .expect(201);
+    const postId = scheduled.body.posts[0].id as string;
+    const before = await person.agent.get(`/api/posts/${postId}`).expect(200);
+    expect(before.body.changed).toBe(false);
+    await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: scheduled.body.draft?.revision ?? draft.revision, formatted: true }).expect(200);
+    const after = await person.agent.get(`/api/posts/${postId}`).expect(200);
+    expect(after.body.changed).toBe(true);
+  });
+
   it('words never formatted post every star as typed, as before', async () => {
     const { person, socialAccountId, draft } = await draftOn('2*3*4 and **not bold**', {});
     expect(draft.formatted).toBe(false);

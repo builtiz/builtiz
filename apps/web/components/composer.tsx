@@ -868,6 +868,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (network: SocialNetwork) => {
       const { versions: rest, removed } = withoutVersion(network, saver.snapshot().versions);
       if (removed === null) return;
+      // Undo puts the words back as they were, Bold and Italic included.
+      const wasFormatted = (saver.snapshot().formattedWords ?? []).includes(network);
       saver.change({ versions: rest });
       focusWords.current = true;
       setTab('shared');
@@ -877,7 +879,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         id: sharedAgainToast,
         duration: UNDO_SECONDS * 1000,
         undo: () => {
-          saver.change({ versions: withVersion(network, saver.snapshot().versions, removed) });
+          const now = saver.snapshot();
+          saver.change({ versions: withVersion(network, now.versions, removed), ...(wasFormatted ? { formattedWords: [...(now.formattedWords ?? []), network] } : {}) });
           focusWords.current = true;
           setTab(network);
         },
