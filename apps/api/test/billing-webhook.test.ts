@@ -265,6 +265,47 @@ describe('the webhook and its job', () => {
     }
   });
 
+  it('counts deliveries by their signing time: one captured delivery sent again and again is one, never a clock that differs; at most 100 are kept', async () => {
+    let clock = Date.parse('2026-12-13T22:07:19Z');
+    const said: BillingAlarmCode[] = [];
+    let dropping = false;
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => void lines.push(String(line)));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    // Each alarm dropped while `dropping` (the reports' limit), so each refusal past the first says its count.
+    const clocked = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), billingWebhook: { db: handle.db, queue, provider, secrets: [stand.secret], now: () => clock, alarm: (code) => (said.push(code), dropping ? 'dropped' : undefined) } });
+    try {
+      const sub = standInSubscription(PRICES.builderMonth, null);
+      const post = (body: string, signature: string) => request(clocked.app.getHttpServer()).post('/api/billing/webhook/paddle').set('content-type', 'application/json').set('paddle-signature', signature).send(body);
+      // A genuine delivery, captured, signed 90 seconds before it came, sent again three times over ten minutes:
+      // the same signing time each time, so one delivery, and nothing is said.
+      const captured = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: Math.floor(clock / 1000) - 90 });
+      for (let n = 0; n < 4; n += 1) {
+        expect((await post(captured.body, captured.signature)).status).toBe(400);
+        clock += 200_000;
+      }
+      expect(said).toEqual([]);
+      // A second delivery Paddle signed at another time: two, so the clocks differ.
+      dropping = true;
+      const other = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: Math.floor(clock / 1000) - 90 });
+      expect((await post(other.body, other.signature)).status).toBe(400);
+      expect(said).toEqual(['BILLING_WEBHOOK_CLOCK']);
+      expect(lines.at(-1)).toContain(': 2 deliveries Paddle signed were refused for their age in the last hour');
+      // At most 100 kept in memory: 120 more, each signed a second apart within the hour, say 100.
+      for (let n = 0; n < 120; n += 1) {
+        clock += 1_000;
+        const next = webhook(stand.secret, 'subscription.created', sub, { tsSeconds: Math.floor(clock / 1000) - 90 });
+        expect((await post(next.body, next.signature)).status).toBe(400);
+      }
+      expect(lines.at(-1)).toContain(': 100 deliveries Paddle signed were refused for their age in the last hour');
+      expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+      await clocked.close();
+    }
+  });
+
   it("says in the log why a signed body was refused, never what it held", async () => {
     const lines: string[] = [];
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));

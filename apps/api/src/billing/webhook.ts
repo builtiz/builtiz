@@ -30,8 +30,8 @@ export interface WebhookDeps {
  * and the signature is what proves it. Undefined deps (BILLING off): the address answers 404.
  *
  * 1. The raw body is read (at most 100 KB, the API's limit) and its signature checked before anything else: a bad,
- *    old or missing one is answered 400 and recorded nowhere (two that Paddle signed, refused for their age within
- *    an hour, are reported: `BILLING_WEBHOOK_CLOCK`). A signed body that is not an event Builtiz can read is
+ *    old or missing one is answered 400 and recorded nowhere (two that Paddle signed at different times, refused for
+ *    their age within an hour, are reported: `BILLING_WEBHOOK_CLOCK`). A signed body that is not an event Builtiz can read is
  *    answered 400 too; both are logged with their reason, never the body. The signed one is reported as well
  *    (`BILLING_EVENT_UNREADABLE`), and so is a subscription event whose id is not in Paddle's shape, which is
  *    recorded and ignored: if Paddle changed a shape, every event would end this way.
@@ -47,14 +47,19 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
   };
   const alarm: Alarm = (code) => (deps?.alarm ?? ((which) => reportBillingAlarm(which, 'api')))(code);
   // When deliveries Paddle signed were refused for their age, in this API's memory (a restart forgets them, which
-  // costs one more retry before the alarm). One may have been slow on its way; a second within the hour, signed
-  // anew by Paddle and as far off, is the API's clock and Paddle's differing: every delivery is then refused until
-  // the clock is set right, so it is reported, once an hour while it lasts.
-  const refusedForAge: number[] = [];
+  // costs one more retry before the alarm; each API copy counts its own, so with two the alarm may come late or not
+  // at all: Known gaps). One may have been slow on its way; a second within the hour, signed anew by Paddle and as
+  // far off, is the API's clock and Paddle's differing: every delivery is then refused until the clock is set right,
+  // so it is reported, once an hour while it lasts. Counted by signing time (`ts`): one captured delivery sent again
+  // is one delivery, never a clock. At most 100 kept.
+  const refusedForAge: { at: number; signedAt: number }[] = [];
   let clockSaidAt: number | undefined;
   const refusedOld = (now: number, signedSecondsAgo: number) => {
-    while (refusedForAge.length > 0 && (now - refusedForAge[0]! >= CLOCK_ALARM_MS || refusedForAge.length >= 100)) refusedForAge.shift();
-    refusedForAge.push(now);
+    while (refusedForAge.length > 0 && (now - refusedForAge[0]!.at >= CLOCK_ALARM_MS || refusedForAge.length >= 100)) refusedForAge.shift();
+    // The header's `ts`, as the signature check read it (whole seconds both).
+    const signedAt = Math.floor(now / 1000) - signedSecondsAgo;
+    if (refusedForAge.some((one) => one.signedAt === signedAt)) return;
+    refusedForAge.push({ at: now, signedAt });
     if (refusedForAge.length < 2 || (clockSaidAt !== undefined && now - clockSaidAt < CLOCK_ALARM_MS)) return;
     console.error(`[billing] the API's clock and Paddle's differ: ${refusedForAge.length} deliveries Paddle signed were refused for their age in the last hour, the latest signed ${signedSecondsAgo} s before it came`);
     // Not sent (the reports' limit): said again by the next one.
