@@ -22,6 +22,8 @@ export interface PreviewItem {
   words: string;
   /** Bold or Italic was used in `words`: Telegram shows them bold and italic, without the marks. */
   formatted?: boolean;
+  /** YouTube's title for the video, from the post's YouTube details. */
+  videoTitle?: string;
 }
 
 /** Words as a network shows them: links and hashtags marked, as in the editor, and bold and italic where it shows them. */

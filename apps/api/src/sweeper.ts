@@ -117,7 +117,9 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
        update posts set
          status = case when late.last = 'not_sent' then 'failed' else 'on_hold' end,
          problem = case when late.last = 'not_sent' then 'network_unreachable' when late.waits then 'limited_too_late' else 'too_late' end,
-         not_before = null
+         not_before = null,
+         -- A failed post is never sent again. One on hold keeps its upload: sent again, it asks that upload first.
+         upload_session_url = case when late.last = 'not_sent' then null else posts.upload_session_url end
        from late
        where posts.id = late.id and posts.status = 'scheduled'
        returning posts.id, posts.account_id, posts.network, posts.status, posts.problem, now() as at`,

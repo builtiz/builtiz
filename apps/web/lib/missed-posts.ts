@@ -25,7 +25,7 @@ import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
 import { postOn, type ScheduleInput } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
-import { heldPastItsTime } from './social-accounts';
+import { fixFirst, heldPastItsTime } from './social-accounts';
 
 /** The most rows the press after a reconnect reads. */
 export const MISSED_MAX = 200;
@@ -37,7 +37,7 @@ export function missedPosts<T extends Row>(posts: readonly T[]): T[] {
   return posts
     // Not one Builtiz paused after it went back to a copy of its data: it may already be on its network, so the
     // person looks for each one there before it gets a time, never all at once.
-    .filter((post) => heldPastItsTime(post) && post.problem !== 'posting_paused')
+    .filter((post) => heldPastItsTime(post) && post.problem !== 'posting_paused' && !fixFirst(post))
     .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 

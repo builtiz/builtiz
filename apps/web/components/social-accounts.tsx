@@ -27,7 +27,7 @@ import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
-import { CONNECT_NOTE, connectButtonName, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { CONNECT_NOTE, connectButtonName, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving, useLeavingTo } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
@@ -60,7 +60,7 @@ export function SocialAccountsScreen() {
   const askedFor = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLUListElement>(null);
-  const { status, accounts, turnedOn, offered, onTestNetwork } = social;
+  const { status, accounts, turnedOn, offered, onTestNetwork, privateOnly } = social;
   const zone = useTimeZone().shown;
   const leaving = useLeaving();
   const leavingTo = useLeavingTo();
@@ -255,6 +255,13 @@ export function SocialAccountsScreen() {
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
               <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
+              {privateOnly
+                .filter((network) => offered.includes(network))
+                .map((network) => (
+                  <p key={network} className="text-xs text-ink-secondary">
+                    {privateOnlyNote(network)}
+                  </p>
+                ))}
             </div>
           </Section>
         ) : null}

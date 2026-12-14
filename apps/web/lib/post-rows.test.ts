@@ -51,6 +51,14 @@ describe('the post pane, one row per account', () => {
     expect(postRows([{ ...held, socialAccount: { ...LINKED, state: 'connected' } }])[0]?.next).toEqual({ kind: 'try_again', label: 'Try again on LinkedIn' });
   });
 
+  it('never offers Try again on a TikTok post held until the person changes something; once TikTok takes posts again, it does', () => {
+    const T: PostSocialAccount = { id: 't', network: 'tiktok', handle: 'maya', name: '', state: 'connected' };
+    for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private'] as const) {
+      expect(postRows([post(T, { state: 'on_hold', problem, publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toBeNull();
+    }
+    expect(postRows([post(T, { state: 'on_hold', problem: 'cannot_post_now', publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toMatchObject({ kind: 'try_again' });
+  });
+
   it('never offers Try again on a post held for a plan, whatever its account: a new time does not help, and on a plan with no X it is refused', () => {
     const X: PostSocialAccount = { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' };
     for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {

@@ -15,6 +15,12 @@ import { fileUrl, lockReadyMedia } from './media.js';
 type Reader = Database | TxDatabase;
 type Image = Pick<AttachedMedia, 'id' | 'contentType' | 'description'> & Partial<Pick<AttachedMedia, 'width' | 'height'>>;
 
+/** A length of time in words: "12 hours", "1 second". */
+function spanWords(ms: number): string {
+  const [count, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, 'hour'] : ms % 60_000 === 0 ? [ms / 60_000, 'minute'] : [Math.round(ms / 1000), 'second'];
+  return `${count.toLocaleString('en-US')} ${unit}${count === 1 ? '' : 's'}`;
+}
+
 /** Why a network cannot take these images, as a sentence and what to do. */
 function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal> {
   const name = RULES[network].name;
@@ -23,6 +29,10 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
       return { reason: `Builtiz can't post images on ${name} yet.`, more: `Post the words alone on ${name}, or leave it out.` };
     case 'video_not_taken':
       return { reason: `Builtiz can't post videos on ${name} yet.`, more: `Post on ${name} without the video, or leave it out.` };
+    case 'media_needed':
+      return { reason: `${name} needs a video or images.`, more: `Add images, or leave ${name} out.` };
+    case 'images_and_video':
+      return { reason: `${name} takes one video, or only images, in a post.`, more: `Choose one video or only images for ${name}.` };
     case 'too_many':
       return { reason: `${name} takes up to ${problem.max} images in a post. This one has ${problem.count}.`, more: `Choose the images for ${name}.` };
     case 'description_too_long': {
@@ -35,6 +45,14 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
       return { reason: `On ${name}, a GIF must be the only image.`, more: `Choose the images for ${name}.` };
     case 'shape_not_taken':
       return { reason: `Image ${problem.position} is too long and narrow for ${name}.`, more: `${name} takes an image whose long side is at most ${problem.max} times its short side. Choose other images for ${name}.` };
+    case 'video_needed':
+      return { reason: `${name} needs a video.`, more: `Add a video for ${name}, or leave it out.` };
+    case 'too_many_videos':
+      return { reason: `${name} takes one video in a post.`, more: `Choose the video for ${name}.` };
+    case 'video_too_long':
+      return { reason: `${name} takes videos up to ${spanWords(problem.maxMs)} long.`, more: `Choose a shorter video for ${name}.` };
+    case 'video_too_short':
+      return { reason: `${name} takes videos at least ${spanWords(problem.minMs)} long.`, more: `Choose a longer video for ${name}.` };
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return { reason: over === 1 ? `Cut 1 character to post this with images on ${name}.` : `Cut ${over.toLocaleString('en-US')} characters to post this with images on ${name}.`, more: `${name} takes ${problem.max.toLocaleString('en-US')} characters with images.` };

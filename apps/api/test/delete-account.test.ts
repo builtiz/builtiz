@@ -33,6 +33,7 @@ const TABLES: Record<string, string | null> = {
   draft_media: 'select count(*) from draft_media x join drafts d on d.id = x.draft_id where d.account_id = $1',
   draft_media_choices: 'select count(*) from draft_media_choices x join drafts d on d.id = x.draft_id where d.account_id = $1',
   draft_media_networks: 'select count(*) from draft_media_networks x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  draft_network_details: 'select count(*) from draft_network_details x join drafts d on d.id = x.draft_id where d.account_id = $1',
   post_media: 'select count(*) from post_media x join posts p on p.id = x.post_id where p.account_id = $1',
   posts: 'select count(*) from posts where account_id = $1',
   publish_attempts: 'select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = $1',
@@ -177,6 +178,7 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(`insert into media (account_id) values ($1)`, [person.accountId]);
   await handle.pool.query(`insert into draft_media (draft_id, media_id, position) values ($1, $2, 0)`, [draft.body.id, stored.rows[0].id]);
   await handle.pool.query(`insert into draft_media_choices (draft_id, network, mode) values ($1, 'bluesky', 'chosen')`, [draft.body.id]);
+  await handle.pool.query(`insert into draft_network_details (draft_id, network, details) values ($1, 'youtube', '{"videoTitle":"A"}')`, [draft.body.id]);
   await handle.pool.query(`insert into draft_media_networks (draft_id, network, media_id) values ($1, 'bluesky', $2)`, [draft.body.id, stored.rows[0].id]);
   await handle.pool.query(`insert into post_media (post_id, media_id, position) values ($1, $2, 0)`, [post!.id, stored.rows[0].id]);
   await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
