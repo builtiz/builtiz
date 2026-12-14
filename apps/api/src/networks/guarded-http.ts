@@ -85,7 +85,8 @@ export function guardedHttp(options: GuardedHttpOptions = {}): Http {
       const host = target.hostname.replace(/^\[|\]$/g, '');
       if (!allowLocal && isIP(host) !== 0 && isInside(host)) return reject(new HttpFailure(false, 'the address is inside a private network'));
 
-      const payload = input.bytes ? Buffer.from(input.bytes) : input.json !== undefined ? Buffer.from(JSON.stringify(input.json)) : undefined;
+      // Bytes are sent as they are, never copied: an image post's body can be tens of megabytes.
+      const payload = input.bytes ? Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength) : input.json !== undefined ? Buffer.from(JSON.stringify(input.json)) : undefined;
       const maxBytes = input.maxBytes ?? DEFAULT_MAX_BYTES;
       let connected = false;
       let settled = false;
