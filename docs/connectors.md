@@ -228,6 +228,8 @@ Built 14 Dec 2026 (`packages/connectors/src/tiktok/`) against a stand-in (`testi
 - **Before the audit** (`TIKTOK_AUDITED` off) the only visibility offered is `SELF_ONLY`, and only to a private account: posts are visible only to the person, who makes one public in the TikTok app.
 - **Rules** (`tiktok/rules.ts`): 2,200 characters (UTF-16 units), a video or images and never both (`needsMedia`, `imagesOrVideo`), 35 images of 20 MB, no GIF, videos of 1 second to 10 minutes and 1 GB. No link preview.
 
+Every refusal TikTok names comes before it takes the post (`refusesBeforeWriting`), so a refused try is never read for: a retry after a limit, or Schedule again after a refusal, is sent. A renewal refused for Builtiz's own app (`invalid_client`) is an error of this copy's setup and ends no one's sign-in. A post held until the person changes something (`network_choice_changed`, `video_too_long`, `account_not_private`) offers no Try again and is left out of "Give them new times" (`fixFirst`).
+
 | TikTok answers | Builtiz does |
 |---|---|
 | 200 with a `publish_id` | Checking (`processing`), then posted or failed by its status |
