@@ -5,7 +5,7 @@ import type { SocialAccount } from '@builtiz/contracts';
 import { useId } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Badge } from '@/components/ui/badge';
-import { CHOICES } from '@/lib/assistants';
+import { CHOICES, type COMMAND_LINE_CHOICES } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
 
 export interface Choice {
@@ -27,6 +27,7 @@ export function AssistantChoices({
   socialAccounts,
   place,
   disabled = false,
+  choices = CHOICES,
 }: {
   name: string;
   value: Choice;
@@ -36,6 +37,8 @@ export function AssistantChoices({
   place: 'allow' | 'settings';
   /** While the choice is being sent: what is sent is what was chosen. */
   disabled?: boolean;
+  /** The two choices' words: an assistant's by default, or the command line's (`COMMAND_LINE_CHOICES`). */
+  choices?: typeof CHOICES | typeof COMMAND_LINE_CHOICES;
 }) {
   const id = useId();
   const usable = [...(socialAccounts?.filter((account) => account.state !== 'disconnected') ?? [])].sort(
@@ -47,7 +50,7 @@ export function AssistantChoices({
     <div className="flex min-w-0 flex-col gap-4">
       <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
         <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">What {name} may do</legend>
-        {CHOICES.map((choice) => (
+        {choices.map((choice) => (
           <label
             key={String(choice.canPost)}
             className="flex min-w-0 cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-foreground has-[:checked]:bg-secondary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"

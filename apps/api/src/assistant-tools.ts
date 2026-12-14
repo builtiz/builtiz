@@ -218,7 +218,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       if (after && !cursor) return refuse("Builtiz couldn't read where the last page ended. Nothing was changed. Send `after` as the `next` value from the page before.");
       const [page, total] = await Promise.all([listDrafts(db, assistant.accountId, { search: search ?? '', ...(cursor ? { after: cursor } : {}) }), countDrafts(db, assistant.accountId)]);
       const drafts = page.drafts.map((draft) => ({ ...draft, link: draftLink(draft.id) }));
-      return answer(`You have ${count(total, 'draft', 'drafts')} that are not scheduled. This page has ${drafts.length}. Nothing was changed.`, { drafts, total, next: page.next });
+      return answer(`${count(total, 'draft is', 'drafts are')} not scheduled. This page has ${drafts.length}. Nothing was changed.`, { drafts, total, next: page.next });
     }),
   );
 

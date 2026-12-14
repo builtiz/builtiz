@@ -104,6 +104,19 @@ export const CHOICES = [
   { canPost: false, label: 'Drafts only', hint: 'It may write drafts. You schedule them in Builtiz.' },
 ] as const;
 
+/** The same two choices for Builtiz's command line, which has no chat: the person's own command is the yes, and it can't post now. */
+export const COMMAND_LINE_CHOICES = [
+  { canPost: true, label: 'Schedule when you say so', hint: 'It may write drafts. It may schedule one only after you run builtiz schedule and type y.' },
+  CHOICES[1],
+] as const;
+
+/**
+ * The words for what an assistant may do: the command line's, or every other assistant's. Told apart by the address
+ * the API gives the command line (apps/api/src/assistants.ts, `COMMAND_LINE`), which no assistant's host can be. It
+ * picks words only: what an assistant may do is decided by its row, never by this.
+ */
+export const choicesFor = (assistant: { address: string }) => (assistant.address === 'builtiz login, in a terminal' ? COMMAND_LINE_CHOICES : CHOICES);
+
 /**
  * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
  * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The posting tools enforce each one
@@ -279,3 +292,25 @@ export function reconnectLine(name: string, count: number): string | null {
     ? `1 social account you chose for ${name} needs reconnecting in Social accounts. Posts from ${name} there wait on hold, and post at their time only if you reconnect first.`
     : `${count} social accounts you chose for ${name} need reconnecting in Social accounts. Posts from ${name} there wait on hold, and post at their time only if you reconnect first.`;
 }
+
+/**
+ * A terminal's code (`builtiz login`) as the person types it: any case, a dash or spaces left out. Null for anything
+ * that cannot be one: the library's codes are 8 of `A-Z` without I and O, and `2-9`.
+ */
+export function readCode(typed: string): string | null {
+  const code = typed.replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-HJ-NP-Z2-9]{8}$/.test(code) ? code : null;
+}
+
+/** A code the way the terminal prints it: two groups of 4. */
+export const shownCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+const isCodeAnswer = (value: unknown): value is { allowed: boolean } => typeof (value as { allowed?: unknown } | null)?.allowed === 'boolean';
+
+/** What the screen shows for a code still waiting: Builtiz's own command line, and what it may do if already connected. */
+export const describeCode = (code: string) => send<AssistantRequest>('GET', `assistants/code?userCode=${encodeURIComponent(code)}`, isAssistantRequest, undefined, true);
+/** Allow, for a terminal's code, with what it may do. The email box follows the permission screen's rule (`emailSettingToSend`). */
+export const allowCode = (code: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox) =>
+  send('POST', 'assistants/code', isCodeAnswer, { userCode: code, ...choice, ...emailSettingToSend(choice.canPost, emails) }, true);
+/** Not now, for a terminal's code: the command line is told no. */
+export const denyCode = (code: string) => send('POST', 'assistants/code/deny', isCodeAnswer, { userCode: code }, true);

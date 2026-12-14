@@ -4,8 +4,8 @@ import { ASSISTANT_REQUEST_ENDED, type Assistant, type AssistantRedirect, type A
 import type { Database } from '@builtiz/db';
 import { fromNodeHeaders } from 'better-auth/node';
 import { currentAccount, signedIn } from './account.js';
-import { allowAssistant, assistantClient, changeAssistant, connectedAssistant, disconnectAssistant, forgetYes, listAssistants, ownSocialAccounts, type AssistantClient } from './assistants.js';
-import { scopesFor } from './sign-in/assistant-sign-in.js';
+import { allowAssistant, approveCode, assistantClient, changeAssistant, codeIsWaiting, COMMAND_LINE, connectedAssistant, denyCode, disconnectAssistant, forgetYes, listAssistants, ownSocialAccounts, readUserCode, type AssistantClient } from './assistants.js';
+import { COMMAND_LINE_CLIENT_ID, scopesFor } from './sign-in/assistant-sign-in.js';
 import type { SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { emails, type Mailer } from './sign-in/mailer.js';
@@ -60,6 +60,15 @@ function readAssistantPostEmails(value: unknown): boolean | undefined {
 function readRequest(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > REQUEST_MAX || value.includes('\u0000')) throw new BadRequestException(EXPIRED);
   return value.startsWith('?') ? value.slice(1) : value;
+}
+
+/** A terminal's code that is mistyped, used, or past its 10 minutes. */
+const CODE_ENDED = "This code can't be used: it may be mistyped, already used, or more than 10 minutes old. Nothing was connected. Run builtiz login again for a new code.";
+
+function readCode(value: unknown): string {
+  const code = readUserCode(value);
+  if (!code) throw new BadRequestException(CODE_ENDED);
+  return code;
 }
 
 const UNKNOWN_SOCIAL_ACCOUNT = 'One of those social accounts is not connected, so nothing was changed. Choose from your connected social accounts.';
@@ -124,7 +133,8 @@ export class AssistantsController {
       await undo().catch(() => undefined);
       throw error;
     });
-    if (allowed === 'unknown_social_account') {
+    // A code's claim is the only thing that answers "ended", and this Allow gives none; said for the type.
+    if (allowed === 'unknown_social_account' || allowed === 'request_ended') {
       await undo();
       throw notConnected();
     }
@@ -145,6 +155,61 @@ export class AssistantsController {
     const query = readRequest(fields(body).request);
     await this.clientOf(query);
     return { url: await this.consent(request, query, false, false) };
+  }
+
+  /**
+   * What the screen shows for a terminal's code (`builtiz login`): Builtiz's own command line, and what it may do today
+   * if connected. Only a code still waiting is described.
+   */
+  @Get('code')
+  async describeCode(@Req() request: object, @Query('userCode') typed: unknown): Promise<AssistantRequest> {
+    const accountId = currentAccount(request);
+    if (!(await codeIsWaiting(this.db, readCode(typed)))) throw new BadRequestException(CODE_ENDED);
+    const connected = await connectedAssistant(this.db, accountId, COMMAND_LINE_CLIENT_ID);
+    return { ...COMMAND_LINE, connected: connected ?? null };
+  }
+
+  /**
+   * Allow, for a terminal's code: the assistant's row and the code's yes in one transaction, so neither is kept
+   * without the other. The command line collects its key at its next poll.
+   */
+  @Post('code')
+  @HttpCode(200)
+  async allowCode(@Req() request: object, @Body() body: unknown): Promise<{ allowed: true }> {
+    const who = signedIn(request);
+    const input = fields(body);
+    const code = readCode(input.userCode);
+    const canPost = readCanPost(input.canPost, true)!;
+    const socialAccountIds = readSocialAccountIds(input.socialAccountIds, true)!;
+    const assistantPostEmails = readAssistantPostEmails(input.assistantPostEmails);
+    const client: AssistantClient = { clientId: COMMAND_LINE_CLIENT_ID, ...COMMAND_LINE };
+    const allowed = await allowAssistant(this.db, {
+      accountId: who.accountId,
+      userId: who.userId,
+      client,
+      canPost,
+      socialAccountIds,
+      ...(canPost ? { assistantPostEmails } : {}),
+      claim: (tx) => approveCode(tx, code, who.userId, canPost),
+    });
+    if (allowed === 'unknown_social_account') {
+      throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
+    }
+    if (allowed === 'request_ended') throw new BadRequestException(CODE_ENDED);
+    if (allowed.widened && this.config.mail) {
+      const email = emails.assistantMayDoMore(who.email, { name: client.name, address: client.address, canPost, settingsLink: `${this.config.appUrl}/settings#ai-assistants` });
+      void this.mailer.send(email).catch(() => undefined);
+    }
+    return { allowed: true };
+  }
+
+  /** Not now, for a terminal's code: the command line is told no, and nothing is kept. */
+  @Post('code/deny')
+  @HttpCode(200)
+  async denyCode(@Req() request: object, @Body() body: unknown): Promise<{ allowed: false }> {
+    const who = signedIn(request);
+    if (!(await denyCode(this.db, readCode(fields(body).userCode), who.userId))) throw new BadRequestException(CODE_ENDED);
+    return { allowed: false };
   }
 
   /** Changes what a connected assistant may do, from Settings. Its next call follows the change. */

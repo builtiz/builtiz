@@ -1,7 +1,7 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { scheduledByAlike, scheduledByLine } from './assistants';
-import { allowRequest, ASSISTANTS_PROMISE, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
+import { CHOICES, choicesFor, scheduledByAlike, scheduledByLine } from './assistants';
+import { allowCode, allowRequest, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
@@ -264,6 +264,48 @@ describe('email notices before an assistant posts', () => {
   it('say what Builtiz does once saved, and how to stop a post without the email', () => {
     expect(emailsSavedLine(true)).toBe('Saved. Builtiz emails you before an AI assistant posts.');
     expect(emailsSavedLine(false)).toBe("Saved. Builtiz won't email you before an AI assistant posts. You can still unschedule its posts in Builtiz.");
+  });
+});
+
+
+describe("a terminal's code (builtiz login)", () => {
+  it('reads a code as the terminal shows it, in any case, with a dash or spaces, and refuses anything else', () => {
+    expect(readCode('ABCD-EFGH')).toBe('ABCDEFGH');
+    expect(readCode(' abcd efgh ')).toBe('ABCDEFGH');
+    expect(readCode('wxyz2345')).toBe('WXYZ2345');
+    // The library's codes never hold I, O, 0 or 1: a code with them was mistyped.
+    expect(readCode('ABCD-EFG1')).toBeNull();
+    expect(readCode('ABCDEFG')).toBeNull();
+    expect(readCode('ABCDEFGHJ')).toBeNull();
+    expect(readCode('')).toBeNull();
+  });
+
+  it('shows a code the way the terminal prints it', () => {
+    expect(shownCode('ABCDEFGH')).toBe('ABCD-EFGH');
+  });
+
+  it('asks Builtiz about a code, allows it with the choices, and says no, each as a signed-in call', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      const body = url.includes('deny') ? { allowed: false } : init.method === 'POST' ? { allowed: true } : { name: 'Command line', address: 'builtiz login, in a terminal', connected: null };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    expect(await describeCode('ABCDEFGH')).toEqual({ kind: 'ok', value: { name: 'Command line', address: 'builtiz login, in a terminal', connected: null } });
+    expect(await allowCode('ABCDEFGH', { canPost: false, socialAccountIds: [] }, { read: true, ticked: false })).toEqual({ kind: 'ok', value: { allowed: true } });
+    expect(await denyCode('ABCDEFGH')).toEqual({ kind: 'ok', value: { allowed: false } });
+    expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual(['GET /api/assistants/code?userCode=ABCDEFGH', 'POST /api/assistants/code', 'POST /api/assistants/code/deny']);
+    // "Drafts only" leaves the account's email setting as it is.
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ userCode: 'ABCDEFGH', canPost: false, socialAccountIds: [] });
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('choicesFor', () => {
+  it("gives the command line its own words, with no chat, and every other assistant the chat's", () => {
+    expect(choicesFor({ address: 'builtiz login, in a terminal' })[0].label).toBe('Schedule when you say so');
+    expect(choicesFor({ address: 'claude.ai' })[0].label).toBe('Schedule after you confirm in the chat');
+    expect(choicesFor({ address: 'builtiz login, in a terminal' })[1]).toBe(CHOICES[1]);
   });
 });
 
