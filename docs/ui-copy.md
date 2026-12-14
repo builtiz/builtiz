@@ -351,6 +351,17 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | More than 24 hours late | Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again. |
 | Not posted, and its network was still asking Builtiz to wait | Builtiz could not post this for 24 hours. {Bluesky} was still asking Builtiz to wait, so Builtiz stopped trying. Nothing was posted. Pick a time and schedule it again. · In the email, one network: Builtiz could not post 2 posts for 24 hours, because {Bluesky} was still asking it to wait. Nothing was posted. · Several networks: Builtiz could not post 3 posts for 24 hours, because their networks were still asking it to wait. (One post: its network was.) (Not "Builtiz was late", and not "kept asking": only the last try is known to have been a wait.) |
 | Not posted after 24 hours of tries | Builtiz could not post this on {Mastodon} for 24 hours. Nothing was posted. Pick a time and schedule it again. (No "could not reach": a try fails for more reasons than a network that is down.) |
+| An image changed or is gone | An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again. |
+| An image cannot be made small enough for the network | Builtiz couldn't make an image small enough for {Bluesky}. Nothing was posted. Use a smaller image, then schedule it again. |
+| A post has more images than the network takes (a backstop) | {Bluesky} takes up to {4} images in a post. Nothing was posted. Remove some, then schedule it again. ("1 image" when the most is 1) |
+| A post has images where Builtiz sends none (a backstop) | Builtiz can't post images on {X} yet. Nothing was posted. Remove the images, then schedule it again. |
+| Too many uploads open at once, on the file's row in the composer | {name} wasn't uploaded. Too many images are uploading. Try again when they finish. |
+| Uploading past the most images Builtiz keeps (API) | Your account has 2,000 images or 5 GB, the most Builtiz keeps. Nothing was uploaded. Builtiz deletes an image 30 days after nothing uses it. |
+| … the same, on the file's row in the composer | {name} wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it. |
+| Deleting an image a draft uses | This image is on a draft. Nothing was deleted. Remove it from the draft first. |
+| … one a draft deleted in the last day uses | This image is on a draft deleted in the last day, which can still be brought back. Nothing was deleted. Try again tomorrow. |
+| … one a post not yet posted uses | This image is on a post that has not posted yet. Nothing was deleted. Remove it from that post first. |
+| … one a post that didn't post uses | This image is on a post that didn't post. Nothing was deleted. Move that post to drafts, then remove the image there. |
 | Pressed after its time | This post's time has passed. Nothing was scheduled. Pick a time and schedule it again. |
 | Pressed on a post no longer paused | Builtiz no longer pauses this post. Nothing was changed. Open it to see its time. |
 | Pressed on a post the plan or the network's count does not cover | The sentence Schedule gives for the same reason, with: Nothing was scheduled. |
@@ -358,6 +369,31 @@ Builtiz says "went back to a copy of its data", never "restore" or "backup" on a
 | An AI assistant schedules or posts a draft whose post is paused | Builtiz paused this post after it went back to a copy of its data. Nothing was scheduled. The person can post it as planned or change it in Builtiz: {link} ("Nothing was posted." for Post now) |
 | Email after a restore | Subject: Builtiz paused {2} of your posts · Builtiz is checking {3} of your posts (none paused) · Builtiz went back to a copy of its data (only later posts). It says "a copy", "due soon" and "whose time has passed", never "backup" or "Nothing is posted twice". The body is in `apps/api/src/restore-settle.ts`. |
 | Email for late posts | Subject: {3} posts were not posted · {1} post needs you to check (only posts Builtiz could not read on their network for 24 hours) · {3} posts need a check or a new time (both kinds). It names no network and links to Scheduled (Failed when every post failed). For a post Builtiz could not read it never says "Nothing was posted." Beside such posts, the ones it settled are named: "That post was not posted." · "Those posts were not posted." The body is in `apps/api/src/late-posts-email.ts`. |
+
+### Images in the composer (13 Dec 2026)
+
+Builtiz says "image", never "media", "attachment" or "photo", and "description" for the words that describe one. A sentence names the file ("photo.heic") while it is being added and the image's place ("Image 2") once it is on the post. A network that leaves the post out says why in its own row; Schedule still posts to the others.
+
+| Case | Words |
+|---|---|
+| The buttons under the words | Add image · Emoji |
+| A tile's name | Image 2 of 4, no description · Image 2 of 4, described: {the description} |
+| The mark on a tile | + Description · Description (on a phone: + Describe · Described) |
+| The image's own panel | Title: Image 2 of 4 · Field: Description · Hint: Say what the image shows, for people who can't see it. · Count: 120 of 2,000 (the smallest limit of the networks it goes to) · Move earlier · Move later · Remove |
+| While a file is added | Getting it ready… |
+| Dropping files on the words | Drop to add 1 image · Drop to add 3 images |
+| A post is full | 10 of 10 images · A post holds 10 images. Remove one to add another. · Added 2. A post holds 10 images. |
+| Removed | Image 2 removed. · Button: Undo |
+| Said to a screen reader | photo.png added, image 3 of 3 · Image 3 moved to place 1 of 3 · Image 3 picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back. · Image 3 is back in place 3. · photo.png was not added. {the reason} |
+| A file Builtiz cannot open | Builtiz can't open {photo.png} as an image. Export it as a JPEG and add it again. |
+| A file that did not arrive | {photo.png} wasn't uploaded. Check your connection, then try again. · {photo.png} didn't arrive. Add it again. · Buttons: Try again · Remove |
+| Too large, too many pixels | The sentence names the file, the limit that applies and what to do ("Export it as a JPEG and add it again.", "Make it smaller and add it again.") |
+| This copy stores no images | This copy of Builtiz isn't set up to store images. |
+| A network takes fewer images | {Bluesky} posts the first 4 images · Link: Choose |
+| In a network's own tab | Uses the shared words · Write a {Bluesky} version · {Bluesky} takes 4 images. The ticked ones post there. · A tick's name: Image 2, goes to {Bluesky} · On an image left out: Not on {Bluesky} |
+| A network left out for its images | Builtiz can't post images on {X} yet. · On {Bluesky}, a GIF must be the only image. · Image 2's description is 40 over for {Bluesky}. · {Bluesky} takes up to 4 images in a post. · {Bluesky} is 12 characters over with images, so this will not post there. · Fixes: Post on {X} without images · Shorten · Choose for {Bluesky} |
+| The check before Schedule | 2 images have no description · Link: Add (it opens the first of them) |
+| An assistant reads a draft with images | Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed. |
 
 ### Posting from the chat (4 Dec 2026, pull request 3)
 
@@ -485,6 +521,7 @@ publish* | post
 go out | post
 goes out | posts
 went out | was posted
+gone out | posted
 going out | posting
 go live | post
 live | posted, on X

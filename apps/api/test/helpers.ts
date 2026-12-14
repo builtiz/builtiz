@@ -1,5 +1,6 @@
 import type { SwitchDeps } from '../src/analytics-switch.js';
 import type { WebhookDeps } from '../src/billing/webhook.js';
+import type { Storage } from '../src/media/storage.js';
 import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, type DbHandle, type NewPost, type Post } from '@builtiz/db';
 import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
@@ -121,7 +122,7 @@ export async function forgetEveryone(handle: DbHandle): Promise<void> {
 export async function testApp(
   handle: DbHandle,
   queue: Queue,
-  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; /** Keeps the status check's answer this long, as the real API does for 10 seconds. */ statusKeptMs?: number; analytics?: SwitchDeps; billingWebhook?: WebhookDeps } = {},
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; /** Keeps the status check's answer this long, as the real API does for 10 seconds. */ statusKeptMs?: number; analytics?: SwitchDeps; billingWebhook?: WebhookDeps; storage?: Storage } = {},
 ): Promise<TestApp> {
   const config: SignInConfig = {
     appUrl: TEST_APP_URL,
@@ -138,7 +139,7 @@ export async function testApp(
   forgetRemembered(handle.db);
   if (!options.keepCounts) await handle.db.execute(sql`truncate table call_limits`);
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}) });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}), ...(options.storage ? { storage: options.storage } : {}) });
   await app.init();
   let people = 0;
 

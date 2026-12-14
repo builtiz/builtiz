@@ -9,7 +9,7 @@ import { SendError } from '../src/http-client.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { markNeedsReconnecting, type Networks } from '../src/networks/social-accounts.js';
-import { refreshNetworksConnected } from '../src/analytics-events.js';
+import { refreshNetworksConnected, retryable } from '../src/analytics-events.js';
 import { reportAccountCreated } from '../src/sign-in/accounts.js';
 import { checkPost, publishPost, type NetworkAdapter, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
@@ -397,4 +397,11 @@ describe('engine safety', () => {
       expect(Date.now() - started).toBeLessThan(1_500);
     });
   }
+});
+
+describe('whether a failed post can be tried again as it is', () => {
+  it('an image problem needs a change first: a smaller image, fewer images, or the image added again', () => {
+    for (const problem of ['image_too_large', 'images_not_taken', 'image_changed'] as const) expect(retryable(problem)).toBe(false);
+    expect(retryable('network_unreachable')).toBe(true);
+  });
 });

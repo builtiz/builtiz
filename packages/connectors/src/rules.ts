@@ -20,7 +20,7 @@ import { THREADS_RULES } from './threads/rules.ts';
 import { X_RULES } from './x/rules.ts';
 import type { NetworkRules } from './rules-shape.js';
 
-export type { CountFunction, NetworkRules, TextCount } from './rules-shape.js';
+export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules-shape.js';
 export { X_FIRST_WEEK } from './x/rules.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
@@ -40,6 +40,8 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
   test: {
     name: 'Test network',
     text: { max: 280, count: 'code-points' },
+    // Small numbers on purpose, so every image rule can be met in a test and a local demo.
+    images: { max: 4, maxBytes: 1_000_000, descriptionMax: 100, textMaxWithImages: 200, gif: 'alone' },
     linkPreview: 'none',
     check: 'exact',
     signIn: 'none',
@@ -103,4 +105,79 @@ export function overLimit(network: PostNetwork, text: string, textMax?: number |
   if (over > 0) return over;
   if (maxBytes !== undefined && encoder.encode(text).length > maxBytes) return 1;
   return 0;
+}
+
+/** The most images one draft carries, and the most characters Builtiz keeps of one image description: below every network's own. */
+export const DRAFT_IMAGES_MAX = 10;
+export const IMAGE_DESCRIPTION_MAX = 4000;
+/** The types a browser may send. What is stored is always a JPEG, a PNG or a GIF (the worker converts). */
+export const UPLOAD_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'] as const;
+export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
+export const IMAGE_UPLOAD_MAX_BYTES = 25_000_000;
+
+/** One image of a post, as the rules need it. */
+export interface RuledImage {
+  id: string;
+  contentType: string;
+  description: string;
+}
+
+/**
+ * The images one network gets of a draft's images, in the draft's order: the ones the person picked for it
+ * (`picked`, ids), else the first ones up to the network's most. A network that takes no images yet gets none.
+ */
+export function imagesFor<T extends RuledImage>(network: PostNetwork, images: readonly T[], picked?: readonly string[] | null): T[] {
+  const rules = RULES[network].images;
+  if (!rules) return [];
+  const chosen = picked && picked.length > 0 ? images.filter((image) => picked.includes(image.id)) : images;
+  return chosen.slice(0, rules.max);
+}
+
+/** How one network takes a draft's images: the first ones it can take (also when nothing is chosen), the ticked ones, or none. */
+export type ImageChoice = { mode: 'first' } | { mode: 'chosen'; mediaIds: readonly string[] } | { mode: 'none' };
+
+/**
+ * The images one network gets of a draft's, by its choice. The composer and the API both call this. A network that
+ * posts no images yet is given them all, so the check says so (`imageProblems`, `not_taken`): never dropped quietly.
+ */
+export function imagesByChoice<T extends RuledImage>(network: PostNetwork, all: readonly T[], choice?: ImageChoice | null): T[] {
+  if (choice?.mode === 'none') return [];
+  if (!RULES[network].images) return [...all];
+  return imagesFor(network, all, choice?.mode === 'chosen' ? choice.mediaIds : null);
+}
+
+/** Why a network cannot take a post's images as they are. `position` counts from 1, in the post's order. */
+export type ImageProblem =
+  | { kind: 'not_taken' }
+  | { kind: 'too_many'; max: number; count: number }
+  | { kind: 'description_too_long'; position: number; max: number; length: number }
+  | { kind: 'gif_not_taken'; position: number }
+  | { kind: 'gif_not_alone' }
+  | { kind: 'text_too_long'; max: number; length: number };
+
+/**
+ * What stops one network from taking these images with these words; empty when nothing does. The composer and the
+ * API both call this, so what the screen allows is what Schedule accepts. `images` are the ones this network gets
+ * (`imagesFor`); with none there is nothing to check.
+ */
+export function imageProblems(network: PostNetwork, images: readonly RuledImage[], text: string): ImageProblem[] {
+  if (images.length === 0) return [];
+  const rules = RULES[network].images;
+  if (!rules) return [{ kind: 'not_taken' }];
+  const problems: ImageProblem[] = [];
+  if (images.length > rules.max) problems.push({ kind: 'too_many', max: rules.max, count: images.length });
+  const gifs = images.filter((image) => image.contentType === 'image/gif').length;
+  if (gifs > 0 && rules.gif === 'no') problems.push({ kind: 'gif_not_taken', position: images.findIndex((image) => image.contentType === 'image/gif') + 1 });
+  if (gifs > 0 && rules.gif === 'alone' && images.length > 1) problems.push({ kind: 'gif_not_alone' });
+  if (rules.descriptionMax !== null) {
+    images.forEach((image, at) => {
+      const length = countSeen(image.description);
+      if (length > rules.descriptionMax!) problems.push({ kind: 'description_too_long', position: at + 1, max: rules.descriptionMax!, length });
+    });
+  }
+  if (rules.textMaxWithImages !== undefined) {
+    const length = countText(network, text);
+    if (length > rules.textMaxWithImages) problems.push({ kind: 'text_too_long', max: rules.textMaxWithImages, length });
+  }
+  return problems;
 }

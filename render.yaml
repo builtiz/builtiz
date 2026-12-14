@@ -52,6 +52,14 @@ services:
         sync: false
       - key: TOKEN_KEYS # Encrypts the sign-ins of connected social accounts. The same value on the API and the worker. Without it, social accounts are turned off
         sync: false
+      - key: STORAGE_ENDPOINT # Images: the bucket and its key, all four or none. Without them images are turned off
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_ACCESS_KEY_ID
+        sync: false
+      - key: STORAGE_SECRET_ACCESS_KEY
+        sync: false
       - key: LINKEDIN_POSTING_CLIENT_ID # Builtiz's LinkedIn app for posting, apart from the sign-in one. With both, LinkedIn can be connected
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
@@ -101,6 +109,14 @@ services:
       - key: DATABASE_CA_FILE
         value: /app/certs/supabase-ca.crt
       - key: TOKEN_KEYS # The same value as on the API: the worker reads the stored sign-ins to post
+        sync: false
+      - key: STORAGE_ENDPOINT # The same four values as on the API: the worker checks and converts each upload
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_ACCESS_KEY_ID
+        sync: false
+      - key: STORAGE_SECRET_ACCESS_KEY
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_ID # The same values as on the API
         sync: false

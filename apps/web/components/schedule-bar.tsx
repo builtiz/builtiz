@@ -498,6 +498,7 @@ export function CheckDialog({
   onConfirm,
   onClose,
   onSeeFixes,
+  images,
 }: {
   open: boolean;
   plan: CheckPlan;
@@ -507,6 +508,8 @@ export function CheckDialog({
   onConfirm: () => void;
   onClose: () => void;
   onSeeFixes: () => void;
+  /** Said once before a post leaves: images going out with no description, and the way to add them. Never a refusal. */
+  images?: { line: string; onAdd: () => void } | null;
 }) {
   const now = useNow();
   // From its press until it opens again the dialog keeps what it showed: the press empties the post's plan while the
@@ -593,6 +596,13 @@ export function CheckDialog({
             <p className="border-t py-3 text-xs text-muted-foreground">{NOTHING_LEFT_OUT}</p>
           )}
         </div>
+        {images ? (
+          <p className="flex-none border-t px-5 pt-3 text-xs text-ink-secondary" data-check-images>
+            {images.line}
+            {' · '}
+            <QuietLink onClick={images.onAdd}>Add</QuietLink>
+          </p>
+        ) : null}
         <div className="flex flex-none flex-col-reverse gap-2 px-5 pt-4 pb-5 sm:flex-row sm:justify-end">
           <Button variant="ghost" className="h-11 text-ink-secondary sm:h-10" onClick={() => (busy ? undefined : onClose())} aria-disabled={busy || undefined}>
             Keep editing

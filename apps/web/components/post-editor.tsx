@@ -13,8 +13,9 @@ import { HashtagPlugin } from '@lexical/react/LexicalHashtagPlugin';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
-import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, type EditorState } from 'lexical';
-import { useCallback, useMemo } from 'react';
+import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, $getSelection, $isRangeSelection, type EditorState } from 'lexical';
+import { useCallback, useEffect, useMemo, type RefObject } from 'react';
 import { $plainText } from '../lib/editor-text';
 
 /**
@@ -65,6 +66,39 @@ function fill(text: string): void {
 
 const hidden = () => <></>;
 
+/** What a tool beside the words can do to them: put text in at the cursor (an emoji), and give them the keyboard. */
+export interface EditorHandle {
+  insert(text: string): void;
+  focus(): void;
+}
+
+/** Fills `handle` while the editor is on the page. The cursor's place is kept while a picker has the keyboard. */
+function HandlePlugin({ handle }: { handle: RefObject<EditorHandle | null> }) {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    const mine: EditorHandle = {
+      insert(text) {
+        editor.update(() => {
+          let selection = $getSelection();
+          if (!$isRangeSelection(selection)) {
+            $getRoot().selectEnd();
+            selection = $getSelection();
+          }
+          if ($isRangeSelection(selection)) selection.insertText(text);
+        });
+      },
+      focus() {
+        editor.focus();
+      },
+    };
+    handle.current = mine;
+    return () => {
+      if (handle.current === mine) handle.current = null;
+    };
+  }, [editor, handle]);
+  return null;
+}
+
 export function PostEditor({
   initialText,
   onChange,
@@ -74,6 +108,7 @@ export function PostEditor({
   describedBy,
   autoFocus = false,
   linksOf,
+  handle,
 }: {
   /** The text the editor starts with. To replace the text from outside, give the editor a new `key`. */
   initialText: string;
@@ -86,6 +121,8 @@ export function PostEditor({
   autoFocus?: boolean;
   /** Where the words' links are, by the network they go to alone (X's count); else links with `https://`. */
   linksOf?: LinkSpans | undefined;
+  /** Filled with the ways a tool beside the words reaches them (the emoji button). */
+  handle?: RefObject<EditorHandle | null>;
 }) {
   const matchers = useMemo(() => (linksOf ? matchersFor(linksOf) : MATCHERS), [linksOf]);
   const report = useCallback(
@@ -135,6 +172,7 @@ export function PostEditor({
       <CharacterLimitPlugin charset="UTF-16" maxLength={limit} renderer={hidden} />
       {/* The cursor goes after the last character, so typing carries on where the person was. */}
       {autoFocus ? <AutoFocusPlugin defaultSelection="rootEnd" /> : null}
+      {handle ? <HandlePlugin handle={handle} /> : null}
     </LexicalComposer>
   );
 }
