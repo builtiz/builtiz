@@ -420,15 +420,16 @@ TikTok says "private" for an account only its approved followers see, as the Tik
 
 | Case | Words |
 |---|---|
-| Before leaving for TikTok's page | Until TikTok approves Builtiz, your TikTok account must be private and your posts are visible only to you. You make a post public in the TikTok app. |
-| Checking, after TikTok took the post | TikTok is still processing this post. It can take a few minutes to show on your profile. |
-| On hold: a choice TikTok no longer allows (`network_choice_changed`) | TikTok changed what this account can choose, and a choice in this post no longer fits. Nothing was posted. Choose again for TikTok, then schedule it again. · In a list: Choose again for TikTok |
-| On hold: a public account before the approval (`account_not_private`) | Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Nothing was posted. Make your account private in the TikTok app, then schedule it again. · In a list: Your TikTok account must be private |
+| Before leaving for TikTok's page | Until TikTok approves Builtiz, your TikTok account must be private. Your posts from Builtiz are visible only to you. You can change who sees a post in the TikTok app. |
+| Checking (TikTok took the post, or its answer was lost) | We don't know yet. We are checking with TikTok. TikTok can take a few minutes to process a post. |
+| On hold: a choice TikTok no longer allows, or none saved (`network_choice_changed`) | This post's TikTok choices don't fit what TikTok allows for this account now. Nothing was posted. Change its TikTok choices, then schedule it again. · In a list: Check TikTok choices |
+| On hold: a video longer than the account may post (`video_too_long`) | This video is longer than TikTok lets this account post. Nothing was posted. Use a shorter video, then schedule it again. · In a list: Video too long for TikTok |
+| On hold: a public account before the approval (`account_not_private`) | Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Nothing was posted. Turn on "Private account" in the TikTok app, then schedule it again. · In a list: Your TikTok account must be private |
 | On hold: TikTok's posts for now are used (`cannot_post_now`) | TikTok isn't taking more posts from this account for now. Nothing was posted. Pick a later time and schedule it again. · In a list: TikTok isn't taking posts now |
-| Failed: TikTok could not use the video (`video_refused`) | TikTok couldn't use the video in this post. Nothing was posted. Change the video, then schedule it again. |
-| Failed: TikTok could not fetch the files (`fetch_failed`) | TikTok couldn't fetch this post's files from Builtiz. Nothing was posted. Pick a time and schedule it again. |
-| A post with no video or image | TikTok needs a video or images. · Add a video or images, or leave TikTok out. |
-| A video with images, or two videos | TikTok takes one video or images, not both. · Choose the video or the images for TikTok. |
+| Failed: TikTok could not use a file (`video_refused`) | TikTok couldn't use a file in this post. Nothing was posted. Change the video or images, then schedule it again. |
+| Failed: TikTok could not get the files (`fetch_failed`) | TikTok couldn't get this post's video or images. Nothing was posted. Pick a time and schedule it again. |
+| A post with no video or image | TikTok needs a video or images. · Add a video or images, or leave TikTok out. · Tag: No video or images |
+| A video with images, or two videos | TikTok takes one video, or only images, in a post. · Choose one video or only images for TikTok. |
 
 ### Names, tags, bold and italic in the words (13 Dec 2026)
 

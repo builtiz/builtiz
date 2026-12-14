@@ -88,13 +88,13 @@ export function tiktokChoiceProblem(
   details: TikTokDetails | null,
   creator: TikTokCreator,
   post: { kind: 'video' | 'photos'; videoMs?: number | undefined; audited: boolean },
-): 'account_not_private' | 'network_choice_changed' | null {
+): 'account_not_private' | 'network_choice_changed' | 'video_too_long' | null {
   if (!post.audited && isPublicAccount(creator)) return 'account_not_private';
   if (!details) return 'network_choice_changed';
   if (!visibilitiesOffered(creator, post.audited).includes(details.visibility)) return 'network_choice_changed';
   if (details.allow_comments && creator.commentsOff) return 'network_choice_changed';
   if (post.kind === 'video' && ((details.allow_duet && creator.duetOff) || (details.allow_stitch && creator.stitchOff))) return 'network_choice_changed';
-  if (post.kind === 'video' && post.videoMs !== undefined && post.videoMs > creator.maxVideoSeconds * 1000) return 'network_choice_changed';
+  if (post.kind === 'video' && post.videoMs !== undefined && post.videoMs > creator.maxVideoSeconds * 1000) return 'video_too_long';
   // "Branded content visibility cannot be set to private."
   if (details.disclose_branded && details.visibility === 'SELF_ONLY') return 'network_choice_changed';
   return null;

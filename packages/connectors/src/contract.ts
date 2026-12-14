@@ -80,6 +80,8 @@ export const PROBLEMS = [
    * waits on hold until the person chooses again.
    */
   'network_choice_changed',
+  /** The post's video is longer than the network lets this account post (TikTok reads each account's own limit). Found before anything is sent: on hold. */
+  'video_too_long',
   /** The network takes posts from Builtiz only from a private account for now (TikTok before its audit), and this one is public. Found before anything is sent: on hold. */
   'account_not_private',
   /** The network says the account cannot post more for now (TikTok's daily posts). Found before anything is sent: on hold, for the person to try again. */
@@ -233,7 +235,7 @@ export type Outcome =
   | { kind: 'held'; problem: HeldProblem; detail: string };
 
 /** The problems a connector may answer as `held`. */
-export const HELD_PROBLEMS = ['network_choice_changed', 'account_not_private', 'cannot_post_now'] as const satisfies readonly Problem[];
+export const HELD_PROBLEMS = ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now'] as const satisfies readonly Problem[];
 export type HeldProblem = (typeof HELD_PROBLEMS)[number];
 
 /**

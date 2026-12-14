@@ -86,7 +86,7 @@ describe('what the person chose, against the account as TikTok describes it', ()
     expect(tiktokChoiceProblem({ ...chosen, allow_duet: true }, { ...privateAccount, duetOff: true }, video)).toBe('network_choice_changed');
     // Duet and Stitch are a video's only: a photo post ignores them.
     expect(tiktokChoiceProblem({ ...chosen, allow_duet: true }, { ...privateAccount, duetOff: true }, { kind: 'photos', audited: false })).toBeNull();
-    expect(tiktokChoiceProblem(chosen, privateAccount, { ...video, videoMs: 180_001 })).toBe('network_choice_changed');
+    expect(tiktokChoiceProblem(chosen, privateAccount, { ...video, videoMs: 180_001 })).toBe('video_too_long');
     expect(tiktokChoiceProblem(chosen, privateAccount, { ...video, videoMs: 180_000 })).toBeNull();
     // "Branded content visibility cannot be set to private."
     expect(tiktokChoiceProblem({ ...chosen, disclose_branded: true }, privateAccount, video)).toBe('network_choice_changed');
@@ -235,6 +235,16 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     expect(stand.calls.length).toBe(calls);
   });
 
+  it("a renewal TikTok refuses for Builtiz's own app (a wrong secret) ends nobody's sign-in", async () => {
+    const connection = await connect();
+    const wrong = tiktokConnector({ clientKey: stand.clientKey, clientSecret: 'not-the-secret', authUrl: stand.url, apiUrl: stand.url, audited: false });
+    const refused = await wrong.refresh(connection.account, connection.secrets, base()).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(SignInEnded);
+    // The person's refresh token still works with the right secret.
+    expect(await connector.refresh(connection.account, connection.secrets, base())).toBeTruthy();
+  });
+
   it('a video goes by address, once, as the person chose: then TikTok fetches it and says it is up', async () => {
     const connection = await connect();
     const outcome = await send(connection, [video()], { ...chosen, allow_comments: true, made_with_ai: true });
@@ -277,12 +287,20 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     expect(await connector.checkProcessing!(ctx, { postKey: (outcome as { postKey: string }).postKey, text: '', sentAfter: now })).toMatchObject({ failed: 'fetch_failed' });
   });
 
+  it("TikTok not saying the account's longest video is not a limit of 0: the most any account may post holds", async () => {
+    const connection = await connect();
+    stand.creator.maxVideoSeconds = 0;
+    expect(await send(connection, [video('video.mp4', 601_000)])).toMatchObject({ kind: 'held', problem: 'video_too_long' });
+    expect(await send(connection, [video('video.mp4', 300_000)])).toMatchObject({ kind: 'processing' });
+    stand.creator.maxVideoSeconds = 600;
+  });
+
   it('sends nothing when what the person chose is no longer allowed, or the account went public', async () => {
     const connection = await connect();
     stand.creator.duetOff = true;
     expect(await send(connection, [video()], { ...chosen, allow_duet: true })).toMatchObject({ kind: 'held', problem: 'network_choice_changed' });
     stand.creator.duetOff = false;
-    expect(await send(connection, [video('video.mp4', 601_000)])).toMatchObject({ kind: 'held', problem: 'network_choice_changed' });
+    expect(await send(connection, [video('video.mp4', 601_000)])).toMatchObject({ kind: 'held', problem: 'video_too_long' });
     expect(await send(connection, [video()], { visibility: 'SELF_ONLY' })).toMatchObject({ kind: 'held', problem: 'network_choice_changed' });
     stand.creator.private = false;
     expect(await send(connection, [video()])).toMatchObject({ kind: 'held', problem: 'account_not_private' });

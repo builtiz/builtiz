@@ -92,7 +92,7 @@ try {
   console.log(`Account: @${row.handle} (${row.id}).`);
   let secrets = await freshSecrets(db, networks, row);
   step('read the stored sign-in (renewed first if due)', Boolean(secrets?.accessToken && secrets.openId === row.networkAccountId));
-  if (!secrets?.accessToken) throw new Error('no sign-in is stored for this account');
+  if (!secrets?.accessToken) throw new Error('No sign-in is stored for this account.');
   note('permissions', secrets.scope || 'not said');
   note('the access token ends', when(Number(secrets.expiresAt)));
   note('the sign-in ends', when(Number(secrets.refreshExpiresAt)));
@@ -130,7 +130,7 @@ try {
   }
 
   const ctx: CallContext = { ...base, account: asNetworkAccount(row), secrets };
-  const text = `Builtiz live check ${new Date().toISOString()}. This test post is deleted soon.`;
+  const text = `Builtiz live check ${new Date().toISOString()}. A test post, visible only to you.`;
   const content = {
     text,
     media: [{ id: 'live-check', contentType: 'video/mp4', width: 1080, height: 1920, description: '', url: env.TIKTOK_VIDEO_URL!, durationMs: Number(env.TIKTOK_VIDEO_SECONDS ?? 5) * 1000 }],
@@ -138,9 +138,10 @@ try {
   };
   const prepared = await connector.prepare(ctx, content, undefined, connector.newPostKey());
   if ('kind' in prepared) {
-    step('prepare the post', false, said(prepared));
-    if (prepared.kind === 'held' && prepared.problem === 'account_not_private') console.log('      As expected for a public account before TikTok approves Builtiz. Nothing was posted.');
-    process.exit(1);
+    const expected = prepared.kind === 'held' && prepared.problem === 'account_not_private' && env.TIKTOK_AUDITED !== 'on';
+    step(expected ? 'a public account is held before the approval, as it should be' : 'prepare the post', expected, said(prepared));
+    console.log('      Nothing was posted.');
+    process.exit(expected ? 0 : 1);
   }
   step('prepare the post', true);
 

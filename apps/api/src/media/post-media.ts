@@ -26,7 +26,7 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
     case 'media_needed':
       return { reason: `${name} needs a video or images.`, more: `Add a video or images, or leave ${name} out.` };
     case 'images_and_video':
-      return { reason: `${name} takes one video or images, not both.`, more: `Choose the video or the images for ${name}.` };
+      return { reason: `${name} takes one video, or only images, in a post.`, more: `Choose one video or only images for ${name}.` };
     case 'too_many':
       return { reason: `${name} takes up to ${problem.max} images in a post. This one has ${problem.count}.`, more: `Choose the images for ${name}.` };
     case 'description_too_long': {

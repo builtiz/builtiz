@@ -162,7 +162,8 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     if (answer.status !== 200 || (codeOf(answer) !== 'ok' && codeOf(answer) !== '')) return { answer };
     const visibilities = (Array.isArray(data.privacy_level_options) ? data.privacy_level_options : []).filter((one): one is TikTokVisibility => (TIKTOK_VISIBILITIES as readonly unknown[]).includes(one));
     const avatar = typeof data.creator_avatar_url === 'string' && data.creator_avatar_url.startsWith('https://') && data.creator_avatar_url.length <= 2_000 ? data.creator_avatar_url : null;
-    const seconds = typeof data.max_video_post_duration_sec === 'number' && data.max_video_post_duration_sec > 0 ? data.max_video_post_duration_sec : 0;
+    // Not said: the most any account may post, never 0 (which would hold every video).
+    const seconds = typeof data.max_video_post_duration_sec === 'number' && data.max_video_post_duration_sec > 0 ? data.max_video_post_duration_sec : TIKTOK_RULES.video!.maxDurationMs / 1000;
     return {
       creator: {
         nickname: typeof data.creator_nickname === 'string' ? Array.from(data.creator_nickname.trim()).slice(0, 100).join('') : '',
@@ -308,7 +309,9 @@ export function tiktokConnector(config: TikTokConfig): Connector {
         return { secrets: tokens.secrets, signInEndsAt: new Date(tokens.endsAt) };
       }
       const code = codeOf(answer);
-      if (code === 'invalid_grant' || (code === 'invalid_client' && answer.status === 401)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
+      // Only a refresh token TikTok no longer takes ends the person's sign-in. A refused app (`invalid_client`: a wrong key or
+      // secret on this copy) is Builtiz's own setup: an error, so no one's account is marked for it.
+      if (code === 'invalid_grant') throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
       const expiresAt = Number(secrets.expiresAt);
       if ((answer.status === 429 || answer.status >= 500) && Number.isFinite(expiresAt) && expiresAt > now) throw new RenewalDeferred(`renewal ${detail(answer)}`);
       throw new Error(`renewal ${detail(answer)}`);

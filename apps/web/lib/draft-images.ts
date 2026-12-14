@@ -43,7 +43,7 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
     case 'media_needed':
       return `${name} needs a video or images.`;
     case 'images_and_video':
-      return `${name} takes one video or images, not both.`;
+      return `${name} takes one video, or only images, in a post.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
@@ -69,7 +69,7 @@ export function imageTag(problem: ImageProblem): string {
     case 'video_not_taken':
       return 'Video';
     case 'media_needed':
-      return 'Needs media';
+      return 'No video or images';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':

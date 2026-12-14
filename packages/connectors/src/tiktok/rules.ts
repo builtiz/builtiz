@@ -40,11 +40,14 @@ export const TIKTOK_RULES: NetworkRules = {
   imagesOrVideo: true,
   linkPreview: 'none',
   check: 'exact',
+  // Every refusal TikTok names (its error codes) comes before it takes the post, and only a taken post has TikTok's
+  // name to read it by: a refused try is never read for, so a retry or Schedule again is sent, not asked of the person.
+  refusesBeforeWriting: true,
   signIn: 'network-page',
   renewal: 'builtiz',
   // TikTok's fields (who can see it, interactions, disclosure) belong to one account.
   onePerPost: true,
-  beforeLeaving: 'Until TikTok approves Builtiz, your TikTok account must be private and your posts are visible only to you. You make a post public in the TikTok app.',
+  beforeLeaving: 'Until TikTok approves Builtiz, your TikTok account must be private. Your posts from Builtiz are visible only to you. You can change who sees a post in the TikTok app.',
   // TikTok's mark is black and white; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-12-14',

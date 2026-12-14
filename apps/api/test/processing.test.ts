@@ -1,4 +1,4 @@
-import { connectors as realConnectors } from '@builtiz/connectors';
+import { connectors as realConnectors, RULES } from '@builtiz/connectors';
 import { FakeConnector } from '@builtiz/connectors/testing';
 import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -26,7 +26,8 @@ let deps: PublisherDeps;
 let fake: FakeConnector;
 
 async function connected() {
-  fake = new FakeConnector('exact', { processing: true });
+  // TikTok's own word on its refusals: they come before it writes anything.
+  fake = new FakeConnector('exact', { processing: true, refusesBeforeWriting: RULES.tiktok.refusesBeforeWriting === true });
   const routed: Networks = {
     keys: readTokenKeys(TEST_TOKEN_KEYS),
     offered: ['bluesky'],
@@ -151,5 +152,30 @@ describe('a choice the network no longer allows', () => {
     expect(account!.status).toBe('connected');
     expect(fake.creates).toBe(0);
     expect((await tries(post.id)).every((one) => one.armedAt === null)).toBe(true);
+  });
+});
+
+describe('a refusal from the network that finishes posts later (TikTok: every refusal comes before it writes)', () => {
+  it('a create that waited for a limit is sent again, never asked of the person', async () => {
+    const row = await connected();
+    const post = await due(row);
+    fake.next('limited', 'processing');
+    expect(await publishPost(deps, post.id)).toBe('limited');
+    await handle.db.update(posts).set({ notBefore: null, publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, post.id));
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    expect(await read(post.id)).toMatchObject({ status: 'unconfirmed', postKey: expect.stringMatching(/^net-/), problem: null });
+  });
+
+  it('a post the network refused and the person schedules again goes out, never asked of the person', async () => {
+    const row = await connected();
+    const first = await due(row);
+    fake.next('refused');
+    expect(await publishPost(deps, first.id)).toBe('failed');
+    // Schedule again: the failed post is set aside, and a new one of the same draft and account takes its place.
+    await handle.db.update(posts).set({ status: 'canceled', canceledAt: new Date() }).where(eq(posts.id, first.id));
+    const [again] = await handle.db.insert(posts).values({ accountId: first.accountId, draftId: first.draftId, socialAccountId: row.id, network: 'bluesky', text: first.text, publishAt: new Date(Date.now() - 1_000) }).returning();
+    fake.next('processing');
+    expect(await publishPost(deps, again!.id)).toBe('unconfirmed');
+    expect(await read(again!.id)).toMatchObject({ status: 'unconfirmed', problem: null });
   });
 });
