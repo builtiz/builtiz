@@ -44,6 +44,12 @@ export interface ImageRules {
    * margin. A retry within it uses the saved upload again. Left out: the network states none, so every try uploads again.
    */
   keptSeconds?: number;
+  /**
+   * The network fetches each image from an address Builtiz gives (Threads), instead of taking the file in the call:
+   * the engine reads no file for it (one over `maxBytes` is fitted once to check it can be), and each image's `url`
+   * is set. The address answers only while the post is being sent.
+   */
+  byAddress?: true;
 }
 
 export interface NetworkRules {
@@ -66,6 +72,12 @@ export interface NetworkRules {
    * not scheduled to it. Each network adds its own, read from its documentation, when its images are built.
    */
   images?: ImageRules;
+  /**
+   * What the network takes of videos. Left out: Builtiz does not post videos there yet, and a post with a video is
+   * not scheduled to it (`video_not_taken`). Each network adds its own in its video slice (slice 4 of
+   * docs/research/2026-12-14-media-and-networks/plan.md).
+   */
+  video?: { maxBytes: number; maxDurationMs: number; minDurationMs: number };
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */

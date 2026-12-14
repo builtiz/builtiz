@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AttachedMedia, Media, MediaProblem } from '@builtiz/contracts';
+import { MEDIA_PROBLEMS, type AttachedMedia, type Media, type MediaProblem } from '@builtiz/contracts';
 import { capWords, createImageUploads, isImageFile, refusedWords, uploadTypeOf, type PickedFile, type Upload, type UploadDeps } from './image-uploads';
 
 class Problem extends Error {
@@ -26,7 +26,12 @@ function setup(overrides: Partial<UploadDeps> = {}) {
   let startHeld: (() => void) | boolean = false;
   let nextId = 1;
   let nextKey = 1;
-  const media = (id: string, state: Media['state']): Media => ({ id, kind: 'image', state, problem: state === 'refused' ? problems.get(names.get(id)!) ?? 'not_an_image' : null, url: state === 'ready' ? `/api/media/${id}/file` : null, contentType: state === 'ready' ? 'image/jpeg' : null, width: state === 'ready' ? 40 : null, height: state === 'ready' ? 30 : null, bytes: state === 'ready' ? 900 : null });
+  const videoIds = new Set<string>();
+  const waits: number[] = [];
+  const media = (id: string, state: Media['state']): Media => {
+    const video = videoIds.has(id);
+    return { id, kind: video ? 'video' : 'image', state, problem: state === 'refused' ? problems.get(names.get(id)!) ?? (video ? 'not_a_video' : 'not_an_image') : null, url: state === 'ready' ? `/api/media/${id}/file` : null, contentType: state === 'ready' ? (video ? 'video/mp4' : 'image/jpeg') : null, width: state === 'ready' ? 40 : null, height: state === 'ready' ? 30 : null, bytes: state === 'ready' ? 900 : null, ...(video ? { durationMs: state === 'ready' ? 12_000 : null } : {}) };
+  };
   const stateOf = (id: string) => checks.get(names.get(id)!)?.shift() ?? 'ready';
   const ready: AttachedMedia[] = [];
   const released: string[] = [];
@@ -36,7 +41,24 @@ function setup(overrides: Partial<UploadDeps> = {}) {
         calls.push(`start ${contentType} ${bytes}`);
         const id = `m${nextId++}`;
         if (startHeld) await new Promise<void>((resolve) => (startHeld = resolve));
+        if (contentType.startsWith('video/')) {
+          videoIds.add(id);
+          // Parts of 400 bytes, as the API would answer them.
+          const parts = Array.from({ length: Math.ceil(bytes / 400) }, (_, index) => ({ number: index + 1, start: index * 400, bytes: Math.min(400, bytes - index * 400), url: `https://storage.test/${id}?part=${index + 1}` }));
+          return { media: media(id, 'uploading'), uploadUrl: null, parts, contentType: contentType as never, expiresAt: '2026-12-13T00:00:00.000Z' };
+        }
         return { media: media(id, 'uploading'), uploadUrl: `https://storage.test/${id}`, contentType: contentType as never, expiresAt: '2026-12-13T00:00:00.000Z' };
+      },
+      async putParts(parts, picked, onProgress) {
+        const id = parts[0]!.url.split('/').pop()!.split('?')[0]!;
+        names.set(id, picked.name);
+        calls.push(`put ${picked.name} in ${parts.map((part) => part.bytes).join('+')}`);
+        if (fail.has(picked.name)) {
+          const status = fail.get(picked.name)!;
+          fail.delete(picked.name);
+          throw status === null ? new Error('no answer') : new Problem(status);
+        }
+        onProgress(1);
       },
       async put(uploadUrl, picked, _contentType, onProgress, signal) {
         const id = uploadUrl.split('/').pop()!;
@@ -52,8 +74,8 @@ function setup(overrides: Partial<UploadDeps> = {}) {
         if (held.has(picked.name)) await new Promise<void>((resolve) => held.set(picked.name, resolve));
         onProgress(1);
       },
-      async done(id) {
-        calls.push(`done ${names.get(id)}`);
+      async done(id, parts) {
+        calls.push(parts === undefined ? `done ${names.get(id)}` : `done ${names.get(id)} ${parts} parts`);
         return media(id, stateOf(id));
       },
       async read(id) {
@@ -65,7 +87,10 @@ function setup(overrides: Partial<UploadDeps> = {}) {
       },
     },
     statusOf: (problem) => (problem instanceof Problem ? problem.status : null),
-    wait: () => tick().then(() => undefined),
+    wait: (ms) => {
+      waits.push(ms);
+      return tick().then(() => undefined);
+    },
     online: () => online,
     newKey: () => `k${nextKey++}`,
     preview: (picked) => `blob:${picked.name}`,
@@ -87,6 +112,7 @@ function setup(overrides: Partial<UploadDeps> = {}) {
     ready,
     released,
     names,
+    waits,
     hold: (name: string) => void held.set(name, () => undefined),
     release: (name: string) => held.get(name)?.(),
     check: (name: string, states: Array<Media['state']>, problem?: MediaProblem) => {
@@ -281,7 +307,7 @@ describe('an image on its way to a draft', () => {
     const never = async (): Promise<never> => {
       throw new Error('not called');
     };
-    const t = setup({ api: { start: async () => Promise.reject(new Problem(429)), put: never, done: never, read: never, remove: async () => undefined } });
+    const t = setup({ api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
     t.uploads.add([file('a.jpg')], 10);
     await settle();
     expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true, problem: "a.jpg wasn't uploaded. Too many images are uploading. Try again when they finish." });
@@ -291,11 +317,11 @@ describe('an image on its way to a draft', () => {
     const never = async (): Promise<never> => {
       throw new Error('not called');
     };
-    const t = setup({ api: { start: async () => Promise.reject(new Problem(507)), put: never, done: never, read: never, remove: async () => undefined } });
+    const t = setup({ api: { start: async () => Promise.reject(new Problem(507)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
     t.uploads.add([file('a.jpg')], 10);
     await settle();
     const [tile] = t.uploads.snapshot();
-    expect(tile).toMatchObject({ state: 'refused', canRetry: false, problem: "a.jpg wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it." });
+    expect(tile).toMatchObject({ state: 'refused', canRetry: false, problem: "a.jpg wasn't added. Your account has 2,000 files or 5 GB, the most Builtiz keeps. Builtiz deletes a file 30 days after nothing uses it." });
   });
 
   it('sends a few files at once, and the next as each finishes', async () => {
@@ -334,6 +360,77 @@ describe('an image on its way to a draft', () => {
   });
 });
 
+describe('a video on its way to a draft', () => {
+  const video = (name: string, size = 1000, type = 'video/mp4') => file(name, type, size);
+
+  it('is sent in its parts, said done with how many, then asked about every 3 seconds until it is ready', async () => {
+    const t = setup({ videos: () => true });
+    t.check('clip.mp4', ['checking', 'checking', 'ready']);
+    expect(t.uploads.add([video('clip.mp4')], 10)).toBeNull();
+    await settle();
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'done clip.mp4 3 parts', 'read clip.mp4', 'read clip.mp4']);
+    expect(t.waits).toEqual([3000, 3000]);
+    expect(t.ready).toEqual([{ id: 'm1', kind: 'video', url: '/api/media/m1/file', description: '', contentType: 'video/mp4', width: 40, height: 30, bytes: 900, durationMs: 12_000 }]);
+  });
+
+  it('waits up to an hour for a video, far longer than for an image', async () => {
+    const t = setup({ videos: () => true, checkTries: 2, checkVideoTries: 4 });
+    t.check('clip.mp4', ['checking', 'checking', 'checking', 'checking', 'ready']);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    expect(t.ready).toHaveLength(1);
+  });
+
+  it('is not taken when this copy of Builtiz takes no videos: said as a type it does not take', async () => {
+    const t = setup();
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    expect(t.calls).toEqual([]);
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: false, problem: "clip.mp4 isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC." });
+  });
+
+  it('over 1 GB is refused before anything is sent; an image keeps its own 25 MB', async () => {
+    const t = setup({ videos: () => true });
+    t.uploads.add([video('big.mov', 1_000_000_001, 'video/quicktime'), video('ok.mov', 30_000_000, 'video/quicktime'), file('a.jpg', 'image/jpeg', 30_000_000)], 10);
+    await settle();
+    expect(t.uploads.snapshot().filter((one) => one.state === 'refused').map((one) => one.problem)).toEqual([
+      'big.mov is over 1 GB. Make it smaller or shorter and add it again.',
+      'a.jpg is over 25 MB. Make it smaller and add it again.',
+    ]);
+    expect(t.calls).toContain('start video/quicktime 30000000');
+  });
+
+  it('a video Builtiz refuses after its check is said in a sentence', async () => {
+    const t = setup({ videos: () => true });
+    t.check('long.mp4', ['refused'], 'video_too_long');
+    t.uploads.add([video('long.mp4')], 10);
+    await settle();
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', problem: 'long.mp4 is longer than 10 minutes. Make it shorter and add it again.' });
+  });
+
+  it('"Try again" after a lost connection deletes the upload that did not arrive before starting a new one', async () => {
+    const t = setup({ videos: () => true });
+    t.failPut('clip.mp4', 0);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true });
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'delete m1', 'start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'done clip.mp4 3 parts']);
+    expect(t.ready.map((one) => one.id)).toEqual(['m2']);
+  });
+
+  it('too many videos uploading at once is said as videos', async () => {
+    const never = async (): Promise<never> => {
+      throw new Error('not called');
+    };
+    const t = setup({ videos: () => true, api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
+    t.uploads.add([video('a.mp4')], 10);
+    await settle();
+    expect(t.uploads.snapshot()[0]).toMatchObject({ problem: "a.mp4 wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes." });
+  });
+});
+
 describe('what counts as an image', () => {
   it('reads the browser\'s type, and the name\'s ending when the browser says none', () => {
     expect(uploadTypeOf(file('a.JPG', ''))).toBe('image/jpeg');
@@ -345,8 +442,20 @@ describe('what counts as an image', () => {
     expect(isImageFile(file('notes.txt', 'text/plain'))).toBe(false);
   });
 
+  it('takes an MP4, MOV or WebM only when videos are on, by type or by the name\'s ending', () => {
+    expect(uploadTypeOf(file('a.mp4', 'video/mp4'))).toBeNull();
+    expect(isImageFile(file('a.mp4', 'video/mp4'))).toBe(false);
+    expect(uploadTypeOf(file('a.mp4', 'video/mp4'), true)).toBe('video/mp4');
+    expect(uploadTypeOf(file('a.MOV', ''), true)).toBe('video/quicktime');
+    expect(uploadTypeOf(file('a.m4v', 'video/x-m4v'), true)).toBe('video/mp4');
+    expect(uploadTypeOf(file('a.webm', 'video/webm'), true)).toBe('video/webm');
+    expect(uploadTypeOf(file('a.avi', 'video/x-msvideo'), true)).toBeNull();
+    expect(isImageFile(file('a.avi', 'video/x-msvideo'), true)).toBe(true);
+    expect(uploadTypeOf(file('a.mp4', 'text/plain'), true)).toBeNull();
+  });
+
   it('has a sentence for every reason Builtiz refuses a file', () => {
-    for (const problem of ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing'] as const) {
+    for (const problem of MEDIA_PROBLEMS) {
       expect(refusedWords('a.jpg', problem)).toMatch(/^.*a\.jpg.*\.$/);
     }
   });

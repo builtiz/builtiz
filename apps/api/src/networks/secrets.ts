@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /**
  * Encrypts what Builtiz holds to post as a person (the pass a network gave),
@@ -13,6 +13,19 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 export interface TokenKeys {
   encrypt(plain: string, boundTo: string): string;
   decrypt(stored: string, boundTo: string): string;
+  /**
+   * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
+   * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
+   * key, from a key of its own for each purpose (HKDF), so it never reveals or reuses the key that encrypts sign-ins.
+   */
+  sign(purpose: string, value: string): string;
+  /** Whether a mark was made for this purpose and value by any key still held, compared in constant time. */
+  verify(purpose: string, value: string, mark: string): boolean;
+}
+
+function markWith(key: Buffer, purpose: string, value: string): Buffer {
+  const own = Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), `builtiz mark: ${purpose}`, 32));
+  return createHmac('sha256', own).update(value).digest();
 }
 
 const KEY_ID = /^[a-z0-9_-]{1,32}$/i;
@@ -38,6 +51,15 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       cipher.setAAD(Buffer.from(boundTo));
       const text = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
       return [firstId, iv.toString('base64url'), text.toString('base64url'), cipher.getAuthTag().toString('base64url')].join('.');
+    },
+    sign(purpose, value) {
+      return markWith(firstKey, purpose, value).toString('base64url');
+    },
+    verify(purpose, value, mark) {
+      const given = Buffer.from(mark, 'base64url');
+      // Only a whole mark: base64url of 32 bytes is 43 characters, and nothing else reads as one.
+      if (given.length !== 32 || given.toString('base64url') !== mark) return false;
+      return [...keys.values()].some((key) => timingSafeEqual(markWith(key, purpose, value), given));
     },
     decrypt(stored, boundTo) {
       const [id, iv, text, tag, ...rest] = stored.split('.');

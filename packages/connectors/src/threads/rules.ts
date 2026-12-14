@@ -11,6 +11,7 @@ import type { NetworkRules } from '../rules-shape.js';
  * - **Links:** Threads builds the card for the first link itself, and refuses more than 5 different links.
  * - **Publishing:** a container first, then the publish; Meta asks for "about 30 seconds" between them. A lost reply
  *   is settled exactly by the container's own status, so the container's id is the post's key.
+ * - **Images:** see `images` below (read 14 Dec 2026).
  * - **Sign-in:** Threads' own page; a token lasts 60 days and Builtiz renews it quietly (it must be at least a day
  *   old). A private profile's permission ends 90 days after the person allowed it, and only they can renew it.
  */
@@ -62,7 +63,14 @@ export const THREADS_RULES: NetworkRules = {
   beforeLeaving: 'Builtiz reads only your newest Threads posts, to check that a post it sent arrived. If your profile is private, Threads asks you to sign in again every 90 days.',
   // A private profile's permission, which no renewal moves: the reminder before its end says 90 days.
   signInDays: 90,
+  // Read 14 Dec 2026 (posts, publishing reference, overview): "JPEG and PNG image types", at most 8 MB, aspect ratio
+  // at most 10:1, `alt_text` up to 1,000 characters, a carousel of 2 to 20. A GIF is no image here (only GIPHY's, on a
+  // text post). Threads fetches each image from an address (`byAddress`): Builtiz's own, answering only while the
+  // post is sent. A container lasts 24 hours, but only the post's own container is used again, never its items
+  // (reusing them under a new one is not documented), so nothing is kept (`keptSeconds`).
+  images: { max: 20, maxBytes: 8_000_000, descriptionMax: 1000, maxRatio: 10, gif: 'no', byAddress: true },
   // Meta asks for about 30 seconds between the container and the publish; a text container is usually ready at once.
+  // A carousel's items are waited for while it is prepared, on the images' own clock, so this wait stays as it is.
   publishWaitSeconds: 60,
   // No `removeAccessAt` yet: Meta's help names Settings, then "Website permissions"; its address is read in the live test.
   // Threads' mark is black; drawn in ink so it shows in a dark look too.
