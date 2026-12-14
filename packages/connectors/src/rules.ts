@@ -133,8 +133,13 @@ export function imagesFor<T extends RuledImage>(network: PostNetwork, images: re
   const rules = RULES[network].images;
   if (!rules) return [];
   const chosen = picked && picked.length > 0 ? images.filter((image) => picked.includes(image.id)) : images;
+  // A network that takes no video yet gets its images and every video, wherever the videos stand, so the check
+  // leaves it out (`video_not_taken`) instead of cutting a video off past the most images it takes.
+  if (!RULES[network].video && chosen.some(isVideo)) return [...chosen.filter((image) => !isVideo(image)).slice(0, rules.max), ...chosen.filter(isVideo)];
   return chosen.slice(0, rules.max);
 }
+
+const isVideo = (image: RuledImage): boolean => image.contentType.startsWith('video/');
 
 /** How one network takes a draft's images: the first ones it can take (also when nothing is chosen), the ticked ones, or none. */
 export type ImageChoice = { mode: 'first' } | { mode: 'chosen'; mediaIds: readonly string[] } | { mode: 'none' };
@@ -169,7 +174,7 @@ export type ImageProblem =
 export function imageProblems(network: PostNetwork, images: readonly RuledImage[], text: string): ImageProblem[] {
   if (images.length === 0) return [];
   // A video goes only where its network's video is built; until then it is never sent, as an image or otherwise.
-  if (images.some((image) => image.contentType.startsWith('video/')) && !RULES[network].video) return [{ kind: 'video_not_taken' }];
+  if (images.some(isVideo) && !RULES[network].video) return [{ kind: 'video_not_taken' }];
   const rules = RULES[network].images;
   if (!rules) return [{ kind: 'not_taken' }];
   const problems: ImageProblem[] = [];

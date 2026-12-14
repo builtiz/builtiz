@@ -1,5 +1,5 @@
 {
-  "id": "dd263580-6507-4175-986b-2c0094808dba",
+  "id": "28c78776-fb6a-43df-ac6b-5c3d5d624c52",
   "prevId": "e84ab46c-c6bc-4bb7-97e9-5d0b9761f009",
   "version": "7",
   "dialect": "postgresql",
@@ -3548,6 +3548,12 @@
         },
         "received_at": {
           "name": "received_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "convert_started_at": {
+          "name": "convert_started_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false

@@ -200,8 +200,12 @@ export function createStorage(config: StorageConfig) {
       const answer = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}`, { method: 'POST', body, headers: { 'content-type': 'application/xml' } });
       const done = await answer.text().catch(() => '');
       if (answer.status === 404 && /NoSuchUpload/.test(done)) return (await headOf(key)) ? 'done' : 'missing';
-      // A finish can answer 200 and still carry an error in its body.
-      if (!answer.ok || /<Error>/.test(done)) throw new StorageFailure(answer.status, 'finish parts');
+      // A finish can answer 200 and still carry an error in its body. Another finish of the same upload (a second
+      // "done" at the same moment) may have made the file meanwhile: then it is done, not a fault.
+      if (!answer.ok || /<Error>/.test(done)) {
+        if (await headOf(key)) return 'done';
+        throw new StorageFailure(answer.status, 'finish parts');
+      }
       return 'done';
     },
 

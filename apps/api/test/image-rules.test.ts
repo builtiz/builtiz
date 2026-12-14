@@ -113,6 +113,11 @@ describe('a video on a draft (the video base): no network posts one until its ow
     for (const network of NETWORKS) expect(imageProblems(network, imagesByChoice(network, [video], { mode: 'none' }), 'Words.')).toEqual([]);
   });
 
+  it('a video after as many images as the network takes still leaves it out, never cut off quietly', () => {
+    const four = ['a', 'b', 'c', 'd'].map((id) => image(id));
+    expect(imageProblems('bluesky', imagesByChoice('bluesky', [...four, video]), 'Words.')).toEqual([{ kind: 'video_not_taken' }]);
+  });
+
   it('a network choosing only the images takes them without the video', () => {
     const bluesky = imagesByChoice('bluesky', [photo, video], { mode: 'chosen', mediaIds: ['p'] });
     expect(bluesky.map((one) => one.id)).toEqual(['p']);

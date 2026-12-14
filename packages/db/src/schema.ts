@@ -669,6 +669,8 @@ export const media = pgTable(
     storageKey: text('storage_key'),
     /** When the browser said the upload was in storage and its check was queued. */
     receivedAt: timestamp('received_at', { withTimezone: true, precision: 3 }),
+    /** When the worker first began converting a video; empty for an image. A video still not ready 4 hours later is refused. */
+    convertStartedAt: timestamp('convert_started_at', { withTimezone: true, precision: 3 }),
     /** When the upload was checked and stored: from then on a draft can carry it. */
     uploadedAt: timestamp('uploaded_at', { withTimezone: true, precision: 3 }),
     /** Why the file was refused, as one of our own codes (`MEDIA_PROBLEMS` in packages/contracts). */

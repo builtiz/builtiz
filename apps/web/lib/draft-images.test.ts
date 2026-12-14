@@ -197,6 +197,13 @@ describe('a post that holds a video, on a network that takes no video yet', () =
     expect(imageProblemOn('bluesky', { ...held, mediaChoices: choices }, held.text)).toBeNull();
   });
 
+  it('a video among more images than the network takes: it posts the first images it takes, none of them lost to the video', () => {
+    const held = draft([video('v'), ...['a', 'b', 'c', 'd', 'e'].map((id) => image(id))]);
+    expect(imageProblemOn('bluesky', held, held.text)).toEqual({ kind: 'video_not_taken' });
+    const choices = withoutVideos(held, 'bluesky');
+    expect(imagesOn('bluesky', { ...held, mediaChoices: choices }).map((one) => one.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
   it('with only a video, the network posts the words alone', () => {
     expect(withoutVideos(draft([video('v')]), 'bluesky')).toEqual({ bluesky: { mode: 'none' } });
   });

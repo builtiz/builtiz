@@ -233,12 +233,16 @@ describe('checking a video on the worker', () => {
     expect([...files().keys()].filter((key) => key.startsWith('videos/'))).toHaveLength(0);
   });
 
-  it('a video whose every try failed is refused after 4 hours, never left getting ready until the sweep deletes it', async () => {
+  it('a video whose every try failed is refused 4 hours after its first run, never left getting ready until the sweep deletes it', async () => {
     const { started } = await sendVideo(me, standInVideo({ durationMs: 3000, width: 640, height: 360, failConvert: true }));
+    // Waiting in the queue does not count: hours after it arrived, a video not yet tried is still getting ready.
+    await handle.db.update(media).set({ receivedAt: sql`now() - interval '5 hours'` }).where(eq(media.id, started.media.id));
+    await sweepMedia({ db: handle.db, storage });
+    expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body.state).toBe('checking');
     await expect(checkVideo(deps(), started.media.id)).rejects.toThrow();
     await sweepMedia({ db: handle.db, storage });
     expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body.state).toBe('checking');
-    await handle.db.update(media).set({ receivedAt: sql`now() - interval '5 hours'` }).where(eq(media.id, started.media.id));
+    await handle.db.update(media).set({ convertStartedAt: sql`now() - interval '5 hours'` }).where(eq(media.id, started.media.id));
     await sweepMedia({ db: handle.db, storage });
     expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'video_too_slow' });
   });

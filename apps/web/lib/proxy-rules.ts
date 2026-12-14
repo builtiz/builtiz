@@ -471,8 +471,11 @@ export function notReachedLine(error: unknown): string {
   return late ? 'Builtiz did not answer in time. Try again in 1 minute.' : 'Builtiz is not answering right now. Try again in 1 minute.';
 }
 
-/** The most of a stored file one answer carries: small enough to pass well inside the host's 60 seconds. */
-export const RANGE_MAX_BYTES = 8 * 1024 * 1024;
+/**
+ * The most of a stored file one answer carries: inside the host's 4.5 MB for a function's answer, and well inside
+ * its 60 seconds.
+ */
+export const RANGE_MAX_BYTES = 4 * 1024 * 1024;
 /**
  * The range passed on for a stored file, or null for none. A player asks for `bytes=0-` and reads on as it plays;
  * answered whole, a long video would be cut at the host's time limit. So an open or large range is cut to

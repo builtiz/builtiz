@@ -28,7 +28,7 @@ export const UNUSED_DAYS = 30;
  * died in between leaves no file behind. The wait keeps the sweep away from a check still at work.
  */
 export const DELETION_WAIT_MINUTES = 15;
-/** After this long getting ready, a video is refused: longer than all of the video queue's tries together. */
+/** After this long since its first run, a video is refused: longer than all of the video queue's tries together. */
 export const VIDEO_GIVE_UP_HOURS = 4;
 /** How many files one sweep deletes or removes at most; the next sweep takes the rest. */
 const SWEEP_BATCH = 200;
@@ -341,12 +341,12 @@ export async function lockReadyMedia(tx: TxDatabase, accountId: string, ids: str
  * used for 30 days. Each goes by the same locked, conditional delete as a person's own.
  */
 export async function sweepMedia({ db, storage }: MediaDeps): Promise<{ unfinished: number; unused: number }> {
-  // A video the worker could not get ready in all its tries (3 runs of at most an hour, with waits between) is
-  // refused, so its tile says so instead of "getting it ready" until the row is deleted a day later.
+  // A video the worker could not get ready in all its tries (3 runs of at most an hour, with waits between), counted
+  // from its first run, is refused, so its tile says so instead of "getting it ready" until the row is deleted a day later.
   const stuck = await db
     .select({ id: media.id })
     .from(media)
-    .where(and(eq(media.kind, 'video'), isNull(media.uploadedAt), isNull(media.deletedAt), isNull(media.problem), lt(media.receivedAt, sql`now() - make_interval(hours => ${VIDEO_GIVE_UP_HOURS})`)))
+    .where(and(eq(media.kind, 'video'), isNull(media.uploadedAt), isNull(media.deletedAt), isNull(media.problem), lt(media.convertStartedAt, sql`now() - make_interval(hours => ${VIDEO_GIVE_UP_HOURS})`)))
     .limit(SWEEP_BATCH);
   for (const { id } of stuck) await refuse(db, storage, id, 'video_too_slow');
   const stale = await db

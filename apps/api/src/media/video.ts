@@ -41,6 +41,8 @@ export function videoRefusal(facts: VideoFacts | null): MediaProblem | null {
 export async function checkVideo({ db, storage, converter }: VideoDeps, id: string, signal?: AbortSignal): Promise<void> {
   const [row] = await db.select().from(media).where(eq(media.id, id));
   if (!row || row.kind !== 'video' || row.deletedAt || row.uploadedAt || row.problem || !row.receivedAt) return;
+  // The 4 hours a video may take count from its first run, not from its time waiting in the queue.
+  if (!row.convertStartedAt) await db.update(media).set({ convertStartedAt: sql`now()` }).where(and(eq(media.id, id), isNull(media.convertStartedAt)));
   const folder = await mkdtemp(join(tmpdir(), 'builtiz-video-'));
   try {
     const input = join(folder, 'upload');
