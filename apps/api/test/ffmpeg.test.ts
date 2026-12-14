@@ -1,0 +1,90 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ffmpegConverter, ffmpegReady } from '../src/media/ffmpeg.js';
+
+/**
+ * FFmpeg itself, on the files a person sends (the worker's image has it; so does CI). Each input is made here by
+ * FFmpeg, so the test needs nothing else. What is checked is what Builtiz promises: one H.264 and AAC MP4, upright,
+ * at most 1,920 px, and nothing kept but the picture and the sound, the place it was filmed included.
+ */
+
+let folder: string;
+const converter = ffmpegConverter();
+const at = (name: string) => join(folder, name);
+
+/** Makes a test clip with FFmpeg: `seconds` of a test picture and a tone, in the given codec and container. */
+function clip(name: string, options: { seconds?: number; size?: string; codec?: string; extra?: string[] } = {}): string {
+  const path = at(name);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=${options.size ?? '320x240'}:rate=30:duration=${options.seconds ?? 2}`, '-f', 'lavfi', '-i', `sine=frequency=440:duration=${options.seconds ?? 2}`, '-c:v', options.codec ?? 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', ...(options.extra ?? []), path]);
+  return path;
+}
+
+function described(path: string): { streams: Array<Record<string, unknown>>; format: { format_name: string; tags?: Record<string, string> } } {
+  return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=format_name:format_tags:stream=codec_type,codec_name,width,height,pix_fmt:stream_tags', '-of', 'json', path]).toString());
+}
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'builtiz-ffmpeg-'));
+});
+afterAll(() => rm(folder, { recursive: true, force: true }));
+
+describe('FFmpeg on the worker', () => {
+  it('is on this machine, with the H.264 encoder', async () => {
+    expect(await ffmpegReady()).toBe(true);
+  });
+
+  it('reads a video’s length and size', async () => {
+    const facts = await converter.probe(clip('a.mp4', { seconds: 3, size: '640x360' }));
+    expect(facts).toMatchObject({ width: 640, height: 360 });
+    expect(facts!.durationMs).toBeGreaterThanOrEqual(2900);
+    expect(facts!.durationMs).toBeLessThanOrEqual(3100);
+  });
+
+  it('refuses what is not a video, and a playlist dressed as an .mp4 that points at another file', async () => {
+    await writeFile(at('words.mp4'), 'just some words');
+    expect(await converter.probe(at('words.mp4'))).toBeNull();
+    await writeFile(at('list.mp4'), `#EXTM3U\n#EXTINF:2,\n${clip('target.mp4')}\n`);
+    expect(await converter.probe(at('list.mp4'))).toBeNull();
+    await expect(converter.convert(at('list.mp4'), at('list-out.mp4'), { durationMs: 2000, width: 320, height: 240 })).rejects.toThrow();
+  });
+
+  it('converts HEVC in a .mov to H.264 and AAC in an MP4, and keeps no place or other tags', async () => {
+    const input = clip('phone.mov', { codec: 'libx265', extra: ['-tag:v', 'hvc1', '-metadata', 'location=+37.7749-122.4194/', '-metadata', 'com.apple.quicktime.location.ISO6709=+37.7749-122.4194/', '-movflags', 'use_metadata_tags'] });
+    expect(JSON.stringify(described(input).format.tags ?? {})).toContain('37.7749');
+    const facts = await converter.convert(input, at('phone-out.mp4'), (await converter.probe(input))!);
+    expect(facts).toMatchObject({ width: 320, height: 240 });
+    const out = described(at('phone-out.mp4'));
+    expect(out.format.format_name).toContain('mp4');
+    expect(out.streams.map((stream) => [stream.codec_type, stream.codec_name])).toEqual([
+      ['video', 'h264'],
+      ['audio', 'aac'],
+    ]);
+    expect(JSON.stringify(out)).not.toContain('37.7749');
+  });
+
+  it('copies a video that is already H.264 and AAC, without its tags', async () => {
+    const input = clip('ready.mp4', { extra: ['-metadata', 'location=+48.8566+002.3522/', '-metadata', 'title=My trip'] });
+    const started = Date.now();
+    await converter.convert(input, at('ready-out.mp4'), (await converter.probe(input))!);
+    expect(Date.now() - started).toBeLessThan(5000);
+    const out = JSON.stringify(described(at('ready-out.mp4')));
+    expect(out).not.toContain('48.8566');
+    expect(out).not.toContain('My trip');
+  });
+
+  it('makes a large video at most 1,920 px on its longest side, keeping its shape', async () => {
+    const input = clip('tall.mp4', { seconds: 1, size: '1440x2560' });
+    const facts = await converter.convert(input, at('tall-out.mp4'), (await converter.probe(input))!);
+    expect(facts).toMatchObject({ width: 1080, height: 1920 });
+  });
+
+  it('stops when the run is stopped', async () => {
+    const input = clip('long.mov', { seconds: 20, size: '1280x720', codec: 'libx265', extra: ['-tag:v', 'hvc1'] });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 300);
+    await expect(converter.convert(input, at('long-out.mp4'), (await converter.probe(input))!, stop.signal)).rejects.toThrow(/killed/);
+  });
+});

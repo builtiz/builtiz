@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { IMAGE_UPLOAD_MAX_BYTES, type Media, type MediaProblem, type MediaUpload, type UploadContentType } from '@builtiz/contracts';
+import { IMAGE_UPLOAD_MAX_BYTES, VIDEO_PART_BYTES, VIDEO_UPLOAD_CONTENT_TYPES, VIDEO_UPLOAD_MAX_BYTES, type Media, type MediaProblem, type MediaUpload, type UploadContentType, type UploadPart, type VideoUploadContentType } from '@builtiz/contracts';
 import { inTransaction, media, storageDeletions, type Database, type MediaRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
@@ -16,6 +16,8 @@ type Reader = Database | TxDatabase;
 
 /** How long the browser has to send the file to the address it was given. */
 export const UPLOAD_SECONDS = 15 * 60;
+/** A video is larger, and a phone's connection slower: its parts' addresses last 6 hours, inside the day the sweep allows. */
+export const VIDEO_UPLOAD_SECONDS = 6 * 3600;
 /** An upload never finished, or never checked, is removed after this long. */
 export const UNFINISHED_HOURS = 24;
 /** A ready file nothing has used for this long is removed (Register 13 Dec 2026, 14). */
@@ -59,7 +61,16 @@ export function toMedia(row: MediaRow): Media {
     width: ready ? row.width : null,
     height: ready ? row.height : null,
     bytes: ready ? row.bytes : null,
+    ...(row.kind === 'video' ? { durationMs: ready ? row.durationMs : null } : {}),
   };
+}
+
+export const isVideoType = (contentType: string): contentType is VideoUploadContentType => (VIDEO_UPLOAD_CONTENT_TYPES as readonly string[]).includes(contentType);
+
+/** The parts of a video of `bytes` bytes: each `partBytes` long but the last (R2 asks for parts of one size). */
+export function partsOf(bytes: number, partBytes = VIDEO_PART_BYTES): Array<{ number: number; start: number; bytes: number }> {
+  const count = Math.max(1, Math.ceil(bytes / partBytes));
+  return Array.from({ length: count }, (_, index) => ({ number: index + 1, start: index * partBytes, bytes: Math.min(partBytes, bytes - index * partBytes) }));
 }
 
 export async function readMedia(db: Reader, accountId: string, id: string): Promise<Media | undefined> {
@@ -85,7 +96,8 @@ export const STORED_BYTES_MAX = 5_000_000_000;
  * are never used; the sweep clears unfinished ones after a day. The account's row is locked for the count, so
  * requests sent at once cannot each see room.
  */
-export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType, bytes: number): Promise<MediaUpload | 'too_many' | 'full'> {
+export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType | VideoUploadContentType, bytes: number, partBytes = VIDEO_PART_BYTES): Promise<MediaUpload | 'too_many' | 'full'> {
+  const video = isVideoType(contentType);
   const row = await inTransaction(db, async ({ db: tx }) => {
     await tx.execute(sql`select 1 from accounts where id = ${accountId} for update`);
     const [counts] = await tx
@@ -98,14 +110,23 @@ export async function startUpload(db: Database, storage: Storage, accountId: str
       .where(and(eq(media.accountId, accountId), isNull(media.deletedAt), isNull(media.problem)));
     if ((counts?.kept ?? 0) >= STORED_IMAGES_MAX || Number(counts?.bytes ?? 0) + bytes > STORED_BYTES_MAX) return 'full' as const;
     if ((counts?.open ?? 0) >= OPEN_UPLOADS_MAX) return undefined;
-    const [created] = await tx.insert(media).values({ accountId, kind: 'image' }).returning();
+    const [created] = await tx.insert(media).values({ accountId, kind: video ? 'video' : 'image' }).returning();
     if (!created) throw new Error('Insert returned no row.');
     return created;
   });
   if (row === 'full') return 'full';
   if (!row) return 'too_many';
+  if (video) {
+    // The upload in parts is started after the row exists: a start that fails leaves an open row the sweep removes.
+    const uploadId = await storage.startParts(uploadKey(row.id), contentType);
+    await db.update(media).set({ uploadId }).where(eq(media.id, row.id));
+    const parts = partsOf(bytes, partBytes);
+    const urls = await storage.partUrls(uploadKey(row.id), uploadId, parts.map((part) => part.bytes), VIDEO_UPLOAD_SECONDS);
+    const sent: UploadPart[] = parts.map((part, index) => ({ ...part, url: urls[index]! }));
+    return { media: toMedia(row), uploadUrl: null, parts: sent, contentType, expiresAt: new Date(Date.now() + VIDEO_UPLOAD_SECONDS * 1000).toISOString() };
+  }
   const uploadUrl = await storage.uploadUrl(uploadKey(row.id), contentType, bytes, UPLOAD_SECONDS);
-  return { media: toMedia(row), uploadUrl, contentType, expiresAt: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
+  return { media: toMedia(row), uploadUrl, contentType: contentType as UploadContentType, expiresAt: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
 }
 
 export type DoneResult = { kind: 'done'; media: Media } | { kind: 'not_found' } | { kind: 'not_arrived' };
@@ -115,13 +136,19 @@ export type DoneResult = { kind: 'done'; media: Media } | { kind: 'not_found' } 
  * limit is refused and removed without being read. Otherwise the check is queued, once: saying "done" again answers
  * the file as it is.
  */
-export async function uploadDone(db: Database, storage: Storage, queue: Pick<Queue, 'scheduleMediaConvert'>, accountId: string, id: string): Promise<DoneResult> {
+export async function uploadDone(db: Database, storage: Storage, queue: Pick<Queue, 'scheduleMediaConvert' | 'scheduleVideoConvert'>, accountId: string, id: string, parts?: number): Promise<DoneResult> {
   const [row] = await db.select().from(media).where(ownMedia(accountId, id));
   if (!row) return { kind: 'not_found' };
   if (row.receivedAt || row.uploadedAt || row.problem) return { kind: 'done', media: toMedia(row) };
+  const video = row.kind === 'video';
+  // A video: storage makes the file from the parts that arrived. Said twice at once, both finishes answer "done".
+  if (video && row.uploadId) {
+    if ((await storage.finishParts(uploadKey(id), row.uploadId, parts ?? 1)) === 'missing') return { kind: 'not_arrived' };
+    await db.update(media).set({ uploadId: null }).where(and(eq(media.id, id), eq(media.uploadId, row.uploadId)));
+  }
   const object = await storage.head(uploadKey(id));
   if (!object) return { kind: 'not_arrived' };
-  if (object.bytes > IMAGE_UPLOAD_MAX_BYTES) {
+  if (object.bytes > (video ? VIDEO_UPLOAD_MAX_BYTES : IMAGE_UPLOAD_MAX_BYTES)) {
     await refuse(db, storage, id, 'too_large');
   } else {
     await inTransaction(db, async ({ db: tx, executor }) => {
@@ -131,7 +158,7 @@ export async function uploadDone(db: Database, storage: Storage, queue: Pick<Que
         .where(and(ownMedia(accountId, id), isNull(media.receivedAt), isNull(media.problem)))
         .returning({ id: media.id });
       // Said twice at once: the first one queued the check.
-      if (marked.length > 0) await queue.scheduleMediaConvert(id, executor);
+      if (marked.length > 0) await (video ? queue.scheduleVideoConvert(id, executor) : queue.scheduleMediaConvert(id, executor));
     });
   }
   const after = await readMedia(db, accountId, id);
@@ -139,7 +166,7 @@ export async function uploadDone(db: Database, storage: Storage, queue: Pick<Que
 }
 
 /** Marks a file refused, only while it is still unchecked, and removes its upload. */
-async function refuse(db: Database, storage: Storage, id: string, problem: MediaProblem): Promise<void> {
+export async function refuse(db: Database, storage: Storage, id: string, problem: MediaProblem): Promise<void> {
   await db
     .update(media)
     .set({ problem, receivedAt: sql`coalesce(${media.receivedAt}, now())` })
@@ -282,7 +309,7 @@ export async function lockReadyMedia(tx: TxDatabase, accountId: string, ids: str
  * The sweep's part for files: uploads never finished or never checked after a day, and ready files nothing has
  * used for 30 days. Each goes by the same locked, conditional delete as a person's own.
  */
-export async function sweepMedia({ db }: MediaDeps): Promise<{ unfinished: number; unused: number }> {
+export async function sweepMedia({ db, storage }: MediaDeps): Promise<{ unfinished: number; unused: number }> {
   const stale = await db
     .select({ id: media.id })
     .from(media)
@@ -305,7 +332,30 @@ export async function sweepMedia({ db }: MediaDeps): Promise<{ unfinished: numbe
     const result = await inTransaction(db, async ({ db: tx }) => deleteIf(tx, and(eq(media.id, id), isNull(media.deletedAt)), notUsedLately));
     if (result === 'deleted') unused += 1;
   }
+  await stopOpenParts({ db, storage });
   return { unfinished, unused };
+}
+
+/**
+ * Video uploads in parts whose file was deleted (by the person, or by the sweep a day after it was started) are
+ * stopped in storage, so their parts are not kept. One storage could not stop stays for the next sweep; storage
+ * itself also drops unfinished uploads after a while (R2: 7 days).
+ */
+async function stopOpenParts({ db, storage }: MediaDeps): Promise<void> {
+  const open = await db
+    .select({ id: media.id, uploadId: media.uploadId })
+    .from(media)
+    .where(and(isNotNull(media.deletedAt), isNotNull(media.uploadId)))
+    .limit(SWEEP_BATCH);
+  for (const row of open) {
+    try {
+      await storage.stopParts(uploadKey(row.id), row.uploadId!);
+    } catch (error) {
+      console.error(`[media] an unfinished video upload could not be stopped and stays for the next sweep: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      continue;
+    }
+    await db.update(media).set({ uploadId: null }).where(and(eq(media.id, row.id), eq(media.uploadId, row.uploadId!)));
+  }
 }
 
 /**

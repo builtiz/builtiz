@@ -57,6 +57,8 @@ export interface Networks {
   billing?: Billing | undefined;
   /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */
   storage?: Storage | null | undefined;
+  /** VIDEO_OFFERED "on": people can add videos (with storage set up). Off: uploads take images only; a video already kept stays. */
+  video?: boolean;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;

@@ -627,7 +627,7 @@ export const draftSocialAccounts = pgTable(
   ],
 ).enableRLS();
 
-/** What a stored file is. `video` comes with the video base; nothing reads it yet. */
+/** What a stored file is: an image, or a video (the video base, 14 Dec 2026). */
 export const MEDIA_KINDS = ['image', 'video'] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
@@ -656,6 +656,13 @@ export const media = pgTable(
     bytes: bigint('bytes', { mode: 'number' }),
     width: integer('width'),
     height: integer('height'),
+    /** A video's length in milliseconds, read from the stored file. Empty for an image. */
+    durationMs: integer('duration_ms'),
+    /**
+     * A video goes to storage in parts: storage's id for that upload while it is open, so Builtiz can finish it with
+     * the parts that arrived, or stop it. Empty for an image, and once the upload is finished or stopped.
+     */
+    uploadId: text('upload_id'),
     /** Storage's own mark for the stored file's bytes. The worker compares it before a post sends the file. */
     etag: text('etag'),
     /** Where the stored file is. Empty until the upload was checked. */
@@ -677,6 +684,8 @@ export const media = pgTable(
     // The sweep: uploads never finished, and files not deleted yet, oldest first.
     index('media_open_idx').on(t.createdAt).where(sql`${t.uploadedAt} is null and ${t.deletedAt} is null`),
     index('media_kept_idx').on(t.uploadedAt).where(sql`${t.uploadedAt} is not null and ${t.deletedAt} is null`),
+    // The sweep: video uploads in parts still open in storage (few at any time).
+    index('media_open_parts_idx').on(t.id).where(sql`${t.uploadId} is not null`),
     // The nightly copy: kept files not yet in the backup bucket, oldest first.
     index('media_not_backed_up_idx')
       .on(t.uploadedAt, t.id)

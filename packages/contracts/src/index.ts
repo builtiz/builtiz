@@ -45,6 +45,8 @@ export interface AttachedMedia {
   width: number;
   height: number;
   bytes: number;
+  /** A video's length in milliseconds; absent for an image. */
+  durationMs?: number;
 }
 
 /**
@@ -62,13 +64,34 @@ export const MEDIA_STATES = ['uploading', 'checking', 'ready', 'refused'] as con
 export type MediaState = (typeof MEDIA_STATES)[number];
 
 /** Why a file was refused. The web app has a sentence for each (docs/ui-copy.md). */
-export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing'] as const;
+export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing', 'not_a_video', 'video_too_long', 'video_too_short'] as const;
 export type MediaProblem = (typeof MEDIA_PROBLEMS)[number];
 
 /** The types a browser may upload. What Builtiz stores is a JPEG, a PNG or a GIF. */
 export const UPLOAD_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'] as const;
 export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
 export const IMAGE_UPLOAD_MAX_BYTES = 25_000_000;
+
+/**
+ * Videos a browser may upload (the video base, docs/research/2026-12-14-media-and-networks/7-video-base.md). What is
+ * stored is always one MP4 (H.264 and AAC), converted by the worker; the upload itself is removed once checked.
+ */
+export const VIDEO_UPLOAD_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'] as const;
+export type VideoUploadContentType = (typeof VIDEO_UPLOAD_CONTENT_TYPES)[number];
+/** The largest video upload Builtiz takes, and the longest and shortest video it keeps. */
+export const VIDEO_UPLOAD_MAX_BYTES = 1_000_000_000;
+export const VIDEO_MAX_DURATION_MS = 10 * 60_000;
+export const VIDEO_MIN_DURATION_MS = 1000;
+/** The size of each part of a video upload but the last (R2: all the same size, at least 5 MiB). */
+export const VIDEO_PART_BYTES = 16 * 1024 * 1024;
+
+/** One part of a video upload: where the browser PUTs exactly `bytes` bytes of the file, starting at `start`. */
+export interface UploadPart {
+  number: number;
+  start: number;
+  bytes: number;
+  url: string;
+}
 
 /** One uploaded file as the API answers it. The stored file's facts are null until it is ready. */
 export interface Media {
@@ -81,18 +104,25 @@ export interface Media {
   width: number | null;
   height: number | null;
   bytes: number | null;
+  /** A video's length in milliseconds, once it is ready; null for an image. */
+  durationMs?: number | null;
 }
 
-/** The answer to starting an upload: where the browser PUTs the file, with exactly this content type, before `expiresAt`. */
+/**
+ * The answer to starting an upload, before `expiresAt`. An image: one address (`uploadUrl`) to PUT the whole file
+ * to, with exactly this content type. A video: one address per part (`parts`), each for its exact bytes; the
+ * browser then says it is done, and Builtiz finishes the upload with the parts storage holds.
+ */
 export interface MediaUpload {
   media: Media;
-  uploadUrl: string;
-  contentType: UploadContentType;
+  uploadUrl: string | null;
+  parts?: UploadPart[];
+  contentType: UploadContentType | VideoUploadContentType;
   expiresAt: string;
 }
 
 export function isAttachedMedia(value: unknown): value is AttachedMedia {
-  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number';
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number' && (value.durationMs === undefined || typeof value.durationMs === 'number');
 }
 
 export function isMediaChoices(value: unknown): value is MediaChoices {
@@ -106,11 +136,19 @@ export function isMediaChoices(value: unknown): value is MediaChoices {
 
 export function isMedia(value: unknown): value is Media {
   const optional = (field: unknown, type: 'string' | 'number') => field === null || typeof field === type;
-  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number');
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number') && (value.durationMs === undefined || optional(value.durationMs, 'number'));
 }
 
+const isUploadPart = (value: unknown): value is UploadPart => isRecord(value) && typeof value.number === 'number' && typeof value.start === 'number' && typeof value.bytes === 'number' && isText(value.url);
+
 export function isMediaUpload(value: unknown): value is MediaUpload {
-  return isRecord(value) && isMedia(value.media) && isText(value.uploadUrl) && isOneOf(UPLOAD_CONTENT_TYPES, value.contentType) && isText(value.expiresAt);
+  return (
+    isRecord(value) &&
+    isMedia(value.media) &&
+    (isText(value.uploadUrl) || (value.uploadUrl === null && Array.isArray(value.parts) && value.parts.length > 0 && value.parts.every(isUploadPart))) &&
+    (isOneOf(UPLOAD_CONTENT_TYPES, value.contentType) || isOneOf(VIDEO_UPLOAD_CONTENT_TYPES, value.contentType)) &&
+    isText(value.expiresAt)
+  );
 }
 
 /** A draft's own words per network. A network missing here posts the shared words. */
@@ -333,6 +371,8 @@ export interface SocialAccounts {
   counted: SocialNetwork[];
   /** True on a copy of Builtiz set up to keep images (its storage values). Missing: it runs text only, and the composer offers no images. */
   images?: boolean;
+  /** Set when videos can be added too (storage, and VIDEO_OFFERED on). */
+  videos?: boolean;
 }
 
 /** The answer to Connect and Reconnect. */
@@ -588,7 +628,7 @@ export function isSocialAccounts(value: unknown): value is SocialAccounts {
   if (!isRecord(value)) return false;
   // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
   if (value.counted === undefined) value.counted = [];
-  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean');
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean') && (value.videos === undefined || typeof value.videos === 'boolean');
 }
 
 export function isConnected(value: unknown): value is Connected {
