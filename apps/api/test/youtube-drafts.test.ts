@@ -53,6 +53,18 @@ describe('YouTube details on a draft, and at Schedule', () => {
     expect(cleared.body.networkDetails).toEqual({});
   });
 
+  it("another person can neither read nor change a draft's details", async () => {
+    const me = await api.person();
+    const other = await api.person();
+    const { video } = await channelAndVideo(me);
+    const draft = await draftWithVideo(me, video.id);
+    const saved = await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, networkDetails: { youtube: { videoTitle: 'Mine' } } }).expect(200);
+    const read = await other.agent.get(`/api/drafts/${draft.id}`).expect(404);
+    expect(JSON.stringify(read.body)).not.toContain('Mine');
+    await other.agent.patch(`/api/drafts/${draft.id}`).send({ revision: saved.body.revision, networkDetails: { youtube: { videoTitle: 'Theirs' } } }).expect(404);
+    expect((await me.agent.get(`/api/drafts/${draft.id}`).expect(200)).body.networkDetails).toEqual({ youtube: { videoTitle: 'Mine' } });
+  });
+
   it('refuses details it cannot read, in words, and saves nothing', async () => {
     const me = await api.person();
     const { video } = await channelAndVideo(me);
