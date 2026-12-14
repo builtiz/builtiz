@@ -9,7 +9,7 @@ import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, onAlsoChanged, updateDraftPosts } from './posts-api';
 import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver } from './draft-saver';
-import { cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
+import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { goTo } from './go-to';
 import { offerUndo } from './undo-offers';
@@ -18,7 +18,7 @@ import { whenPostGone, whenPostsSeen } from './posts-seen';
 import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { takenOffWords } from './post-targets';
-import { postChanged, postRemoved, rowOf } from './posts-store';
+import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
@@ -26,11 +26,28 @@ import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAll
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
-import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
+import { flushOpenDraft, openDraftId, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const ALSO_HELD = 'also-held';
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
+
+/**
+ * A press the API refused may still have changed the post it was pressed on: a Mastodon post that failed as not found
+ * is handed to the person when Mastodon cannot be read (it leaves Failed and asks under Scheduled). So after a
+ * refusal the lists on screen and the open draft's posts are read again, behind what is shown; the refusal is
+ * passed on as it was.
+ */
+function rereadWhenRefused<T>(call: Promise<T>, owner: string | null): Promise<T> {
+  return call.catch((problem: unknown) => {
+    if (problem instanceof ApiRefusal && stillTheirs(owner)) {
+      refreshPostLists();
+      const open = openDraftId();
+      if (open) void readDraft(open, owner).then((draft) => stillTheirs(owner) && setOpenDraftPosts(open, draft.posts)).catch(() => undefined);
+    }
+    throw problem;
+  });
+}
 
 /**
  * The schedule actions (lib/schedule-actions.ts) joined to the API, the lists on screen and the toasts. Every
@@ -39,9 +56,9 @@ const NOT_YOURS = 'You are signed in to another account now. Nothing was changed
  */
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    schedule: (draftId: string, input: ScheduleInput) => schedulePost(draftId, input, owner),
+    schedule: (draftId: string, input: ScheduleInput) => rereadWhenRefused(schedulePost(draftId, input, owner), owner),
     changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
-    cancel: (postId: string) => cancelPost(postId, owner),
+    cancel: (postId: string) => rereadWhenRefused(cancelPost(postId, owner), owner),
     restore: (postId: string) => restorePost(postId, owner),
   });
   return {
@@ -59,7 +76,7 @@ export function actionsFor(owner: string | null): ActionDeps {
 export function wholePostActionsFor(owner: string | null): WholePostDeps {
   const deps = actionsFor(owner);
   const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    cancelDraft: (draftId: string) => cancelDraft(draftId, owner),
+    cancelDraft: (draftId: string) => rereadWhenRefused(cancelDraft(draftId, owner), owner),
     updateDraft: (draftId: string, revision: number) => updateDraftPosts(draftId, revision, owner),
   });
   return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };

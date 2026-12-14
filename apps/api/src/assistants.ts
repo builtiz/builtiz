@@ -123,12 +123,25 @@ export async function liveAssistant(db: Database, userId: string, clientId: stri
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
   if (!row) return undefined;
   if (row.disconnectedSecond !== null && (typeof issuedAt !== 'number' || issuedAt <= Number(row.disconnectedSecond) + TOKEN_CLOCK_SLACK_SECONDS)) return undefined;
-  if (row.connectedAt === null && madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
+  // Whether or not the row is marked connected (review, 13 Dec): a key from an earlier Allow whose row is gone has no
+  // disconnect to be compared with, and would work again once the new connection's own key had marked the row.
+  if (madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
   await db
     .update(assistants)
     .set({ lastUsedAt: sql`now()` })
     .where(and(eq(assistants.id, row.id), sql`(${assistants.lastUsedAt} is null or ${assistants.lastUsedAt} < now() - interval '1 hour')`));
   return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost, connected: row.connectedAt !== null };
+}
+
+/** Whether an assistant of this app is on the person's account now, connected or still collecting its first key. */
+export async function hasLiveAssistant(db: Database, userId: string, clientId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: assistants.id })
+    .from(assistants)
+    .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
+    .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)))
+    .limit(1);
+  return row !== undefined;
 }
 
 /** What `markConnected` needs to tell the person: the mailer, and where Settings is. */
@@ -389,6 +402,19 @@ export async function allowAssistant(
         .values({ accountId: input.accountId, userId: input.userId, clientId: input.client.clientId, name: input.client.name, clientAddress: input.client.address, canPost: input.canPost })
         .returning({ id: assistants.id });
       id = made!.id;
+      // A new connection starts with no refresh token of an earlier one (review, 13 Dec): a renewal in flight at the
+      // Disconnect can write its next token after the Disconnect revoked the rest, and that token would come back to
+      // life here. Deleted, the revoked ones too, never marked: the library reads a revoked token sent again as a
+      // stolen one and deletes every token of that person and app, the new connection's with them. This Allow's own
+      // tokens are made after it, when the app collects its code.
+      await tx
+        .delete(authOauthRefreshTokens)
+        .where(
+          and(
+            eq(authOauthRefreshTokens.clientId, input.client.clientId),
+            inArray(authOauthRefreshTokens.userId, tx.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, input.accountId))),
+          ),
+        );
     }
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     // The screen's email box is the account's setting, kept with the yes or not at all.
