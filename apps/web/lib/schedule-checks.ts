@@ -19,6 +19,11 @@ export function placesToCheck(
   return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
 }
 
+/** Whether the person's plan left the account out (its posts, its posts with links, or no X on it), not the account's own count. */
+export function leftOutByPlan(leftOut: PlaceCheck['leftOut']): boolean {
+  return leftOut !== null && (leftOut.problem === 'plan_used' || leftOut.problem === 'needs_plan' || (leftOut.problem === 'allowance_used' && leftOut.planCount === true));
+}
+
 /**
  * Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. With
  * the person's zone, it says when posts come back in their own time: X counts its days in UTC, and a month is the
@@ -66,12 +71,18 @@ function said(
   if (leftOut.problem === 'plan_used') {
     const what = network === 'x' ? `${name} posts` : 'posts';
     const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
-    if (from) return { fact: `Your plan has no ${what} left from ${from} to ${until}, so ${outcome}.`, action: 'Choose an earlier or later time.' };
-    if (until) return { fact: `Your plan has no ${what} left until ${until}, so ${outcome}.`, action: 'Choose a later time.' };
-    return { fact: `Your plan's ${what} for this post's month are used, so ${outcome}.`, action: 'Choose a later time.' };
+    if (from) return { fact: `Your plan does not cover more ${what} from ${from} to ${until}, so ${outcome}.`, action: 'Choose an earlier or later time.' };
+    if (until) return { fact: `Your plan does not cover more ${what} until ${until}, so ${outcome}.`, action: 'Choose a later time.' };
+    return { fact: `Your plan does not cover more ${what} in this post's month, so ${outcome}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
     const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
+    if (leftOut.planCount) {
+      const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
+      if (from) return { fact: `Your plan does not cover more ${name} posts with links from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
+      if (until) return { fact: `Your plan does not cover more ${name} posts with links until ${until}, so ${outcome}.`, action: `${without}, or choose a later time.` };
+      return { fact: `Your plan does not cover more ${name} posts with links in this post's month, so ${outcome}.`, action: `${without}, or choose a later time.` };
+    }
     if (from) return { fact: `${account} has no ${name} posts with links left from ${from} to ${until}, so this will not post there.`, action: `${without}, or choose an earlier or later time.` };
     if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
     return { fact: `${account} used all its ${name} posts with links for this post's month, so this will not post there.`, action: `${without}, or choose a later time.` };

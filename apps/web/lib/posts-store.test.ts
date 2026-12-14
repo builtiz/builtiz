@@ -91,10 +91,16 @@ describe('the shared lists of posts', () => {
     const w = watch('scheduled');
     calls[0]!.answer({ posts: [row('a', 60), row('b', 120)], total: 2, next: null });
     await flush();
+    // Whoever keeps words about a post on screen hears both (lib/posts-seen.ts): the "now on hold" message.
+    const { whenPostGone, whenPostsSeen } = await import('./posts-seen');
+    const heard: string[] = [];
+    whenPostsSeen((rows) => heard.push(...rows.map((one) => `seen ${one.id} ${one.publishAt}`)));
+    whenPostGone((id) => heard.push(`gone ${id}`));
     store.postChanged(row('a', 240));
     expect(w.list.posts.map((p) => p.id)).toEqual(['b', 'a']);
     expect(w.list.total).toBe(2);
     store.postRemoved('a');
+    expect(heard).toEqual([`seen a ${row('a', 240).publishAt}`, 'gone a']);
     expect(w.list.posts.map((p) => p.id)).toEqual(['b']);
     expect(w.list.total).toBe(1);
     w.unsubscribe();

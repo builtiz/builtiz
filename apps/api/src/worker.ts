@@ -19,9 +19,9 @@ import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-pos
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
-import { graceEndedWithPostsWaiting, liveNeedsErrorReports, planHold } from './billing/plans.js';
+import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { reconcilePlans, reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
+import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
@@ -122,6 +122,8 @@ async function main(): Promise<void> {
   // Billing's alarms reach a person only through Sentry: without it they are lines in this log.
   if (billingDeps && !errorReportsOn()) console.error('[worker] BILLING is on and SENTRY_DSN is not set or not readable: billing alarms are only written to this log');
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+  /** Settles the accounts a sweep finds, going round those with a hold ahead a batch a sweep (`planSettleSweep`). */
+  const settlePlans = billingDeps ? planSettleSweep(billingDeps, (error) => reportError(error, { where: 'worker', route: 'billing' })) : undefined;
   const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
   const sweepOnce = async () => {
@@ -151,13 +153,10 @@ async function main(): Promise<void> {
     }
     // A failed payment's 7 days ended since the last sweep: the account's X posts past the plan now wait, ahead of their time.
     if (billingDeps) {
-      for (const accountId of await graceEndedWithPostsWaiting(db, billingDeps.billing)) {
-        // One account's failure never stops the others, nor the rest of the sweep.
-        await settlePlanPosts(billingDeps, accountId).catch((error: unknown) => {
-          // A post being changed meanwhile: the next sweep settles it. Anything else is reported.
-          if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
-        });
-      }
+      // And accounts with a post held for the plan ahead of its time, a batch a sweep: a place freed with no settle
+      // right after it (a post that failed, a settle that kept yielding) sends the next held post back to waiting.
+      // One account's failure never stops the others: a post being changed meanwhile waits for the next sweep, anything else is reported.
+      await settlePlans?.();
       // Events whose job never finished (its retries spent while the provider was down): queued again, and reported.
       try {
         const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);

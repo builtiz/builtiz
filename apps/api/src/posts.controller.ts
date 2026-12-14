@@ -14,12 +14,14 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, type AccountSettings, type ScheduleCheckAnswer, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
+import { settleAfterChange } from './billing/billing-job.js';
+import { reportError } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
@@ -95,15 +97,23 @@ export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, pl
   const end = plan ? planMonth(plan, at).next : null;
   const until = end ? cityTime(end, timeZone, new Date(now)) : '';
   // Off X and still ahead: held when the plan ended, past Free's posts a month (decided 11 Dec 2026). Its time has not come.
-  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && at.getTime() > now) {
-    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. This post is past them for the month ending ${until}, so it will not be posted. Move it to drafts, or choose a plan.`;
+  // Still ahead of its time: nothing has happened to it yet, so nothing is said to be posted or not. As its pane says
+  // it (the web app's `postLine`): what the plan does not cover, and Change time where a time would be covered.
+  const ahead = at.getTime() > now;
+  if (plan && post.network !== 'x' && plan.limits.postsPerMonth !== null && ahead) {
+    return `Free covers ${plan.limits.postsPerMonth} posts a month on networks other than X. It does not cover this post in the month ending ${until}. Nothing was changed. Change its time, move it to drafts, or choose a plan.`;
   }
   if (plan && end && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
+    if (ahead) return `Your plan does not cover this X post in the month ending ${until}. Nothing was changed. Change its time to ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
     // Its month is over: the month running now has its own count, so no day that has passed is offered.
-    if (end.getTime() <= now) return "Your plan had no X posts left at this post's time. Nothing was posted. Schedule it again, or move it to drafts.";
-    return `Your plan had no X posts left for the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
+    if (end.getTime() <= now) return 'Your plan did not cover this X post at its time. Nothing was posted. Schedule it again, or move it to drafts.';
+    return `Your plan did not cover this X post in the month ending ${until}. Nothing was posted. Schedule it for ${dayTime(end, timeZone, new Date(now))} or later, or move it to drafts.`;
   }
-  return 'Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.';
+  // A plan with no X, or none known: Schedule again is refused by the same plan, so what always works is said.
+  // "Choose a plan" only on Free, where a plan would cover it; with no plan known, only what always works.
+  const step = plan?.name === 'free' ? 'Move it to drafts, or choose a plan.' : 'Move it to drafts.';
+  if (ahead) return `Your plan does not cover this post. Nothing was changed. ${step}`;
+  return `Your plan did not cover this post at its time. Nothing was posted. ${step}`;
 }
 
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
@@ -128,6 +138,50 @@ export class PostsController {
     @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+  }
+
+  /** The change is saved: the plan covers the month's earliest posts again (`settleAfterChange`). Never fails the request. */
+  private freed(request: object): Promise<string[]> {
+    return settleAfterChange({ db: this.db, queue: this.queue, billing: this.networks.billing }, currentAccount(request));
+  }
+
+  /**
+   * After `freed`: the account's other posts its settle changed (put on hold for the plan, or sent back to waiting),
+   * as they stand now, for the answer's `alsoChanged`. Nothing when there are none, so the field is left out.
+   */
+  private async also(request: object, but?: string): Promise<{ alsoChanged?: ApiPost[] }> {
+    const ids = (await this.freed(request)).filter((id) => id !== but);
+    if (ids.length === 0 || !this.networks.billing) return {};
+    const account = currentAccount(request);
+    try {
+      // One moved to drafts or deleted since the settle is left out.
+      const read = (await Promise.all(ids.map((id) => readPost(this.db, account, id)))).filter((post): post is ApiPost => post !== undefined && post !== null);
+      const alsoChanged = await withPlanUntil(this.db, this.networks.billing, account, read);
+      return alsoChanged.length > 0 ? { alsoChanged } : {};
+    } catch (error) {
+      // The change is saved: a read that failed after it never turns the answer into a failure.
+      reportError(error, { where: 'api', route: 'posts' });
+      return {};
+    }
+  }
+
+  /**
+   * The changed post as it stands after `freed`: the settle may have left this very post waiting for the plan, or
+   * sent it back to waiting, and the answer says which, with the day its plan month ends.
+   */
+  private async settled(request: object, post: ApiPost): Promise<ApiPost> {
+    const also = await this.also(request, post.id);
+    if (!this.networks.billing) return post;
+    const account = currentAccount(request);
+    try {
+      const now = (await readPost(this.db, account, post.id)) ?? post;
+      const [shown] = await withPlanUntil(this.db, this.networks.billing, account, [now]);
+      return { ...(shown ?? now), ...also };
+    } catch (error) {
+      // The change is saved: a read that failed after it never turns the answer into a failure.
+      reportError(error, { where: 'api', route: 'posts' });
+      return { ...post, ...also };
+    }
   }
 
   /** `tooLate`, with a post held for a plan said by the person's plan in force (billing on). */
@@ -194,7 +248,13 @@ export class PostsController {
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
     switch (result.kind) {
       case 'created':
-        return { posts: result.posts, leftOut: result.leftOut };
+        // Schedule again at a time in another plan month frees the place the replaced post had, and one moved behind
+        // a post held for the plan may now be the one that waits: its posts are answered as they stand after the settle.
+        // The rest of what the settle changed is `alsoChanged`.
+        const now = new Map(((await this.also(request)).alsoChanged ?? []).map((post) => [post.id, post]));
+        const own = new Set(result.posts.map((post) => post.id));
+        const others = [...now.values()].filter((post) => !own.has(post.id));
+        return { posts: result.posts.map((post) => now.get(post.id) ?? post), leftOut: result.leftOut, ...(others.length > 0 ? { alsoChanged: others } : {}) };
       case 'existing':
         response.status(200);
         return { posts: result.posts, leftOut: result.leftOut ?? [] };
@@ -229,7 +289,9 @@ export class PostsController {
     if (after !== undefined && after !== '' && !cursor) {
       throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
     }
-    return listPosts(this.db, currentAccount(request), view as PostView, cursor, typeof q === 'string' ? q : '');
+    const page = await listPosts(this.db, currentAccount(request), view as PostView, cursor, typeof q === 'string' ? q : '');
+    // A row held for a plan says the day its plan month ends, as the post's own read does (one plan read a page).
+    return { ...page, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), page.posts) };
   }
 
   /** How many posts each of Write's lists holds. Declared before `posts/:id`, so "counts" is never read as an id. */
@@ -250,7 +312,8 @@ export class PostsController {
     if (end.getTime() - start.getTime() > RANGE_LATEST_DAYS * 86_400_000) {
       throw new BadRequestException(`Builtiz shows at most ${RANGE_LATEST_DAYS} days at once. Send a shorter range.`);
     }
-    return listPostsBetween(this.db, currentAccount(request), start, end);
+    const range = await listPostsBetween(this.db, currentAccount(request), start, end);
+    return { ...range, posts: await withPlanUntil(this.db, this.networks.billing, currentAccount(request), range.posts) };
   }
 
   @Get('posts/:id')
@@ -272,7 +335,7 @@ export class PostsController {
     if (socialAccountId && input.publishAt === undefined) {
       if (!UUID.test(id)) throw postNotFound();
       const moved = await changeSocialAccount(this.db, this.queue, currentAccount(request), id, socialAccountId, this.check);
-      if (moved.kind === 'done') return moved.post;
+      if (moved.kind === 'done') return this.settled(request, moved.post);
       if (moved.kind === 'not_found') throw postNotFound();
       if (moved.kind === 'refused') throw new BadRequestException(refusalSentence(moved, nothing));
       throw await this.late(request, moved.post);
@@ -282,7 +345,7 @@ export class PostsController {
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     if (!UUID.test(id)) throw postNotFound();
     const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
@@ -297,7 +360,8 @@ export class PostsController {
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
     const result = await updateText(this.db, currentAccount(request), id, revision, this.check);
-    if (result.kind === 'done') return result.post;
+    // New words may drop a link, which frees a place among the plan's X posts with links.
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
@@ -315,7 +379,9 @@ export class PostsController {
   async cancelDraft(@Req() request: object, @Param('id') id: string): Promise<MovedToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancelDraft(this.db, currentAccount(request), id.toLowerCase());
-    if (result.kind === 'done') return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept };
+    if (result.kind === 'done') {
+      return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept, ...(await this.also(request)) };
+    }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.notYet) {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
@@ -332,7 +398,16 @@ export class PostsController {
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
     const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
-    if (result.kind === 'done') return { updated: result.updated, kept: result.kept };
+    if (result.kind === 'done') {
+      const also = await this.also(request);
+      // A post that took the new words and that the settle then held or released is answered as it stands now, in
+      // `updated`; the rest of what the settle changed is `alsoChanged`.
+      const now = new Map((also.alsoChanged ?? []).map((post) => [post.id, post]));
+      const updated = result.updated.map((post) => now.get(post.id) ?? post);
+      const mine = new Set(result.updated.map((post) => post.id));
+      const others = [...now.values()].filter((post) => !mine.has(post.id));
+      return { updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };
+    }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
@@ -344,10 +419,12 @@ export class PostsController {
   /** Move to drafts: the post will never post, and its draft is back in Drafts. */
   @Post('posts/:id/cancel')
   @HttpCode(200)
-  async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string }> {
+  async cancel(@Req() request: object, @Param('id') id: string): Promise<MovedPostToDrafts> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await cancel(this.db, currentAccount(request), id);
-    if (result.kind === 'done') return { draftId: result.draftId };
+    if (result.kind === 'done') {
+      return { draftId: result.draftId, ...(await this.also(request)) };
+    }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'not_yet') {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
@@ -366,7 +443,11 @@ export class PostsController {
     const posted = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).posted : undefined;
     if (typeof posted !== 'boolean') throw new BadRequestException('Builtiz needs to know whether the post is there. Nothing was changed. Send `posted` as true or false.');
     const result = await settle(this.db, currentAccount(request), id, posted);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') {
+      // "It's not there" frees the post's place in its plan month.
+      if (!posted) await this.freed(request);
+      return result.post;
+    }
     if (result.kind === 'not_found') throw postNotFound();
     throw new ConflictException('This post no longer needs your answer. Nothing was changed.');
   }
@@ -380,7 +461,7 @@ export class PostsController {
   async postAsPlanned(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await postAsPlanned(this.db, this.queue, currentAccount(request), id, this.check);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was scheduled.'));
     if (result.kind === 'time_passed') throw new ConflictException("This post's time has passed. Nothing was scheduled. Pick a time and schedule it again.");
@@ -393,7 +474,7 @@ export class PostsController {
   async restore(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
     const result = await restore(this.db, this.queue, currentAccount(request), id, this.check);
-    if (result.kind === 'done') return result.post;
+    if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);
     throw new ConflictException("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");

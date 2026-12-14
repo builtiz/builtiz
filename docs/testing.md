@@ -16,7 +16,7 @@ As of 13 Dec 2026. How Builtiz keeps what works working while many sessions merg
 | Regression walk | Weekly, and before each launch step | A main path that no test covers, broken on the live app | Rule 4 below |
 | Gates before sign-ups | Once, before sign-ups open | Load, a long run, a restore | Rule 5 below |
 
-The browser tests (`apps/e2e`) ran 25 tests on `dev` at 0107257: every app screen opens signed in, sends nothing to PostHog and has no accessibility violations; the public pages' bar on a phone; error reports carry no person's words; a post paused after a restore. They do not yet walk a person's main paths (write, schedule, Change time, Move to drafts, Undo, connect a network). Rule 3 adds those slice by slice; the ones for paths already built are a follow-up of their own (Task Board).
+The browser tests (`apps/e2e`) ran 25 tests on `dev` at 0107257: every app screen opens signed in, sends nothing to PostHog and has no accessibility violations; the public pages' bar on a phone; error reports carry no person's words; a post paused after a restore. With plans on (`*.billing.ts`, added by #153): `scripts/run.mjs` starts the API again with the first account on Free and runs them after the others; the first walks a post put back by Undo into a month that filled, held with its reason, then scheduled by a time in the next month. They do not yet walk a person's main paths (write, schedule, Change time, Move to drafts, Undo, connect a network). Rule 3 adds those slice by slice; the ones for paths already built are a follow-up of their own (Task Board).
 
 ## Rule 1: one merge at a time, each on a head level with `dev`
 

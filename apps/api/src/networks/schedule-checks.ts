@@ -116,6 +116,8 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     if (answer.kind === 'fits' && planUses) return { ...answer, planUses, monthUntil: answer.monthUntil ?? monthUntil };
     // A plan with no X never answers "posts with links used": X itself needs the plan.
     if (answer.kind === 'left_out' && answer.problem === 'allowance_used' && plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0) return { kind: 'left_out', problem: 'needs_plan', until: null };
+    // Posts with links counted by the plan: said as the plan's, in the same words as its posts.
+    if (answer.kind === 'left_out' && answer.problem === 'allowance_used' && plan && place.network === 'x') return { ...answer, planCount: true };
     return answer;
   }
 }
@@ -168,13 +170,14 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   const month = monthWords(check, said);
   if (check.problem === 'plan_used') {
     const what = network === 'x' ? 'X posts' : 'posts';
-    if (!month) return { reason: `Your plan's ${what} for this post's month are used.`, more: 'Choose a later time.' };
-    return { reason: `Your plan has no ${what} left ${month.span}.`, more: `Schedule it for ${month.again} or later.` };
+    if (!month) return { reason: `Your plan does not cover more ${what} in this post's month.`, more: 'Choose a later time.' };
+    return { reason: `Your plan does not cover more ${what} ${month.span}.`, more: `Schedule it for ${month.again} or later.` };
   }
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
     const fix = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
+    if (check.planCount) return month ? { reason: `Your plan does not cover more ${name} posts with links ${month.span}.`, more: `${fix}, or schedule it for ${month.again} or later.` } : { reason: `Your plan does not cover more ${name} posts with links in this post's month.`, more: `${fix}, or choose a later time.` };
     if (!month) return { reason: `You used all your ${name} posts with links for this post's month.`, more: `${fix}, or choose a later time.` };
     return { reason: `You have no ${name} posts with links left ${month.span}.`, more: `${fix}, or schedule it for ${month.again} or later.` };
   }

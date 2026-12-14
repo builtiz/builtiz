@@ -77,10 +77,10 @@ describe('an account the API leaves out at the press', () => {
 
   it('names the account a full plan month leaves out when another account on its network still goes', () => {
     const after = leftByApi({ targets: [MAYA, SAM], left: [] }, [{ socialAccountId: 'sam', problem: 'plan_used', until: null, reason: 'x' }]);
-    expect(after.left[0]?.reason).toBe("Your plan's posts for this post's month are used, so @sam@small.example will not post this on Mastodon. Choose a later time.");
+    expect(after.left[0]?.reason).toBe("Your plan does not cover more posts in this post's month, so @sam@small.example will not post this on Mastodon. Choose a later time.");
     // Both left out: the network, as before.
     const both = leftByApi({ targets: [MAYA, SAM], left: [] }, [{ socialAccountId: 'maya', problem: 'plan_used', until: null, reason: 'x' }, { socialAccountId: 'sam', problem: 'plan_used', until: null, reason: 'x' }]);
-    expect(both.left.map((row) => row.reason)).toEqual(Array(2).fill("Your plan's posts for this post's month are used, so this will not post on Mastodon. Choose a later time."));
+    expect(both.left.map((row) => row.reason)).toEqual(Array(2).fill("Your plan does not cover more posts in this post's month, so this will not post on Mastodon. Choose a later time."));
   });
 
   it('after Post now speaks of today, since no day was chosen', () => {
