@@ -1440,7 +1440,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   {/* A network whose own choices still stop the post: a dot, and its name says so to a screen reader. */}
                   {pane.editable && detailsMissing(name, networkDetails) ? (
                     <span data-tab-missing className="size-1.5 rounded-full bg-not-posted-foreground">
-                      <span className="sr-only">{`, ${RULES[name].name} needs a choice`}</span>
+                      <span className="sr-only">{`, ${RULES[name].name}'s choices need a look`}</span>
                     </span>
                   ) : null}
                 </>

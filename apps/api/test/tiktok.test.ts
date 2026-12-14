@@ -220,7 +220,7 @@ describe("the account's choices for TikTok's tab", () => {
     const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
     stand.creatorRefusal = 'internal_error';
     try {
-      expect(expectStatus(await choicesOf(person, id), 503).body.message).toBe("Builtiz couldn't reach TikTok to read this account's choices. Try again in a minute.");
+      expect(expectStatus(await choicesOf(person, id), 503).body.message).toBe("Builtiz couldn't reach TikTok to read this account's choices. Try again in 1 minute.");
     } finally {
       stand.creatorRefusal = null;
     }

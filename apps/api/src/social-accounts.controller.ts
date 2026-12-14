@@ -330,7 +330,7 @@ export class SocialAccountsController {
     if (read === 'not_found') throw notFound();
     const name = 'TikTok';
     if (read === 'ended') throw new ConflictException(`${name} ended Builtiz's sign-in. Reconnect ${name}, then choose again.`);
-    if (read === 'unreachable') throw new ServiceUnavailableException(`Builtiz couldn't reach ${name} to read this account's choices. Try again in a minute.`);
+    if (read === 'unreachable') throw new ServiceUnavailableException(`Builtiz couldn't reach ${name} to read this account's choices. Try again in 1 minute.`);
     return read;
   }
 

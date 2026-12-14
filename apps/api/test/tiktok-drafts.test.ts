@@ -82,7 +82,7 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
     expect(none.body.message).toContain('Choose who can see it on TikTok.');
     const ready = await chosen(me, draft);
     const elsewhere = await me.agent.post(`/api/drafts/${ready.id}/schedule`).send({ revision: ready.revision, publishAt: later(), socialAccountIds: [account.id] }).expect(400);
-    expect(elsewhere.body.message).toContain("Schedule a TikTok post from the post itself in Builtiz, where TikTok's choices and its declaration are shown.");
+    expect(elsewhere.body.message).toContain("Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.");
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
   });
 
@@ -111,7 +111,7 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
     const account = await tiktokAccount(me);
     const draft = await chosen(me, await draftWithPhoto(me));
     const many = await me.agent.post('/api/drafts/schedule-many').send({ items: [{ id: draft.id, revision: draft.revision, publishAt: later(), socialAccountIds: [account.id] }] }).expect(200);
-    expect(JSON.stringify(many.body)).toContain("Schedule a TikTok post from the post itself in Builtiz");
+    expect(JSON.stringify(many.body)).toContain("Builtiz schedules a TikTok post only from the post itself");
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
   });
 
@@ -129,9 +129,9 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
       const me = await api.person();
       const { id, draftId, revision } = await scheduledPost(me);
       const one = await me.agent.post(`/api/posts/${id}/update`).send({ revision }).expect(400);
-      expect(one.body.message).toContain('Move it to drafts, then schedule it again in Builtiz.');
+      expect(one.body.message).toContain('Unschedule it, change it, then schedule it again.');
       const all = await me.agent.post(`/api/drafts/${draftId}/update`).send({ revision }).expect(400);
-      expect(all.body.message).toContain('Move it to drafts, then schedule it again in Builtiz.');
+      expect(all.body.message).toContain('Unschedule it, change it, then schedule it again.');
       expect(await wordsOf(id)).toBe('What shipped this week');
     });
 
@@ -141,7 +141,7 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
       const other = await tiktokAccount(me, 'b');
       const moved = await me.agent.patch(`/api/posts/${id}`).send({ socialAccountId: other.id });
       expect(moved.status).toBe(400);
-      expect(moved.body.message).toContain('Move it to drafts, then schedule it again in Builtiz.');
+      expect(moved.body.message).toContain('Unschedule it, change it, then schedule it again.');
     });
   });
 });

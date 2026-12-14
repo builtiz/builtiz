@@ -26,7 +26,7 @@ let failing = '';
 /** TikTok's answer about the account, as the API passes it on. */
 const answerChoices = (page: Page, status = 200) =>
   page.route(`**/api/social-accounts/${ACCOUNT}/choices`, (route) =>
-    route.fulfill(status === 200 ? { status, contentType: 'application/json', body: JSON.stringify(CHOICES) } : { status, contentType: 'application/json', body: JSON.stringify({ message: "Builtiz couldn't reach TikTok to read this account's choices. Try again in a minute." }) }),
+    route.fulfill(status === 200 ? { status, contentType: 'application/json', body: JSON.stringify(CHOICES) } : { status, contentType: 'application/json', body: JSON.stringify({ message: "Builtiz couldn't reach TikTok to read this account's choices. Try again in 1 minute." }) }),
   );
 
 test.describe("TikTok's tab and its declaration", () => {
@@ -55,10 +55,10 @@ test.describe("TikTok's tab and its declaration", () => {
     await page.goto(`/drafts/${draft}`);
     const tab = page.getByRole('tab', { name: /TikTok/ });
     // The tab says a choice is missing before it is opened.
-    await expect(tab).toContainText('TikTok needs a choice');
+    await expect(tab).toContainText("TikTok's choices need a look");
     await tab.click();
     const fields = page.getByRole('group', { name: 'TikTok details' });
-    await expect(fields.getByText('Posting to TikTok as', { exact: false })).toBeVisible();
+    await expect(fields.getByText('Posts to TikTok as', { exact: false })).toBeVisible();
     await expect(fields.getByText('Maya Builds')).toBeVisible();
     // No default: before the audit TikTok offers "Only you" alone, and it is still unchosen.
     await expect(fields.getByLabel('Only you')).not.toBeChecked();
@@ -66,7 +66,7 @@ test.describe("TikTok's tab and its declaration", () => {
     writeFileSync(info.outputPath('tiktok-tab-words.txt'), (await fields.innerText()).trim());
 
     await fields.getByLabel('Only you').check();
-    await expect(tab).not.toContainText('TikTok needs a choice');
+    await expect(tab).not.toContainText("TikTok's choices need a look");
     // Branded content can't be seen by you alone: with Only you it is greyed, and says why.
     await fields.getByLabel(/Disclose this post/).check();
     await expect(fields.getByLabel(/Branded content/)).toBeDisabled();
@@ -95,7 +95,7 @@ test.describe("TikTok's tab and its declaration", () => {
     await page.goto(`/drafts/${failing}`);
     await page.getByRole('tab', { name: /TikTok/ }).click();
     const fields = page.getByRole('group', { name: 'TikTok details' });
-    await expect(fields.getByText("Builtiz couldn't read your TikTok account's choices. Try again in a minute.")).toBeVisible();
+    await expect(fields.getByText("Builtiz couldn't read your TikTok account's choices. Try again in 1 minute.")).toBeVisible();
     await page.unroute(`**/api/social-accounts/${ACCOUNT}/choices`);
     await answerChoices(page);
     await fields.getByRole('button', { name: 'Try again' }).click();

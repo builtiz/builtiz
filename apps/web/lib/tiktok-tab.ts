@@ -75,7 +75,7 @@ export function checkLine(details: TikTokDraft): { who: string; consent: string 
 }
 
 /** Said by "Add to this post" or "Try again" for a TikTok account: TikTok's declaration is in the check before Schedule. */
-export const TIKTOK_FROM_CHECK = "Nothing was scheduled on TikTok. Press Schedule at the foot of the post, where TikTok's declaration is shown.";
+export const TIKTOK_FROM_CHECK = "Nothing was scheduled on TikTok. Press Schedule in the bar below the post, where TikTok's declaration is shown.";
 
 /** A copy is a new draft: TikTok's choices are made again there, never carried over as a default. */
 export function withoutTikTok(details: NetworkDetails): NetworkDetails {

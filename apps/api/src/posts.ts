@@ -204,14 +204,14 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
  * person's consent (TikTok's Content Sharing Guidelines): any other way to schedule a TikTok post is refused.
  */
 const TIKTOK_ELSEWHERE: Required<Refusal> = {
-  reason: "Schedule a TikTok post from the post itself in Builtiz, where TikTok's choices and its declaration are shown.",
+  reason: "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.",
   more: 'Open the post in Builtiz and schedule it there.',
 };
 
 /** A TikTok post changed after the person agreed to it is agreed again: it goes back to drafts and is scheduled anew. */
 const TIKTOK_CHANGED: Required<Refusal> = {
   reason: "Builtiz can't change a scheduled TikTok post: TikTok asks you to agree to what it posts.",
-  more: 'Move it to drafts, then schedule it again in Builtiz.',
+  more: 'Unschedule it, change it, then schedule it again.',
 };
 
 function detailsToCopy(chosen: { details: Record<string, unknown> | null } | { refusal: unknown }): { networkDetails?: Record<string, unknown> } {

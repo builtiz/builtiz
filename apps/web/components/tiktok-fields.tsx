@@ -11,7 +11,7 @@ import { QuietLink } from './network-rail-panels';
 
 type Details = NonNullable<NetworkDetails['tiktok']>;
 
-const READ_FAILED = "Builtiz couldn't read your TikTok account's choices. Try again in a minute.";
+const READ_FAILED = "Builtiz couldn't read your TikTok account's choices. Try again in 1 minute.";
 
 /**
  * TikTok's own fields, in its tab under the words, as TikTok's Content Sharing Guidelines ask: the account's nickname;
@@ -92,10 +92,10 @@ export function TikTokFields({
   return (
     <div className="mt-5 flex flex-col gap-4 border-t pt-4" aria-label="TikTok details" role="group">
       <p className="text-body">
-        <span className="text-muted-foreground">Posting to TikTok as </span>
+        <span className="text-muted-foreground">Posts to TikTok as </span>
         <span className="font-semibold">{joined.nicknames.join(', ')}</span>
       </p>
-      {privateOnly ? <p className="text-xs text-muted-foreground">{privateOnlyNote('tiktok')}</p> : null}
+      {privateOnly && !joined.mustBePrivate ? <p className="text-xs text-muted-foreground">{privateOnlyNote('tiktok')}</p> : null}
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-baseline justify-between gap-3">
@@ -135,14 +135,13 @@ export function TikTokFields({
         )}
       </fieldset>
 
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="text-body font-semibold">Let people</legend>
-        <label className={row}>
+      <div className="flex flex-col gap-1.5">
+        <label className={`${row} font-semibold`}>
           <input type="checkbox" className="size-4 accent-foreground outline-none" checked={details.allowComments === true} disabled={joined.commentsOff} onChange={(event) => set({ allowComments: event.target.checked })} />
-          Comment
+          Allow comments
         </label>
         {joined.commentsOff ? <p className="text-xs text-muted-foreground">Comments are off for this account in TikTok.</p> : null}
-      </fieldset>
+      </div>
 
       <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
         <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground outline-none" checked={details.madeWithAi === true} onChange={(event) => set({ madeWithAi: event.target.checked })} />
@@ -165,7 +164,7 @@ export function TikTokFields({
           />
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="text-body font-semibold">Disclose this post</span>
-            <span className="text-xs text-muted-foreground">Turn it on when the post promotes you, a brand, a product or a service.</span>
+            <span className="text-xs text-muted-foreground">Tick it when the post promotes you, a brand, a product or a service.</span>
           </span>
         </label>
         {disclosing ? (
@@ -188,7 +187,7 @@ export function TikTokFields({
                 Branded content <span className="text-xs text-muted-foreground">· TikTok labels it Paid partnership</span>
               </span>
             </label>
-            {details.visibility === 'SELF_ONLY' ? <p className="text-xs text-muted-foreground">{"Branded content can't be seen by you alone on TikTok."}</p> : null}
+            {details.visibility === 'SELF_ONLY' ? <p className="text-xs text-muted-foreground">{"TikTok doesn't allow branded content that only you can see."}</p> : null}
           </div>
         ) : null}
       </fieldset>
