@@ -26,7 +26,7 @@ The two pages describe different ways of making an app ("Other" use case and a B
 
 Whether an unverified business portfolio can own the app is **inference**: the app-creation flow offers "An unverified business portfolio", and the Business Verification page lets an app connect to a business "regardless of whether or not the Business has been verified"; verification is tied to Advanced Access, not to Standard Access. Postiz offers two Instagram connections side by side (Facebook Page and "Standalone", Instagram Login with `enable_fb_login=0`); Later and Metricool publish without a Page (claims).
 
-**The build plan, either way:** the connector speaks one host and one token kind per setup; the publish calls are the same Graph calls on both hosts. The brief below names Instagram Login first and says where Unified Login differs. Question 2 in `questions.md` asks the founder which way if the new app cannot use Instagram Login.
+**The build plan, either way:** the connector speaks one host and one token kind per setup; the publish calls are the same Graph calls on both hosts. The brief below names Instagram Login first and says where Unified Login differs. The founder chose Unified Login, on a new app owned by a business portfolio (Register 14 Dec, networks 1; question 2 in `questions.md`).
 
 ## 3. Standard Access for the founder's account
 

@@ -117,7 +117,7 @@ Routes: none new for the person; the fields travel on the draft routes. The temp
 2. **`site-networks.ts` and `/networks`:** "built and opens soon", saying posts stay private until TikTok's audit; live when the audit passes. `site-claims.ts`, `README.md`, `PRODUCT.md` once live.
 3. **MCP tools:** as section 3; the `preview_post` counts; the tools' description lists TikTok.
 4. **Self-host guide, `.env.example`, `render.yaml`:** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_OFFERED`, `TIKTOK_ACCOUNTS`, `TIKTOK_AUDITED`; a self-hosted copy needs its own TikTok app, its own verified prefix and its own audit. "You must not … embed your client_secret in open source projects": the keys only ever live in the environment.
-5. **Platform steps for the founder** (prompts in the session notes): verify the URL prefix (TikTok's portal, a file Builtiz serves); add the hosted return address; the live check's Allow in the sandbox; app review with demo videos recorded in the sandbox ("If your app has not been approved before, you are required to use a sandbox environment … to demonstrate the integration"); then the audit form (it asks at least for "usage estimates"; the rest is behind sign-in).
+5. **Platform steps for the founder** (prompts in the session notes): verify the URL prefix (TikTok's portal, a file Builtiz serves); add the hosted return address; the live check's Allow in the sandbox; app review, asked for the day the live check passes (Register 14 Dec, networks 3), with demo videos recorded in the sandbox ("If your app has not been approved before, you are required to use a sandbox environment … to demonstrate the integration"); then the audit form (it asks at least for "usage estimates"; the rest is behind sign-in).
 6. **Commercial use:** TikTok's Developer Terms III.3(c) read again before the audit.
 
 ## 11. Sandbox and live checks
@@ -131,4 +131,4 @@ The sandbox lets an app "try out integrations without having to submit your app 
 
 ## 12. Days
 
-6 working days, as plan.md says: connector, stand-in and the `processing` outcome 2; the read at posting, holds and the new problem 1; the TikTok tab's fields and declarations 1.5 (the editor design is built; this fills its entry); temporary-address prefix and signature file 0.5; live check and reviews 1. App review ("several days to two weeks") and the audit (no time stated) follow on TikTok's clock; see the questions.
+6 working days, as plan.md says: connector, stand-in and the `processing` outcome 2; the read at posting, holds and the new problem 1; the TikTok tab's fields and declarations 1.5 (the editor design is built; this fills its entry); temporary-address prefix and signature file 0.5; live check and reviews 1. App review ("several days to two weeks") and the audit (no time stated) follow on TikTok's clock; app review is asked for the day the live check passes (Register 14 Dec, networks 3).
