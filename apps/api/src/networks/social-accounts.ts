@@ -3,6 +3,7 @@ import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
+  NETWORKS,
   RenewalDeferred,
   renewalOf,
   RULES,
@@ -36,6 +37,11 @@ export interface Networks {
   offered: Network[];
   /** Networks not offered whose accounts already here can still be reconnected (their app values are set). */
   reconnectable?: Network[];
+  /**
+   * Networks offered only to the accounts listed, by account id, while the network's own review runs
+   * (`<NETWORK>_OFFERED=accounts`, `networks.ts`). Read with `offeredTo`, never alone.
+   */
+  offeredOnlyTo?: Partial<Record<Network, string[]>>;
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
@@ -72,6 +78,15 @@ export interface Networks {
    * is not sent.
    */
   mediaAddress?: ((postId: string, fileId: string, expiresAt: Date) => string) | undefined;
+}
+
+/**
+ * The networks this account may connect: those offered to everyone, and each network offered only to listed accounts
+ * whose list holds it. Every place that offers Connect reads this, never `offered` alone.
+ */
+export function offeredTo(networks: Pick<Networks, 'offered' | 'offeredOnlyTo'>, accountId: string): Network[] {
+  const id = accountId.toLowerCase();
+  return NETWORKS.filter((network) => networks.offered.includes(network) || (networks.offeredOnlyTo?.[network]?.includes(id) ?? false));
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;

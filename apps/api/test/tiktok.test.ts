@@ -5,13 +5,15 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
 import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { randomUUID } from 'node:crypto';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 const DAY = 86_400_000;
 
 /**
  * TikTok through the API, against a stand-in TikTok (`packages/connectors/src/testing/tiktok-stand-in.ts`): Connect is
- * offered only with TIKTOK_OFFERED on (TikTok's app review is pending), the person allows Builtiz on TikTok's page, and
+ * offered by its gate per account (TIKTOK_OFFERED: on, accounts with TIKTOK_ACCOUNTS, or off; unset is off while
+ * TikTok's app review is pending), the person allows Builtiz on TikTok's page, and
  * a renewal saves TikTok's new refresh token once even when two run at once (TikTok refuses a replaced one).
  * Posting through the engine is proven on the fake connector (`processing.test.ts`) and the connector against the
  * stand-in (`packages/connectors/test/tiktok.test.ts`); a whole post from Schedule waits for media by address (#172).
@@ -146,5 +148,64 @@ describe('keeping a TikTok sign-in alive', () => {
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
     const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(account!.status).toBe('needs_reconnecting');
+  });
+});
+
+describe('a gate per account (TIKTOK_OFFERED=accounts; unset is off)', () => {
+  const gated = (accounts: string) => createNetworks({ ...env(), TIKTOK_OFFERED: 'accounts', TIKTOK_ACCOUNTS: accounts });
+  /** The same person, signed in to a copy of Builtiz built from `built`. */
+  async function onCopy<T>(built: Networks, person: TestPerson, run: (person: TestPerson) => Promise<T>): Promise<T> {
+    const copy = await testApp(handle, queue, { networks: built });
+    try {
+      const agent = copy.browser();
+      expectStatus(await agent.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }), 200);
+      return await run({ ...person, agent });
+    } finally {
+      await copy.close();
+    }
+  }
+
+  it('offers TikTok to the accounts listed, and to nobody else; Connect refuses the others with a sentence', async () => {
+    const listed = await api.person();
+    const other = await api.person();
+    const built = gated(` ${listed.accountId.toUpperCase()} `);
+    expect(built.offered).not.toContain('tiktok');
+    await onCopy(built, listed, async (person) => {
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('tiktok');
+      const id = (await startAndPress(person)).landed.searchParams.get('connected');
+      expect(id).toBeTruthy();
+    });
+    await onCopy(built, other, async (person) => {
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).not.toContain('tiktok');
+      expect(expectStatus(await person.agent.post('/api/social-accounts/tiktok/start').send({}), 503).body.message).toContain('not set up');
+    });
+  });
+
+  it('an account off the list keeps its TikTok account and can reconnect it', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const offList = gated(randomUUID());
+    expect(offList.reconnectable).toContain('tiktok');
+    await onCopy(offList, person, async (signedIn) => {
+      expect((await signedIn.agent.get('/api/social-accounts')).body.offered).not.toContain('tiktok');
+      expect((await startAndPress(signedIn, 'Allow', { socialAccountId: id })).landed.searchParams.get('connected')).toBe(id);
+    });
+  });
+
+  it('unset is off, "on" offers every account, "off" offers none; without its app values nothing is offered or reconnected', () => {
+    expect(createNetworks(env()).offered).not.toContain('tiktok');
+    expect(createNetworks(env()).reconnectable).toContain('tiktok');
+    expect(createNetworks({ ...env(), TIKTOK_OFFERED: 'on' }).offered).toContain('tiktok');
+    expect(createNetworks({ ...env(), TIKTOK_OFFERED: 'off' }).offered).not.toContain('tiktok');
+    const without = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TIKTOK_OFFERED: 'accounts', TIKTOK_ACCOUNTS: randomUUID() });
+    expect(without.offered).not.toContain('tiktok');
+    expect(without.reconnectable ?? []).not.toContain('tiktok');
+    expect(without.offeredOnlyTo?.tiktok).toBeUndefined();
+  });
+
+  it('a value that is not an account id, an empty list or a mistyped switch stops the start with a sentence', () => {
+    expect(() => gated('not-an-id')).toThrow(/TIKTOK_ACCOUNTS holds account ids/);
+    expect(() => gated(' , ')).toThrow(/TIKTOK_ACCOUNTS is empty/);
+    expect(() => createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TIKTOK_OFFERED: 'yes' })).toThrow(/TIKTOK_OFFERED is on, off or accounts/);
   });
 });

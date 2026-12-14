@@ -76,6 +76,10 @@ services:
         sync: false
       - key: THREADS_APP_SECRET
         sync: false
+      - key: THREADS_OFFERED # "accounts": Connect Threads only for THREADS_ACCOUNTS while Meta's review runs. Unset: offered to all
+        sync: false
+      - key: THREADS_ACCOUNTS # Comma-separated account ids, read with THREADS_OFFERED=accounts
+        sync: false
       - key: TELEGRAM_OFFERED # "on" offers Connect Telegram (on since its live check passed). Off, connected accounts keep posting
         sync: false
       - key: DISCORD_POSTING_CLIENT_ID # Builtiz's Discord application. With both, Discord can be connected
@@ -88,7 +92,9 @@ services:
         sync: false
       - key: TIKTOK_CLIENT_SECRET
         sync: false
-      - key: TIKTOK_OFFERED # "on" offers Connect TikTok. Off until TikTok approves the app
+      - key: TIKTOK_OFFERED # "accounts": Connect TikTok only for TIKTOK_ACCOUNTS while TikTok's review runs. Unset: off
+        sync: false
+      - key: TIKTOK_ACCOUNTS # Comma-separated account ids, read with TIKTOK_OFFERED=accounts
         sync: false
       - key: TIKTOK_AUDITED # "on" once TikTok's audit passes: posts may be public. Off, posts are visible only to the person
         sync: false
