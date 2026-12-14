@@ -43,13 +43,19 @@ export function createAlsoHeld(deps: { show: (posts: AlsoHeldPost[]) => void; cl
       let left = false;
       for (const row of rows) {
         const post = known.get(row.id);
-        if (post && (!heldForPlan(row) || row.publishAt !== post.publishAt)) left = known.delete(row.id) || left;
+        // Times are compared as moments: a list row and a post's own answer may write the same one differently.
+        if (post && (!heldForPlan(row) || Date.parse(row.publishAt) !== Date.parse(post.publishAt))) left = known.delete(row.id) || left;
       }
       if (left) again();
     },
     /** A post was moved to drafts. */
     gone(id: string): void {
       if (known.delete(id)) again();
+    },
+    /** Another account's change is next: nothing of the last one's is kept or shown. */
+    reset(): void {
+      if (known.size > 0) deps.close();
+      known.clear();
     },
   };
 }

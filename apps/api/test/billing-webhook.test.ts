@@ -826,6 +826,37 @@ describe('the webhook and its job', () => {
     expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 1, held: 0 });
   });
 
+  it('a failed post that may still turn out posted takes its place before the waiting posts, whatever its time, as the claim counts it', async () => {
+    const { maya, waiting, states } = await oneHeld();
+    // The month's last post was tried and may be on X; the two before it wait, and none is held yet.
+    await handle.db.update(posts).set({ status: 'failed', problem: 'unclear' }).where(eq(posts.id, waiting[2]!.id));
+    await handle.db.insert(publishAttempts).values({ postId: waiting[2]!.id, phase: 'sending', armedAt: sql`now() - interval '1 minute'` });
+    // 148 posted and the failed one are 149: one of the two waiting posts is covered, the later one waits for the plan.
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 1 });
+    expect((await states()).slice(0, 2)).toEqual(['scheduled', HELD]);
+  });
+
+  it("on the other networks too (Free's posts a month), a failed post that may still turn out posted keeps its place in the settle", async () => {
+    const maya = await api.person();
+    networks.billing = readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${maya.accountId}=free` });
+    deps.billing = networks.billing!;
+    // Free's month is counted from the sign-up, a moment ago: the next hours are in it whatever the hour this runs at.
+    const [bluesky] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'bluesky', networkAccountId: `did:plc:${maya.accountId}`, handle: 'maya.test' }).returning();
+    const write = async (minutes: number, status: 'scheduled' | 'posted' | 'failed') => {
+      const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+      const [p] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: `post ${minutes}`, publishAt: new Date(Date.now() + minutes * 60_000), socialAccountId: bluesky!.id, network: 'bluesky', status, ...(status === 'failed' ? { problem: 'unclear' as const } : {}) }).returning();
+      return p!;
+    };
+    for (let i = 0; i < PLANS.free.postsPerMonth! - 2; i += 1) await write(60 + i, 'posted');
+    const failed = await write(120, 'failed');
+    await handle.db.insert(publishAttempts).values({ postId: failed.id, phase: 'sending', armedAt: sql`now() - interval '1 minute'` });
+    const [first, second] = [await write(180, 'scheduled'), await write(240, 'scheduled')];
+    // 13 posted and the failed one are 14: the first waiting post is the 15th, the second waits for the plan.
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 1 });
+    const status = async (id: string) => (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, id)))[0]!.status;
+    expect([await status(first.id), await status(second.id)]).toEqual(['scheduled', 'on_hold']);
+  });
+
   it("the worker's sweep goes on where the last one ended: an account whose hold stays never keeps the next one waiting", async () => {
     const one = await oneHeld();
     const two = await oneHeld();

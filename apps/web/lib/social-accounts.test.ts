@@ -390,7 +390,9 @@ describe('what a post says about itself', () => {
     // Neither Connect again nor a reconnect sends it, and the screen does not know the plan: what is true on every plan.
     for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {
       // Without the month's end (an older API): no month named, never one in universal time.
-      expect(postLine(x(state))).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      expect(postLine(x(state), { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') })).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
+      // The same post still ahead of its time (an X post on a plan with no X): its time has not come, so "at its time" is not said.
+      expect(postLine(x(state), { zone: 'America/Los_Angeles', now: Date.parse('2027-01-20T12:00:00Z') }).words).toBe('Your plan does not cover this X post. Nothing was posted. Move it to drafts.');
       // With it: the person's own month, by its end in their zone.
       expect(postLine({ ...x(state), planUntil: '2027-02-14T17:30:00.000Z' }, { zone: 'America/Los_Angeles', now: Date.parse('2027-02-01T12:00:00Z') }).words).toBe('Your plan did not cover this X post in the month ending Sun, Feb 14, 9:30 AM. Nothing was posted. Move it to drafts.');
       // Still ahead of its time, in a month the plan has posts in: present tense, and what may still send it.

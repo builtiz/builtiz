@@ -88,6 +88,8 @@ onAlsoChanged((posts, owner) => {
   }
   // A social account's count of posts on hold changed with them.
   loadSocialAccounts(true);
+  // Another account than the last message's: that one's posts are forgotten, and its message closed.
+  if (owner !== alsoHeldFor) alsoHeld.reset();
   alsoHeldFor = owner;
   alsoHeld.named(posts);
 });

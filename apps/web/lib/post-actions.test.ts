@@ -713,11 +713,11 @@ describe('Change time for the whole post', () => {
 describe('the "now on hold" message for other posts a change left waiting for the plan', () => {
   const HELD = { state: 'on_hold', problem: 'needs_plan', network: 'x', planUntil: new Date(NOW + 20 * 24 * HOUR).toISOString(), scheduledBy: null, socialAccount: null } as const;
   /** A change's answer arrives through the API module, as every screen's does: here Schedule, with the API answering. */
-  async function answerNames(alsoChanged: Post[]) {
+  async function answerNames(alsoChanged: Post[], owner = 'owner') {
     await import('./post-actions');
     const { schedulePost } = await import('./posts-api');
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ posts: [], alsoChanged }), { status: 201, headers: { 'content-type': 'application/json' } })));
-    await schedulePost('d0', { revision: 1, publishAt: new Date(NOW + HOUR).toISOString(), socialAccountIds: [] } as never, 'owner');
+    await schedulePost('d0', { revision: 1, publishAt: new Date(NOW + HOUR).toISOString(), socialAccountIds: [] } as never, owner);
   }
   beforeEach(() => staying.clear());
 
@@ -732,6 +732,17 @@ describe('the "now on hold" message for other posts a change left waiting for th
     const { postsSeen } = await import('./posts-seen');
     postsSeen([{ ...post, publishAt: new Date(NOW + 3 * HOUR).toISOString() }] as never);
     expect(dismissed).toHaveBeenCalledWith('also-held');
+  });
+
+  it("another account's change never names the last account's posts: its message closes, and the new one names only its own", async () => {
+    await answerNames([postOf(HELD)]);
+    m.signedIn = 'other';
+    await answerNames([postOf(HELD)], 'other');
+    expect(dismissed).toHaveBeenCalledWith('also-held');
+    expect(lastSaid()[0]).toMatch(/^Your X post for .+ is now on hold\./);
+    // Back to the first account for the tests after this one.
+    m.signedIn = 'owner';
+    await answerNames([{ ...postOf(HELD), state: 'scheduled', problem: null } as unknown as Post]);
   });
 
   it('stays, for the post still on hold, when one of two is sent back to waiting; closes with the last', async () => {

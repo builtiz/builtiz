@@ -72,6 +72,21 @@ describe('the "now on hold" message stays true', () => {
     expect(log).toEqual(['show a']);
   });
 
+  it('the same moment written another way is the same time', () => {
+    const { log, tracker } = screen();
+    tracker.named([held('a', '2026-12-20T17:00:00.000Z')]);
+    tracker.seen([held('a', '2026-12-20T17:00:00Z')]);
+    expect(log).toEqual(['show a']);
+  });
+
+  it('forgets and closes when another account is next, so its message never names the last one\'s posts', () => {
+    const { log, tracker } = screen();
+    tracker.named([held('a')]);
+    tracker.reset();
+    tracker.named([held('b')]);
+    expect(log).toEqual(['show a', 'close', 'show b']);
+  });
+
   it('once the person closed it, it is not opened again for posts they were told about', () => {
     const { log, tracker, hide } = screen();
     tracker.named([held('a'), held('b')]);
