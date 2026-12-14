@@ -53,6 +53,20 @@ A person's video is an untrusted file read by a large C program. What `ffmpeg.ts
 - **Upload:** the browser sends a video to storage in parts (16 MiB each; R2 asks for parts of one size, at least 5 MiB), each to its own address signed for its part number and exact size, valid 6 hours. Builtiz finishes the upload by asking storage which parts arrived (`ListParts`), so the browser never needs to read storage's `ETag` header: **the R2 CORS rule needs no change** beyond the `PUT` images already need. A part that failed is sent again to the same address.
 - **Worker:** the upload is read from storage to a local file (never into memory), FFmpeg reads and writes local files, and the stored MP4 is written back from disk. The disk needed is the upload plus the stored file (up to about 1 GB + 0.6 GB). **Render's ephemeral disk size is not stated** on its pages (searched 14 Dec); not checked on Render.
 - **Showing it:** `GET /api/media/:id/file` streams a video from storage and passes a player's `Range` through (206), as Safari needs to play anything.
+  The web app's proxy passes the MP4 and its ranges back too, with its 15-second wait lifted once the file starts (a 10-minute video plays for longer). **Cost to weigh:** every second watched in the composer passes through the web app's server (Vercel's transfer) and the API (Render's); a 27 MB clip watched once is 27 MB each way. A signed storage address answered to the browser would skip both; not built, since storage stays private today.
+
+## Sending a video inside the post's 300-second job (the plan's question for slice 3)
+
+The publish job's ceiling is 300 seconds (`packages/queue`, `PUBLISH_SETTINGS`); the claim comes before any network call. What a send has to move, from the measurements above:
+
+| Stored video | Size | At 10 MB/s | At 50 MB/s |
+|---|---|---|---|
+| A phone minute, converted (measured) | 27 MB | 3 s | under 1 s |
+| 10 minutes converted, at the 8 Mb/s cap | about 610 MB | 61 s | 12 s |
+| A file kept as it came (already H.264), at the 1.5 GB output cap: the most a stored file can be | 1.5 GB | 150 s | 30 s |
+
+So moving the bytes fits the job down to about 5 MB/s even for the largest file (Render's speed out of Oregon to each network is **not measured**). What does not fit is waiting for a network that processes the video after the upload (Bluesky's video service, Mastodon's async media, X's chunked `STATUS`, Instagram's and Threads' containers): that can take minutes. **Decision for slice 4:** the bytes are sent inside the claimed job, read from storage as a stream (today `send-media.ts` reads an image whole into memory, which is fine at 25 MB and not at 600 MB); a network's processing is waited for by the job only up to a bound, and past it the post waits in its own state and a later job finishes it, never sending again. No separate upload job before the claim is needed by these numbers. Each network's slice measures one real upload from Render before it ships, and changes this if the numbers say so.
+- **Each network's size and length before Schedule:** the rules shape takes `video: { maxBytes, maxDurationMs, minDurationMs }` per network (`rules-shape.ts`); none is filled in slice 3, so the one check today is that a video leaves out every network ("Builtiz can't post videos on {name} yet."). Slice 4 fills them, and the checks with them.
 
 ## Limits chosen (Claude's, to confirm with the founder in question 2)
 
