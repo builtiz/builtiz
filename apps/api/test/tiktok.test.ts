@@ -123,6 +123,24 @@ describe('connecting TikTok', () => {
     errors.mockRestore();
   });
 
+  it('a reconnect refused for good leaves the working sign-in alone: TikTok\'s grant is not given back (review, 14 Dec)', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const working = (await storedSecrets(id)).accessToken!;
+    stand.revoked = [];
+    stand.grantScopes = 'user.info.basic';
+    expect((await startAndPress(person, 'Allow', { socialAccountId: id })).landed.searchParams.get('problem')).toBe('posting_not_allowed');
+    expect(stand.revoked).toHaveLength(0);
+    expect(stand.validAccessTokens.has(working)).toBe(true);
+    // Connect pressed again (not Reconnect) for the same TikTok account: the same, since one is already here.
+    expect((await startAndPress(person)).landed.searchParams.get('problem')).toBe('posting_not_allowed');
+    expect(stand.revoked).toHaveLength(0);
+    // A first connect refused for good gives it back.
+    const other = await api.person();
+    expect((await startAndPress(other)).landed.searchParams.get('problem')).toBe('posting_not_allowed');
+    expect(stand.revoked).toHaveLength(1);
+  });
+
   it('says so when the person pressed Cancel, or unticked posting; nothing is connected', async () => {
     const person = await api.person();
     expect((await startAndPress(person, 'Cancel')).landed.searchParams.get('problem')).toBe('canceled');

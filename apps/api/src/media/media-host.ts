@@ -284,16 +284,21 @@ function fittedPhotos() {
     kept.set(key, entry);
     entry.made.then(
       (bytes) => {
+        // Dropped meanwhile (past the window or the cap): a newer one under the same key is left alone.
+        if (kept.get(key) !== entry) return;
         // Nothing made (a file that changed or could not be opened, or a fetch that left first): kept for no one.
-        if (!bytes || bytes === 'left' || kept.get(key) !== entry) return void drop(key);
+        if (!bytes || bytes === 'left') return void drop(key);
         entry.bytes = bytes.length;
         total += bytes.length;
-        for (const old of kept.keys()) {
-          if (total <= FITTED_KEPT_BYTES || old === key) break;
-          drop(old);
+        // The oldest made go first; one still being made frees nothing, and fetches wait on it.
+        for (const [old, other] of kept) {
+          if (total <= FITTED_KEPT_BYTES) break;
+          if (old !== key && other.bytes > 0) drop(old);
         }
       },
-      () => drop(key),
+      () => {
+        if (kept.get(key) === entry) drop(key);
+      },
     );
     return entry.made;
   };
@@ -329,8 +334,11 @@ async function sendFitted(storage: Storage, request: Request, response: Response
   if (response.destroyed) return;
   const total = fitted.length;
   const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
-  const range = asked ? { start: Number(asked[1]), end: Math.min(asked[2] ? Number(asked[2]) : total - 1, total - 1) } : undefined;
-  if (range && (range.start >= total || range.end < range.start)) {
+  // A range that ends before it starts is not one: the whole photo, as HTTP asks.
+  const start = asked ? Number(asked[1]) : 0;
+  const askedEnd = asked?.[2] ? Number(asked[2]) : undefined;
+  const range = asked && (askedEnd === undefined || askedEnd >= start) ? { start, end: Math.min(askedEnd ?? total - 1, total - 1) } : undefined;
+  if (range && range.start >= total) {
     response.status(416).setHeader('content-range', `bytes */${total}`);
     response.end();
     return;

@@ -240,7 +240,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       return url.toString();
     },
 
-    async finishConnect({ code, returnTo }, ctx): Promise<Connection> {
+    async finishConnect({ code, returnTo, alreadyHere }, ctx): Promise<Connection> {
       const call = async (request: HttpRequest) => {
         try {
           return await ctx.http.request(request);
@@ -264,12 +264,13 @@ export function tiktokConnector(config: TikTokConfig): Connector {
         if ((answer.status >= 400 && answer.status < 500) || error === 'invalid_grant') throw new ConnectRefused('took_too_long', `code ${detail(answer)}`);
         throw new ConnectRefused('network_unreachable', `code ${detail(answer)}`);
       }
-      // Refused for good after TikTok gave its grant (posting unticked, an account TikTok bars from posting): the grant
-      // is given back first, so TikTok holds no access for Builtiz the person did not end up with. Its answer does not
-      // change the refusal. A refusal that may pass (TikTok not answering) gives nothing back: on a reconnect, the
-      // person's working sign-in may be the same grant.
+      // Refused for good after TikTok gave its grant (posting unticked, an account TikTok bars from posting): on a
+      // first connect the grant is given back, so TikTok holds no access for Builtiz the person did not end up with. Its
+      // answer does not change the refusal. Nothing is given back where a TikTok account is already here (a reconnect,
+      // or Connect pressed again), since a revoke may end that account's working sign-in too, nor for a refusal that
+      // may pass (TikTok not answering).
       const refuse = async (refusal: ConnectRefused): Promise<never> => {
-        await revoke(ctx, tokens.secrets).catch(() => undefined);
+        if (!alreadyHere) await revoke(ctx, tokens.secrets).catch(() => undefined);
         throw refusal;
       };
       // The person can untick posting on TikTok's page. Without it Builtiz could only read their name.

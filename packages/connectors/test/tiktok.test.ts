@@ -251,6 +251,17 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     }
   });
 
+  it('gives nothing back where a TikTok account is already connected: a revoke would end its working sign-in too', async () => {
+    const working = await connect();
+    stand.grantScopes = 'user.info.basic';
+    const page = await (await fetch(connector.signInAddress!({ state: 'state-0123456789', returnTo, codeChallenge: 'c' }))).text();
+    const code = new URL(/href="([^"]+)">Allow/.exec(page)![1]!.replaceAll('&amp;', '&')).searchParams.get('code')!;
+    await expect(connector.finishConnect!({ code, returnTo, codeVerifier: 'v', alreadyHere: true }, base())).rejects.toMatchObject({ problem: 'posting_not_allowed' });
+    expect(stand.revoked).toHaveLength(0);
+    expect(stand.validAccessTokens.has(working.secrets.accessToken!)).toBe(true);
+    stand.grantScopes = 'user.info.basic,video.publish';
+  });
+
   it('gives nothing back when TikTok did not answer the account read: on a reconnect, that may be the working grant', async () => {
     stand.creatorRefusal = 'internal_error';
     await expect(connect()).rejects.toMatchObject({ problem: 'network_unreachable' });

@@ -6,7 +6,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
 import { connect } from 'node:net';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv, mediaHostRoute } from '../src/media/media-host.js';
@@ -364,6 +364,7 @@ describe('a photo TikTok would not take is fitted: a JPEG within 1080 and 20 MB 
   it('several fetches at once each get the whole fitted photo, the same bytes (one made, kept for the pull)', async () => {
     const { post, file } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
     const path = pathOf(address(post.id, file.id));
+    const reads = vi.spyOn(storage, 'get');
     const answers = await Promise.all([1, 2, 3].map(() => onHost('get', path).buffer(true).parse((res, done) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -372,6 +373,33 @@ describe('a photo TikTok would not take is fitted: a JPEG within 1080 and 20 MB 
     expect(answers.map((one) => one.status)).toEqual([200, 200, 200]);
     expect(answers[1]!.body).toEqual(answers[0]!.body);
     expect(answers[2]!.body).toEqual(answers[0]!.body);
+    // A range afterwards, and a range that ends before it starts (the whole photo, as HTTP asks): no new read.
+    expect((await onHost('get', path).set('range', 'bytes=0-9')).status).toBe(206);
+    const backwards = await onHost('get', path).set('range', 'bytes=5-3');
+    expect(backwards.status).toBe(200);
+    expect(Number(backwards.headers['content-length'])).toBe((answers[0]!.body as Buffer).length);
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockRestore();
+  });
+
+  it('a fetch that leaves before its photo is made never costs the next fetch its photo', async () => {
+    const { post, file } = await postWithFile({ contentType: 'image/png', bytes: await phonePhoto(), width: 3024, height: 4032 });
+    const path = pathOf(address(post.id, file.id));
+    const server = api.app.getHttpServer();
+    if (!server.listening) await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    // Asked, then gone at once, while the photo waits its turn.
+    await new Promise<void>((resolve) => {
+      const left = connect(port, '127.0.0.1', () => {
+        left.end(`GET ${path} HTTP/1.1\r\nHost: ${HOST}\r\n\r\n`);
+        left.destroy();
+        resolve();
+      });
+      left.on('error', () => resolve());
+    });
+    const next = await onHost('get', path);
+    expect(next.status).toBe(200);
+    expect(next.headers['content-type']).toBe('image/jpeg');
   });
 
   it('a JPEG within what TikTok takes is served as stored', async () => {

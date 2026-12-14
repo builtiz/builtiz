@@ -237,9 +237,12 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
         const token = new URLSearchParams(raw).get('token') ?? '';
         stand.revoked.push(token);
         stand.validAccessTokens.delete(token);
-        // The stricter reading (TikTok's page does not say which): the grant ends, and the refresh token given with it.
-        const paired = pairs.get(token);
-        if (paired) stand.liveRefreshTokens.delete(paired);
+        // The stricter reading (TikTok's page does not say which): the person's whole grant to the app ends, every
+        // token given to them, so a test catches a revoke that would end a working sign-in.
+        for (const [access, refresh] of pairs) {
+          stand.validAccessTokens.delete(access);
+          stand.liveRefreshTokens.delete(refresh);
+        }
         return send(200, {});
       }
       if (request.method !== 'POST' || !url.pathname.startsWith('/v2/post/publish/')) return send(404, apiError('not_found'));
