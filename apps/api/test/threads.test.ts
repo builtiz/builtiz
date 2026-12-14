@@ -45,11 +45,17 @@ async function threadsHarness(): Promise<Harness> {
     refreshes: () => stand.refreshes,
     // By the container, which is the post's key; a post with no container yet has nothing on Threads.
     records: ({ postKey }) => (postKey ? stand.postsOf(MAYA, { containerId: postKey.split(':')[0]! }) : 0),
+    // Threads fetches each image from Builtiz's address: its fetches are its uploads.
+    images: {
+      byAddress: true,
+      uploads: () => stand.fetches.filter((one) => one.status === 200).length,
+      descriptions: ({ postKey }) => stand.posts.find((one) => postKey && one.containerId === postKey.split(':')[0])?.images,
+    },
     close: () => stand.close(),
   };
 }
 
-describeConnector('Threads', threadsHarness);
+describeConnector('Threads', threadsHarness, { images: true });
 
 let handle: DbHandle;
 let queue: Queue;

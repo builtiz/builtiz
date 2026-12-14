@@ -80,7 +80,9 @@ async function shrink(image: FittedImage, maxBytes: number): Promise<FittedImage
  * Throws `ImagesRefused` when a file changed, is gone or cannot fit; any other error is a read that failed, and
  * the post is tried again.
  */
-export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules, expected: number, signal?: AbortSignal): Promise<ContentMedia[]> {
+export async function imagesToSend(db: Database, storage: Storage, postId: string, rules: ImageRules, expected: number, signal?: AbortSignal, address?: (postId: string, mediaId: string) => string): Promise<ContentMedia[]> {
+  // A network that fetches the images (Threads) is given addresses, and the worker holds no file for it.
+  if (rules.byAddress && !address) throw new Error('this copy has no address for the network to fetch images from (APP_URL)');
   const kept = rules.keptSeconds ?? 0;
   const rows = await db
     .select({
@@ -113,6 +115,39 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
     }
     const { storageKey, etag, contentType, width, height } = row;
     const bytes = Number(row.bytes);
+    if (rules.byAddress) {
+      // The network fetches the file itself, so it is read here only when over the cap, to check it can be fitted;
+      // the address fits it again, the same way, when it is fetched (post-images.ts), and serves only this same file.
+      if (rules.gif === 'no' && contentType === 'image/gif') throw new ImagesRefused('images_not_taken', `image ${row.id} is a GIF, and the network takes none`);
+      if (bytes <= rules.maxBytes) {
+        // Within the cap: storage's own record of the file is compared with what was checked, without its bytes.
+        if (signal?.aborted) throw new Error('out of time before every image was read');
+        const object = await storage.head(storageKey);
+        if (!object) {
+          // A HEAD's 404 cannot tell a gone file from a wrong bucket; the read can (`Storage.get`), so only it fails the post.
+          if ((await storage.get(storageKey, IMAGE_MAX_BYTES).catch((error: unknown) => (error instanceof ObjectTooLarge ? 'there' : Promise.reject(error)))) === null) throw new ImagesRefused('image_changed', `image ${row.id} is gone from storage`);
+          throw new Error(`storage had no record of image ${row.id}, then had its file`);
+        }
+        if (object.etag !== etag || object.bytes !== bytes) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);
+      } else {
+        const fits = await oneAtATime(async () => {
+          if (signal?.aborted) throw new Error('out of time before every image was read');
+          const stored = await storage.get(storageKey, IMAGE_MAX_BYTES).catch((error: unknown) => {
+            if (error instanceof ObjectTooLarge) throw new ImagesRefused('image_changed', `image ${row.id} is larger than any stored file`);
+            throw error;
+          });
+          if (!stored || stored.object.etag !== etag || stored.body.length !== bytes) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);
+          try {
+            return (await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes)) !== null;
+          } catch (error) {
+            throw new ImagesRefused('image_changed', `image ${row.id} cannot be opened: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+          }
+        });
+        if (!fits) throw new ImagesRefused('image_too_large', `image ${row.id} cannot be made to fit ${rules.maxBytes} bytes`);
+      }
+      images.push({ ...about, url: address!(postId, row.id) });
+      continue;
+    }
     // One file is read and fitted at a time in a worker, so what waits in memory is the fitted pictures only.
     const fitted = await oneAtATime(async () => {
       // Out of time (the job's, or the images' own) while waiting its turn: nothing was read, and the post is tried again.

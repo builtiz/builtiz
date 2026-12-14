@@ -24,7 +24,10 @@ export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status',
  * person may read the email on a phone where they are signed out); the secret in its link is what allows it, it
  * works once, and it can only move posts back to drafts (assistant-posting.ts, `undoByLink`).
  */
-const OPEN_PATTERNS = [/^\/api\/undo-links\/[^/]{1,64}$/];
+// A post's image while it is sent (media/post-images.ts): the network that fetches it (Threads) has no session here;
+// the mark in the address, made from TOKEN_KEYS, is what allows it, and only while that post is being sent. Any three
+// parts are let through, so the route answers every miss the same way.
+const OPEN_PATTERNS = [/^\/api\/undo-links\/[^/]{1,64}$/, /^\/api\/post-images\/[^/]{1,64}\/[^/]{1,64}\/[^/]{1,64}$/];
 
 export function isOpenPath(path: string): boolean {
   return OPEN_PATHS.has(path) || OPEN_PATTERNS.some((pattern) => pattern.test(path));

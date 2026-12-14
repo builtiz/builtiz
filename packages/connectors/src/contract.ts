@@ -418,6 +418,12 @@ export interface ContentMedia {
   description: string;
   bytes?: Uint8Array;
   networkMediaId?: string;
+  /**
+   * Where the network fetches the file from, for a network that takes images by address (`ImageRules.byAddress`,
+   * Threads): Builtiz's own address for this post's image, answering only while the post is being sent. It holds a
+   * mark that stands for a key: never put it in a detail, a log line or an answer.
+   */
+  url?: string;
 }
 
 export interface Content {

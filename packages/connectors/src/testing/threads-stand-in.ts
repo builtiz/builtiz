@@ -59,6 +59,25 @@ export interface ThreadsContainer {
   readyAt: number;
   /** When it was made: a publish sooner than `publishableAfterMs` after this is not found yet. */
   createdAt: number;
+  mediaType: 'TEXT' | 'IMAGE' | 'CAROUSEL';
+  /** An image container's address and description, as sent. */
+  imageUrl?: string;
+  altText?: string;
+  /** A carousel item: never published on its own. */
+  carouselItem?: boolean;
+  /** A carousel's items, in order. */
+  children?: string[];
+  /** An image container waits for its fetch; until it ends the container is IN_PROGRESS. */
+  fetching?: boolean;
+}
+
+/** One fetch of an image address the stand-in made, as Meta's fetcher would. */
+export interface ThreadsImageFetch {
+  url: string;
+  status: number | 'failed';
+  contentType: string | null;
+  bytes: number;
+  at: number;
 }
 
 export interface ThreadsPost {
@@ -68,6 +87,10 @@ export interface ThreadsPost {
   text: string;
   permalink: string;
   at: number;
+  /** As Threads lists it: TEXT_POST, IMAGE or CAROUSEL_ALBUM. */
+  mediaType: 'TEXT_POST' | 'IMAGE' | 'CAROUSEL_ALBUM';
+  /** The description of each image, in order (empty for a text post). */
+  images: string[];
 }
 
 export interface ThreadsStandIn {
@@ -101,6 +124,14 @@ export interface ThreadsStandIn {
   statusLimited: boolean;
   /** `debug_token` answers 200 with an error inside, and no facts. */
   invalidDebug: boolean;
+  /** Every image address fetched, in order. */
+  fetches: ThreadsImageFetch[];
+  /** How long each image fetch waits before it is made (a slow fetcher). */
+  fetchDelayMs: number;
+  /** A carousel whose items are not all FINISHED yet is refused (not documented by Meta; tested both ways). */
+  childrenMustBeFinished: boolean;
+  /** Refusals and a failed container's `error_message` repeat the image's address, as Meta's own words may. */
+  echoAddress: boolean;
   addPerson(id: string, username: string, name: string, options?: { private?: boolean }): ThreadsPerson;
   /** Who is signed in to "Threads" in the browser: the sign-in page answers for them. */
   signInAs(id: string): void;
@@ -179,6 +210,10 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     statusDown: false,
     statusLimited: false,
     invalidDebug: false,
+    fetches: [],
+    fetchDelayMs: 0,
+    childrenMustBeFinished: false,
+    echoAddress: false,
     autoAllow: true,
     addPerson(id, username, name, extra = {}) {
       const person = { id, username, name, private: extra.private === true };
@@ -198,7 +233,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
       stand.posts.filter((p) => p.userId === userId && (match.containerId === undefined || p.containerId === match.containerId) && (match.text === undefined || p.text === match.text)).length,
     postedByHand(userId, text) {
       const person = people.get(userId)!;
-      const post = { id: nextId(), userId, containerId: `by-hand-${stand.posts.length}`, text, permalink: `https://www.threads.com/@${person.username}/post/${shortcode()}`, at: Date.now() };
+      const post: ThreadsPost = { id: nextId(), userId, containerId: `by-hand-${stand.posts.length}`, text, permalink: `https://www.threads.com/@${person.username}/post/${shortcode()}`, at: Date.now(), mediaType: 'TEXT_POST', images: [] };
       stand.posts.push(post);
       return post;
     },
@@ -259,9 +294,43 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     }
     return token;
   };
-  const statusOf = (container: ThreadsContainer) => {
-    if (container.status === 'IN_PROGRESS' && Date.now() >= container.readyAt) container.status = 'FINISHED';
+  const statusOf = (container: ThreadsContainer): ThreadsContainer['status'] => {
+    if (container.children && container.status === 'IN_PROGRESS') {
+      // A carousel is ready when its items are: one that failed fails it.
+      const items = container.children.map((id) => stand.containers.get(id)!);
+      const states = items.map((item) => statusOf(item));
+      if (states.includes('ERROR')) Object.assign(container, { status: 'ERROR', errorMessage: items.find((item) => item.status === 'ERROR')?.errorMessage ?? 'UNKNOWN' });
+      else if (states.every((state) => state === 'FINISHED') && Date.now() >= container.readyAt) container.status = 'FINISHED';
+      return container.status;
+    }
+    if (container.status === 'IN_PROGRESS' && !container.fetching && Date.now() >= container.readyAt) container.status = 'FINISHED';
     return container.status;
+  };
+  /**
+   * Fetches an image container's address as Meta's fetcher would (Meta documents nothing of it: a plain GET, no
+   * cookie), after `fetchDelayMs`. JPEG or PNG within 8 MB finishes the container; anything else fails it.
+   */
+  const fetchImage = (container: ThreadsContainer) => {
+    container.fetching = true;
+    const url = container.imageUrl!;
+    const fail = (why: string) => Object.assign(container, { status: 'ERROR', errorMessage: stand.echoAddress ? `${why} ${url}` : why });
+    void (async () => {
+      if (stand.fetchDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, stand.fetchDelayMs));
+      try {
+        const answer = await fetch(url, { redirect: 'manual', headers: { 'user-agent': 'facebookexternalhit/1.1' } });
+        const body = new Uint8Array(await answer.arrayBuffer());
+        const contentType = answer.headers.get('content-type');
+        stand.fetches.push({ url, status: answer.status, contentType, bytes: body.length, at: Date.now() });
+        if (answer.status !== 200) fail('FAILED_DOWNLOADING_IMAGE');
+        else if (!/^image\/(jpeg|png)$/.test(contentType ?? '')) fail('UNSUPPORTED_IMAGE_FORMAT');
+        else if (body.length > 8 * 1024 * 1024) fail('IMAGE_TOO_LARGE');
+      } catch {
+        stand.fetches.push({ url, status: 'failed', contentType: null, bytes: 0, at: Date.now() });
+        fail('FAILED_DOWNLOADING_IMAGE');
+      } finally {
+        container.fetching = false;
+      }
+    })();
   };
 
   const server: Server = createServer((req, res) => {
@@ -413,13 +482,16 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         // Real Threads' answer for a container it cannot find (29 Nov 2026), also for one published too soon after it was made.
         const notFound = () => graphError(res, 400, 24, 'The requested resource does not exist', { error_subcode: 4279009, error_user_msg: `The media with id ${param('creation_id') ?? ''} cannot be found.` });
         if (!container || container.userId !== token.userId) return notFound();
+        if (container.carouselItem) return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'A carousel item cannot be published on its own.' });
         if (Date.now() - container.createdAt < stand.publishableAfterMs) return notFound();
         const status = statusOf(container);
         if (status === 'PUBLISHED' && stand.secondPublish === 'refuse') return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'The media has already been published.' });
         if (status === 'IN_PROGRESS') return graphError(res, 400, 9007, 'Media ID is not available', { error_user_msg: 'The media is not ready for publishing, please wait for a moment' });
         if (status === 'ERROR' || status === 'EXPIRED') return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: `The media container is ${status}.` });
         const person = people.get(token.userId)!;
-        const post = { id: nextId(), userId: token.userId, containerId: container.id, text: container.text, permalink: `https://www.threads.com/@${person.username}/post/${shortcode()}`, at: Date.now() };
+        const images = container.children ? container.children.map((id) => stand.containers.get(id)!.altText ?? '') : container.mediaType === 'IMAGE' ? [container.altText ?? ''] : [];
+        const mediaType = container.mediaType === 'CAROUSEL' ? 'CAROUSEL_ALBUM' : container.mediaType === 'IMAGE' ? 'IMAGE' : 'TEXT_POST';
+        const post: ThreadsPost = { id: nextId(), userId: token.userId, containerId: container.id, text: container.text, permalink: `https://www.threads.com/@${person.username}/post/${shortcode()}`, at: Date.now(), mediaType, images };
         stand.posts.push(post);
         container.status = 'PUBLISHED';
         if (step === 'lost_reply') return void req.socket.destroy();
@@ -443,13 +515,31 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         if (create[1] !== 'me' && create[1] !== token.userId) return graphError(res, 400, 100, 'Invalid parameter');
         if (!token.scopes.includes('threads_content_publish')) return graphError(res, 403, 10, 'Application does not have permission for this action');
         const text = param('text') ?? '';
-        if (param('media_type') !== 'TEXT') return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'Only TEXT is supported by this stand-in.' });
+        const mediaType = param('media_type');
+        if (mediaType !== 'TEXT' && mediaType !== 'IMAGE' && mediaType !== 'CAROUSEL') return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'Only TEXT, IMAGE and CAROUSEL are supported by this stand-in.' });
         const links = new Set(text.match(/https?:\/\/[^\s]+/g) ?? []);
         if (links.size > 5) return graphError(res, 400, 100, 'THREADS_API__LINK_LIMIT_EXCEEDED', { error_user_msg: 'The post has more than 5 links.' });
         const id = nextId();
-        const container: ThreadsContainer = { id, userId: token.userId, text, status: 'IN_PROGRESS', readyAt: Date.now() + stand.containerReadyMs, createdAt: Date.now() };
+        const container: ThreadsContainer = { id, userId: token.userId, text, status: 'IN_PROGRESS', readyAt: Date.now() + stand.containerReadyMs, createdAt: Date.now(), mediaType };
+        if (mediaType === 'IMAGE') {
+          const imageUrl = param('image_url') ?? '';
+          // "The maximum length of `alt_text` is 1,000 characters."
+          const altText = param('alt_text') ?? '';
+          if (!/^https?:\/\//.test(imageUrl)) return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'image_url is required for an IMAGE.' });
+          if (Array.from(altText).length > 1000) return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: stand.echoAddress ? `alt_text is too long for ${imageUrl}` : 'alt_text is too long.' });
+          Object.assign(container, { imageUrl, altText, carouselItem: param('is_carousel_item') === 'true' });
+        }
+        if (mediaType === 'CAROUSEL') {
+          const children = (param('children') ?? '').split(',').filter(Boolean);
+          const items = children.map((child) => stand.containers.get(child));
+          if (children.length < 2 || children.length > 20) return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'A carousel takes 2 to 20 items.' });
+          if (items.some((item) => !item || !item.carouselItem || item.userId !== token.userId)) return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'A child is not a carousel item.' });
+          if (stand.childrenMustBeFinished && items.some((item) => statusOf(item!) !== 'FINISHED')) return graphError(res, 400, 9007, 'Media ID is not available', { error_user_msg: 'A carousel item is not ready.' });
+          container.children = children;
+        }
         if (step === 'error') Object.assign(container, { status: 'ERROR', errorMessage: 'UNKNOWN' });
         stand.containers.set(id, container);
+        if (mediaType === 'IMAGE' && step !== 'error') fetchImage(container);
         return send(res, 200, { id });
       }
 
@@ -463,7 +553,8 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
           .filter((p) => p.userId === token.userId && p.at >= since)
           .sort((a, b) => b.at - a.at)
           .slice(0, limit)
-          .map((p) => ({ id: p.id, text: p.text, permalink: p.permalink, timestamp: new Date(p.at).toISOString().replace(/\.\d{3}Z$/, '+0000'), media_type: 'TEXT_POST' }));
+          // A post with no words: whether Threads lists `text` empty or leaves it out is not documented; left out here, so Builtiz reads both.
+          .map((p) => ({ id: p.id, ...(p.text !== '' ? { text: p.text } : {}), permalink: p.permalink, timestamp: new Date(p.at).toISOString().replace(/\.\d{3}Z$/, '+0000'), media_type: p.mediaType }));
         return send(res, 200, { data, paging: {} });
       }
 
