@@ -49,7 +49,7 @@ export interface LinkedInStandIn {
   clientId: string;
   clientSecret: string;
   /** Every post stored, in order. */
-  posts: Array<{ id: string; author: string; commentary: string; article?: Record<string, unknown>; images?: Array<{ id: string; altText: string }> }>;
+  posts: Array<{ id: string; author: string; commentary: string; article?: Record<string, unknown>; images?: Array<{ id: string; altText?: string }> }>;
   /** How many create calls arrived, and image uploads. */
   creates: number;
   uploads: number;
@@ -297,19 +297,19 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
         }
         if (body.author !== `urn:li:person:${token.sub}`) return error(res, 403, 'ACCESS_DENIED', 'Member does not match the author');
         const content = (body.content ?? {}) as { article?: Record<string, unknown>; media?: { id?: unknown; altText?: unknown }; multiImage?: { images?: unknown } };
-        const named: Array<{ id: string; altText: string }> = [];
-        if (content.media) named.push({ id: String(content.media.id), altText: typeof content.media.altText === 'string' ? content.media.altText : '' });
+        const named: Array<{ id: string; altText?: string }> = [];
+        if (content.media) named.push({ id: String(content.media.id), ...(typeof content.media.altText === 'string' ? { altText: content.media.altText } : {}) });
         if (content.multiImage) {
           const list = Array.isArray(content.multiImage.images) ? (content.multiImage.images as Array<{ id?: unknown; altText?: unknown }>) : [];
           // "Minimum of 2 images and maximum of 20 images."
           if (list.length < 2 || list.length > 20) return error(res, 422, 'UNPROCESSABLE_ENTITY', 'ERROR :: /content/multiImage/images :: must hold 2 to 20 images');
-          for (const one of list) named.push({ id: String(one.id), altText: typeof one.altText === 'string' ? one.altText : '' });
+          for (const one of list) named.push({ id: String(one.id), ...(typeof one.altText === 'string' ? { altText: one.altText } : {}) });
         }
         if (step === 'image_gone') for (const [urn, one] of stand.images) if (!one.postId) stand.images.delete(urn);
         for (const one of named) {
           const image = stand.images.get(one.id);
           if (!image || image.owner !== body.author) return error(res, 400, 'INVALID_URN_ID', `The URN ID provided is invalid: ${one.id}`);
-          if (one.altText.length > 4086) return error(res, 422, 'UNPROCESSABLE_ENTITY', 'ERROR :: altText :: is too long');
+          if ((one.altText ?? '').length > 4086) return error(res, 422, 'UNPROCESSABLE_ENTITY', 'ERROR :: altText :: is too long');
           if (image.status === 'PROCESSING' && Date.now() >= image.readyAt) image.status = 'AVAILABLE';
           // What LinkedIn does with a post whose image is not ready is not documented: the stand-in refuses it.
           if (image.status !== 'AVAILABLE') return error(res, 422, 'UNPROCESSABLE_ENTITY', `ERROR :: ${one.id} :: is not available`);

@@ -147,7 +147,7 @@ export async function linkedinHarness(): Promise<Harness> {
       // The post's own content: `media` (one image) or `multiImage` (2 to 20), each image's `altText`, in order.
       descriptions: ({ text }) => {
         const post = stand.posts.find((one) => one.author === 'urn:li:person:aBc123' && one.commentary === text);
-        return post ? (post.images ?? []).map((image) => image.altText) : undefined;
+        return post ? (post.images ?? []).map((image) => image.altText ?? '') : undefined;
       },
       failNextUpload: () => stand.failUploads(1, 502),
       forgetUploads: () => stand.next('image_gone'),

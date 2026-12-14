@@ -117,7 +117,8 @@ describe('images on LinkedIn', () => {
   it('2 to 20 images go as content.multiImage, in the draft\'s order; an empty description sends no altText', async () => {
     const answer = await scheduled('Three pictures', await images(3, (at) => (at === 1 ? '' : `Image ${at + 1}`)));
     expect(await send(postId(answer))).toBe('posted');
-    expect(held('Three pictures')).toEqual([['Image 1', '', 'Image 3']]);
+    // No altText at all for the empty one, not an empty string.
+    expect(held('Three pictures')).toEqual([['Image 1', undefined, 'Image 3']]);
     // A draft holds 10 images (slice 1), inside LinkedIn's 20.
     const ten = await scheduled('Ten pictures', await images(10));
     expect(await send(postId(ten))).toBe('posted');
