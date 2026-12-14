@@ -21,7 +21,7 @@ export interface Email {
    * an AI assistant connected or allowed more). One address gets a few an hour and a day, counted from the
    * first (a signed-in person can cause them at will); those pass a reached cap, sent, counted and reported.
    */
-  security?: 'password' | 'assistant-connected' | 'assistant-more';
+  security?: 'password' | 'assistant-connected' | 'assistant-more' | 'command-line-signed-in';
 }
 
 export interface Mailer {
@@ -293,6 +293,16 @@ export const emails = {
     // Sent at Allow for an assistant already connected: what it may do changes at once.
     subject: 'An AI assistant may do more in Builtiz',
     text: `An AI assistant on your Builtiz account may now do more.\n\n${assistantLines(input)}`,
+  }),
+  /**
+   * A security email: another computer signed in to Builtiz's command line, already connected on the account. Every
+   * computer shares one "Command line", so without this a code someone sent the person, typed and allowed, is silent.
+   */
+  commandLineSignedIn: (to: string, input: { settingsLink: string }): Email => ({
+    to,
+    security: 'command-line-signed-in',
+    subject: "A computer signed in to Builtiz's command line",
+    text: `A computer signed in to Builtiz's command line on your account, with a code you allowed.\n\nIf you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:\n\n${input.settingsLink}`,
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,

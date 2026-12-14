@@ -85,7 +85,7 @@ export function AssistantCodeScreen() {
     setScreen({ code, request: described.value, socialAccounts, email: me?.user.email ?? '' });
   };
 
-  if (screen === 'loading') return frame('Sign in a terminal', <CardLoading />);
+  if (screen === 'loading') return frame('Connect your terminal', <CardLoading />);
   if (screen === 'unreachable') {
     return frame(
       'Builtiz did not answer',
@@ -132,7 +132,7 @@ export function AssistantCodeScreen() {
   if ('done' in screen) {
     return screen.allowed
       ? frame(`You allowed ${screen.done}`, <p className="text-body text-ink-secondary">Go back to your terminal: it finishes signing in by itself. You can close this tab.</p>)
-      : frame('Nothing was connected', <p className="text-body text-ink-secondary">Your terminal says so too. You can close this tab.</p>);
+      : frame('Nothing was connected', <p className="text-body text-ink-secondary">Your terminal shows this too, if it is still open. You can close this tab.</p>);
   }
 
   const { code, request } = screen;

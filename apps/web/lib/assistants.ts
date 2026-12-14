@@ -106,7 +106,7 @@ export const CHOICES = [
 
 /** The same two choices for Builtiz's command line, which has no chat: the person's own command is the yes, and it can't post now. */
 export const COMMAND_LINE_CHOICES = [
-  { canPost: true, label: 'Schedule when you say so', hint: 'It may write drafts. It may schedule one only after you run builtiz schedule and type y.' },
+  { canPost: true, label: 'Schedule when you say so', hint: 'It may write drafts. It may schedule a draft only when you run builtiz schedule and say yes.' },
   CHOICES[1],
 ] as const;
 
@@ -115,7 +115,10 @@ export const COMMAND_LINE_CHOICES = [
  * the API gives the command line (apps/api/src/assistants.ts, `COMMAND_LINE`), which no assistant's host can be. It
  * picks words only: what an assistant may do is decided by its row, never by this.
  */
-export const choicesFor = (assistant: { address: string }) => (assistant.address === 'builtiz login, in a terminal' ? COMMAND_LINE_CHOICES : CHOICES);
+export const choicesFor = (assistant: { address: string }) => (assistant.address === COMMAND_LINE_ADDRESS ? COMMAND_LINE_CHOICES : CHOICES);
+
+/** The address the API gives Builtiz's command line (apps/api/src/assistants.ts, `COMMAND_LINE`); no host can be it. */
+const COMMAND_LINE_ADDRESS = 'builtiz login, in a terminal';
 
 /**
  * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
@@ -212,20 +215,24 @@ export function rowWords(
  * Under the title of Change. A token keeps what it was given: an assistant connected with "Drafts only" may need to
  * connect again to schedule (one connected with posting, lowered and raised again, does not; some apps ask by themselves).
  */
-export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'>): string {
+export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'> & { address?: string }): string {
   const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
-  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, connect Builtiz again from ${assistant.name}.`;
+  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, ${connectAgain(assistant)}.`;
 }
 
+/** How to connect an assistant again: from the assistant, or, for the command line, `builtiz login` in a terminal. */
+const connectAgain = (assistant: { name: string; address?: string }) =>
+  assistant.address === COMMAND_LINE_ADDRESS ? 'run builtiz login again in your terminal' : `connect Builtiz again from ${assistant.name}`;
+
 /** After Save in Change. */
-export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assistant, 'name' | 'canPost'>): string {
-  if (!before.canPost && saved.canPost) return `Saved. If ${saved.name} says it can't schedule yet, connect Builtiz again from ${saved.name}.`;
+export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assistant, 'name' | 'canPost'> & { address?: string }): string {
+  if (!before.canPost && saved.canPost) return `Saved. If ${saved.name} says it can't schedule yet, ${connectAgain(saved)}.`;
   return `Saved. ${saved.name} follows this the next time it uses Builtiz.`;
 }
 
 /** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
-export const disconnectWords = (name: string) =>
-  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, connect Builtiz again from ${name}.`;
+export const disconnectWords = (name: string, address?: string) =>
+  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, ${connectAgain({ name, ...(address ? { address } : {}) })}.`;
 
 /** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
 export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');

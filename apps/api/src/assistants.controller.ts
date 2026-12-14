@@ -196,6 +196,9 @@ export class AssistantsController {
       throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
     }
     if (allowed === 'request_ended') throw new BadRequestException(CODE_ENDED);
+    if (allowed.wasConnected && !allowed.widened && this.config.mail) {
+      void this.mailer.send(emails.commandLineSignedIn(who.email, { settingsLink: `${this.config.appUrl}/settings#ai-assistants` })).catch(() => undefined);
+    }
     if (allowed.widened && this.config.mail) {
       const email = emails.assistantMayDoMore(who.email, { name: client.name, address: client.address, canPost, settingsLink: `${this.config.appUrl}/settings#ai-assistants` });
       void this.mailer.send(email).catch(() => undefined);

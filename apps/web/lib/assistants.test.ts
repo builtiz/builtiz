@@ -309,3 +309,12 @@ describe('choicesFor', () => {
   });
 });
 
+describe('the command line in Settings', () => {
+  const terminal = { name: 'Command line', address: 'builtiz login, in a terminal' };
+  it('says to run builtiz login again, never to connect Builtiz again from Command line', () => {
+    expect(changeLine({ ...terminal, canPost: false })).toBe("Your changes apply the next time Command line uses Builtiz. If you allow it to schedule and Command line then says it can't schedule, run builtiz login again in your terminal.");
+    expect(savedLine({ canPost: false }, { ...terminal, canPost: true })).toBe("Saved. If Command line says it can't schedule yet, run builtiz login again in your terminal.");
+    expect(disconnectWords(terminal.name, terminal.address)).toMatch(/To use it again, run builtiz login again in your terminal\.$/);
+  });
+});
+

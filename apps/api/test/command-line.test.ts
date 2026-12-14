@@ -218,12 +218,66 @@ describe('allowing a code', () => {
     const code = await startCode();
     await api.browser().get('/api/assistants/code').query({ userCode: code.userCode }).expect(401);
     await api.browser().post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(401);
-    // A call with no origin (another site's form, a script) is refused.
+    // A signed-in person's browser sent there by another site, or a call with no origin, is refused: Allow and Not now
+    // are changes, and need the web app's own origin.
     const ada = await api.person();
-    const noOrigin = request.agent(api.app.getHttpServer());
-    await noOrigin.post('/api/assistants/code').set('cookie', '').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect((answer) => expect([401, 403]).toContain(answer.status));
+    for (const origin of ['https://evil.example', 'null']) {
+      await ada.agent.post('/api/assistants/code').set('origin', origin).send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(403);
+      await ada.agent.post('/api/assistants/code/deny').set('origin', origin).send({ userCode: code.userCode }).expect(403);
+    }
+    await ada.agent.post('/api/assistants/code').unset('origin').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(403);
     expect((await handle.db.select().from(authDeviceCodes))[0]!.status).toBe('pending');
-    void ada;
+    expect(await handle.db.select().from(assistants)).toHaveLength(0);
+  });
+
+  it('Allow and Not now pressed at once: one wins, and the terminal gets what the code says', async () => {
+    const ada = await api.person();
+    for (let round = 0; round < 5; round++) {
+      const code = await startCode();
+      const [allowed, denied] = await Promise.all([
+        ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: false, socialAccountIds: [] }),
+        ada.agent.post('/api/assistants/code/deny').send({ userCode: code.userCode }),
+      ]);
+      expect([allowed.status, denied.status].sort()).toEqual([200, 400]);
+      const [row] = await handle.db.select().from(authDeviceCodes).where(eq(authDeviceCodes.deviceCode, code.deviceCode));
+      expect(row!.status).toBe(allowed.status === 200 ? 'approved' : 'denied');
+      const answer = await collect(code.deviceCode);
+      if (allowed.status === 200) expect(answer.status).toBe(200);
+      else expect(answer.body.error).toBe('access_denied');
+    }
+  });
+
+  it('two people allowing one code at once: only one account gets it', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const code = await startCode();
+    const answers = await Promise.all([ada, bea].map((person) => person.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: false, socialAccountIds: [] })));
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 400]);
+    const winner = answers[0]!.status === 200 ? ada : bea;
+    const rows = await handle.db.select().from(assistants);
+    expect(rows.map((row) => row.accountId)).toEqual([winner.accountId]);
+    const tokens = await collect(code.deviceCode).expect(200);
+    expect(claims(tokens.body.access_token).sub).toBe(winner.userId);
+  });
+
+  it('reads the code request as the library does: a resource or person hidden in a repeated or odd field is refused', async () => {
+    // The same field twice, the second naming another resource.
+    await tool().post('/api/auth/device/code').type('form').send(`client_id=${COMMAND_LINE_CLIENT_ID}&scope=drafts&resource=${encodeURIComponent(TEST_MCP_URL)}&resource=${encodeURIComponent('https://evil.example/mcp')}`).expect((answer) => expect(answer.status).toBeGreaterThanOrEqual(400));
+    // A person's id in a JSON body.
+    await tool().post('/api/auth/device/code').send({ client_id: COMMAND_LINE_CLIENT_ID, scope: 'drafts', user_id: 'someone' }).expect((answer) => expect(answer.status).toBeGreaterThanOrEqual(400));
+    // The client named twice, the second another app.
+    await tool().post('/api/auth/device/code').type('form').send(`client_id=${COMMAND_LINE_CLIENT_ID}&client_id=other-app&scope=drafts`).expect((answer) => expect(answer.status).toBeGreaterThanOrEqual(400));
+    expect(await handle.db.select().from(authDeviceCodes)).toHaveLength(0);
+  });
+
+  it('a code is collected only by the command line', async () => {
+    const ada = await api.person();
+    const code = await startCode();
+    await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: false, socialAccountIds: [] }).expect(200);
+    const other = await collect(code.deviceCode, 'another-app');
+    expect(other.body.access_token).toBeUndefined();
+    await waitOutInterval(code.deviceCode);
+    await collect(code.deviceCode).expect(200);
   });
 
   it('a second computer signs in to the same "Command line", and both keys work', async () => {
@@ -233,6 +287,17 @@ describe('allowing a code', () => {
     expect(await handle.db.select().from(assistants)).toHaveLength(1);
     await callMcp(first.accessToken, toolCall('list_drafts')).expect(200);
     await callMcp(second.accessToken, toolCall('list_drafts')).expect(200);
+  });
+
+  it('tells the person by email each time another computer signs in, so a code someone sent them is never silent', async () => {
+    const ada = await api.person();
+    await signInTerminal(ada);
+    const before = api.mailer.sent.length;
+    await signInTerminal(ada);
+    const told = api.mailer.sent.slice(before).filter((mail) => mail.to === ada.email);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.subject).toBe("A computer signed in to Builtiz's command line");
+    expect(told[0]!.text).toMatch(/If you did not run builtiz login yourself/);
   });
 });
 

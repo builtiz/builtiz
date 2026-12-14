@@ -197,7 +197,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {disconnectWords(asking.name)}
+                  {disconnectWords(asking.name, asking.address)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

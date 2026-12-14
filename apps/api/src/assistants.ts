@@ -382,9 +382,9 @@ export async function allowAssistant(
     /** The library's yes given in the same transaction (a terminal's code): false refuses the whole Allow, nothing kept. */
     claim?: (tx: Database) => Promise<boolean>;
   },
-): Promise<{ id: string; widened: boolean } | AllowRefusal | 'request_ended'> {
+): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> {
   const wanted = [...new Set(input.socialAccountIds)];
-  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean } | AllowRefusal | 'request_ended'> => {
+  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> => {
     if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
     if (input.claim && !(await input.claim(tx as unknown as Database))) return 'request_ended';
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
@@ -431,7 +431,7 @@ export async function allowAssistant(
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
-    return { id, widened };
+    return { id, widened, wasConnected: Boolean(live?.connected) };
   });
 }
 
