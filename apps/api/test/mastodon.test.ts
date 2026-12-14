@@ -3,7 +3,7 @@ import { connectors as realConnectors, type Connector } from '@builtiz/connector
 import { startMastodonStandIn, type MastodonStandIn } from '@builtiz/connectors/testing';
 import { accounts, connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -331,22 +331,32 @@ describe('posting to Mastodon once', () => {
       stand.readDelayMs = 0;
     }
   }
-  const FOUND_AFTER = "Builtiz found the post that failed on Mastodon, after another press had changed it. Nothing was scheduled. Open this draft and look at its posts: if one is scheduled on Mastodon, move it to drafts, so it is not posted twice.";
-
   it('Move to drafts and Schedule again at once, and the post shows up on Mastodon between their reads: nothing new is written', async () => {
     const { failed, second } = await foundAfterAnotherPress('Stored late, two presses', (one) => one.person.agent.post(`/api/posts/${one.postId}/cancel`).send({}));
     expect(second.status).toBe(400);
-    expect(second.body.message).toBe(FOUND_AFTER);
+    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after another press had changed it. Nothing was scheduled. It is on Mastodon already: do not schedule this draft there again.');
     expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status)).toEqual(['canceled']);
     expect(stand.postsOf('social.example', 'maya', 'Stored late, two presses')).toBe(1);
   });
 
-  it('two Schedule again presses at once, and the post shows up between their reads: the second says so, never "scheduled"', async () => {
+  it('two Schedule again presses at once, and the post shows up between their reads: the new post is taken back, so nothing waits to post twice', async () => {
     const { failed, second } = await foundAfterAnotherPress('Stored late, pressed twice', (one) => one.again());
     expect(second.status).toBe(400);
-    expect(second.body.message).toBe(FOUND_AFTER);
-    // Not closed: the first press read "not there" and wrote its new post, which still waits.
-    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status).sort()).toEqual(['canceled', 'scheduled']);
+    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after it had been scheduled again. Nothing was scheduled. The new post will not go out, so nothing is posted twice.');
+    // The first press read "not there" and wrote a new post: the second press, which found the old one, set it aside.
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status)).toEqual(['canceled', 'canceled']);
+    expect(stand.postsOf('social.example', 'maya', 'Stored late, pressed twice')).toBe(1);
+  });
+
+  it('the same, when the new post is already being sent: it cannot be stopped, and the person is told to look', async () => {
+    const { failed, second } = await foundAfterAnotherPress('Stored late, new one sending', async (one) => {
+      const answer = await one.again();
+      await handle.db.update(posts).set({ status: 'publishing' }).where(and(eq(posts.draftId, one.draftId), eq(posts.status, 'scheduled')));
+      return answer;
+    });
+    expect(second.status).toBe(400);
+    expect(second.body.message).toBe('Builtiz found the post that failed on Mastodon, after it had been scheduled again. Nothing was scheduled. Builtiz had already started posting the new one and could not stop it. Look on Mastodon: if the post is there twice, delete one.');
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((row) => row.status).sort()).toEqual(['canceled', 'publishing']);
   });
 
   it('a press that names other social accounts reads nothing: the failed post on this one is not its to replace', async () => {

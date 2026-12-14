@@ -1,11 +1,12 @@
 import { RULES } from '@builtiz/connectors/rules';
 import type { PostNetwork } from '@builtiz/contracts';
 import { posts, type Database } from '@builtiz/db';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
 import type { Refusal } from './networks/schedule-checks.js';
 import type { Networks } from './networks/social-accounts.js';
+import { cancel } from './posts.js';
 import { checkPost } from './publisher.js';
 
 /**
@@ -22,7 +23,8 @@ export const READ_FIRST_MS = 10_000;
  * - Clearly not there: the press goes ahead. The answer names the posts read as not there (`absent`), and `posts.ts`
  *   sets aside only those: a post that failed as not found after this read began was not read, and stays ("not yet").
  * - Found, but another press changed the post's row while Mastodon was read (two presses at once): the press is
- *   refused and writes nothing; the sentence sends the person to the draft's posts.
+ *   refused and writes nothing, and a post the other press scheduled in its place is set aside while it still waits.
+ *   The old post's row stays as the other press left it (canceled), though the post is on the network.
  * - The read fails, or takes too long: the post is handed to the person, as any post Builtiz cannot settle
  *   (`unconfirmed` with `unclear`: the screen asks whether it is there), and the press is refused. "It's there" marks
  *   it Posted; "It's not there" fails it as `not_on_network`, which no read guards, so both presses then go ahead.
@@ -37,7 +39,7 @@ export type ReadFirst = (db: Database, accountId: string, which: { draftId: stri
 export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS, reader: 'person' | 'assistant' = 'person'): ReadFirst {
   return async (db, accountId, which) => {
     const failed = await db
-      .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId })
+      .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId, draftId: posts.draftId })
       .from(posts)
       .where(and(eq(posts.accountId, accountId), 'postId' in which ? eq(posts.id, which.postId) : eq(posts.draftId, which.draftId), eq(posts.status, 'failed'), eq(posts.problem, 'not_found_after_check'), isNotNull(posts.socialAccountId)));
     const absent: string[] = [];
@@ -64,18 +66,31 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
       }
       if (result === 'absent') absent.push(post.id);
       if (result === 'posted' || result === 'absent') continue;
-      // The network has the post, and another press changed its row while it was read (set aside by Schedule again,
-      // or moved to drafts): this press writes nothing, so it never adds a post to one that is already there.
+      // The network has the post, and another press changed its row while it was read (two presses at once). This
+      // press writes nothing. And when the other press read "not there" a moment earlier and scheduled the post
+      // again, its new post is set aside while it still waits (Move to drafts' own conditional change, `cancel`), so
+      // nothing is left to post a second time (decided 13 Dec). One that is already being sent cannot be stopped.
       if (result === 'found_after_change') {
-        return {
-          refusal: {
-            reason: `Builtiz found the post that failed on ${rules.name}, after another press had changed it.`,
-            more:
-              reader === 'assistant'
-                ? `Ask the person to open this draft in Builtiz and look at its posts: if one is scheduled on ${rules.name}, they move it to drafts, so it is not posted twice.`
-                : `Open this draft and look at its posts: if one is scheduled on ${rules.name}, move it to drafts, so it is not posted twice.`,
-          },
-        };
+        const again = await db
+          .select({ id: posts.id })
+          .from(posts)
+          .where(and(eq(posts.accountId, accountId), eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId!), ne(posts.id, post.id), inArray(posts.status, ['scheduled', 'on_hold', 'publishing', 'unconfirmed'])));
+        let stopped = true;
+        for (const one of again) stopped = (await cancel(db, accountId, one.id)).kind === 'done' && stopped;
+        const forAssistant = reader === 'assistant';
+        const more =
+          again.length === 0
+            ? forAssistant
+              ? `It is on ${rules.name} already: tell the person, and do not schedule this draft there again.`
+              : `It is on ${rules.name} already: do not schedule this draft there again.`
+            : stopped
+              ? forAssistant
+                ? `The new post will not go out, so nothing is posted twice. Tell the person the post is on ${rules.name} already.`
+                : 'The new post will not go out, so nothing is posted twice.'
+              : forAssistant
+                ? `Builtiz had already started posting the new one and could not stop it. Ask the person to look on ${rules.name}: if the post is there twice, they delete one.`
+                : `Builtiz had already started posting the new one and could not stop it. Look on ${rules.name}: if the post is there twice, delete one.`;
+        return { refusal: { reason: `Builtiz found the post that failed on ${rules.name}, after ${again.length === 0 ? 'another press had changed it' : 'it had been scheduled again'}.`, more } };
       }
       // Only a post still failed as not found: one another press settled meanwhile stays as it is, and this press
       // goes on to its own transaction, which answers what is there now.
