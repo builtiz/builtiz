@@ -11,7 +11,10 @@ const fonts = [16, 20];
 
 test('no page in the sitemap scrolls sideways at 320 px, at a 16 or 20 px browser font', async ({ page, context }) => {
   test.setTimeout(180_000);
-  const sitemap = await (await page.request.get(`${E2E.siteUrl}/sitemap.xml`)).text();
+  // Read through the browser: only Chromium maps builtiz.com to this copy (playwright.config.ts); a request from the
+  // test itself would read the live site's sitemap.
+  await page.goto(`${E2E.siteUrl}/`);
+  const sitemap = await page.evaluate(() => fetch('/sitemap.xml').then((answer) => answer.text()));
   const paths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]!).pathname);
   expect(paths.length, 'the sitemap lists no pages').toBeGreaterThan(10);
 
