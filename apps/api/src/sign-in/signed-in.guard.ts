@@ -5,6 +5,7 @@ import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common'
 import { outageOver, reportOutage } from '../error-reports.js';
 import { notSignedIn, SIGNED_IN, type SignedIn } from '../account.js';
 import { NOT_THROUGH_THE_APP } from '../proxy-secret.js';
+import type { RequestLimit } from '../request-limit.js';
 import { accountOf, ensureAccountFor } from './accounts.js';
 import type { SignIn } from './auth.js';
 
@@ -36,7 +37,11 @@ interface HttpRequest {
 }
 interface HttpResponse {
   append(name: string, value: string): unknown;
+  setHeader(name: string, value: string): unknown;
 }
+
+/** The host's own checks: never counted, so a busy minute cannot make the host think the API is down. */
+const NEVER_LIMITED = new Set(['/api/healthz', '/api/readyz', '/api/status']);
 
 /**
  * Every route but the open ones needs a signed-in person. The cookie is checked
@@ -49,6 +54,8 @@ export class SignedInGuard implements CanActivate {
     private readonly db: Database,
     /** The web app's own address. A call that changes something must come from there. */
     private readonly appUrl: string,
+    /** Calls a minute, per account and per caller's address (request-limit.ts). None: nothing is counted. */
+    private readonly limit?: RequestLimit,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -60,7 +67,20 @@ export class SignedInGuard implements CanActivate {
     if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.origin !== this.appUrl) {
       throw new ForbiddenException(NOT_THROUGH_THE_APP);
     }
-    if (isOpenPath(request.path)) return true;
+    const response = http.getResponse<HttpResponse>();
+    const limit = NEVER_LIMITED.has(request.path) ? undefined : this.limit;
+    const address = limit?.address(request.headers);
+    const open = isOpenPath(request.path);
+    // An address already over its limit is refused here, before anything is read from the database, but only a call
+    // that cannot be a signed-in person's: an open route, or one with no cookie. A call with a cookie has its sign-in
+    // read first, so a flood from an address never locks out the people signed in behind it (an office, a phone network).
+    if (limit && address && (open || request.headers.cookie === undefined)) limit.refuseKnown(address, response);
+    // A sign-in whose account is over its limit: refused the same way, before the sign-in is read again.
+    if (!open) limit?.refuseKnownSignIn(request.headers, response);
+    if (open) {
+      if (limit && address) await limit.countAddress(address, response);
+      return true;
+    }
     // If the sign-in library fails instead of answering (a database that does not answer), the caller gets our
     // sentence, never the library's, and is not told they are signed out: their sign-in may be fine.
     // The failure is reported first: answered with a 503, it never reaches the error filter. Once per outage: every
@@ -68,14 +88,19 @@ export class SignedInGuard implements CanActivate {
     const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true }).catch((error: unknown) => {
       const path = (request as { route?: { path?: unknown } }).route?.path;
       reportOutage('sign-in-check', error, { where: 'api', ...(typeof path === 'string' ? { route: `${request.method} ${path}` } : {}) });
-      throw new ServiceUnavailableException('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+      throw new ServiceUnavailableException("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
     });
     outageOver('sign-in-check');
     const session = found.response;
-    if (!session) throw notSignedIn();
+    if (!session) {
+      // Nobody signed in: counted by the address, so a script without a sign-in (or with a made-up one) is slowed too.
+      if (limit && address) await limit.countAddress(address, response);
+      throw notSignedIn();
+    }
     // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
-    for (const cookie of found.headers.getSetCookie()) http.getResponse<HttpResponse>().append('set-cookie', cookie);
+    for (const cookie of found.headers.getSetCookie()) response.append('set-cookie', cookie);
     const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id));
+    await limit?.countAccount(accountId, session.session.token, response);
     // A browser tab can outlive the person who opened it: its sign-in ends, and someone else signs in on the same
     // browser. A call the tab then sends would carry the new person's cookie with the first person's draft. So the
     // web app names the account each call is meant for, and a call meant for another account is refused here,

@@ -591,6 +591,17 @@ describe('a post Builtiz paused after it went back to a copy of its data', () =>
 });
 
 describe('a post Builtiz was more than 24 hours late with', () => {
+  it('on hold because its network kept asking Builtiz to wait, it names the network and asks for a new time', () => {
+    const limited = post({ state: 'on_hold', problem: 'limited_too_late', publishAt: '2026-12-11T09:00:00Z' });
+    expect(needsYou(limited)).toBe(true);
+    expect(heldPastItsTime(limited)).toBe(true);
+    expect(postLine(limited).words).toMatch(/^Builtiz could not post this for 24 hours\. \S+ was still asking Builtiz to wait, so Builtiz stopped trying\. Nothing was posted\. Pick a time and schedule it again\.$/);
+    expect(postLine(limited).words).not.toContain('late');
+    // Only the last try is known to have been a wait, so the words do not say the network asked all day.
+    expect(postLine(limited).words).not.toContain('kept');
+    expect(postLine(limited).action).toBeNull();
+    expect(rowNote(limited)).toBe('Its time passed. Nothing was posted.');
+  });
   it('on hold, it says so and asks for a new time', () => {
     const late = post({ state: 'on_hold', problem: 'too_late', publishAt: '2026-12-11T09:00:00Z' });
     expect(needsYou(late)).toBe(true);
