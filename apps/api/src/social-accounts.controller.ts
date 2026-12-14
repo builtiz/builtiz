@@ -133,6 +133,8 @@ export class SocialAccountsController {
       counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
       // Said only where images can be kept: a copy without the storage values runs text only.
       ...(this.storage ? { images: true } : {}),
+      // Videos too, where they are also turned on (VIDEO_OFFERED).
+      ...(this.storage && this.networks.video ? { videos: true } : {}),
     };
   }
 

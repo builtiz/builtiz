@@ -28,12 +28,12 @@ export class DraftRefused extends Error {
 /** A draft's images, in its order. A file that was deleted is not answered. */
 export async function readDraftMedia(db: Reader, draftId: string): Promise<AttachedMedia[]> {
   const rows = await db
-    .select({ id: media.id, kind: media.kind, description: draftMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes })
+    .select({ id: media.id, kind: media.kind, description: draftMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs })
     .from(draftMedia)
     .innerJoin(media, eq(media.id, draftMedia.mediaId))
     .where(and(eq(draftMedia.draftId, draftId), isNull(media.deletedAt)))
     .orderBy(asc(draftMedia.position), asc(draftMedia.id));
-  return rows.map((row) => ({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0 }));
+  return rows.map((row) => ({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) }));
 }
 
 /** Each network's choice, with a `chosen` one's images in the draft's order. */

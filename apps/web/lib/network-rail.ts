@@ -201,7 +201,7 @@ export function fixWords(fix: Fix, network: SocialNetwork): string {
   const name = RULES[network].name;
   if (fix === 'write') return `Write ${article(name)} ${name} version`;
   if (fix === 'edit') return `Edit the ${name} version`;
-  if (fix === 'no_images' || fix === 'shorten' || fix === 'choose') return imageFixWords(fix, network);
+  if (fix === 'no_images' || fix === 'no_video' || fix === 'shorten' || fix === 'choose') return imageFixWords(fix, network);
   return 'Use the shared words again';
 }
 

@@ -34,6 +34,8 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). `off`: not
  * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for every network added later unset is off.
  * Only connecting is gated: an account already connected keeps posting and can be reconnected, listed or not.
+ * VIDEO_OFFERED: "on" lets people add videos, on every network that takes them (the video base, 14 Dec 2026). Off by
+ * default in code: uploads take images only, and a video already kept stays where it is.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
  * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
@@ -157,6 +159,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
     connectors: all,
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
     localServers: anyDev,
+    video: value('VIDEO_OFFERED') === 'on',
     blueskySearchUrl: dev.BLUESKY_DEV_URL ? `${dev.BLUESKY_DEV_URL}/xrpc/app.bsky.actor.searchActorsTypeahead` : BLUESKY_SEARCH_URL,
   };
 }

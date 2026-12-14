@@ -11,10 +11,12 @@
  * - Offline, picked files wait ("Offline · waiting to upload") and start when the connection is back; nothing is
  *   lost while the page stays open.
  * - The uploads belong to the account that picked them: every call names it (the `api` given in is bound to it).
+ * - Videos (when this copy takes them, `videos`) go the same way, in parts; Builtiz then takes minutes to get one
+ *   ready, so it is asked about less often and for longer.
  */
 
 import { DRAFT_IMAGES_MAX, IMAGE_UPLOAD_MAX_BYTES, UPLOAD_CONTENT_TYPES, type UploadContentType } from '@builtiz/connectors/rules';
-import type { AttachedMedia, Media, MediaProblem, MediaUpload } from '@builtiz/contracts';
+import { VIDEO_MAX_DURATION_MS, VIDEO_UPLOAD_CONTENT_TYPES, VIDEO_UPLOAD_MAX_BYTES, type AttachedMedia, type Media, type MediaProblem, type MediaUpload, type UploadPart, type VideoUploadContentType } from '@builtiz/contracts';
 
 /** A picked file, as much as this code reads of it. */
 export interface PickedFile {
@@ -38,13 +40,18 @@ export interface Upload {
   canRetry: boolean;
   /** An address of the picked file for the tile, in this browser only. */
   preview: string | null;
+  /** True for a video: its tile shows the file as a video, and it takes minutes to get ready. */
+  video: boolean;
 }
 
 export interface UploadDeps<F extends PickedFile = PickedFile> {
   api: {
     start(contentType: string, bytes: number): Promise<MediaUpload>;
     put(uploadUrl: string, file: F, contentType: string, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
-    done(id: string): Promise<Media>;
+    /** Sends a video in its parts, each to its own address; `onProgress` is told the part of the whole file sent. */
+    putParts(parts: readonly UploadPart[], file: F, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
+    /** The file is in storage; for a video, `parts` is how many parts were sent. */
+    done(id: string, parts?: number): Promise<Media>;
     read(id: string): Promise<Media>;
     /** Deletes an upload the person stopped, so it holds no place among their open uploads. */
     remove(id: string): Promise<void>;
@@ -61,6 +68,11 @@ export interface UploadDeps<F extends PickedFile = PickedFile> {
   /** How often a file being checked is asked about, and how many times before the person is told. */
   checkEveryMs?: number;
   checkTries?: number;
+  /** The same for a video, which takes minutes: every 3 seconds, for an hour. */
+  checkVideoEveryMs?: number;
+  checkVideoTries?: number;
+  /** Whether this copy of Builtiz takes videos (`videos` in the social accounts' answer). */
+  videos?: () => boolean;
 }
 
 export interface ImageUploads<F extends PickedFile = PickedFile> {
@@ -77,28 +89,38 @@ export interface ImageUploads<F extends PickedFile = PickedFile> {
 }
 
 const BY_ENDING: Record<string, UploadContentType> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif' };
+const VIDEO_BY_ENDING: Record<string, VideoUploadContentType> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+const isVideoType = (type: string | null): type is VideoUploadContentType => type !== null && (VIDEO_UPLOAD_CONTENT_TYPES as readonly string[]).includes(type);
 
 /** The type to upload a file as: the browser's word for it, else its name's ending (a browser may not know HEIC). Null: not an image Builtiz takes. */
-export function uploadTypeOf(file: PickedFile): UploadContentType | null {
+export function uploadTypeOf(file: PickedFile, videos = false): UploadContentType | VideoUploadContentType | null {
   const said = file.type.toLowerCase();
   if ((UPLOAD_CONTENT_TYPES as readonly string[]).includes(said)) return said as UploadContentType;
+  if (videos && isVideoType(said)) return said;
+  const ending = file.name.toLowerCase().split('.').pop() ?? '';
+  // A browser may not know HEIC, and names a .mov or an .m4v in its own way: the name's ending decides then.
+  if (videos && (said === '' || said.startsWith('video/')) && VIDEO_BY_ENDING[ending]) return VIDEO_BY_ENDING[ending];
   if (said !== '') return null;
-  return BY_ENDING[file.name.toLowerCase().split('.').pop() ?? ''] ?? null;
+  return BY_ENDING[ending] ?? null;
 }
 
-/** True for a file the strip can take at all: an image by its type or its name. */
-export function isImageFile(file: PickedFile): boolean {
-  return file.type.toLowerCase().startsWith('image/') || uploadTypeOf(file) !== null;
+/** True for a file the strip can take at all: an image (or, when videos are on, a video) by its type or its name. */
+export function isImageFile(file: PickedFile, videos = false): boolean {
+  return file.type.toLowerCase().startsWith('image/') || (videos && file.type.toLowerCase().startsWith('video/')) || uploadTypeOf(file, videos) !== null;
 }
 
 const MB = IMAGE_UPLOAD_MAX_BYTES / 1_000_000;
-export const wrongType = (name: string) => `${name} isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC.`;
+export const wrongType = (name: string, videos = false) =>
+  videos ? `${name} isn't an image or video Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC, or an MP4, MOV or WebM.` : `${name} isn't an image Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC.`;
 export const tooLarge = (name: string) => `${name} is over ${MB} MB. Make it smaller and add it again.`;
+export const videoTooLarge = (name: string) => `${name} is over ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB. Make it smaller or shorter and add it again.`;
+const MINUTES = VIDEO_MAX_DURATION_MS / 60_000;
 export const notUploaded = (name: string) => `${name} wasn't uploaded. Check your connection, then try again.`;
-export const tooManyAtOnce = (name: string) => `${name} wasn't uploaded. Too many images are uploading. Try again when they finish.`;
+export const tooManyAtOnce = (name: string, video = false) =>
+  video ? `${name} wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes.` : `${name} wasn't uploaded. Too many images are uploading. Try again when they finish.`;
 export const stillChecking = (name: string) => `Builtiz is still checking ${name}. Try again in 1 minute.`;
 export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
-export const storageFull = (name: string) => `${name} wasn't added. Your account has 2,000 images or 5 GB, the most Builtiz keeps. Builtiz deletes an image 30 days after nothing uses it.`;
+export const storageFull = (name: string) => `${name} wasn't added. Your account has 2,000 files or 5 GB, the most Builtiz keeps. Builtiz deletes a file 30 days after nothing uses it.`;
 
 /** Why Builtiz refused a file after checking it, as a sentence with what to do. */
 export function refusedWords(name: string, problem: MediaProblem | null): string {
@@ -111,6 +133,16 @@ export function refusedWords(name: string, problem: MediaProblem | null): string
       return `${name} has too many pixels. Make it smaller and add it again.`;
     case 'upload_missing':
       return `${name} didn't arrive. Add it again.`;
+    case 'not_a_video':
+      return `Builtiz can't open ${name} as a video. Export it as an MP4 and add it again.`;
+    case 'video_too_long':
+      return `${name} is longer than ${MINUTES} minutes. Make it shorter and add it again.`;
+    case 'video_too_short':
+      return `${name} is shorter than 1 second. Add a longer video.`;
+    case 'video_too_slow':
+      return `Builtiz took too long to get ${name} ready. Make it shorter or smaller and add it again.`;
+    case 'account_full':
+      return storageFull(name);
     default:
       return `Builtiz can't open ${name} as an image. Export it as a JPEG and add it again.`;
   }
@@ -128,7 +160,9 @@ export const notAddedSaid = (name: string, problem: string) => `${name} was not 
 
 interface Item<F> extends Upload {
   file: F;
-  contentType: UploadContentType | null;
+  contentType: UploadContentType | VideoUploadContentType | null;
+  /** How many parts a video was sent in, for "done". */
+  parts: number | undefined;
   /** The file's id at Builtiz once the upload started, so a retry of the check asks about the same file. */
   mediaId: string | null;
   sent: boolean;
@@ -145,6 +179,9 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
   const atOnce = deps.atOnce ?? 3;
   const checkEveryMs = deps.checkEveryMs ?? 700;
   const checkTries = deps.checkTries ?? 90;
+  const checkVideoEveryMs = deps.checkVideoEveryMs ?? 3000;
+  const checkVideoTries = deps.checkVideoTries ?? 1200;
+  const videos = () => deps.videos?.() === true;
   let items: Item<F>[] = [];
   let shown: Upload[] = [];
   let stopped = false;
@@ -154,7 +191,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
   const forget = (id: string) => void deps.api.remove(id).catch(() => undefined);
 
   function show(): void {
-    shown = items.filter((item) => !item.ready).map(({ key, name, state, progress, problem, canRetry, preview }) => ({ key, name, state, progress, problem, canRetry, preview }));
+    shown = items.filter((item) => !item.ready).map(({ key, name, state, progress, problem, canRetry, preview, contentType }) => ({ key, name, state, progress, problem, canRetry, preview, video: isVideoType(contentType) }));
     for (const listener of listeners) listener();
   }
 
@@ -173,7 +210,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       items = items.filter((item) => item !== next);
       if (next.preview) deps.release(next.preview);
       // An image the draft did not take (it filled up meanwhile) is deleted, never left for the sweep.
-      const taken = !stopped && onReady(next.ready, { key: next.key, name: next.name, state: 'checking', progress: 1, problem: null, canRetry: false, preview: null });
+      const taken = !stopped && onReady(next.ready, { key: next.key, name: next.name, state: 'checking', progress: 1, problem: null, canRetry: false, preview: null, video: isVideoType(next.contentType) });
       if (!taken) forget(next.ready.id);
     }
   }
@@ -204,37 +241,44 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
         item.state = 'uploading';
         item.progress = 0;
         show();
+        // An upload that did not arrive (a lost connection) is deleted before a new one starts: otherwise it holds a
+        // place among the uploads open at once (3 for videos) until the sweep, a day later.
+        if (item.mediaId) {
+          forget(item.mediaId);
+          item.mediaId = null;
+        }
         const started = await deps.api.start(item.contentType!, item.file.size);
         // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
         if (!items.includes(item)) return forget(started.media.id);
         if (!current()) return;
         item.mediaId = started.media.id;
-        await deps.api.put(
-          started.uploadUrl,
-          item.file,
-          started.contentType,
-          (part) => {
-            if (!current()) return;
-            item.progress = Math.max(item.progress, Math.min(1, part));
-            show();
-          },
-          item.stop.signal,
-        );
+        const onProgress = (part: number) => {
+          if (!current()) return;
+          item.progress = Math.max(item.progress, Math.min(1, part));
+          show();
+        };
+        if (started.parts) {
+          item.parts = started.parts.length;
+          await deps.api.putParts(started.parts, item.file, onProgress, item.stop.signal);
+        } else if (started.uploadUrl) {
+          await deps.api.put(started.uploadUrl, item.file, started.contentType, onProgress, item.stop.signal);
+        } else throw new Error('no address to upload to');
         if (!current()) return;
         item.sent = true;
       }
       item.state = 'checking';
       item.progress = 1;
       show();
-      let media = await deps.api.done(item.mediaId!);
+      let media = await deps.api.done(item.mediaId!, item.parts);
+      const video = isVideoType(item.contentType);
       for (let tries = 0; media.state === 'checking' || media.state === 'uploading'; tries += 1) {
         if (!current()) return;
-        if (tries >= checkTries) {
+        if (tries >= (video ? checkVideoTries : checkTries)) {
           refuse(item, stillChecking(item.name), true);
           pump();
           return;
         }
-        await deps.wait(checkEveryMs);
+        await deps.wait(video ? checkVideoEveryMs : checkEveryMs);
         if (!current()) return;
         media = await deps.api.read(item.mediaId!);
       }
@@ -243,14 +287,14 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
         refuse(item, refusedWords(item.name, media.problem), false);
       } else {
         item.busy = false;
-        item.ready = { id: media.id, kind: media.kind, url: media.url, description: '', contentType: media.contentType ?? '', width: media.width ?? 0, height: media.height ?? 0, bytes: media.bytes ?? 0 };
+        item.ready = { id: media.id, kind: media.kind, url: media.url, description: '', contentType: media.contentType ?? '', width: media.width ?? 0, height: media.height ?? 0, bytes: media.bytes ?? 0, ...(typeof media.durationMs === 'number' ? { durationMs: media.durationMs } : {}) };
       }
     } catch (problem) {
       if (!current()) return;
       const status = deps.statusOf(problem);
       if (status === 503) refuse(item, NO_STORAGE, false);
       else if (status === 507) refuse(item, storageFull(item.name), false);
-      else if (status === 429) refuse(item, tooManyAtOnce(item.name), true);
+      else if (status === 429) refuse(item, tooManyAtOnce(item.name, isVideoType(item.contentType)), true);
       else if (status === 400 || status === 404 || status === 409) {
         // The file never arrived, or Builtiz no longer knows the upload: it is sent again from the start.
         item.sent = false;
@@ -276,10 +320,11 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     add(files, room) {
       const taking = files.slice(0, Math.max(0, room));
       for (const file of taking) {
-        const contentType = uploadTypeOf(file);
-        const item: Item<F> = { key: deps.newKey(), name: file.name, state: 'waiting', progress: 0, problem: null, canRetry: false, preview: null, file, contentType, mediaId: null, sent: false, ready: null, run: 0, busy: false, stop: null };
-        if (!contentType) refuse(item, wrongType(file.name), false);
-        else if (file.size > IMAGE_UPLOAD_MAX_BYTES) refuse(item, tooLarge(file.name), false);
+        const contentType = uploadTypeOf(file, videos());
+        const item: Item<F> = { key: deps.newKey(), name: file.name, state: 'waiting', progress: 0, problem: null, canRetry: false, preview: null, video: isVideoType(contentType), file, contentType, parts: undefined, mediaId: null, sent: false, ready: null, run: 0, busy: false, stop: null };
+        if (!contentType) refuse(item, wrongType(file.name, videos()), false);
+        else if (isVideoType(contentType) && file.size > VIDEO_UPLOAD_MAX_BYTES) refuse(item, videoTooLarge(file.name), false);
+        else if (!isVideoType(contentType) && file.size > IMAGE_UPLOAD_MAX_BYTES) refuse(item, tooLarge(file.name), false);
         else item.preview = deps.preview(file);
         items.push(item);
       }

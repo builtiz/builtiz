@@ -60,6 +60,8 @@ services:
         sync: false
       - key: STORAGE_SECRET_ACCESS_KEY
         sync: false
+      - key: VIDEO_OFFERED # "on" takes videos (the composer offers them); builtiz-video-worker converts them
+        sync: false
       - key: LINKEDIN_POSTING_CLIENT_ID # Builtiz's LinkedIn app for posting, apart from the sign-in one. With both, LinkedIn can be connected
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
@@ -122,6 +124,7 @@ services:
         sync: false
       - key: STORAGE_SECRET_ACCESS_KEY
         sync: false
+      # VIDEO_OFFERED stays unset here: builtiz-video-worker converts videos, so FFmpeg never runs beside the networks' keys.
       - key: LINKEDIN_POSTING_CLIENT_ID # The same values as on the API
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
@@ -161,4 +164,31 @@ services:
       - key: POSTHOG_PERSONAL_API_KEY
         sync: false
       - key: POSTHOG_PROJECT_ID
+        sync: false
+
+  # Converts uploaded videos and nothing else (Register 14 Dec): 1 CPU and 2 GB, so a minute of phone video takes
+  # about 3.5 minutes and posting never waits on it. It holds no TOKEN_KEYS and no network's keys.
+  - type: worker
+    name: builtiz-video-worker
+    runtime: docker
+    region: oregon
+    plan: 1c-2g
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node apps/api/dist/video-worker.js
+    # A stop ends the video in progress; the next run converts it again from the start.
+    maxShutdownDelaySeconds: 30
+    envVars:
+      - key: DATABASE_URL # Supabase's direct connection (the db host, port 5432), as the worker's
+        sync: false
+      - key: DATABASE_CA_FILE
+        value: /app/certs/supabase-ca.crt
+      - key: STORAGE_ENDPOINT # The same four values as on the API
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_ACCESS_KEY_ID
+        sync: false
+      - key: STORAGE_SECRET_ACCESS_KEY
+        sync: false
+      - key: SENTRY_DSN # The same value as on the API
         sync: false
