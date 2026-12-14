@@ -131,7 +131,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
     const own = typeof draft.versions[network] === 'string';
     // Counted to the shortest limit of the pressed accounts that get the post (each Mastodon server sets its own), else the network's.
     const goes = pressed.filter((chip) => !problem?.accounts.includes(chip.account.id)).map((chip) => chip.account);
-    const [count] = counters([network], draft, limitsOf(goes.length > 0 ? goes : pressed.map((chip) => chip.account)));
+    const [count] = counters([network], draft, limitsOf(goes.length > 0 ? goes : pressed.map((chip) => chip.account), draft));
     const left = count!.over > 0 ? -count!.over : count!.limit - count!.used;
     // What the post uses of an allowance there, said where it is spent (X's posts with links).
     const uses = goes.map((account) => account.uses).find(Boolean) ?? null;

@@ -229,7 +229,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
   const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
-  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed));
+  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
   // Nothing connected where one can be: the button connects one (`canConnect`); a local build keeps the test network.
   const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn });
@@ -1179,7 +1179,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     const out = rail.find((one) => one.network === network)?.problem?.accounts ?? [];
     const mine = pressed.filter((account) => account.network === network);
     const goes = mine.filter((account) => !out.includes(account.id));
-    return limitsOf(goes.length > 0 ? goes : mine)[network];
+    return limitsOf(goes.length > 0 ? goes : mine, { media, mediaChoices })[network];
   };
   const previewPane = (
     <PostPreviews
@@ -1296,7 +1296,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
-            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed))}
+            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed, { media, mediaChoices }))}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}

@@ -1,8 +1,10 @@
-import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
+import { randomUUID } from 'node:crypto';
+import { connectors as realConnectors, type Connector, type Content, type ContentMedia, type Outcome, type Prepared } from '@builtiz/connectors';
 import { startTelegramStandIn, type TelegramStandIn, type TelegramStandInBot, type TelegramStandInChat } from '@builtiz/connectors/testing';
 import { posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -49,11 +51,24 @@ async function telegramHarness(): Promise<Harness> {
     creates: () => stand.sends,
     refreshes: () => refreshes,
     records: ({ text }) => stand.messagesIn(chat.id, text),
+    images: {
+      inCreate: true,
+      // The photos Telegram stored, an album's each.
+      uploads: () => stand.messages.filter((message) => message.file && !message.deleted).length,
+      // Telegram shows no descriptions: an empty one for each photo of the post's album (or its one photo).
+      descriptions: ({ text }) => {
+        const first = stand.messages.find((message) => message.chatId === chat.id && !message.deleted && message.text === text && message.file);
+        if (!first) return undefined;
+        const album = first.mediaGroupId ? stand.messages.filter((message) => message.mediaGroupId === first.mediaGroupId && !message.deleted) : [first];
+        return album.map(() => '');
+      },
+      refuseNextImage: () => stand.next('photo_too_big'),
+    },
     close: () => stand.close(),
   };
 }
 
-describeConnector('Telegram', telegramHarness);
+describeConnector('Telegram', telegramHarness, { images: true });
 
 let handle: DbHandle;
 let queue: Queue;
@@ -514,5 +529,124 @@ describe('bold and italic on Telegram (Register 13 Dec, 51)', () => {
     expect(bad.body.message).toContain('Nothing was saved.');
     const worse = await person.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, formattedVersions: ['myspace'] }).expect(400);
     expect(worse.body.message).toContain('Nothing was saved.');
+  });
+});
+
+describe('Telegram images, against the stand-in', () => {
+  let tg: TelegramStandIn;
+  let chat: TelegramStandInChat;
+  let send: (content: Content) => Promise<Outcome | { prepared: Prepared }>;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+
+  beforeAll(async () => {
+    tg = await startTelegramStandIn();
+    const bot = tg.addBot('images_bot');
+    chat = tg.addChat({ type: 'channel', title: 'Images', username: 'images_channel' });
+    tg.addAdmin(bot, chat);
+    const connector = realConnectors({ telegram: { apiUrl: tg.url } }).telegram;
+    const connection = await connector.connect!({ handle: '@images_channel', password: bot.token }, base);
+    const ctx = { ...base, account: connection.account, secrets: connection.secrets };
+    // Prepare, then the one send, as the engine does: a refusal in prepare sends nothing.
+    send = async (content) => {
+      const prepared = await connector.prepare(ctx, content);
+      if ('kind' in prepared) return prepared;
+      return connector.publish(ctx, prepared.prepared, 'key');
+    };
+  });
+  afterAll(() => tg.close());
+
+  const picture = async (width: number, height: number, contentType: 'image/jpeg' | 'image/gif' = 'image/jpeg'): Promise<ContentMedia> => {
+    const made = sharp({ create: { width, height, channels: 3, background: '#3366aa' } });
+    const bytes = new Uint8Array(contentType === 'image/gif' ? await made.gif().toBuffer() : await made.jpeg().toBuffer());
+    return { id: randomUUID(), contentType, width, height, description: 'A blue square', bytes };
+  };
+  const latest = (count: number) => tg.messages.filter((message) => message.chatId === chat.id).slice(-count);
+
+  it('one photo goes as a photo, with the words as its caption', async () => {
+    const before = tg.sends;
+    const outcome = await send({ text: 'One photo', media: [await picture(200, 100)] });
+    expect(outcome).toMatchObject({ kind: 'posted', url: expect.stringMatching(/^https:\/\/t\.me\/images_channel\/\d+$/) });
+    expect(tg.sends - before).toBe(1);
+    expect(latest(1)).toMatchObject([{ text: 'One photo', file: { kind: 'photo', contentType: 'image/jpeg' } }]);
+  });
+
+  it('three photos go as one album in one call, the words on the first only, named by the first message', async () => {
+    const before = tg.sends;
+    const outcome = await send({ text: 'An album', media: [await picture(100, 100), await picture(120, 100), await picture(140, 100)] });
+    expect(tg.sends - before).toBe(1);
+    const album = latest(3);
+    expect(album.map((message) => [message.text, message.file?.kind])).toEqual([['An album', 'photo'], ['', 'photo'], ['', 'photo']]);
+    expect(new Set(album.map((message) => message.mediaGroupId)).size).toBe(1);
+    expect(outcome).toMatchObject({ kind: 'posted', externalId: `${chat.id}:${album[0]!.messageId}` });
+  });
+
+  it('a GIF goes alone as an animation', async () => {
+    expect(await send({ text: 'Moving', media: [await picture(60, 60, 'image/gif')] })).toMatchObject({ kind: 'posted' });
+    expect(latest(1)).toMatchObject([{ text: 'Moving', file: { kind: 'animation', contentType: 'image/gif' } }]);
+  });
+
+  it('a post of images alone goes with no caption', async () => {
+    expect(await send({ text: '', media: [await picture(80, 80), await picture(90, 80)] })).toMatchObject({ kind: 'posted' });
+    expect(latest(2).map((message) => message.text)).toEqual(['', '']);
+  });
+
+  it('formatted words with one photo: the caption without its marks, bold and italic as caption entities, no parse_mode (14 Dec)', async () => {
+    expect(await send({ text: '**Shipped** *v2*', formatted: true, media: [await picture(200, 100)] })).toMatchObject({ kind: 'posted' });
+    const [sent] = latest(1);
+    expect(sent).toMatchObject({ text: 'Shipped v2', file: { kind: 'photo' } });
+    expect(sent!.entities).toEqual([
+      { type: 'bold', offset: 0, length: 7 },
+      { type: 'italic', offset: 8, length: 2 },
+    ]);
+    expect(sent!.parseMode).toBeUndefined();
+  });
+
+  it('formatted words with an album: the marks go with the caption on the first photo only (14 Dec)', async () => {
+    expect(await send({ text: 'An **album**', formatted: true, media: [await picture(100, 100), await picture(120, 100)] })).toMatchObject({ kind: 'posted' });
+    const album = latest(2);
+    expect(album.map((message) => message.text)).toEqual(['An album', '']);
+    expect(album[0]!.entities).toEqual([{ type: 'bold', offset: 3, length: 5 }]);
+    expect(album[1]!.entities).toBeUndefined();
+  });
+
+  it('a formatted caption counts without its marks: 1,024 letters in bold fit beside a photo (14 Dec)', async () => {
+    const words = `**${'a'.repeat(1024)}**`;
+    expect(await send({ text: words, formatted: true, media: [await picture(80, 80)] })).toMatchObject({ kind: 'posted' });
+    expect(latest(1)[0]!.text).toBe('a'.repeat(1024));
+  });
+
+  it('words over the caption length with images are refused before anything is sent; the same words alone still go', async () => {
+    const before = tg.sends;
+    const words = 'a'.repeat(1025);
+    expect(await send({ text: words, media: [await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'too_long' });
+    expect(tg.sends).toBe(before);
+    expect(await send({ text: words })).toMatchObject({ kind: 'posted' });
+  });
+
+  it('a photo longer than 20 times its width is refused before anything is sent, saying which image', async () => {
+    const before = tg.sends;
+    const outcome = await send({ text: 'A strip', media: [await picture(100, 100), await picture(2100, 100)] });
+    expect(outcome).toMatchObject({ kind: 'rejected', problem: 'image_refused', detail: expect.stringContaining('image 2') });
+    expect(tg.sends).toBe(before);
+  });
+
+  it('a GIF with other images is refused before anything is sent', async () => {
+    const before = tg.sends;
+    expect(await send({ text: 'Mixed', media: [await picture(60, 60, 'image/gif'), await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(tg.sends).toBe(before);
+  });
+
+  it('an image Telegram refuses for its kind or shape fails the post saying so, never as words refused', async () => {
+    const count = tg.messages.length;
+    tg.next('photo_invalid');
+    expect(await send({ text: 'Odd shape', media: [await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'image_refused' });
+    expect(tg.messages.length).toBe(count);
+  });
+
+  it('an image Telegram refuses for its size fails the post as too large, with nothing stored', async () => {
+    const count = tg.messages.length;
+    tg.next('photo_too_big');
+    expect(await send({ text: 'Too big', media: [await picture(80, 80)] })).toMatchObject({ kind: 'rejected', problem: 'image_too_large' });
+    expect(tg.messages.length).toBe(count);
   });
 });

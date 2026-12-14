@@ -222,6 +222,23 @@ describe('two servers with different limits', () => {
   });
 });
 
+describe('a shorter limit with images', () => {
+  it('counts Telegram to its caption limit once the post has an image there, and to its message limit without', async () => {
+    const { counters, limitLine, limitsOf, markFrom } = await import('./network-words');
+    const accounts = [{ network: 'telegram' as const }, { network: 'bluesky' as const }];
+    const image = { id: 'a', kind: 'image' as const, url: '/api/media/a/file', description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000 };
+    const words = { text: 'x'.repeat(1025), versions: {} };
+    expect(limitsOf(accounts, { ...words, media: [] }).telegram).toBe(4096);
+    const pictured = { ...words, media: [image] };
+    expect(limitsOf(accounts, pictured)).toEqual({ telegram: 1024, bluesky: 300 });
+    const telegram = counters(['telegram'], pictured, limitsOf(accounts, pictured));
+    expect(limitLine(telegram, 'telegram').over).toBe('1 over on Telegram');
+    expect(markFrom('telegram', ['telegram'], pictured, limitsOf(accounts, pictured))).toBe(1024);
+    // Telegram posts its words alone (no images ticked for it): its message limit again.
+    expect(limitsOf(accounts, { ...pictured, mediaChoices: { telegram: { mode: 'none' } } }).telegram).toBe(4096);
+  });
+});
+
 describe('the article before a name', () => {
   it('is said as the name sounds', async () => {
     const { writeVersionLabel } = await import('./network-words');

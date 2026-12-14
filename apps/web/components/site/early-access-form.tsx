@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID, EARLY_ACCESS_WORDS, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
 import { CONTACT_EMAIL, PRIVACY_HREF } from '@/lib/site-claims';
 
 /** The consent sentence as one sentence, its email address and "privacy policy" links. */
@@ -45,6 +45,36 @@ export function EarlyAccessForm({ className }: { className?: string }) {
   // The address saved last: the thanks stays while the field still holds it.
   const savedEmail = useRef<string | null>(null);
   useEffect(() => setReady(true), []);
+
+  // Arriving at the form by its address (`#early-access`) puts the cursor in the field, so a keyboard or screen-reader
+  // visitor can type at once (the 13 Dec site audit: from a page with no form the field was 23 Tabs away). That covers
+  // the bar's button and "Leave your email" from another page (Next has already set the address and scrolled when this
+  // runs, and leaves the focus alone), a page opened at that address, a link on the same page (`hashchange`), and that
+  // link pressed when the address already ends in it, which changes nothing (a press, read after the browser scrolls).
+  // When is in plain code: `placeCursorOnArrival`, `leadsToFormHere`. `preventScroll`: the form is already in view.
+  useEffect(() => {
+    const arrive = () => {
+      const input = field.current;
+      if (!input) return;
+      const active = document.activeElement;
+      const typingElsewhere = active instanceof HTMLElement && active !== input && active.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+      const box = input.getBoundingClientRect();
+      if (placeCursorOnArrival({ hash: window.location.hash, typingElsewhere, fieldTop: box.top, fieldBottom: box.bottom, viewportHeight: window.innerHeight })) input.focus({ preventScroll: true });
+    };
+    const pressed = (event: MouseEvent) => {
+      // A press another piece handled (the bar's button), or one that opens a new tab, is not an arrival here.
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (link instanceof HTMLAnchorElement && leadsToFormHere(link.href, window.location.href)) requestAnimationFrame(arrive);
+    };
+    arrive();
+    window.addEventListener('hashchange', arrive);
+    document.addEventListener('click', pressed);
+    return () => {
+      window.removeEventListener('hashchange', arrive);
+      document.removeEventListener('click', pressed);
+    };
+  }, []);
 
   const line = earlyAccessLine(state);
   const sending = state.kind === 'sending';

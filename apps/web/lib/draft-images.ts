@@ -44,6 +44,8 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `${name} doesn't take GIFs.`;
     case 'gif_not_alone':
       return `On ${name}, a GIF must be the only image.`;
+    case 'shape_not_taken':
+      return `Image ${problem.position} is too long and narrow for ${name}.`;
     case 'too_many':
       return `${name} takes up to ${number(problem.max)} images in a post.`;
     case 'text_too_long': {
@@ -157,7 +159,8 @@ export function descriptionCount(description: string, limit: number | null): { w
 
 /** Before Schedule, once: how many images going out have no description. Null when all have one. */
 export function undescribedLine(networks: readonly PostNetwork[], draft: Pictured): string | null {
-  const going = new Set(networks.flatMap((network) => imagesOn(network, draft).map((image) => image.id)));
+  // Only where a description shows (Telegram shows none): an offer to add one there would do nothing.
+  const going = new Set(networks.filter((network) => RULES[network].images?.descriptionMax !== null).flatMap((network) => imagesOn(network, draft).map((image) => image.id)));
   const count = (draft.media ?? []).filter((image) => going.has(image.id) && image.description.trim() === '').length;
   if (count === 0) return null;
   return count === 1 ? '1 image has no description' : `${number(count)} images have no description`;

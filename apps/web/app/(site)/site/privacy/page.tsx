@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,
@@ -69,10 +69,10 @@ export default function PrivacyPage() {
           {bluesky || mastodon ? (
             <P>
               {bluesky && mastodon
-                ? 'When a post goes to Bluesky or Mastodon and you type @ and 2 letters, Builtiz sends those letters to find people you can name: to Bluesky without your name, and to your Mastodon server with your sign-in.'
+                ? 'In a post to Bluesky or Mastodon, typing @ and 2 letters sends them to find people to name. Bluesky gets them without your name. Your Mastodon server gets them with your sign-in.'
                 : bluesky
-                  ? 'When a post goes to Bluesky and you type @ and 2 letters, Builtiz sends those letters to Bluesky, without your name, to find people you can name.'
-                  : 'When a post goes to Mastodon and you type @ and 2 letters, Builtiz sends those letters to your Mastodon server, with your sign-in, to find people you can name.'}{" Builtiz doesn't keep these letters or write them to its logs."}
+                  ? 'In a post to Bluesky, typing @ and 2 letters sends them to Bluesky to find people to name. It gets them without your name.'
+                  : 'In a post to Mastodon, typing @ and 2 letters asks your Mastodon server for people to name. It gets them with your sign-in.'}{" Builtiz doesn't keep these letters or write them to its logs."}
             </P>
           ) : null}
 

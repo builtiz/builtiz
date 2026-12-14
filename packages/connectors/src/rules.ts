@@ -126,6 +126,9 @@ export interface RuledImage {
   id: string;
   contentType: string;
   description: string;
+  /** Its size in pixels, where known: read for a network that limits a photo's shape (`maxRatio`). */
+  width?: number;
+  height?: number;
 }
 
 /**
@@ -159,6 +162,7 @@ export type ImageProblem =
   | { kind: 'description_too_long'; position: number; max: number; length: number }
   | { kind: 'gif_not_taken'; position: number }
   | { kind: 'gif_not_alone' }
+  | { kind: 'shape_not_taken'; position: number; max: number }
   | { kind: 'text_too_long'; max: number; length: number };
 
 /**
@@ -175,6 +179,11 @@ export function imageProblems(network: PostNetwork, images: readonly RuledImage[
   const gifs = images.filter((image) => image.contentType === 'image/gif').length;
   if (gifs > 0 && rules.gif === 'no') problems.push({ kind: 'gif_not_taken', position: images.findIndex((image) => image.contentType === 'image/gif') + 1 });
   if (gifs > 0 && rules.gif === 'alone' && images.length > 1) problems.push({ kind: 'gif_not_alone' });
+  if (rules.maxRatio !== undefined) {
+    const max = rules.maxRatio;
+    const position = images.findIndex((image) => image.contentType !== 'image/gif' && image.width && image.height && Math.max(image.width, image.height) / Math.min(image.width, image.height) > max);
+    if (position >= 0) problems.push({ kind: 'shape_not_taken', position: position + 1, max });
+  }
   if (rules.descriptionMax !== null) {
     images.forEach((image, at) => {
       const length = countSeen(image.description);

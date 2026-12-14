@@ -17,18 +17,32 @@ import type { AddressInfo } from 'node:net';
  * `parameters.migrate_to_chat_id`, for getChat and sendMessage alike. The words of its errors are the ones libraries
  * quote; Telegram does not document them.
  *
- * Faults, scripted with `next` for the following sendMessage calls: `lost_reply` (stored, then the connection is
+ * Images (read 14 Dec 2026, Bot API 10.5): `sendPhoto` (one photo, caption 0 to 1,024), `sendAnimation` (one GIF) and
+ * `sendMediaGroup` (2 to 10 photos, each item's `media` an `attach://<name>` part of a multipart body; no animation in
+ * an album; one message per item, answered as an array), each a send like sendMessage. A photo over 10 MB is refused as
+ * Telegram's front refuses it (413); its shape is not checked here: `photo_invalid` plays that refusal.
+ *
+ * Faults, scripted with `next` for the following sends (any of them): `lost_reply` (stored, then the connection is
  * cut), `error_after` (stored, then 500), `error_unsent` (500, nothing stored), `limited` (429 with `retry_after`),
  * `refused` (400), `kicked` (403, the bot was removed: nothing stored), `expired` (401 once, then the token works:
- * the shared suite's "the pass ended").
+ * the shared suite's "the pass ended"), `photo_too_big` (413, an image refused: nothing stored), `photo_invalid` (400 PHOTO_INVALID_DIMENSIONS, Telegram's answer
+ * for a photo of a shape it will not take: nothing stored).
  */
 
-export type TelegramSendStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'refused' | 'kicked' | 'expired';
+export type TelegramSendStep = 'ok' | 'lost_reply' | 'error_after' | 'error_unsent' | 'limited' | 'refused' | 'kicked' | 'expired' | 'photo_too_big' | 'photo_invalid';
+
+/** One file a send carried, as the stand-in received it. */
+export interface TelegramStandInFile {
+  contentType: string;
+  bytes: number;
+  kind: 'photo' | 'animation';
+}
 
 export interface TelegramStandInMessage {
   chatId: number;
   messageId: number;
   botId: number;
+  /** The words: a text message's, or a photo's caption ('' when it has none). */
   text: string;
   /** Bold and italic as sent (`entities`), when any were. */
   entities?: Array<{ type: string; offset: number; length: number }>;
@@ -36,6 +50,10 @@ export interface TelegramStandInMessage {
   parseMode?: string;
   at: Date;
   deleted: boolean;
+  /** The photo or GIF of the message, when it has one. */
+  file?: TelegramStandInFile;
+  /** The album the message is part of, as Telegram names it (`media_group_id`). */
+  mediaGroupId?: string;
 }
 
 export interface TelegramStandInBot {
@@ -56,7 +74,7 @@ export interface TelegramStandInChat {
 export interface TelegramStandIn {
   url: string;
   messages: TelegramStandInMessage[];
-  /** How many sendMessage calls arrived. */
+  /** How many sends arrived: sendMessage, sendPhoto, sendAnimation and sendMediaGroup, each one. */
   sends: number;
   /** How many getMe calls arrived. */
   checks: number;
@@ -91,20 +109,115 @@ export interface TelegramStandIn {
   close(): Promise<void>;
 }
 
-const read = (request: IncomingMessage): Promise<Record<string, unknown>> =>
+/** A file part of a multipart call, by its field name. */
+type Parts = Map<string, { contentType: string; bytes: number }>;
+
+/** A call's fields (JSON, or the text fields of a multipart body) and its file parts. */
+const read = (request: IncomingMessage): Promise<{ body: Record<string, unknown>; files: Parts }> =>
   new Promise((resolve, reject) => {
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (part: string) => (body += part));
+    const chunks: Buffer[] = [];
+    request.on('data', (part: Buffer) => chunks.push(part));
     request.on('end', () => {
-      try {
-        resolve(body ? (JSON.parse(body) as Record<string, unknown>) : {});
-      } catch (error) {
-        reject(error);
-      }
+      void (async () => {
+        const raw = Buffer.concat(chunks);
+        const type = request.headers['content-type'] ?? '';
+        const files: Parts = new Map();
+        if (!type.startsWith('multipart/form-data')) return { body: raw.length ? (JSON.parse(raw.toString('utf8')) as Record<string, unknown>) : {}, files };
+        const form = await new Response(raw, { headers: { 'content-type': type } }).formData();
+        const body: Record<string, unknown> = {};
+        form.forEach((value, name) => {
+          if (typeof value === 'string') body[name] = value;
+          else files.set(name, { contentType: value.type, bytes: value.size });
+        });
+        return { body, files };
+      })().then(resolve, reject);
     });
     request.on('error', reject);
   });
+
+/** Telegram's limit for an uploaded photo: "The photo must be at most 10 MB in size." */
+const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
+/** A file over Telegram's size: answered 413, as Telegram's front answers a body it will not take. */
+const TOO_BIG = 'too big';
+
+/** The methods that post a message. */
+const SENDS = new Set(['sendMessage', 'sendPhoto', 'sendAnimation', 'sendMediaGroup']);
+
+/**
+ * What one send would store, a message per item, or Telegram's words for why it is refused. A file is a multipart part
+ * named by the field itself (`photo`, `animation`) or by `attach://<name>` in an album item.
+ */
+/** Bold and italic as sent: Telegram checks each lies inside the words, counted in UTF-16 units. `null` when one does not. */
+function readEntities(value: unknown, text: string): TelegramStandInMessage['entities'] | null | undefined {
+  if (value === undefined) return undefined;
+  let list: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(list)) return null;
+  const entities = list as Array<{ type?: unknown; offset?: unknown; length?: unknown }>;
+  const bad = entities.some((e) => typeof e.type !== 'string' || typeof e.offset !== 'number' || typeof e.length !== 'number' || e.offset < 0 || e.length < 1 || e.offset + e.length > text.length);
+  return bad ? null : (list as NonNullable<TelegramStandInMessage['entities']>);
+}
+
+type SendItem = { text: string; file?: TelegramStandInFile; entities?: NonNullable<TelegramStandInMessage['entities']> };
+
+function sendItems(name: string, body: Record<string, unknown>, files: Parts): SendItem[] | string {
+  const photo = (ref: unknown, kind: TelegramStandInFile['kind']): TelegramStandInFile | string => {
+    const part = typeof ref === 'string' && ref.startsWith('attach://') ? files.get(ref.slice('attach://'.length)) : undefined;
+    if (!part) return 'wrong file identifier/HTTP URL specified';
+    if (kind === 'photo' && part.bytes > PHOTO_MAX_BYTES) return TOO_BIG;
+    return { contentType: part.contentType, bytes: part.bytes, kind };
+  };
+  const caption = (value: unknown) => {
+    const text = typeof value === 'string' ? value : '';
+    return text.length > 1024 ? null : text;
+  };
+  if (name === 'sendMessage') {
+    const text = String(body.text ?? '');
+    if (text.trim() === '') return 'message text is empty';
+    if (text.length > 4096) return 'message is too long';
+    const entities = readEntities(body.entities, text);
+    if (entities === null) return "can't parse entities";
+    return [{ text, ...(entities ? { entities } : {}) }];
+  }
+  if (name === 'sendPhoto' || name === 'sendAnimation') {
+    const kind = name === 'sendPhoto' ? 'photo' : 'animation';
+    // A file sent as its own part, named by the field: `photo=@file`.
+    const field = files.has(kind) ? `attach://${kind}` : body[kind];
+    const file = photo(field, kind);
+    if (typeof file === 'string') return file;
+    const text = caption(body.caption);
+    if (text === null) return 'message caption is too long';
+    const entities = readEntities(body.caption_entities, text);
+    if (entities === null) return "can't parse entities";
+    return [{ text, file, ...(entities ? { entities } : {}) }];
+  }
+  let media: unknown;
+  try {
+    media = JSON.parse(String(body.media ?? ''));
+  } catch {
+    return 'can\'t parse media JSON object';
+  }
+  if (!Array.isArray(media) || media.length < 2 || media.length > 10) return 'wrong number of media in the album';
+  const items: SendItem[] = [];
+  for (const item of media as Array<Record<string, unknown>>) {
+    if (item.type !== 'photo') return 'wrong media type in the album';
+    const file = photo(item.media, 'photo');
+    if (typeof file === 'string') return file;
+    const text = caption(item.caption);
+    if (text === null) return 'message caption is too long';
+    const entities = readEntities(item.caption_entities, text);
+    if (entities === null) return "can't parse entities";
+    items.push({ text, file, ...(entities ? { entities } : {}) });
+  }
+  return items;
+}
 
 const send = (response: ServerResponse, status: number, value: unknown) => {
   response.writeHead(status, { 'content-type': 'application/json' });
@@ -230,7 +343,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
     void (async () => {
       const match = /^\/bot([^/]+)\/(\w+)$/.exec(request.url ?? '');
       if (!match) return fail(response, 404, 'Not Found');
-      const body = await read(request);
+      const { body, files } = await read(request);
       const bot = bots.get(decodeURIComponent(match[1]!));
       // Telegram answers an unknown token with 401, a token not shaped like one with 404.
       if (!bot) return /^\d+:/.test(decodeURIComponent(match[1]!)) ? fail(response, 401, 'Unauthorized') : fail(response, 404, 'Not Found');
@@ -256,8 +369,9 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         return ok(response, [...wanted].sort((a, b) => a.update_id - b.update_id).slice(0, limit));
       }
       const moved = migrated.get(Number(body.chat_id));
-      if (moved !== undefined && (name === 'getChat' || name === 'sendMessage' || name === 'getChatMember')) {
-        if (name === 'sendMessage') stand.sends += 1;
+      const sending = SENDS.has(name);
+      if (moved !== undefined && (name === 'getChat' || sending || name === 'getChatMember')) {
+        if (sending) stand.sends += 1;
         return fail(response, 400, 'Bad Request: group chat was upgraded to a supergroup chat', { migrate_to_chat_id: moved });
       }
       const chat = chatOf(body.chat_id);
@@ -266,7 +380,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
       const publicByName = chat !== undefined && chat.username !== null && typeof body.chat_id === 'string' && body.chat_id.startsWith('@');
       if (chat && !member && publicByName && name === 'getChat') return ok(response, chatFull(chat));
       if (chat && !member && chat.username !== null && name === 'getChatMember' && Number(body.user_id) === bot.id) return ok(response, { status: 'left', user: { id: bot.id, is_bot: true } });
-      if (chat && !member && chat.username !== null && name === 'sendMessage') {
+      if (chat && !member && chat.username !== null && sending) {
         stand.sends += 1;
         return fail(response, 403, `Forbidden: bot is not a member of the ${chat.type === 'channel' ? 'channel' : 'supergroup'} chat`);
       }
@@ -277,7 +391,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         if (member.member) return ok(response, { status: 'member', user: { id: bot.id, is_bot: true } });
         return ok(response, { status: 'administrator', user: { id: bot.id, is_bot: true }, ...(chat.type === 'channel' ? { can_post_messages: member.canPost } : {}) });
       }
-      if (name === 'sendMessage') {
+      if (sending) {
         stand.sends += 1;
         const step = script.shift() ?? 'ok';
         if (step === 'expired') return fail(response, 401, 'Unauthorized');
@@ -285,27 +399,32 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         if (step === 'limited') return fail(response, 429, 'Too Many Requests: retry after 120', { retry_after: 120 });
         if (step === 'refused') return fail(response, 400, 'Bad Request: message text is empty');
         if (step === 'error_unsent') return fail(response, 500, 'Internal Server Error');
+        if (step === 'photo_too_big') return fail(response, 413, 'Request Entity Too Large');
+        if (step === 'photo_invalid') return fail(response, 400, 'Bad Request: PHOTO_INVALID_DIMENSIONS');
         if (chat.type === 'channel' && !member.canPost) return fail(response, 400, 'Bad Request: need administrator rights in the channel chat');
         if (member.member && !member.canPost) return fail(response, 400, 'Bad Request: not enough rights to send text messages to the chat');
-        const text = String(body.text ?? '');
-        if (text.trim() === '') return fail(response, 400, 'Bad Request: message text is empty');
-        if (text.length > 4096) return fail(response, 400, 'Bad Request: message is too long');
-        // Telegram checks each entity lies inside the words, counted in UTF-16 units.
-        if (body.entities !== undefined) {
-          const entities = body.entities as Array<{ type?: unknown; offset?: unknown; length?: unknown }>;
-          const bad = !Array.isArray(entities) || entities.some((e) => typeof e.type !== 'string' || typeof e.offset !== 'number' || typeof e.length !== 'number' || e.offset < 0 || e.length < 1 || e.offset + e.length > text.length);
-          if (bad) return fail(response, 400, "Bad Request: can't parse entities");
-        }
-        const messageId = (lastId.get(chat.id) ?? 0) + 1;
-        lastId.set(chat.id, messageId);
+        const items = sendItems(name, body, files);
+        if (items === TOO_BIG) return fail(response, 413, 'Request Entity Too Large');
+        if (typeof items === 'string') return fail(response, 400, `Bad Request: ${items}`);
         const at = new Date();
-        const message: TelegramStandInMessage = { chatId: chat.id, messageId, botId: bot.id, text, at, deleted: false };
-        if (body.entities !== undefined) message.entities = body.entities as NonNullable<TelegramStandInMessage['entities']>;
-        if (body.parse_mode !== undefined) message.parseMode = String(body.parse_mode);
-        stand.messages.push(message);
+        const mediaGroupId = name === 'sendMediaGroup' ? String(Date.now()) + String(stand.sends) : undefined;
+        const sent = items.map((item) => {
+          const messageId = (lastId.get(chat.id) ?? 0) + 1;
+          lastId.set(chat.id, messageId);
+          const message: TelegramStandInMessage = { chatId: chat.id, messageId, botId: bot.id, text: item.text, at, deleted: false, ...(item.file ? { file: item.file } : {}), ...(item.entities ? { entities: item.entities } : {}), ...(body.parse_mode !== undefined ? { parseMode: String(body.parse_mode) } : {}), ...(mediaGroupId ? { mediaGroupId } : {}) };
+          stand.messages.push(message);
+          return message;
+        });
         if (step === 'lost_reply') return void request.socket.destroy();
         if (step === 'error_after') return fail(response, 500, 'Internal Server Error');
-        return ok(response, { message_id: messageId, date: Math.floor(at.getTime() / 1000), chat: chatJson(chat), text });
+        const answer = (message: TelegramStandInMessage) => ({
+          message_id: message.messageId,
+          date: Math.floor(at.getTime() / 1000),
+          chat: chatJson(chat),
+          ...(message.file ? { [message.file.kind]: message.file.kind === 'photo' ? [{ file_id: `photo-${message.messageId}`, width: 90, height: 90 }] : { file_id: `gif-${message.messageId}` }, ...(message.text ? { caption: message.text } : {}) } : { text: message.text }),
+          ...(mediaGroupId ? { media_group_id: mediaGroupId } : {}),
+        });
+        return ok(response, name === 'sendMediaGroup' ? sent.map(answer) : answer(sent[0]!));
       }
       if (name === 'deleteMessage') {
         const message = stand.messages.find((m) => m.chatId === chat.id && m.messageId === Number(body.message_id) && !m.deleted);

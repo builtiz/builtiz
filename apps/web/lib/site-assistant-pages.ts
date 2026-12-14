@@ -9,7 +9,7 @@
 import { ADDRESS, withAddress } from './assistant-step';
 import { assistantHref, shownAssistants, type Assistant } from './site-assistants';
 import { connectTitle } from './site-networks';
-import { PRICING_WORDS } from './site-pricing';
+import { CLOSED_WORDS } from './site-claims';
 
 /**
  * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
@@ -173,7 +173,7 @@ export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assista
  */
 export const ACCOUNT_WORDS = {
   need: 'You need a Builtiz account.',
-  closed: PRICING_WORDS.launchLine,
+  closed: CLOSED_WORDS,
   open: 'You can connect an AI assistant on every Builtiz plan, Free too.',
 } as const;
 
@@ -185,15 +185,6 @@ export const ACCOUNT_WORDS = {
  */
 export function accountLine({ prelaunch }: { prelaunch: boolean }): string {
   return prelaunch ? ACCOUNT_WORDS.need : `${ACCOUNT_WORDS.need} ${ACCOUNT_WORDS.open}`;
-}
-
-/**
- * The line under an assistant page's lead, before step 1, while new accounts are closed (Register 13 Dec, 5, which
- * reverses 12 Dec, 8): that Builtiz is not open yet, then "Leave your email" to the home page's form while its list is
- * open. No launch date (the founder, 13 Dec). Nothing once sign-ups open.
- */
-export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } | null {
-  return prelaunch ? { words: ACCOUNT_WORDS.closed, email: emailList } : null;
 }
 
 /**
