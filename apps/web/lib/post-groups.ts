@@ -15,6 +15,7 @@
  * - A Calendar block dragged moves every account still waiting in it (lib/post-rows.ts `changeWholeTime`).
  */
 
+import { canChangeTime } from './schedule-times';
 import type { PostState, PostSummary } from '@builtiz/contracts';
 import type { PostNetwork } from '@builtiz/connectors/rules';
 import { wholeLine } from './post-rows';
@@ -79,5 +80,6 @@ export function groupRows<T extends Row>(rows: readonly T[]): PostGroup<T>[] {
 
 /** What dragging a block moves: every account still waiting in it; the rest stay, and are named after the move. */
 export function groupMove<T extends Row>(group: Pick<PostGroup<T>, 'rows'>): { move: T[]; stay: T[] } {
-  return { move: group.rows.filter((row) => row.state === 'scheduled'), stay: group.rows.filter((row) => row.state !== 'scheduled') };
+  const move = group.rows.filter((row) => canChangeTime(row));
+  return { move, stay: group.rows.filter((row) => !move.includes(row)) };
 }

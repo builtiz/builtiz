@@ -39,6 +39,8 @@ export interface ScheduleLeftOut {
   from?: string;
   /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
   firstWeekPerDay?: number;
+  /** `allowance_used` counted by the person's plan (billing on), not by the account's own count. */
+  planCount?: boolean;
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -51,6 +53,15 @@ export interface Scheduled {
   posts: Post[];
   /** Missing from an API older than the web app (they deploy apart): read as none. */
   leftOut?: ScheduleLeftOut[];
+  /** As `Post.alsoChanged`: the account's other posts the plan's settle changed (Schedule again can free a place). */
+  alsoChanged?: Post[];
+}
+
+/** The answer to Move to drafts for one post: the draft it came from. */
+export interface MovedPostToDrafts {
+  draftId: string;
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
@@ -64,6 +75,8 @@ export interface MovedToDrafts {
    * lost could still turn out posted; on hold, only in that same case.
    */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
@@ -71,6 +84,8 @@ export interface UpdatedPosts {
   updated: Post[];
   /** Posts that had started or posted, so kept their words. */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** A draft as a row in a list. */
@@ -145,6 +160,14 @@ export interface Post {
    * 2026). Absent otherwise, and from an API older than the web app.
    */
   planUntil?: string;
+  /**
+   * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
+   * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
+   * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app. Only
+   * these answers carry it: a new time, Undo, Post as planned, new words, and Move to drafts for a post or a whole
+   * post. After any other change (Schedule, Approve all's Undo, an assistant's change) the lists say it when next read.
+   */
+  alsoChanged?: Post[];
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
@@ -305,7 +328,7 @@ export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
-  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number } | null;
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean } | null;
   /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
   /**
@@ -354,6 +377,8 @@ export interface PostSummary {
   changed: boolean;
   /** The name of the AI assistant that scheduled it, or null when the person did. */
   scheduledBy: string | null;
+  /** As `Post.planUntil`: on a row held for a plan, the day its plan month ends. */
+  planUntil?: string;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -401,16 +426,21 @@ export function isScheduled(value: unknown): value is Scheduled {
     isRecord(value) &&
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
-    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
+    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut))) &&
+    hasAlsoChanged(value)
   );
 }
 
+export function isMovedPostToDrafts(value: unknown): value is MovedPostToDrafts {
+  return isRecord(value) && isText(value.draftId) && hasAlsoChanged(value);
+}
+
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {
-  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 export function isUpdatedPosts(value: unknown): value is UpdatedPosts {
-  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
@@ -481,6 +511,10 @@ export function isConnected(value: unknown): value is Connected {
 const isState = (value: unknown): value is PostState => typeof value === 'string' && (POST_STATES as readonly string[]).includes(value);
 const isTimeOrNull = (value: unknown) => value === null || typeof value === 'string';
 
+/** `alsoChanged`, when there: posts, none of which carries one of its own. */
+const hasAlsoChanged = (value: Record<string, unknown>): boolean =>
+  value.alsoChanged === undefined || (Array.isArray(value.alsoChanged) && value.alsoChanged.every((one) => isPost(one) && one.alsoChanged === undefined));
+
 export function isPost(value: unknown): value is Post {
   return (
     isRecord(value) &&
@@ -494,7 +528,8 @@ export function isPost(value: unknown): value is Post {
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
     (value.scheduledBy === null || isText(value.scheduledBy)) &&
-    (value.planUntil === undefined || isText(value.planUntil))
+    (value.planUntil === undefined || isText(value.planUntil)) &&
+    hasAlsoChanged(value)
   );
 }
 
@@ -510,7 +545,8 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil))
   );
 }
 

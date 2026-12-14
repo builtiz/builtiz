@@ -9,6 +9,11 @@ import {
   checkWords,
   choiceOnceSettled,
   dayLine,
+  fullMonth,
+  fullMonths,
+  learnFullMonths,
+  openTimeWithRoom,
+  roomFromWords,
   goesToWords,
   nextOpenWords,
   sayWhere,
@@ -309,5 +314,74 @@ describe('posts about to be posted', () => {
     expect(countsDown(soon, true)).toBe(false);
     expect(countsDown([...soon, { ...post('b', 'linkedin', 'scheduled', NOW + 10_000), problem: 'limited' as const }], false)).toBe(false);
     expect(countsDown([], false)).toBe(false);
+  });
+});
+
+describe('the open time and a full plan month', () => {
+  const LA = 'America/Los_Angeles';
+  const at = (iso: string) => Date.parse(iso);
+  const dec = { from: at('2026-11-14T17:30:00Z'), until: at('2026-12-14T17:30:00Z') };
+  const jan = { from: dec.until, until: at('2027-01-14T17:30:00Z') };
+  const full = (month: { from: number; until: number }, problem = 'plan_used') => ({ leftOut: { problem, from: new Date(month.from).toISOString(), until: new Date(month.until).toISOString() } });
+
+  it('a month is full only when the plan leaves every chosen account out of it', () => {
+    expect(fullMonth(['a', 'b'], new Map([['a', full(dec)], ['b', full(dec)]]))).toEqual(dec);
+    // One account still has room, or is left out for another reason, or has no answer yet: a time there posts something.
+    expect(fullMonth(['a', 'b'], new Map<string, { leftOut: ReturnType<typeof full>['leftOut'] | null }>([['a', full(dec)], ['b', { leftOut: null }]]))).toBeNull();
+    expect(fullMonth(['a'], new Map([['a', full(dec, 'daily_used')]]))).toBeNull();
+    expect(fullMonth(['a', 'b'], new Map([['a', full(dec)]]))).toBeNull();
+    expect(fullMonth([], new Map())).toBeNull();
+    // Months that differ (X by its own count): the one that ends last.
+    expect(fullMonth(['a', 'b'], new Map([['a', full(dec)], ['b', full({ from: dec.from, until: jan.until })]]))).toEqual({ from: dec.from, until: jan.until });
+  });
+
+  it('remembers the months the check said are full, and forgets one when the check finds room in it', () => {
+    const one = fullMonths([], at('2026-12-01T17:00:00Z'), dec);
+    expect(one).toEqual([dec]);
+    // An answer about another month says nothing about this one.
+    expect(fullMonths(one, at('2026-12-20T17:00:00Z'), null)).toEqual([dec]);
+    expect(fullMonths(one, at('2026-12-20T17:00:00Z'), jan)).toEqual([dec, jan]);
+    expect(fullMonths(one, at('2026-12-01T17:00:00Z'), dec)).toBe(one);
+    // Room again (a post was moved to drafts): the month is offered again.
+    expect(fullMonths(one, at('2026-12-02T17:00:00Z'), null)).toEqual([]);
+  });
+
+  it('forgets every full month when the chosen accounts change: what was full for X says nothing about LinkedIn', () => {
+    const start = { accounts: '', months: [] };
+    const learned = learnFullMonths(start, ['x'], at('2026-12-01T17:00:00Z'), dec);
+    expect(learned).toEqual({ accounts: 'x', months: [dec] });
+    // The same accounts, in any order, keep what is known; an answer about another time (null: not about this screen) changes nothing.
+    expect(learnFullMonths(learned, ['x'], null, null)).toBe(learned);
+    expect(learnFullMonths({ accounts: 'a b', months: [dec] }, ['b', 'a'], null, null).months).toEqual([dec]);
+    // Other accounts: nothing is known until their own check answers.
+    expect(learnFullMonths(learned, ['linkedin'], null, null)).toEqual({ accounts: 'linkedin', months: [] });
+    expect(learnFullMonths(learned, ['x', 'linkedin'], at('2026-12-20T17:00:00Z'), jan)).toEqual({ accounts: 'linkedin x', months: [jan] });
+  });
+
+  it('never offers a time inside a full month: the first open time from the day the month starts again', () => {
+    const offered = at('2026-12-01T17:00:00Z');
+    expect(openTimeWithRoom(offered, [], LA, [])).toBe(offered);
+    // 14 Dec 9:30 AM in Los Angeles is when the count starts again: the first default time 10 minutes on is 12:30 PM.
+    expect(openTimeWithRoom(offered, [dec], LA, [])).toBe(at('2026-12-14T20:30:00Z'));
+    // That time is taken: the next one.
+    expect(openTimeWithRoom(offered, [dec], LA, [at('2026-12-14T20:30:00Z')])).toBe(at('2026-12-15T01:00:00Z'));
+    // The next month is full too: on to the one after.
+    expect(openTimeWithRoom(offered, [jan, dec], LA, [])).toBe(at('2027-01-14T20:30:00Z'));
+    // A full month the offered time is not in (the person looked at a later month) moves nothing.
+    expect(openTimeWithRoom(offered, [jan], LA, [])).toBe(offered);
+    // The month's last moment is the next month's first.
+    expect(openTimeWithRoom(dec.until, [dec], LA, [])).toBe(dec.until);
+  });
+
+  it('names the date of an open time a week or more away, since a weekday alone would be read as this week', () => {
+    const now = at('2026-12-13T20:00:00Z');
+    expect(nextOpenWords(at('2026-12-17T01:00:00Z'), LA, now)).toBe('Next open time: Wed, 5:00 PM');
+    expect(nextOpenWords(at('2027-01-14T01:00:00Z'), LA, now)).toBe('Next open time: Wed, Jan 13, 2027, 5:00 PM');
+  });
+
+  it('says why the open time is a month away', () => {
+    expect(roomFromWords(dec.until, LA, at('2026-12-01T17:00:00Z'))).toBe('Your plan does not cover more posts until Mon, Dec 14, 9:30 AM. This is the first open time after that.');
+    // Every chosen account on X: a paid plan counts X posts only, so "more posts" would be untrue.
+    expect(roomFromWords(dec.until, LA, at('2026-12-01T17:00:00Z'), true)).toBe('Your plan does not cover more X posts until Mon, Dec 14, 9:30 AM. This is the first open time after that.');
   });
 });

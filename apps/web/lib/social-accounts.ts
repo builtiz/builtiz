@@ -484,10 +484,17 @@ export interface PostLineWords {
 type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
 
 /**
+ * What every sentence about a post waiting for the plan promises, and no more. It names no way the plan comes to
+ * cover it (an earlier post moved, a bigger plan): each can be untrue for the post at hand, and the steps the person
+ * can take follow it as actions.
+ */
+export const POSTS_IF_COVERED = 'Builtiz posts it at its time if your plan covers it by then.';
+
+/**
  * When the plan month a held post was counted in ends, in the person's zone ("Mon, Dec 14, 9:30 AM"): the month is
  * the person's own (Register 11 Dec 2026, 8), which only the API knows (`Post.planUntil`). Null without it.
  */
-function planEnd(post: LinePost, when: { zone: string; now: number } | undefined): string | null {
+export function planEnd(post: Pick<LinePost, 'planUntil'>, when: { zone: string; now: number } | undefined): string | null {
   const at = post.planUntil ? Date.parse(post.planUntil) : NaN;
   return when && Number.isFinite(at) ? timeRowWords(at, when.zone, when.now).replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase()) : null;
 }
@@ -572,13 +579,26 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (heldAheadForPlan(post, when?.now)) {
       const end = planEnd(post, when);
       const month = end ? `the month ending ${end}` : 'its month';
-      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${month}, so it will not be posted. Move it to drafts, or choose a plan.` };
+      // Change time is offered only with the month's end from the API (lib/schedule-times.ts `canChangeTime`), so only then is it named.
+      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. It does not cover this ${name} post in ${month}. ${POSTS_IF_COVERED} ${post.planUntil ? 'You can change its time, move it to drafts, or choose a plan.' : 'You can move it to drafts, or choose a plan.'}` };
+    }
+    // An X post held ahead of its time, in a month the plan has posts in (the API sends the month's end): it comes
+    // after the ones the plan covers, and posts if the plan covers it by its time (a post moved to drafts or to another
+    // month, a bigger plan). Present tense: nothing has happened to it yet.
+    if (post.problem === 'needs_plan' && post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > (when?.now ?? Date.now())) {
+      const end = planEnd(post, when);
+      return { ...none, words: `Your plan does not cover this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.` };
     }
     if (post.problem === 'needs_plan') {
+      // Still ahead of its time with no month from the API (an X post on a plan with no X): nothing would make the
+      // plan cover it, and its time has not come, so "at its time" is not said. As its toast says it (`planHoldWhy`).
+      if (!post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > (when?.now ?? Date.now())) {
+        return { ...none, words: `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts${post.network === 'x' ? ', or choose a plan' : ''}.` };
+      }
       const end = planEnd(post, when);
       // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.
-      const month = end ? ` for the month ending ${end}` : " at this post's time";
-      return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
+      const month = end ? ` in the month ending ${end}` : ' at its time';
+      return { ...none, words: `Your plan did not cover this ${name} post${month}. Nothing was posted. Move it to drafts.` };
     }
     // Paused after Builtiz went back to a copy of its data: said before anything about its account, since only the
     // person's yes sends it. Ahead of its time, one button; past it, they look on the network first, because the
