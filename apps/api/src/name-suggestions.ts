@@ -3,7 +3,10 @@ import { NAME_SEARCH_ACCOUNTS_MAX, NAME_SUGGESTIONS_PER_GROUP, type NameSuggesti
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { CallLimits } from './call-limit.js';
+import { BLUESKY_SEARCH_URL } from './networks/networks.js';
 import { readStoredSecrets, type Networks } from './networks/social-accounts.js';
+
+export { BLUESKY_SEARCH_URL };
 
 /**
  * People to mention, suggested while a person types after `@`. Builtiz asks the network, so no sign-in reaches the
@@ -14,8 +17,6 @@ import { readStoredSecrets, type Networks } from './networks/social-accounts.js'
  * failure names the address it called, and the address holds the letters.
  */
 
-/** Bluesky's public people search: no sign-in, the same answer for everyone. */
-export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead';
 /** The longest one search may take: the editor shows nothing rather than make the person wait. */
 export const SEARCH_MS = 2_500;
 /** The most bytes of a search's answer read. 5 people's details are far below it. */
@@ -68,9 +69,9 @@ const header = (answer: HttpAnswer, name: string): string | undefined => {
 };
 
 /** Bluesky's people for the letters, or none when the search failed, was slow or answered something odd. */
-export async function searchBluesky(http: Http, query: string): Promise<SuggestedPerson[]> {
+export async function searchBluesky(http: Http, query: string, searchUrl = BLUESKY_SEARCH_URL): Promise<SuggestedPerson[]> {
   try {
-    const url = `${BLUESKY_SEARCH_URL}?q=${encodeURIComponent(query)}&limit=${NAME_SUGGESTIONS_PER_GROUP}`;
+    const url = `${searchUrl}?q=${encodeURIComponent(query)}&limit=${NAME_SUGGESTIONS_PER_GROUP}`;
     const answer = await http.request({ method: 'GET', url, headers: { accept: 'application/json' }, timeoutMs: SEARCH_MS, maxBytes: SEARCH_BYTES });
     const body = parseJson(answer) as { actors?: unknown } | undefined;
     if (!body || !Array.isArray(body.actors)) return [];
@@ -156,7 +157,7 @@ export async function suggestNames(
     if (row.network === 'bluesky') {
       if (blueskyAsked) continue;
       blueskyAsked = true;
-      searches.push(searchBluesky(http, query).then((people) => ({ socialAccountId: row.id, network: 'bluesky', people })));
+      searches.push(searchBluesky(http, query, deps.networks.blueskySearchUrl).then((people) => ({ socialAccountId: row.id, network: 'bluesky', people })));
     } else {
       searches.push(
         (async (): Promise<NameSuggestionGroup> => {

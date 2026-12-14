@@ -3,7 +3,7 @@
 As of 13 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics (with the dashboards' tiles) · Error reports · Browser tests · Load test
-- **The app's features:** Drafts · Schedule and approve · One post to several accounts · Images · Social accounts and networks (with the shared base for more networks) · Plans and limits
+- **The app's features:** Drafts · Schedule and approve · One post to several accounts · Images · Names and tags (with bold and italic) · Social accounts and networks (with the shared base for more networks) · Plans and limits
 - **Sign-in and safety:** Sign-in · AI assistants (how they sign in, what they may do) · Access (what the web proxy passes on) · Request bodies · Speed
 - **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting (where each service runs)
 - **Known gaps,** at the end, by area, each with the date it was last confirmed. The dated records (`docs/security.md`, `docs/load-test.md`, `docs/backup-and-restore.md`) hold no open item that is not there.
@@ -313,6 +313,21 @@ Built 13 Dec 2026: the tables, the upload API, images on a draft and a post, the
 **Emoji.** The picker's code (frimousse) loads on the first press of the button. Its emoji list is two files the app serves itself, `apps/web/public/emojibase/en/data.json` and `messages.json` (emojibase-data 18.0.0, MIT, its licence beside them), so no browser asks another site for them.
 
 **Without storage.** With no `STORAGE_` value set, the upload routes answer 503 with a sentence and the rest of the app works as before; with only some set, the API and the worker stop at start-up and name the missing ones.
+
+## Names and tags
+
+Built 13 Dec 2026 (Register rows 51 to 53). Names after @, tags after #, and bold and italic on Telegram and Discord. How they look is in `docs/design-system.md`, "The post editor".
+
+| Route | Does |
+|---|---|
+| `POST /api/name-suggestions {query, socialAccountIds}` | People for the letters after @ (2 to 64, no @ or spaces), from the named accounts that are the person's own, connected, and on Bluesky or Mastodon. Bluesky's public search (`app.bsky.actor.searchActorsTypeahead`, no sign-in) is asked once however many Bluesky accounts are named; each Mastodon account asks its own server (`/api/v1/accounts/search`, `resolve=false`) with its own sign-in. Answers `{groups: [{socialAccountId, network, people: [{name, handle}]}]}`, at most 5 people a group, in the order named. A search that fails, is slow (2.5 s) or answers something odd gives no people, never a refusal. 60 searches a minute per person (`name-search`). A Mastodon account stops searching while its server reports fewer than 60 calls left, or after a 429, until the server's window ends, so posting keeps its allowance. The letters are never logged. With `BLUESKY_DEV_URL` set, Bluesky's search is the stand-in's |
+| `GET /api/tags` | The person's own tags, from their drafts' words, most used first (each counted once per draft), at most 200: `{tags: [{tag, count}]}`. No network is asked |
+
+Both are on the web proxy's list (`lib/proxy-rules.ts`). In the browser, each editor keeps the answers it got for the letters typed (a second ask of the same letters is answered from them) and reads the tags once, when # is first typed; both are dropped with the editor, so nothing outlives the draft or its account. A search waits 300 ms after the last key, sends at most one a second, sends the same letters once, and drops an answer to letters no longer typed (`lib/suggestions.ts`).
+
+**Names when sent:** Bluesky and Mastodon make a name of an @handle as they always did (looked up at post time); Telegram makes its own. The editor marks a name only where the networks chosen make it one (`mentions.ts`, `findMention`).
+
+**Bold and italic:** marks are read the way Discord writes them, `**bold**` and `*italic*` (`packages/connectors/src/marks.ts`: an escape `\*`, a new line ends a mark, an opener left alone stays as typed). `formatted` (boolean, default false) on `draft_texts`, `draft_versions` and `posts` says stars are marks; without it, stars post as typed, so words written before 13 Dec never change. It is copied into each post at Schedule, kept by Update post and by a move to another account, and compared by the "changed" check. A draft's save takes `formatted: true` and `formattedVersions: ["telegram"]` (only `true` is read; turning it off is not offered). Telegram gets the words without marks and `entities`; Discord gets them as typed (`RULES[network].marks`). Every other network never has Bold or Italic offered; shared words with marks chosen for one say so in the composer.
 
 ## Plans and limits
 

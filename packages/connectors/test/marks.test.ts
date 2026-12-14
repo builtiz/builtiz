@@ -146,6 +146,14 @@ describe('the Bold and Italic buttons', () => {
     expect(toggleMark('make it *big*', 9, 12, 'italic')).toEqual({ text: 'make it big', start: 8, end: 11 });
   });
 
+  it('pressed at the end of bold words just typed, step out of the marks so the next words are plain (seen by hand, 13 Dec)', () => {
+    // Bold on, "today", Bold off: the cursor leaves the marks and "today" stays bold.
+    expect(toggleMark('Release **today**', 15, 15, 'bold')).toEqual({ text: 'Release **today**', start: 17, end: 17 });
+    expect(toggleMark('a *b* c', 4, 4, 'italic')).toEqual({ text: 'a *b* c', start: 5, end: 5 });
+    // Bold on and straight off again, with nothing typed: the empty marks go.
+    expect(toggleMark('Release ****', 10, 10, 'bold')).toEqual({ text: 'Release ', start: 8, end: 8 });
+  });
+
   it('keep spaces at the edges of a choice outside the marks, so the marks still read', () => {
     expect(toggleMark('say it now', 3, 7, 'bold')).toEqual({ text: 'say **it** now', start: 6, end: 8 });
   });

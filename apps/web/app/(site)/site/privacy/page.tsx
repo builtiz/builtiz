@@ -66,6 +66,11 @@ export default function PrivacyPage() {
           <H3>What you write</H3>
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
+          {bluesky || mastodon ? (
+            <P>
+              {`When you type @ and two letters, Builtiz sends those letters ${bluesky && mastodon ? 'to Bluesky, or to your own Mastodon server,' : bluesky ? 'to Bluesky' : 'to your own Mastodon server'} to find people you can name. Builtiz keeps nothing you type there and writes none of it to its logs.`}
+            </P>
+          ) : null}
 
           <H3>AI assistants you connect</H3>
           <P>You can connect an AI assistant to your account. Builtiz then keeps:</P>

@@ -201,6 +201,16 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           if (entry) live.delete(entry.value);
           return send(res, 200, {});
         }
+        case 'app.bsky.actor.searchActorsTypeahead': {
+          // Bluesky's public people search, with no sign-in: the stand-in's accounts whose handle or name starts with the letters.
+          const q = (url.searchParams.get('q') ?? '').toLowerCase();
+          const limit = Number(url.searchParams.get('limit') ?? 10);
+          const actors = [...accounts.values()]
+            .filter((a) => q && (a.handle.toLowerCase().startsWith(q) || a.name.toLowerCase().startsWith(q)))
+            .slice(0, limit)
+            .map((a) => ({ did: a.did, handle: a.handle, displayName: a.name }));
+          return send(res, 200, { actors });
+        }
         case 'app.bsky.actor.getProfile': {
           const account = byDid(url.searchParams.get('actor') ?? '');
           return account ? send(res, 200, { did: account.did, handle: account.handle, displayName: account.name, avatar: 'https://cdn.example.test/avatar.png' }) : send(res, 400, { error: 'InvalidRequest', message: 'Profile not found' });

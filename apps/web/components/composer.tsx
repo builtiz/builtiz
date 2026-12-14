@@ -29,7 +29,9 @@ import { ImageSheet } from './image-sheet';
 import { PreviewImages } from './previews/preview-images';
 import { MediaStrip } from './media-strip';
 import { ToolsLine } from './tools-line';
-import type { EditorHandle } from './post-editor';
+import type { EditorHandle, EditorMarks, EditorSuggestions } from './post-editor';
+import { marksOffered, marksShown, mentionNetworks, nameAccounts, strayMarks, strayMarksWords, withoutMarks, withoutMarksLabel } from '../lib/rich-words';
+import { readTags, searchNames } from '../lib/suggestions-api';
 import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf } from '../lib/calendar-dates';
 import { markedParts } from '../lib/posted-text';
@@ -170,7 +172,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const textId = useId();
   const countId = useId();
   const wordsPaneId = useId();
-  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices } = draft;
+  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices, formattedWords } = draft;
   // Everything this pane schedules belongs to the account that opened it, as its saver does.
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
@@ -216,7 +218,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
-  const words = useMemo(() => ({ text, versions, media, mediaChoices }), [text, versions, media, mediaChoices]);
+  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords }), [text, versions, media, mediaChoices, formattedWords]);
   const networks = chosenNetworks(pressed);
   /**
    * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
@@ -258,6 +260,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const alone: SocialNetwork | null = activeTab !== 'shared' ? activeTab : networks.length === 1 ? networks[0]! : null;
   const aloneCount = alone ? RULES[alone].text.count : null;
   const linksOfWords = typeof aloneCount === 'function' ? aloneCount.links : undefined;
+  // Bold and Italic where every network these words go to shows them; the marks shown where they are read (lib/rich-words.ts).
+  const offersMarks = !sharedInTab && marksOffered(activeTab, networks, versions);
+  const showsMarks = marksShown(activeTab, networks, versions, formattedWords);
+  const [cursorMarks, setCursorMarks] = useState({ bold: false, italic: false });
+  const strays = activeTab === 'shared' ? strayMarks(networks, { text, versions, formattedWords }) : [];
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
@@ -826,11 +833,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [activeTab, saver],
   );
 
+  /** Bold or Italic was used in the open words: they are formatted from now on (its first press sets it). */
+  const onUseMarks = useCallback(() => {
+    const snap = saver.snapshot();
+    if (!snap.formattedWords.includes(activeTab)) saver.change({ formattedWords: [...snap.formattedWords, activeTab] });
+  }, [activeTab, saver]);
+  const editorMarks = useMemo<EditorMarks>(() => ({ offered: offersMarks, shown: showsMarks, onUse: onUseMarks, onCursor: setCursorMarks }), [offersMarks, showsMarks, onUseMarks]);
+  const onMark = useCallback(
+    (kind: 'bold' | 'italic') => {
+      if (!editorHandle.current) return;
+      onUseMarks();
+      editorHandle.current.toggle(kind);
+    },
+    [onUseMarks],
+  );
+  const chosenToSearch = useMemo(() => nameAccounts(activeTab, pressed, versions), [activeTab, pressed, versions]);
+  const editorSuggestions = useMemo<EditorSuggestions>(() => ({ nameAccounts: chosenToSearch, searchNames, readTags }), [chosenToSearch]);
+  const markedFor = useMemo(() => mentionNetworks(activeTab, networks, versions), [activeTab, networks, versions]);
+
   /** "Write a Bluesky version": a copy of the shared words, the network's own from now on, opened in its tab. */
   const onWriteVersion = useCallback(
     (network: SocialNetwork) => {
       const snap = saver.snapshot();
-      saver.change({ versions: writeVersion(network, snap) });
+      // Formatted shared words stay formatted in the copy: its marks mean the same there.
+      saver.change({ versions: writeVersion(network, snap), ...(snap.formattedWords.includes('shared') ? { formattedWords: [...snap.formattedWords, network] } : {}) });
       focusWords.current = true;
       setTab(network);
     },
@@ -1093,7 +1119,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The previews: each pressed account, with the words its network posts (once posted, the words that went).
   const previews: PreviewItem[] = pressed.map((account) => {
     const own = posts.find((post) => post.socialAccount?.id === account.id);
-    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words) };
+    const formatted = !pane.editable && own ? own.formatted === true : formattedWords.includes(typeof versions[account.network] === 'string' ? account.network : 'shared');
+    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words), formatted };
   });
   /** The images each previewed network posts (once posted, the ones that went). With images a network shows no link card. */
   const previewImages = (network: PostNetwork) => {
@@ -1221,6 +1248,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         onAdd={pickFiles}
         onEmoji={onEmoji}
         onEmojiClosed={() => editorHandle.current?.focus()}
+        marks={offersMarks ? cursorMarks : null}
+        onMark={onMark}
       />
     ) : null;
 
@@ -1271,6 +1300,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
             linksOf={linksOfWords}
             handle={editorHandle}
+            mentionNetworks={markedFor}
+            marks={editorMarks}
+            suggestions={editorSuggestions}
           />
           </div>
         </Suspense>
@@ -1327,6 +1359,22 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {spends}
         </p>
       ) : null}
+      {/* Formatted shared words going to a network that shows the marks as typed: said per network, with its fix. */}
+      {strays.map((network) => (
+        <p key={network} className="text-muted-foreground">
+          {strayMarksWords(network)}
+          {' · '}
+          <QuietLink
+            onClick={() => {
+              saver.change({ versions: { ...saver.snapshot().versions, [network]: withoutMarks(text) } });
+              focusWords.current = true;
+              setTab(network);
+            }}
+          >
+            {withoutMarksLabel(network)}
+          </QuietLink>
+        </p>
+      ))}
       {/* A network that takes fewer images posts the first ones: said once, with the way to choose others. */}
       {activeTab === 'shared'
         ? postsFirst(networks, words).map((one) => (

@@ -44,41 +44,57 @@ export interface NameSearchDeps {
  */
 export function nameSearcher(deps: NameSearchDeps, onAnswer: (query: string, groups: NameSuggestionGroup[] | null) => void) {
   let timer: unknown = null;
+  /** The letters and accounts the timer will search for. */
+  let timed: string | null = null;
   let lastAt = -Infinity;
   let wanted: string | null = null;
   const kept = new Map<string, NameSuggestionGroup[]>();
+  /** Searches sent and not answered yet. The editor reports the same letters again on any change, so each is sent once. */
+  const asking = new Set<string>();
 
-  const run = async (query: string, accounts: readonly string[]) => {
+  const run = async (query: string, accounts: readonly string[], key: string) => {
     lastAt = deps.now();
+    asking.add(key);
     let groups: NameSuggestionGroup[] | null;
     try {
       groups = await deps.search(query, accounts);
-      kept.set(`${accounts.join()} ${query}`, groups);
+      kept.set(key, groups);
     } catch {
       groups = null;
+    } finally {
+      asking.delete(key);
     }
     if (wanted === query) onAnswer(query, groups);
+  };
+
+  const clear = () => {
+    if (timer !== null) deps.clearTimer(timer);
+    timer = null;
+    timed = null;
   };
 
   return {
     /** The letters after `@` changed (null: the list closed). */
     ask(query: string | null, accounts: readonly string[]): void {
       wanted = query;
-      if (timer !== null) deps.clearTimer(timer);
-      timer = null;
+      const key = `${accounts.join()} ${query}`;
+      if (query !== null && timed === key) return;
+      clear();
       if (query === null || accounts.length === 0) return;
-      const known = kept.get(`${accounts.join()} ${query}`);
+      const known = kept.get(key);
       if (known) return onAnswer(query, known);
+      if (asking.has(key)) return;
       const wait = Math.max(NAME_WAIT_MS, lastAt + NAME_GAP_MS - deps.now());
+      timed = key;
       timer = deps.setTimer(() => {
         timer = null;
-        void run(query, accounts);
+        timed = null;
+        void run(query, accounts, key);
       }, wait);
     },
     stop(): void {
       wanted = null;
-      if (timer !== null) deps.clearTimer(timer);
-      timer = null;
+      clear();
     },
   };
 }

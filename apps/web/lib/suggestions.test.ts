@@ -105,6 +105,41 @@ describe('searching for people as you type', () => {
     vi.useRealTimers();
   });
 
+  it('the same letters asked again, while waiting or while asking, send no second search (seen by hand, 13 Dec)', async () => {
+    let release: (value: NameSuggestionGroup[]) => void = () => {};
+    const slow = vi.fn(() => new Promise<NameSuggestionGroup[]>((resolve) => (release = resolve)));
+    const { searcher, answers } = setup(slow);
+    searcher.ask('de', ['a']);
+    await vi.advanceTimersByTimeAsync(100);
+    searcher.ask('de', ['a']);
+    await vi.advanceTimersByTimeAsync(NAME_WAIT_MS);
+    expect(slow).toHaveBeenCalledTimes(1);
+    searcher.ask('de', ['a']);
+    searcher.ask('de', ['a']);
+    await vi.advanceTimersByTimeAsync(NAME_GAP_MS * 3);
+    expect(slow).toHaveBeenCalledTimes(1);
+    release(group('de'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toEqual([['de', group('de')]]);
+    vi.useRealTimers();
+  });
+
+  it('a search still out for other letters is asked again when those letters come back', async () => {
+    let release: (value: NameSuggestionGroup[]) => void = () => {};
+    const slow = vi.fn(() => new Promise<NameSuggestionGroup[]>((resolve) => (release = resolve)));
+    const { searcher, answers } = setup(slow);
+    searcher.ask('de', ['a']);
+    await vi.advanceTimersByTimeAsync(NAME_WAIT_MS);
+    searcher.ask('dex', ['a']);
+    searcher.ask('de', ['a']);
+    await vi.advanceTimersByTimeAsync(NAME_GAP_MS);
+    expect(slow).toHaveBeenCalledTimes(1);
+    release(group('de'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers).toEqual([['de', group('de')]]);
+    vi.useRealTimers();
+  });
+
   it('asks nothing without an account to search', async () => {
     const { searcher, search } = setup();
     searcher.ask('jo', []);

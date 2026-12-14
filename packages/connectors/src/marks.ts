@@ -190,11 +190,17 @@ export function telegramEntities(source: string, formatted: boolean): { text: st
 export function toggleMark(source: string, start: number, end: number, kind: MarkKind): { text: string; start: number; end: number } {
   const size = SIZE[kind];
   const marker = '*'.repeat(size);
+  // Empty marks of this kind at the cursor, just made: pressed again, they go.
+  if (start === end && source.slice(start - size, start) === marker && source.slice(start, start + size) === marker && source[start - size - 1] !== '*' && source[start + size] !== '*') {
+    return { text: source.slice(0, start - size) + source.slice(start + size), start: start - size, end: start - size };
+  }
   const { pairs } = pairsOf(source);
   const around = pairs
     .filter((pair) => pair.kind === kind && pair.open.end <= start && end <= pair.close.start)
     .sort((a, b) => b.open.end - a.open.end)[0];
   if (around) {
+    // At the end of marked words with nothing chosen: step out, so the words typed next are plain.
+    if (start === end && start === around.close.start && around.close.start > around.open.end) return { text: source, start: around.close.end, end: around.close.end };
     const text = source.slice(0, around.open.start) + source.slice(around.open.end, around.close.start) + source.slice(around.close.end);
     return { text, start: start - size, end: end - size };
   }

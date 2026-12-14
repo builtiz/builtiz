@@ -3,12 +3,14 @@
 import { findMention, readMarks, toggleMark, type MarkKind, type PostNetwork } from '@builtiz/connectors/rules';
 import type { NameSuggestionGroup, TagSuggestion } from '@builtiz/contracts';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { LexicalTypeaheadMenuPlugin, MenuOption, type MenuTextMatch } from '@lexical/react/LexicalTypeaheadMenuPlugin';
+import { LexicalNodeMenuPlugin } from '@lexical/react/LexicalNodeMenuPlugin';
+import { LexicalTypeaheadMenuPlugin, MenuOption, type MenuRenderFn, type MenuTextMatch } from '@lexical/react/LexicalTypeaheadMenuPlugin';
 import { useLexicalTextEntity } from '@lexical/react/useLexicalTextEntity';
 import {
   $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
+  $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
@@ -273,7 +275,12 @@ export function $toggleMark(kind: MarkKind): void {
 export function $marksAtCursor(): { bold: boolean; italic: boolean } {
   const places = $selectionPlaces();
   if (!places) return { bold: false, italic: false };
-  const { runs } = readMarks(wordsNow());
+  const words = wordsNow();
+  const { runs } = readMarks(words);
+  // Empty marks just made at the cursor (Bold pressed with nothing typed yet) count as on.
+  const empty = (marker: string) => places.start === places.end && words.slice(places.start - marker.length, places.start) === marker && words.slice(places.start, places.start + marker.length) === marker && words[places.start - marker.length - 1] !== '*' && words[places.start + marker.length] !== '*';
+  if (empty('**')) return { bold: true, italic: false };
+  if (empty('*')) return { bold: false, italic: true };
   const at = (kind: 'bold' | 'italic') => runs.some((run) => run[kind] && places.start >= run.start && places.end <= run.end && (places.start < run.end || places.start === places.end));
   return { bold: at('bold'), italic: at('italic') };
 }
@@ -380,6 +387,75 @@ function $insertChoice(node: TextNodeType | null, insert: string): void {
 const asMatch = (found: { query: string; replaces: string } | null, text: string): MenuTextMatch | null =>
   found ? { leadOffset: text.length - found.replaces.length, matchingString: found.query, replaceableString: found.replaces } : null;
 
+/** Letters typed inside a word already marked as a tag or a name: the node, where the cursor is, and what the letters replace. */
+interface MarkedQuery {
+  key: string;
+  offset: number;
+  query: string;
+  replaces: string;
+}
+
+/**
+ * Lexical's typeahead opens only in plain text, and a tag or a name is marked as soon as it is one (`#b`, `@jo.bsky`),
+ * so the list would close while the person types it (seen by hand, 13 Dec). This reads the letters before the cursor
+ * in such a marked word; `MarkedList` then shows the same list under it. Escape keeps it closed until the letters change.
+ */
+function useMarkedQuery(find: (text: string) => { query: string; replaces: string } | null) {
+  const [editor] = useLexicalComposerContext();
+  const [marked, setMarked] = useState<MarkedQuery | null>(null);
+  const dismissed = useRef<string | null>(null);
+  const findRef = useRef(find);
+  findRef.current = find;
+  useEffect(
+    () =>
+      editor.registerUpdateListener(({ editorState }) => {
+        const next = editorState.read((): MarkedQuery | null => {
+          const selection = $getSelection();
+          if (!$isRangeSelection(selection) || !selection.isCollapsed() || selection.anchor.type !== 'text') return null;
+          const node = selection.anchor.getNode();
+          if (!$isTextNode(node) || node.isSimpleText()) return null;
+          const found = findRef.current(node.getTextContent().slice(0, selection.anchor.offset));
+          return found ? { key: node.getKey(), offset: selection.anchor.offset, ...found } : null;
+        });
+        const id = next ? `${next.key} ${next.replaces}` : null;
+        if (id !== dismissed.current) dismissed.current = null;
+        setMarked((now) => (next === null ? null : now && now.key === next.key && now.offset === next.offset && now.replaces === next.replaces ? now : next));
+      }),
+    [editor],
+  );
+  const dismiss = useCallback(() => {
+    setMarked((now) => {
+      if (now) dismissed.current = `${now.key} ${now.replaces}`;
+      return null;
+    });
+  }, []);
+  const shown = marked && dismissed.current !== `${marked.key} ${marked.replaces}` ? marked : null;
+  return { marked: shown, dismiss };
+}
+
+/** The list for letters typed in a marked word, under that word. Choosing replaces the letters with the choice and a space. */
+function MarkedList({ marked, options, menuRenderFn, onClose }: { marked: MarkedQuery | null; options: Choice[]; menuRenderFn: MenuRenderFn<Choice> | undefined; onClose: () => void }) {
+  const [editor] = useLexicalComposerContext();
+  if (!marked || !menuRenderFn) return null;
+  return (
+    <LexicalNodeMenuPlugin<Choice>
+      nodeKey={marked.key}
+      options={options}
+      onClose={onClose}
+      menuRenderFn={menuRenderFn}
+      onSelectOption={(option, _node, close) => {
+        editor.update(() => {
+          const node = $getNodeByKey(marked.key);
+          if (!$isTextNode(node)) return;
+          const from = marked.offset - marked.replaces.length;
+          node.spliceText(from, marked.replaces.length, `${option.insert} `, true);
+        });
+        close();
+      }}
+    />
+  );
+}
+
 /**
  * People after `@` and two letters: the chosen accounts' networks that can be searched (Bluesky, Mastodon), 300 ms
  * after the last key, at most one search a second. A search that fails or is slow shows nothing.
@@ -387,7 +463,9 @@ const asMatch = (found: { query: string; replaces: string } | null, text: string
 export function NamesPlugin({ accounts, search, announce }: { accounts: ReadonlyArray<{ id: string }>; search: (query: string, ids: readonly string[]) => Promise<NameSuggestionGroup[]>; announce: (words: string) => void }) {
   const [editor] = useLexicalComposerContext();
   const [found, setFound] = useState<{ query: string; groups: NameSuggestionGroup[] } | null>(null);
-  const [query, setQuery] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  const { marked, dismiss } = useMarkedQuery(nameQueryAt);
+  const query = typed ?? marked?.query ?? null;
   const ids = useMemo(() => accounts.map((account) => account.id), [accounts]);
   const searchRef = useRef(search);
   searchRef.current = search;
@@ -406,6 +484,8 @@ export function NamesPlugin({ accounts, search, announce }: { accounts: Readonly
     [],
   );
   useEffect(() => () => searcher.stop(), [searcher]);
+  // One search for the letters, however they were typed: in plain words or in a name already marked.
+  useEffect(() => (query === null ? searcher.stop() : searcher.ask(query, ids)), [searcher, query, ids]);
   const options = useMemo(
     () =>
       found && found.query === query
@@ -414,36 +494,32 @@ export function NamesPlugin({ accounts, search, announce }: { accounts: Readonly
     [found, query],
   );
   const answeredEmpty = found !== null && found.query === query && options.length === 0;
-  void editor;
+  // Only a list on screen takes the arrows and Escape: while nothing shows, the keys stay the words'.
+  const menuRenderFn: MenuRenderFn<Choice> | undefined =
+    options.length > 0 || answeredEmpty
+      ? (anchor, { selectedIndex, selectOptionAndCleanUp, setHighlightedIndex }) =>
+          anchor.current
+            ? createPortal(
+                <List container={anchor.current} label="People" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={answeredEmpty ? 'No one found' : null} />,
+                anchor.current,
+              )
+            : null
+      : undefined;
   return (
-    <LexicalTypeaheadMenuPlugin<Choice>
-      triggerFn={(text) => asMatch(nameQueryAt(text), text)}
-      onQueryChange={(next) => {
-        setQuery(next);
-        searcher.ask(next, ids);
-      }}
-      onClose={() => {
-        setQuery(null);
-        searcher.stop();
-      }}
-      options={options}
-      onSelectOption={(option, node, close) => {
-        editor.update(() => $insertChoice(node, option.insert));
-        close();
-      }}
-      // Only a list on screen takes the arrows and Escape: while nothing shows, the keys stay the words'.
-      {...(options.length > 0 || answeredEmpty
-        ? {
-            menuRenderFn: (anchor, { selectedIndex, selectOptionAndCleanUp, setHighlightedIndex }) =>
-              anchor.current
-                ? createPortal(
-                    <List container={anchor.current} label="People" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={answeredEmpty ? 'No one found' : null} />,
-                    anchor.current,
-                  )
-                : null,
-          }
-        : {})}
-    />
+    <>
+      <LexicalTypeaheadMenuPlugin<Choice>
+        triggerFn={(text) => asMatch(nameQueryAt(text), text)}
+        onQueryChange={setTyped}
+        onClose={() => setTyped(null)}
+        options={options}
+        onSelectOption={(option, node, close) => {
+          editor.update(() => $insertChoice(node, option.insert));
+          close();
+        }}
+        {...(menuRenderFn && typed !== null ? { menuRenderFn } : {})}
+      />
+      <MarkedList marked={typed === null ? marked : null} options={options} menuRenderFn={menuRenderFn} onClose={dismiss} />
+    </>
   );
 }
 
@@ -451,32 +527,36 @@ export function NamesPlugin({ accounts, search, announce }: { accounts: Readonly
 export function TagsPlugin({ readTags }: { readTags: () => Promise<TagSuggestion[]> }) {
   const [editor] = useLexicalComposerContext();
   const [tags, setTags] = useState<TagSuggestion[] | null>(null);
-  const [query, setQuery] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  const { marked, dismiss } = useMarkedQuery(tagQueryAt);
+  const query = typed ?? marked?.query ?? null;
   const asked = useRef(false);
+  useEffect(() => {
+    if (query === null || asked.current) return;
+    // Read once, on the first `#`: the list is filtered here as the person types.
+    asked.current = true;
+    readTags().then(setTags, () => setTags([]));
+  }, [query, readTags]);
   const options = useMemo(() => (tags && query ? matchTags(tags, query).map((one) => new Choice(`#${one.tag}`, `#${one.tag}`, '', null)) : []), [tags, query]);
+  const menuRenderFn: MenuRenderFn<Choice> | undefined =
+    options.length > 0
+      ? (anchor, { selectedIndex, selectOptionAndCleanUp, setHighlightedIndex }) =>
+          anchor.current ? createPortal(<List container={anchor.current} label="Your tags" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={null} />, anchor.current) : null
+      : undefined;
   return (
-    <LexicalTypeaheadMenuPlugin<Choice>
-      triggerFn={(text) => asMatch(tagQueryAt(text), text)}
-      onQueryChange={(next) => {
-        setQuery(next);
-        if (next !== null && !asked.current) {
-          // Read once, on the first `#`: the list is filtered here as the person types.
-          asked.current = true;
-          readTags().then(setTags, () => setTags([]));
-        }
-      }}
-      onClose={() => setQuery(null)}
-      options={options}
-      onSelectOption={(option, node, close) => {
-        editor.update(() => $insertChoice(node, option.insert));
-        close();
-      }}
-      {...(options.length > 0
-        ? {
-            menuRenderFn: (anchor, { selectedIndex, selectOptionAndCleanUp, setHighlightedIndex }) =>
-              anchor.current ? createPortal(<List container={anchor.current} label="Your tags" options={options} selectedIndex={selectedIndex} choose={selectOptionAndCleanUp} highlight={setHighlightedIndex} empty={null} />, anchor.current) : null,
-          }
-        : {})}
-    />
+    <>
+      <LexicalTypeaheadMenuPlugin<Choice>
+        triggerFn={(text) => asMatch(tagQueryAt(text), text)}
+        onQueryChange={setTyped}
+        onClose={() => setTyped(null)}
+        options={options}
+        onSelectOption={(option, node, close) => {
+          editor.update(() => $insertChoice(node, option.insert));
+          close();
+        }}
+        {...(menuRenderFn && typed !== null ? { menuRenderFn } : {})}
+      />
+      <MarkedList marked={typed === null ? marked : null} options={options} menuRenderFn={menuRenderFn} onClose={dismiss} />
+    </>
   );
 }

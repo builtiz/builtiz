@@ -1258,4 +1258,4 @@ export function commitOf(value: string | undefined): string | null {
 }
 
 /** Suggestions while a person writes: names after @ and their own tags after #. */
-export * from './suggestions.js';
+export * from './suggestions.ts';

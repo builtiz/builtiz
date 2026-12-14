@@ -1,11 +1,12 @@
 import { HttpFailure, type Http, type HttpAnswer, type HttpRequest } from '@builtiz/connectors';
+import { startBlueskyStandIn } from '@builtiz/connectors/testing';
 import { isNameSuggestions } from '@builtiz/contracts';
 import { socialAccountSecrets, socialAccounts, type DbHandle, type SocialNetwork } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { callLimitsOf } from '../src/call-limit.js';
 import { NAME_SEARCHES_PER_MINUTE } from '../src/name-suggestions.controller.js';
-import { mastodonPauseKey } from '../src/name-suggestions.js';
+import { BLUESKY_SEARCH_URL, mastodonPauseKey, searchBluesky } from '../src/name-suggestions.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -310,5 +311,21 @@ describe('name suggestions', () => {
     expect(calls.length).toBe(2);
     expect(written.filter((line) => line.includes('capture-check'))).toHaveLength(2);
     expect(written.join('\n')).not.toContain(secret);
+  });
+});
+
+describe('name suggestions on a local demo', () => {
+  it("asks the Bluesky stand-in when BLUESKY_DEV_URL is set, and Bluesky's public search otherwise", async () => {
+    const stand = await startBlueskyStandIn();
+    try {
+      stand.addAccount('demo.bsky.social', undefined, 'Demo Person');
+      stand.addAccount('other.bsky.social');
+      const local = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: stand.url });
+      expect(local.blueskySearchUrl).toBe(`${stand.url}/xrpc/app.bsky.actor.searchActorsTypeahead`);
+      expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }).blueskySearchUrl).toBe(BLUESKY_SEARCH_URL);
+      expect(await searchBluesky(local.base.http, 'de', local.blueskySearchUrl)).toEqual([{ name: 'Demo Person', handle: 'demo.bsky.social' }]);
+    } finally {
+      await stand.close();
+    }
   });
 });

@@ -381,3 +381,19 @@ describe("every network's own count, as the editor relies on it", () => {
     expect(NETWORKS.length).toBeGreaterThan(0);
   });
 });
+
+describe('counting formatted words (Register 13 Dec, 51)', () => {
+  it('counts Telegram without the marks where the words are formatted, Discord with them', () => {
+    const words = { text: `**${'a'.repeat(4096)}**`, versions: {}, formattedWords: ['shared'] };
+    const [telegram, discord] = counters(['telegram', 'discord'], words);
+    expect(telegram).toMatchObject({ used: 4096, over: 0 });
+    expect(discord).toMatchObject({ used: 4100 });
+    expect(counters(['telegram'], { ...words, formattedWords: [] })[0]).toMatchObject({ used: 4100, over: 4 });
+  });
+
+  it('marks Telegram\'s overflow from the place the words without marks pass 4,096', () => {
+    const text = `**${'a'.repeat(4096)}**b`;
+    expect(markFrom('shared', ['telegram'], { text, versions: {}, formattedWords: ['shared'] })).toBe(4100);
+    expect(markFrom('shared', ['telegram'], { text, versions: {} })).toBe(4096);
+  });
+});
