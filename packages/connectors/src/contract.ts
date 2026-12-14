@@ -174,7 +174,8 @@ export type Outcome =
   /** Provably nothing left this machine, or the network answered before writing anything and trying again is safe. */
   /**
    * `staleMedia`: the network refused the create because it no longer knows an upload saved earlier
-   * (`network_media_id`). Nothing was written: the engine forgets the saved uploads, and the next try uploads again.
+   * (`network_media_id`), or an upload in parts (`uploadSession`) that ended before any video came of it. Nothing was
+   * written: the engine forgets the saved uploads and the upload, and the next try uploads again.
    */
   | { kind: 'not_sent'; detail: string; staleMedia?: boolean }
   /** A definite refusal: it will not work unchanged. */

@@ -541,6 +541,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // the same way and forgets them then.
       if (outcome.kind === 'not_sent' && outcome.staleMedia) {
         await forgetUploads(db, post.id).catch((error: unknown) => console.error(`[publish] ${post.id}: the saved uploads were not forgotten: ${text(error).slice(0, 200)}`));
+        await db.update(posts).set({ uploadSessionUrl: null }).where(and(eq(posts.id, post.id), isNotNull(posts.uploadSessionUrl))).catch((error: unknown) => console.error(`[publish] ${post.id}: the ended upload was not forgotten: ${text(error).slice(0, 200)}`));
       }
       if (outcome.kind === 'unknown' && outcome.alreadyThere) {
         await db

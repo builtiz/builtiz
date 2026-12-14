@@ -38,6 +38,8 @@ export const YOUTUBE_RULES: NetworkRules = {
   forbidden: { characters: ['<', '>'] },
   linkPreview: 'none',
   check: 'words',
+  // A refused start or a refused send stores no video: only a try with no answer, or a lost one, is read for.
+  refusesBeforeWriting: true,
   signIn: 'network-page',
   renewal: 'builtiz',
   // Said beside Connect while Google's check of Builtiz is not done: its "unverified app" screen comes first.

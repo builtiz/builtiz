@@ -237,6 +237,9 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       // Some bytes may be in, or the upload may even have finished: the check asks the session.
       return { kind: 'unknown', detail: `the bytes' answer was lost: ${error instanceof Error ? error.message : String(error)}` };
     }
+    // The upload ended before these bytes: it was just opened or just asked, so no video came of it. Nothing is on
+    // YouTube, and the engine forgets the upload, so the next try opens a new one.
+    if (answer.status === 404 || answer.status === 410) return { kind: 'not_sent', detail: 'the upload ended before its bytes arrived', staleMedia: true };
     // Bytes are in, and more are wanted: the next try (after the check) resumes the same session.
     if (answer.status === 308) return { kind: 'unknown', detail: 'the upload stopped before its last byte' };
     return settled(answer, 'the upload', ctx.now());
