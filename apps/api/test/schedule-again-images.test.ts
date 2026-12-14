@@ -268,6 +268,20 @@ describe('the read before an image post goes again', () => {
     expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
   });
 
+  it('a post found there that another post here already holds: nothing is sent, and the person is asked', async () => {
+    await connected('exact');
+    const earlier = await tried('unknown_unsent');
+    landsLate(earlier);
+    // Another post of this account already holds that post on the network.
+    const other = await seedPost(handle, { text: 'Something else.', publishAt: new Date(Date.now() - 60_000), accountId: social.accountId, socialAccountId: social.id, network: 'bluesky' });
+    await handle.db.update(posts).set({ status: 'posted', externalId: `fake:${earlier.postKey}` }).where(eq(posts.id, other.id));
+    const again = await scheduledAgain(earlier);
+    await publishPost(deps, again);
+    expect(await read(again)).toMatchObject({ problem: 'unclear', externalId: null });
+    expect((await read(again)).postKey).not.toBe(earlier.postKey);
+    expect([fake.creates, fake.posts.length]).toEqual([1, 1]);
+  });
+
   it('reads once and then sends, once, a post the network does not have', async () => {
     await connected('exact');
     const earlier = await tried('unknown_unsent');
