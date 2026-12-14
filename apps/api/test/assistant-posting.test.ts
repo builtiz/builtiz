@@ -5,6 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cancelMany } from '../src/approvals.js';
 import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, hashToken, undoEmail, UNDO_EMAIL_WAIT_MS } from '../src/assistant-posting.js';
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { readBilling } from '../src/billing/plans.js';
@@ -881,6 +882,44 @@ describe('unschedule_post', () => {
     expect(actions.map((one) => one.outcome)).toEqual(['unscheduled']);
     // A second time: already moved.
     expect((await tool(claude.token, 'unschedule_post', { id: post!.id })).text).toMatch(/^Builtiz couldn't find this post/);
+  });
+
+  it('a Mastodon post that failed as not found: only a press in Builtiz reads Mastodon first, so the answer sends the person there and never says "try again in 15 minutes"', async () => {
+    const person = await api.person();
+    const mastodon = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [mastodon] });
+    const made = await person.agent.post('/api/drafts').send({ text: 'Not found, then unscheduled.' }).expect(201);
+    await person.agent.post(`/api/drafts/${made.body.id}/schedule`).send({ revision: made.body.revision, publishAt: inHours(2), socialAccountIds: [mastodon] }).expect(201);
+    const [post] = await livePosts(made.body.id);
+    await handle.db.update(posts).set({ status: 'failed', problem: 'not_found_after_check' }).where(eq(posts.id, post!.id));
+    const answer = await tool(claude.token, 'unschedule_post', { id: post!.id });
+    expect(answer.text).toBe('Builtiz has to check Mastodon for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post.');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0]).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    // The Undo of Approve all names it the same way, to the person.
+    const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, post!.id));
+    expect((await cancelMany(handle.db, mine!.accountId, [post!.id])).kept).toEqual([{ id: post!.id, reason: 'Builtiz has to check Mastodon for this post first. Nothing was changed. Open Failed and press "Move to drafts" on the post.' }]);
+  });
+
+  it("an assistant's Schedule and Approve all read Mastodon first for a post that failed as not found: unreadable, nothing is scheduled and the person is asked", async () => {
+    const person = await api.person();
+    const mastodon = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [mastodon] });
+    const made = await person.agent.post('/api/drafts').send({ text: 'Not found, then scheduled again.' }).expect(201);
+    await person.agent.post(`/api/drafts/${made.body.id}/schedule`).send({ revision: made.body.revision, publishAt: inHours(2), socialAccountIds: [mastodon] }).expect(201);
+    const [post] = await livePosts(made.body.id);
+    // Sent once (it has a key), read as not there. This account's server cannot be reached, so no read answers.
+    const failAgain = () => handle.db.update(posts).set({ status: 'failed', problem: 'not_found_after_check', postKey: 'sent-once' }).where(eq(posts.id, post!.id));
+    const rows = async () => (await handle.db.select().from(posts).where(eq(posts.draftId, made.body.id))).map((row) => [row.status, row.problem]);
+    await failAgain();
+    const draft = (await person.agent.get(`/api/drafts/${made.body.id}`).expect(200)).body;
+    const answer = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(answer.text).toBe("Builtiz couldn't check whether the post that failed is on Mastodon. Nothing was scheduled. That post now waits for the person under Scheduled in Builtiz. Ask them to look for it on Mastodon, then to say in Builtiz whether it is there.");
+    expect(await rows()).toEqual([['unconfirmed', 'unclear']]);
+
+    await failAgain();
+    const many = await person.agent.post('/api/drafts/schedule-many').send({ items: [{ id: draft.id, revision: draft.revision, publishAt: inHours(3), socialAccountIds: [mastodon] }] }).expect(200);
+    expect(many.body.results).toEqual([{ id: draft.id, outcome: 'refused', reason: 'Builtiz couldn\'t check whether the post that failed is on Mastodon. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Mastodon, then press "It\'s on Mastodon" or "It\'s not there".' }]);
+    expect(await rows()).toEqual([['unconfirmed', 'unclear']]);
   });
 
   it('refuses a post on an account it may not post to, and one that is posting', async () => {

@@ -92,7 +92,7 @@ Built 27 Nov 2026 (`packages/connectors/src/mastodon/`), read from docs.joinmast
 | 422 "character limit" | Too long |
 | 422 otherwise, 400, 404, 410 | Refused |
 | 429 | Wait until `X-RateLimit-Reset`, at least a minute; 5 minutes when it names none |
-| 5xx, a 200 that is not a post, a cut connection | Unclear: read back by its words |
+| 5xx, a 200 that is not a post, a cut connection | Unclear: read back by its words. A server can show a post some time after it stored it, so the read a minute later may say "not there" of a post that is: before Schedule again replaces a post failed that way, or Move to drafts sets it aside, it is read once more, and the person is asked when that read fails (`readAgainBeforeNewPost`, Register 13 Dec 2026, 27 and 42) |
 | A connection that never opened | Not sent |
 
 **Tests:** the shared suite against a stand-in Mastodon (`testing/mastodon-stand-in.ts`; its "pass ended" is a 401 until the next check, which Mastodon does not do on its own), `packages/connectors/test/mastodon.test.ts` (the count, every answer, connect, the key's hour, reading back) and `apps/api/test/mastodon.test.ts` (connect by address through the API, a second person on one server, Deny, a reconnect as someone else, Disconnect, and a lost reply settled two hours later with one post). `pnpm --filter @builtiz/api run mastodon-stand-in` runs it for a demo (port 4650, `MASTODON_DEV_URL`).
@@ -118,9 +118,9 @@ What each answer means (`classifyThreadsAnswer`; Threads documents almost none o
 |---|---|
 | 190 | The sign-in is refused: needs reconnecting. Subcode 463 (ran out): renewed once and sent again |
 | 10, 200–299 | A permission is missing: needs reconnecting |
-| 368 | The profile is blocked from posting: on hold, `account_cannot_post` |
+| 368 | The profile is blocked from posting: on hold, `account_cannot_post`. A refused sign-in at the publish (190, 10, 200–299, 368) reads the container too (review, 13 Dec): published is unclear; a read refused the same way, or one that says not published, leaves it a refused sign-in; any other failed read is unclear |
 | 429, 4, 17, 32, 613 | Limited: waits an hour. At the publish, the container is read again, as for a refusal: a limit only when it reads as not published; published or unreadable is unclear, so the post goes to Checking and never back to Scheduled as unsent (audit, 13 Dec). Known cost: a post that was only limited, whose container could not be read just then, is Failed once Threads says nothing was published, and the person schedules it again; it does not go out by itself an hour later. Not closed: a post Threads would store only after that read said "not published", and a post moved to another account and back (its key is cleared) |
-| 9007 | The container is not ready: not sent, the next try uses it |
+| 9007 | The container is not ready: not sent, the next try uses it. At the publish the container is read again, as for a limit (review, 13 Dec): published or unreadable is unclear |
 | 5xx, 1, 2, `is_transient` | At the container: not sent. At the publish: unclear, checked by the container |
 | `THREADS_API__LINK_LIMIT_EXCEEDED`, any other 4xx | Refused. At the publish, the container is read again: refused when it reads clearly as not published, or is gone; published or unreadable is unclear, never failed |
 

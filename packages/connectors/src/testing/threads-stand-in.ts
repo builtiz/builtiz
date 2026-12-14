@@ -30,6 +30,10 @@ export type ThreadsPublishStep =
   | 'limited_reads_too'
   /** Published, and still answered with code 4. Not seen from real Threads; the engine's rules assume it can happen. */
   | 'stored_limited'
+  /** Published, and still answered "not ready" (9007), a run-out token (190, 463) or a blocked profile (368). Not seen from real Threads. */
+  | 'stored_unready'
+  | 'stored_expired'
+  | 'stored_takedown'
   /** Code 100: refused for a reason Builtiz does not name. */
   | 'refused'
   /** Code 368: the profile is blocked from posting. */
@@ -420,6 +424,9 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         container.status = 'PUBLISHED';
         if (step === 'lost_reply') return void req.socket.destroy();
         if (step === 'stored_limited') return graphError(res, 400, 4, 'Application request limit reached');
+        if (step === 'stored_unready') return graphError(res, 400, 9007, 'Media ID is not available');
+        if (step === 'stored_expired') return graphError(res, 400, 190, 'Error validating access token: Session has expired.', { error_subcode: 463 });
+        if (step === 'stored_takedown') return graphError(res, 400, 368, 'The action attempted has been deemed abusive or is otherwise disallowed');
         return send(res, 200, { id: post.id });
       }
 

@@ -54,6 +54,7 @@ export const MASTODON_RULES: NetworkRules = {
   text: { max: 500, count: countMastodon },
   linkPreview: 'network',
   check: 'words',
+  readAgainBeforeNewPost: true,
   signIn: 'network-page-by-address',
   // Mastodon's sign-ins do not end with time and have no renewal: "renewing" checks that the sign-in still works.
   renewal: 'builtiz',

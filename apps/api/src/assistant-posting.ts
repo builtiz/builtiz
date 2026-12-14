@@ -9,6 +9,7 @@ import { cityTime } from './city-time.js';
 import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
@@ -48,6 +49,8 @@ export interface PostingDeps {
   appUrl: string;
   /** A network's own count before Schedule (X's allowance and daily cap), as the Schedule button has. */
   check?: CheckPlace;
+  /** The read before a post failed as not found is replaced, as the Schedule button has. */
+  readFirst?: ReadFirst;
   /** Where a mail failure is written. It never stops the post's wait. */
   log?: (message: string) => void;
   /** After a change to the account's waiting posts has committed: the plan's settle (`settleAfterChange`). Never throws. */
@@ -302,7 +305,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     },
   };
 
-  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by);
+  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, deps.readFirst);
   switch (result.kind) {
     case 'created': {
       // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
@@ -451,6 +454,9 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
         return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       case 'not_yet':
         return refused('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes, or the person can do it in Builtiz.');
+      // Only a press in Builtiz reads the network first (read-before-new-post.ts): waiting would never help here.
+      case 'needs_read':
+        return refused(`Builtiz has to check ${RULES[result.network].name} for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post.`);
       case 'too_late':
         return refused(result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.');
       case 'done': {
@@ -577,7 +583,7 @@ async function undoInOne(db: Database, id: string, token: string, of: (accountId
       if (result.kind === 'done') moved += 1;
       else if (result.kind === 'too_late') kept += 1;
       // A send whose reply was lost: it may still turn out posted, so it is neither moved nor said to have started.
-      else if (result.kind === 'not_yet') checking += 1;
+      else if (result.kind === 'not_yet' || result.kind === 'needs_read') checking += 1;
       // not_found: already moved back in Builtiz, which is what the person wanted.
     }
     const stayed = kept + checking;
