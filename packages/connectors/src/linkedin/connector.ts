@@ -33,6 +33,8 @@ export interface LinkedInConfig {
   apiUrl: string;
   /** The `LinkedIn-Version` sent with every call: a month, `YYYYMM`. Each is served for at least a year. */
   version: string;
+  /** The wait when LinkedIn will not let the sign-in read an image's state (`UNREAD_WAIT_MS`). Tests: less. */
+  unreadWaitMs?: number;
 }
 
 export const LINKEDIN_DEFAULTS: Omit<LinkedInConfig, 'clientId' | 'clientSecret'> = {
@@ -267,7 +269,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
             continue;
           }
           // A sign-in LinkedIn will not let read an image's state: one fixed wait for all of them, then the post.
-          if (answer.status === 403) return void (await pause(UNREAD_WAIT_MS, signal));
+          if (answer.status === 403) return void (await pause(config.unreadWaitMs ?? UNREAD_WAIT_MS, signal));
           if (answer.status === 401) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: `image ${at + 1}: ${detail(answer)}` };
           if (answer.status === 429) return { kind: 'limited', retryAt: nextUtcMidnight(ctx.now()), detail: `image ${at + 1}: ${detail(answer)}` };
           // LinkedIn no longer has the image: nothing was posted, and the next try uploads again.
