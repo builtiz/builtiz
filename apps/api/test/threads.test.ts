@@ -2,6 +2,7 @@ import { connectors as realConnectors } from '@builtiz/connectors';
 import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
+import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -11,7 +12,7 @@ import { createNetworks } from '../src/networks/networks.js';
 import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 const DAY = 86_400_000;
 const MAYA = '17841400000000001';
@@ -185,6 +186,84 @@ describe('connecting Threads', () => {
     const { back } = await startAndAllow(person, { socialAccountId: id });
     expect((await comeBack(person, back)).searchParams.get('problem')).toBe('other_account');
     expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([expect.objectContaining({ id, handle: 'maya.builds' })]);
+  });
+});
+
+describe('a gate per account (THREADS_OFFERED=accounts)', () => {
+  const gated = (accounts: string) =>
+    createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret, THREADS_OFFERED: 'accounts', THREADS_ACCOUNTS: accounts });
+  /** The same person, signed in to a copy of Builtiz built from `built`. */
+  async function onCopy<T>(built: Networks, person: TestPerson, run: (person: TestPerson) => Promise<T>): Promise<T> {
+    const copy = await testApp(handle, queue, { networks: built });
+    try {
+      const agent = copy.browser();
+      expectStatus(await agent.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }), 200);
+      return await run({ ...person, agent });
+    } finally {
+      await copy.close();
+    }
+  }
+
+  it('offers Threads to the accounts listed, and to nobody else; Connect refuses the others with a sentence', async () => {
+    const listed = await api.person();
+    const other = await api.person();
+    // An id is read without its case: an address copied in capitals still names the account.
+    const built = gated(` ${listed.accountId.toUpperCase()} `);
+    expect(built.offered).not.toContain('threads');
+    await onCopy(built, listed, async (person) => {
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('threads');
+      const id = await connectThreads(person);
+      expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([expect.objectContaining({ id, network: 'threads', state: 'connected' })]);
+    });
+    await onCopy(built, other, async (person) => {
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).not.toContain('threads');
+      expect(expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('not set up');
+    });
+  });
+
+  it('an account taken off the list keeps posting and can reconnect, but cannot connect again once disconnected', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'Still going out after the list changed');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    const offList = gated(randomUUID());
+    // The worker of a copy whose list no longer names the account still posts what it scheduled.
+    expect(await publishPost({ ...deps, network: networkRouter(handle.db, offList, new FakeNetwork()) }, postId)).toBe('posted');
+    await onCopy(offList, person, async (signedIn) => {
+      expect((await signedIn.agent.get('/api/social-accounts')).body.offered).not.toContain('threads');
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      expect((await comeBack(signedIn, back)).searchParams.get('connected')).toBe(id);
+      expectStatus(await signedIn.agent.delete(`/api/social-accounts/${id}`), 200);
+      expect(expectStatus(await signedIn.agent.post('/api/social-accounts/threads/start').send({ socialAccountId: id }), 503).body.message).toContain('not set up');
+    });
+  });
+
+  it('a listed account can bring back a Threads account it disconnected', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    expectStatus(await person.agent.delete(`/api/social-accounts/${id}`), 200);
+    await onCopy(gated(person.accountId), person, async (signedIn) => {
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      expect((await comeBack(signedIn, back)).searchParams.get('connected')).toBe(id);
+    });
+  });
+
+  it('"on" offers every account, unset keeps Threads offered where its app values are set, and "off" offers none', () => {
+    const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret };
+    expect(createNetworks({ ...values, THREADS_OFFERED: 'on' }).offered).toContain('threads');
+    expect(createNetworks(values).offered).toContain('threads');
+    expect(createNetworks({ ...values, THREADS_OFFERED: 'off' }).offered).not.toContain('threads');
+    // Without its app values the list offers nothing, and nobody can reconnect.
+    const without = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_OFFERED: 'accounts', THREADS_ACCOUNTS: randomUUID() });
+    expect(without.offered).not.toContain('threads');
+    expect(without.reconnectable ?? []).not.toContain('threads');
+    expect(without.offeredOnlyTo?.threads).toBeUndefined();
+  });
+
+  it('a value that is not an account id, or an empty list, stops the start with a sentence', () => {
+    expect(() => gated('not-an-id')).toThrow(/THREADS_ACCOUNTS holds account ids/);
+    expect(() => gated(`${randomUUID()},nope`)).toThrow(/"nope" is not one/);
+    expect(() => gated(' , ')).toThrow(/THREADS_ACCOUNTS is empty/);
   });
 });
 

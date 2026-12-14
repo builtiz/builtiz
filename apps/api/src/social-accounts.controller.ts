@@ -12,7 +12,7 @@ import { callLimitsOf } from './call-limit.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
-import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, offeredTo, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
 import type { Storage } from './media/storage.js';
@@ -124,12 +124,13 @@ export class SocialAccountsController {
     // A plan that counts posts on every network (Free's 15, billing on) has every network checked before Schedule.
     const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, accountId) : null;
     const everyNetwork = plan?.limits.postsPerMonth != null;
+    const offered = offeredTo(this.networks, accountId);
     return {
       accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
       turnedOn: this.networks.keys !== undefined,
-      offered: this.networks.offered,
+      offered,
       onTestNetwork,
-      counted: this.networks.offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
       // Said only where images can be kept: a copy without the storage values runs text only.
       ...(this.storage ? { images: true } : {}),
     };
