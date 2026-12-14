@@ -19,6 +19,7 @@ import { TELEGRAM_RULES } from './telegram/rules.ts';
 import { THREADS_RULES } from './threads/rules.ts';
 import { TIKTOK_RULES } from './tiktok/rules.ts';
 import { X_RULES } from './x/rules.ts';
+import { YOUTUBE_RULES } from './youtube/rules.ts';
 import { readMarks } from './marks.ts';
 import type { NetworkRules } from './rules-shape.js';
 
@@ -27,9 +28,11 @@ export * from './mentions.ts';
 
 export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules-shape.js';
 export { X_FIRST_WEEK } from './x/rules.ts';
+export { isShort, YOUTUBE_SHORT_MAX_MS, YOUTUBE_TITLE_MAX } from './youtube/rules.ts';
+export * from './youtube/details.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
-export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok'] as const;
+export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
 export type Network = (typeof NETWORKS)[number];
 export type PostNetwork = Network | 'test';
 
@@ -41,6 +44,7 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
   threads: THREADS_RULES,
   telegram: TELEGRAM_RULES,
   discord: DISCORD_RULES,
+  youtube: YOUTUBE_RULES,
   tiktok: TIKTOK_RULES,
   // The test network keeps the limit every post had before a social account could be connected.
   test: {
@@ -131,6 +135,9 @@ export interface RuledImage {
   /** Its size in pixels, where known: read for a network that limits a photo's shape (`maxRatio`). */
   width?: number;
   height?: number;
+  /** A video's size and length, where known: read against the network's `video` rules. */
+  bytes?: number;
+  durationMs?: number | null;
 }
 
 /**
@@ -158,6 +165,8 @@ export type ImageChoice = { mode: 'first' } | { mode: 'chosen'; mediaIds: readon
  */
 export function imagesByChoice<T extends RuledImage>(network: PostNetwork, all: readonly T[], choice?: ImageChoice | null): T[] {
   if (choice?.mode === 'none') return [];
+  // A network that posts a video and no images (YouTube) gets the videos only: images are never what it posts.
+  if (RULES[network].needsVideo && !RULES[network].images) return all.filter(isVideo);
   if (!RULES[network].images) return [...all];
   return imagesFor(network, all, choice?.mode === 'chosen' ? choice.mediaIds : null);
 }
@@ -171,6 +180,14 @@ export type ImageProblem =
   | { kind: 'media_needed' }
   /** The network takes images or one video, never both in a post (`imagesOrVideo`, TikTok). */
   | { kind: 'images_and_video' }
+  /** A post on this network is a video (YouTube), and the post has none. */
+  | { kind: 'video_needed' }
+  /** More videos than the network takes in one post (YouTube: one). */
+  | { kind: 'too_many_videos'; max: number }
+  /** The video is longer than the network takes. */
+  | { kind: 'video_too_long'; maxMs: number }
+  /** The video is shorter than the network takes. */
+  | { kind: 'video_too_short'; minMs: number }
   | { kind: 'too_many'; max: number; count: number }
   | { kind: 'description_too_long'; position: number; max: number; length: number }
   | { kind: 'gif_not_taken'; position: number }
@@ -184,10 +201,21 @@ export type ImageProblem =
  * (`imagesFor`); with none there is nothing to check.
  */
 export function imageProblems(network: PostNetwork, images: readonly RuledImage[], text: string): ImageProblem[] {
+  const videos = images.filter(isVideo);
+  if (RULES[network].needsVideo && videos.length === 0) return [{ kind: 'video_needed' }];
   if (images.length === 0) return RULES[network].needsMedia ? [{ kind: 'media_needed' }] : [];
   // A video goes only where its network's video is built; until then it is never sent, as an image or otherwise.
-  if (images.some(isVideo) && !RULES[network].video) return [{ kind: 'video_not_taken' }];
-  if (RULES[network].imagesOrVideo && images.some(isVideo) && (images.some((image) => !isVideo(image)) || images.filter(isVideo).length > 1)) return [{ kind: 'images_and_video' }];
+  if (videos.length > 0 && !RULES[network].video) return [{ kind: 'video_not_taken' }];
+  if (RULES[network].imagesOrVideo && videos.length > 0 && (videos.length < images.length || videos.length > 1)) return [{ kind: 'images_and_video' }];
+  // A network that posts one video and no images (YouTube): the video's own limits.
+  const video = RULES[network].video;
+  if (video && RULES[network].needsVideo) {
+    if (videos.length > 1) return [{ kind: 'too_many_videos', max: 1 }];
+    const [one] = videos;
+    if (one?.durationMs != null && one.durationMs > video.maxDurationMs) return [{ kind: 'video_too_long', maxMs: video.maxDurationMs }];
+    if (one?.durationMs != null && one.durationMs < video.minDurationMs) return [{ kind: 'video_too_short', minMs: video.minDurationMs }];
+    return [];
+  }
   const rules = RULES[network].images;
   if (!rules) return [{ kind: 'not_taken' }];
   const problems: ImageProblem[] = [];

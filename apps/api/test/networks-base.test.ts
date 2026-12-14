@@ -77,7 +77,7 @@ describe('which networks are offered', () => {
   it('never offers a network that is not built, whatever the environment holds', () => {
     // Every network's app values set: each built network is offered, and none that is not built. Named by no
     // network, so a network's own pull request never edits this test.
-    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'id', DISCORD_POSTING_CLIENT_SECRET: 'secret', DISCORD_OFFERED: 'on', TIKTOK_CLIENT_KEY: 'key', TIKTOK_CLIENT_SECRET: 'secret', TIKTOK_OFFERED: 'on' });
+    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'id', DISCORD_POSTING_CLIENT_SECRET: 'secret', DISCORD_OFFERED: 'on', YOUTUBE_CLIENT_ID: 'id', YOUTUBE_CLIENT_SECRET: 'secret', YOUTUBE_OFFERED: 'on', TIKTOK_CLIENT_KEY: 'key', TIKTOK_CLIENT_SECRET: 'secret', TIKTOK_OFFERED: 'on' });
     expect(built.offered).toEqual(NETWORKS.filter((network) => !built.connectors[network].notBuilt));
     for (const network of built.offered) expect(built.connectors[network].notBuilt, network).toBeUndefined();
     const stubbed = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });

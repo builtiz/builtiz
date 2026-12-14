@@ -268,7 +268,8 @@ export function createStorage(config: StorageConfig) {
      */
     async read(key: string, range?: { start: number; end?: number }, signal?: AbortSignal): Promise<Response | null> {
       const headers: Record<string, string> = range ? { range: `bytes=${range.start}-${range.end ?? ''}` } : {};
-      const answer = await client.fetch(address(key), { headers, signal: signal ?? AbortSignal.timeout(FILE_CALL_MS) });
+      const clock = AbortSignal.timeout(FILE_CALL_MS);
+      const answer = await client.fetch(address(key), { headers, signal: signal ? AbortSignal.any([signal, clock]) : clock });
       if (answer.status === 404) {
         if (/NoSuchBucket/.test(await answer.text().catch(() => ''))) throw new StorageFailure(404, 'read (no such bucket)');
         return null;

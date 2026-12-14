@@ -1,5 +1,5 @@
 {
-  "id": "fe324103-23af-4c69-a54e-51ba66304e1f",
+  "id": "02de6d0f-9b34-492e-9df7-7ef2f721f339",
   "prevId": "2ca9ebd9-af43-4e0c-a2d3-21c894bf46c2",
   "version": "7",
   "dialect": "postgresql",
@@ -2704,7 +2704,7 @@
       "checkConstraints": {
         "connect_starts_network_check": {
           "name": "connect_starts_network_check",
-          "value": "\"connect_starts\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"connect_starts\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         }
       },
       "isRLSEnabled": true
@@ -2896,7 +2896,7 @@
       "checkConstraints": {
         "draft_media_choices_network_check": {
           "name": "draft_media_choices_network_check",
-          "value": "\"draft_media_choices\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"draft_media_choices\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         },
         "draft_media_choices_mode_check": {
           "name": "draft_media_choices_mode_check",
@@ -2976,7 +2976,72 @@
       "checkConstraints": {
         "draft_media_networks_network_check": {
           "name": "draft_media_networks_network_check",
-          "value": "\"draft_media_networks\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"draft_media_networks\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.draft_network_details": {
+      "name": "draft_network_details",
+      "schema": "",
+      "columns": {
+        "draft_id": {
+          "name": "draft_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "network": {
+          "name": "network",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "chosen_at": {
+          "name": "chosen_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "draft_network_details_draft_id_drafts_id_fk": {
+          "name": "draft_network_details_draft_id_drafts_id_fk",
+          "tableFrom": "draft_network_details",
+          "tableTo": "drafts",
+          "columnsFrom": [
+            "draft_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "draft_network_details_draft_id_network_pk": {
+          "name": "draft_network_details_draft_id_network_pk",
+          "columns": [
+            "draft_id",
+            "network"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "draft_network_details_network_check": {
+          "name": "draft_network_details_network_check",
+          "value": "\"draft_network_details\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         }
       },
       "isRLSEnabled": true
@@ -3237,7 +3302,7 @@
       "checkConstraints": {
         "draft_versions_network_check": {
           "name": "draft_versions_network_check",
-          "value": "\"draft_versions\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"draft_versions\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         },
         "draft_versions_text_length_check": {
           "name": "draft_versions_text_length_check",
@@ -3557,7 +3622,7 @@
       "checkConstraints": {
         "held_networks_network_check": {
           "name": "held_networks_network_check",
-          "value": "\"held_networks\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"held_networks\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         }
       },
       "isRLSEnabled": true
@@ -4252,6 +4317,18 @@
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "network_details": {
+          "name": "network_details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "upload_session_url": {
+          "name": "upload_session_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4785,7 +4862,7 @@
       "checkConstraints": {
         "server_apps_network_check": {
           "name": "server_apps_network_check",
-          "value": "\"server_apps\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"server_apps\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         }
       },
       "isRLSEnabled": true
@@ -5015,7 +5092,7 @@
       "checkConstraints": {
         "social_accounts_network_check": {
           "name": "social_accounts_network_check",
-          "value": "\"social_accounts\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'tiktok')"
+          "value": "\"social_accounts\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube')"
         },
         "social_accounts_status_check": {
           "name": "social_accounts_status_check",

@@ -83,6 +83,10 @@ export interface NetworkRules {
    * docs/research/2026-12-14-media-and-networks/plan.md).
    */
   video?: { maxBytes: number; maxDurationMs: number; minDurationMs: number };
+  /** A post here is a video (YouTube): a draft with none leaves the network out (`video_needed`), and it takes one. */
+  needsVideo?: boolean;
+  /** Characters the network refuses in a post's words (YouTube: `<` and `>`). */
+  forbidden?: { characters: string[] };
   /**
    * The network posts no words alone: a post needs a video or images (TikTok). Without one the network is left out
    * of the post before Schedule (`media_needed`).

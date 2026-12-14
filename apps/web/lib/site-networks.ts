@@ -371,6 +371,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
+  // No public page until YouTube is open on the hosted copy.
+  youtube: null,
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */

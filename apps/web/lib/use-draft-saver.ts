@@ -2,7 +2,7 @@
 
 import { theSession } from './session-store';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createDraftSaver, type DraftSaver, type MediaChoiceChange, type MediaSave, type Snapshot, type VersionChange } from './draft-saver';
+import { createDraftSaver, type DetailsChange, type DraftSaver, type MediaChoiceChange, type MediaSave, type Snapshot, type VersionChange } from './draft-saver';
 import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
 import { browserStorage, keptStore } from './kept-text';
 import { ownedBy } from './owned-work';
@@ -80,7 +80,7 @@ export function useDraftSaver(
       api: ownedBy(owner, () => (stillTheirs() ? owner : null), {
         read: (id: string) => readDraft(id, owner),
         create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
-        save: (id: string, change: { title: string; text: string; versions?: VersionChange; media?: MediaSave; mediaChoices?: MediaChoiceChange; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) => saveDraft(id, change, owner),
+        save: (id: string, change: { title: string; text: string; versions?: VersionChange; media?: MediaSave; mediaChoices?: MediaChoiceChange; networkDetails?: DetailsChange; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) => saveDraft(id, change, owner),
         delete: (id: string) => deleteDraft(id, owner),
       }),
       kept: { read: kept.read, write: kept.write, clear: kept.clear },

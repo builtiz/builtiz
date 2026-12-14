@@ -100,6 +100,14 @@ services:
         sync: false
       - key: MEDIA_HOST # The API's host for networks that fetch a post's files (media.builtiz.com), a custom domain on this service. Empty: off
         sync: false
+      - key: YOUTUBE_CLIENT_ID # Builtiz's Google project (YouTube Data API). With both, YouTube can be connected
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_OFFERED # "accounts": Connect YouTube only for YOUTUBE_ACCOUNTS while Google's review runs. Unset (off) until its live check passes
+        sync: false
+      - key: YOUTUBE_ACCOUNTS # Comma-separated account ids, read with YOUTUBE_OFFERED=accounts
+        sync: false
       # Measurement (docs/measurement-setup.md, steps 2 and 5). Each is off until its value is set in the dashboard.
       - key: SENTRY_DSN # Error reports to Sentry (EU). The same value on the API and the worker
         sync: false
@@ -163,11 +171,13 @@ services:
         sync: false
       - key: TIKTOK_CLIENT_SECRET
         sync: false
-      - key: TIKTOK_OFFERED # The same value as on the API
-        sync: false
       - key: TIKTOK_AUDITED # The same value as on the API
         sync: false
       - key: MEDIA_HOST # The same value as on the API: the worker makes the addresses the API answers
+        sync: false
+      - key: YOUTUBE_CLIENT_ID # The same values as on the API
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
         sync: false
       - key: OWNER_EMAIL # Told once when Builtiz's own account at a network cannot post (X out of credit). Needs the mail settings below
         sync: false

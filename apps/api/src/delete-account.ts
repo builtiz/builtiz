@@ -311,6 +311,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from draft_media x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_media,
         (select count(*) from draft_media_choices x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_media_choices,
         (select count(*) from draft_media_networks x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_media_networks,
+        (select count(*) from draft_network_details x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_network_details,
         (select count(*) from media where account_id = ${accountId}) as media,
         (select count(*) from post_media x join posts p on p.id = x.post_id where p.account_id = ${accountId}) as post_media,
         (select count(*) from posts where account_id = ${accountId}) as posts,

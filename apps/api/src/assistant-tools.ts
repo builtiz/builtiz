@@ -142,7 +142,8 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       annotations: { ...READ, title: 'Preview a post on every network' },
     },
     async ({ text, mastodonLimit }) => {
-      const networks = PREVIEWED.map((network) => previewOn(network, text, network === 'mastodon' ? mastodonLimit : undefined));
+      // Words alone: a network where a post is a video (YouTube) takes none of these, so it is left out of the count.
+      const networks = PREVIEWED.filter((network) => !RULES[network].needsVideo).map((network) => previewOn(network, text, network === 'mastodon' ? mastodonLimit : undefined));
       const fits = networks.filter((one) => one.fits).map((one) => one.network);
       const long = networks.filter((one) => 'cutAfter' in one).map((one) => one.network);
       const links = networks.filter((one) => 'tooManyLinks' in one).map((one) => one.network);

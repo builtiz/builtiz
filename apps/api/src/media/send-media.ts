@@ -1,6 +1,6 @@
-import type { ContentMedia, ImageRules } from '@builtiz/connectors';
+import type { ContentMedia, ContentVideo, ImageRules } from '@builtiz/connectors';
 import { media, postMedia, type Database } from '@builtiz/db';
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { IMAGE_MAX_BYTES, IMAGE_MAX_PIXELS, oneAtATime } from './convert.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
@@ -21,10 +21,69 @@ export class ImagesRefused extends Error {
   }
 }
 
-/** How many images a post has. One read by the primary key; 0 for nearly every post today. */
+/** How many images a post has, its video left out. One read by the primary key; 0 for nearly every post today. */
 export async function countPostImages(db: Database, postId: string): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(postMedia).where(eq(postMedia.postId, postId));
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(postMedia)
+    .innerJoin(media, eq(media.id, postMedia.mediaId))
+    .where(and(eq(postMedia.postId, postId), eq(media.kind, 'image')));
   return row?.count ?? 0;
+}
+
+/** A post's video as its row holds it: what a send and a check need to know before reading any byte. */
+export interface PostVideoRow {
+  id: string;
+  storageKey: string | null;
+  etag: string | null;
+  bytes: number | null;
+  contentType: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  deletedAt: Date | null;
+}
+
+/** The video of a post, or null when it has none. */
+export async function readPostVideo(db: Database, postId: string): Promise<PostVideoRow | null> {
+  const [row] = await db
+    .select({ id: media.id, storageKey: media.storageKey, etag: media.etag, bytes: media.bytes, contentType: media.contentType, width: media.width, height: media.height, durationMs: media.durationMs, deletedAt: media.deletedAt })
+    .from(postMedia)
+    .innerJoin(media, eq(media.id, postMedia.mediaId))
+    .where(and(eq(postMedia.postId, postId), eq(media.kind, 'video')))
+    .orderBy(asc(postMedia.position))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * A post's video as its connector takes it: never read whole. `open(start)` reads the stored file from byte `start`,
+ * and refuses it when storage holds another file than the one that was checked (its mark), so a resumed upload never
+ * joins two files. Throws `ImagesRefused` (`image_changed`) when the file is gone or was never stored.
+ */
+export function videoToSend(storage: Storage, row: PostVideoRow): ContentVideo {
+  const { storageKey, etag, bytes, contentType, width, height, durationMs } = row;
+  if (row.deletedAt || !storageKey || !etag || bytes === null || !contentType || !width || !height || durationMs === null) throw new ImagesRefused('image_changed', `video ${row.id} is gone`);
+  return {
+    id: row.id,
+    contentType,
+    bytes,
+    width,
+    height,
+    durationMs,
+    async open(start, signal) {
+      if (start < 0 || start > bytes) throw new Error(`no byte ${start} in a file of ${bytes}`);
+      if (start === bytes) return (async function* () {})();
+      const answer = await storage.read(storageKey, start > 0 ? { start } : undefined, signal);
+      if (!answer || !answer.body) throw new ImagesRefused('image_changed', `video ${row.id} is gone from storage`);
+      const mark = answer.headers.get('etag')?.replace(/^W\//, '').replace(/"/g, '');
+      if (mark !== etag) {
+        await answer.body.cancel().catch(() => undefined);
+        throw new ImagesRefused('image_changed', `video ${row.id} is not the file that was checked`);
+      }
+      return answer.body as unknown as AsyncIterable<Uint8Array>;
+    },
+  };
 }
 
 /** Sizes and qualities tried in turn for an image over a network's cap: the picture as it is first, then smaller. */
@@ -100,7 +159,7 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
     })
     .from(postMedia)
     .innerJoin(media, eq(media.id, postMedia.mediaId))
-    .where(eq(postMedia.postId, postId))
+    .where(and(eq(postMedia.postId, postId), eq(media.kind, 'image')))
     .orderBy(asc(postMedia.position));
   // Fewer rows than the post was counted with (a file's row is gone): never a post with some of its images.
   if (rows.length !== expected) throw new ImagesRefused('image_changed', `the post has ${expected} images and ${rows.length} could be read`);
