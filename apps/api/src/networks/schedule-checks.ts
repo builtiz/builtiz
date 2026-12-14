@@ -185,9 +185,10 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
-    // Counted for its images alone (no link in its words): posting it without them is the fix, and the reason says why.
-    const fix = check.images ? `Post it on ${name} without images` : withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
-    const why = check.images ? ' A post with images counts as one.' : '';
+    // A post with images counts as one with a link: the fix names the images (and the link too, when it has one).
+    const words = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
+    const fix = check.images === 'alone' ? `Post it on ${name} without images` : check.images === 'and_link' ? `Remove the link and post it on ${name} without images` : words;
+    const why = check.images ? ' A post with images counts as one with a link.' : '';
     if (check.planCount) return month ? { reason: `Your plan does not cover more ${name} posts with links ${month.span}.${why}`, more: `${fix}, or schedule it for ${month.again} or later.` } : { reason: `Your plan does not cover more ${name} posts with links in this post's month.${why}`, more: `${fix}, or choose a later time.` };
     if (!month) return { reason: `You used all your ${name} posts with links for this post's month.${why}`, more: `${fix}, or choose a later time.` };
     return { reason: `You have no ${name} posts with links left ${month.span}.${why}`, more: `${fix}, or schedule it for ${month.again} or later.` };

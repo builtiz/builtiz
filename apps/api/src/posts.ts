@@ -386,7 +386,7 @@ export async function schedule(
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOnce() });
           firstRefusal ??= refusal;
-          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), ...(answer.images ? { images: true } : {}), reason: `${refusal.reason} ${refusal.more}` });
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), ...(answer.images ? { images: answer.images } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
         if (due.length === 0 && firstRefusal) {
@@ -501,7 +501,7 @@ export async function checkPlaces(
       if (answer.kind === 'fits' && adds) earlier.push(place.network);
       answers.push({
         socialAccountId,
-        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), ...(answer.images ? { images: true } : {}) } : null,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), ...(answer.images ? { images: answer.images } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
         ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
         ...(answer.kind === 'fits' && answer.monthUntil ? { monthUntil: answer.monthUntil.toISOString() } : {}),

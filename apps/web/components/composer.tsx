@@ -207,7 +207,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             const when = { zone: zone.shown, now: Date.now() };
             // Another chosen account on this network fits: the sentence names this one, not the whole network.
             const partly = social.accounts.some((other) => other.id !== account.id && other.network === account.network && targets.chosen.includes(other.id) && checks.get(other.id)?.leftOut === null);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used' && !check.leftOut.images, leftOutImages: check.leftOut?.problem === 'allowance_used' && check.leftOut.images === true, leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== 'alone', leftOutImages: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== undefined, leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
   // The plan month the check found full for every chosen account at the time shown: the bar never offers a time in it.

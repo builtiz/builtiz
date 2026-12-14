@@ -128,8 +128,8 @@ export interface ScheduleLeftOut {
   firstWeekPerDay?: number;
   /** `allowance_used` counted by the person's plan (billing on), not by the account's own count. */
   planCount?: boolean;
-  /** `allowance_used` for a post counted for its images alone (X counts a post with images as one with a link). */
-  images?: boolean;
+  /** `allowance_used` for a post with images (X counts one as a post with a link): `alone` with no link in its words, else `and_link`. */
+  images?: 'alone' | 'and_link';
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -421,8 +421,8 @@ export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
-  /** `images`: counted among X's posts with links for its images alone, so posting it without them fixes it. */
-  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean; images?: boolean } | null;
+  /** `images`: a post with images counted among X's posts with links: `alone` (posting it without them fixes it) or `and_link` (the link must go too). */
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean; images?: 'alone' | 'and_link' } | null;
   /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
   /** `images`: counted among X's posts with links for its images alone. */
   uses: { kind: AllowanceKind; used: number; of: number; images?: boolean } | null;

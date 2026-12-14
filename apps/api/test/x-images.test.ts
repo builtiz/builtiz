@@ -188,6 +188,31 @@ describe('images on X', () => {
     expect([stand.creates, stand.posts.length]).toEqual([1, 1]);
   });
 
+  it('X\'s media link never stands in for a link of ours: a post by hand without our link is not taken as ours', async () => {
+    const id = postId(await scheduled('Ship day https://x.dev', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    // Ours never reached X; the person posted the words without the link, with one image (listed with X's media link).
+    stand.posts.splice(0);
+    stand.postByHand(AUTHOR, 'Ship day', new Date(), ['1']);
+    expect(await checkPost(deps, id)).not.toBe('posted');
+    expect(await read(id)).not.toMatchObject({ status: 'posted' });
+    // Where X lists no media link, one t.co cannot say whose link it is: the person is asked, never told it posted.
+    stand.mediaLinkInText = false;
+    const other = postId(await scheduled('Launch https://x.dev', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(other)).toBe('unconfirmed');
+    expect(await checkPost(deps, other)).toBe('skipped');
+    expect(await read(other)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+  });
+
+  it('our own link and X\'s media link after it: read back as ours', async () => {
+    const id = postId(await scheduled('Ship day https://x.dev', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    expect(await checkPost(deps, id)).toBe('posted');
+  });
+
   it('the same words with another number of images go to the person: an image may have been removed on X', async () => {
     const id = postId(await scheduled('Two or one', await images(2)));
     stand.next('lost_reply');
@@ -256,7 +281,7 @@ describe('an X post with images counts as a post with a link', () => {
     await used(25);
     const refused = await scheduled('One more photo', await images(1));
     expect(refused.status).toBe(400);
-    expect(refused.body.message).toContain('A post with images counts as one.');
+    expect(refused.body.message).toContain('A post with images counts as one with a link.');
     expect(refused.body.message).toContain('Post it on X without images');
     expect(refused.body.message).not.toContain('Remove the link');
     const draft = (await me.agent.post('/api/drafts').send({ text: 'Words alone' }).expect(201)).body;
@@ -269,12 +294,23 @@ describe('an X post with images counts as a post with a link', () => {
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
     expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: null, uses: { kind: 'link_posts', used: 25, of: 25 } });
     await used(1);
-    expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: { problem: 'allowance_used', images: true } });
+    expect((await sent(draft.id, pictured.revision, 'A photo').expect(200)).body.places[0]).toMatchObject({ leftOut: { problem: 'allowance_used', images: 'alone' } });
     // The screen says what goes there, as it says the words: "Post on X without images" fits before it is saved.
     const ask = (imageCount: unknown) => me.agent.post(`/api/drafts/${draft.id}/schedule-check`).send({ places: [{ socialAccountId: accountId, text: 'A photo', imageCount }], publishAt: new Date(Date.now() + 3_600_000).toISOString() });
     expect((await ask(0).expect(200)).body.places[0]).toMatchObject({ leftOut: null, uses: null });
-    expect((await ask(1).expect(200)).body.places[0]).toMatchObject({ leftOut: { images: true } });
+    expect((await ask(1).expect(200)).body.places[0]).toMatchObject({ leftOut: { images: 'alone' } });
     for (const wrong of [-1, 1.5, 21, '1']) await ask(wrong).expect(400);
+  });
+
+  it('Update post for the whole draft that adds an image to a waiting post, with 25 used, is refused and changes nothing', async () => {
+    const draft = (await me.agent.post('/api/drafts').send({ text: 'Words first' }).expect(201)).body;
+    const [post] = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201)).body.posts;
+    await used(25);
+    const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
+    const refused = await me.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.message).toContain('without images');
+    expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);
   });
 
   it('Update post that adds an image to a waiting post, with 25 used, is refused and changes nothing', async () => {

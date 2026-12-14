@@ -364,8 +364,11 @@ export type ScheduleCheck =
       firstWeekPerDay?: number;
       /** `allowance_used` counted by the person's plan (billing on), not by the account's own count: said as the plan's. */
       planCount?: boolean;
-      /** `allowance_used` for a post counted for its images alone (no link in its words): the fix is posting it without them. */
-      images?: boolean;
+      /**
+       * `allowance_used` for a post with images (X counts one as a post with a link): `alone` when its words hold no
+       * link, so posting it without them fixes it; `and_link` when they do, so both must go.
+       */
+      images?: 'alone' | 'and_link';
     };
 
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */

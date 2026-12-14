@@ -458,7 +458,14 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         // No `publishWaitSeconds` in its rules: no time to wait, so the post is not sent and is tried again later.
         if (!connector.waitUntilReady) return;
         const waited = AbortSignal.timeout(Math.min(connector.rules.publishWaitSeconds ?? 0, PUBLISH_WAIT_MAX_SECONDS) * 1000);
-        const answer = await connector.waitUntilReady(ctx, prepared.prepared, key, signal ? AbortSignal.any([signal, waited]) : waited);
+        let answer: Awaited<ReturnType<NonNullable<Connector['waitUntilReady']>>>;
+        try {
+          answer = await connector.waitUntilReady(ctx, prepared.prepared, key, signal ? AbortSignal.any([signal, waited]) : waited);
+        } catch (error) {
+          // The wait's own clock ended (the job's did not): nothing was published, and it is no bug to report.
+          if (waited.aborted && !signal?.aborted) throw new SendError('not_sent', 'the network took too long to get the post ready');
+          throw error;
+        }
         if (answer) throw await refusedEarly(account, answer);
       };
       // The network named the post itself (Threads' container): that name is its key from now on, saved before

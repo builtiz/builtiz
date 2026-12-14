@@ -23,8 +23,10 @@ describe('the check before Schedule', () => {
     expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. Remove the link, or choose a later time.");
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya')).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
     // Counted for its images alone (X counts a post with images as one with a link): why, and posting without them.
-    expect(leftOutSentence('x', { problem: 'allowance_used', until: null, images: true }, '@maya', false, undefined, true)).toBe("@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one. Post it on X without images, or choose a later time.");
-    expect(usesWords('x', { kind: 'link_posts', used: 4, of: 25, images: true })).toBe('This is post 4 of your 25 X posts with links. A post with images counts as one.');
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null, images: 'alone' }, '@maya', false, undefined, true)).toBe("@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one with a link. Post it on X without images, or choose a later time.");
+    // A link and images: removing the link alone would not be enough, so both are named.
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null, images: 'and_link' }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one with a link. Remove the link and post it on X without images, or choose a later time.");
+    expect(usesWords('x', { kind: 'link_posts', used: 4, of: 25, images: true })).toBe('This is post 4 of your 25 X posts with links. A post with images counts as one with a link.');
     expect(spendWords('x', { uses: { kind: 'link_posts', used: 4, of: 25, images: true }, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts, 4 of your 25 with links. A post with images counts as one with a link.');
     expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links.');
     // With the month's end and the zone: the person's own month, by its last moment.

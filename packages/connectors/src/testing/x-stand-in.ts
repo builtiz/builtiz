@@ -455,7 +455,8 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         }
         const post = stand.postByHand(token.id, text, new Date(), mediaIds);
         for (const id of mediaIds) stand.media.get(id)!.postId = post.id;
-        cost += xLinks(text).length > 0 ? 0.2 : 0.015;
+        // A post with images billed as one with a link: X's price for it is not read yet, and Builtiz counts it so.
+        cost += xLinks(text).length > 0 || mediaIds.length > 0 ? 0.2 : 0.015;
         if (step === 'lost_reply') return void req.socket.destroy();
         return send(res, 201, { data: { id: post.id, text: asX(text), edit_history_tweet_ids: [post.id] } });
       }

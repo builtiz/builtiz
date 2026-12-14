@@ -208,6 +208,8 @@ describe("what each of X's answers to an image's upload or alt text means: nothi
     expect(up(429, { title: 'UsageCapExceeded', type: 'https://api.twitter.com/2/problems/usage-capped' })).toMatchObject({ kind: 'held_by_builtiz' });
     expect(up(403, { type: 'https://api.twitter.com/2/problems/client-forbidden' })).toMatchObject({ kind: 'held_by_builtiz' });
     expect(up(403, { detail: 'This account is suspended.' })).toMatchObject({ kind: 'auth', expired: false, problem: 'account_cannot_post' });
+    // X's anti-spam pause, as at the create: a wait.
+    expect(up(403, { detail: 'You are not permitted to perform this action.' })).toMatchObject({ kind: 'limited' });
     // Any other 403 is refused as it is: it never asks every person to reconnect.
     expect(up(403, { detail: 'Forbidden' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
@@ -498,8 +500,10 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
     expect(await asked('plain words', 0, pictured)).toEqual({ kind: 'fits' });
     const used = many(25, 'a photo', new Date('2026-11-01T00:00:00Z')).map((post) => ({ ...post, imageCount: 1 }));
     // Left out for its images alone: said, so the fix offered is posting it without them.
-    expect(await asked('a photo', 1, used)).toMatchObject({ kind: 'left_out', problem: 'allowance_used', images: true });
-    expect(await asked('a photo and builtiz.com', 1, used)).not.toHaveProperty('images');
+    expect(await asked('a photo', 1, used)).toMatchObject({ kind: 'left_out', problem: 'allowance_used', images: 'alone' });
+    // A link beside the images: both must go, so the answer says so.
+    expect(await asked('a photo and builtiz.com', 1, used)).toMatchObject({ kind: 'left_out', images: 'and_link' });
+    expect(await asked('builtiz.com', 0, used)).not.toHaveProperty('images');
     expect(await asked('words alone', 0, used)).toEqual({ kind: 'fits' });
   });
 

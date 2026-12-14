@@ -176,6 +176,8 @@ describe('images on LinkedIn', () => {
     const answer = await scheduled('Never ready', await images(1));
     expect(await send(postId(answer))).toBe('not_sent');
     expect([stand.creates, stand.posts.length]).toEqual([0, 0]);
+    // The network's own wait, ended: said as such, never as an unexpected error (which would be reported).
+    expect((await handle.db.select({ lastError: posts.lastError }).from(posts).where(eq(posts.id, postId(answer))))[0]!.lastError).toBe('the network took too long to get the post ready');
     stand.processingMs = 300;
     await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
     expect(await send(postId(answer))).toBe('posted');

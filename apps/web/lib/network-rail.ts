@@ -38,7 +38,7 @@ export interface NetworkProblem {
   by: number;
   /** For `counted`: the posts with links are used up, not the day's posts, so words without the link would go. */
   links?: boolean;
-  /** For `counted`: the posts with links are used up and this one counts for its images alone, so it goes without them. */
+  /** For `counted`: the posts with links are used up and this one has images, which count as a link: it goes without them (and without its link, with `links`). */
   withImages?: boolean;
   /** `counted` by the person's plan, not by the account's own count: said in the plan's words. */
   plan?: boolean;
@@ -187,8 +187,11 @@ export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetwo
   if (!one.problem?.leftOut) return [];
   // A full day is fixed by another time, said in the sentence. Used-up link posts are fixed by words without the
   // link: with another network chosen, an X version drops it there alone.
-  // Counted for its images alone: it goes without them.
-  if (one.problem.kind === 'counted') return one.problem.withImages ? ['no_images'] : one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
+  // Images count as a link on X: going without them fixes it, with the link gone too when it has one.
+  if (one.problem.kind === 'counted') {
+    const words: Fix[] = one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
+    return one.problem.withImages ? ['no_images', ...words] : words;
+  }
   if (one.problem.kind === 'images') {
     const fixes: Fix[] = imageFixesFor(one.problem.image!);
     // Words too long only with images (Telegram's caption): its own shorter words fix it too.

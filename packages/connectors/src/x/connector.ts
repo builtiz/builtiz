@@ -336,8 +336,8 @@ export function xConnector(config: XConfig): Connector {
           const position = (prepared.post as { media?: { media_ids?: string[] } }).media?.media_ids?.indexOf(id) ?? -1;
           const which = `image ${position + 1}`;
           if (answer.status === 429) return { kind: 'limited', retryAt: new Date(ctx.now().getTime() + LIMIT_WAIT_MS), detail: `${which}: ${detail(answer)}` };
-          // Nothing was posted: the next try renews the pass, or uploads again.
-          if (answer.status === 401 || answer.status === 404) return { kind: 'not_sent', detail: `${which}: ${detail(answer)}` };
+          // Nothing was posted: the next try renews the pass, or uploads again. X does not know the upload (400, 404).
+          if (answer.status === 400 || answer.status === 401 || answer.status === 404) return { kind: 'not_sent', detail: `${which}: ${detail(answer)}` };
           const info = answer.status === 200 ? ((body(answer).data as Record<string, unknown> | undefined)?.processing_info as Record<string, unknown> | undefined) : undefined;
           // No `processing_info` left: the upload is ready ("If not, the media is ready to use").
           if (answer.status === 200 && (!info || info.state === 'succeeded')) break;
@@ -414,14 +414,17 @@ export function xConnector(config: XConfig): Connector {
           }
           const keys = (post.attachments as { media_keys?: unknown } | undefined)?.media_keys;
           const count = Array.isArray(keys) ? keys.length : 0;
-          const bare = post.text.replace(MEDIA_LINK_AT_END, '');
+          // X's media link is the one t.co more than our words hold links: only then is the last one taken off. With no
+          // extra t.co, a link of ours could be matched by X's media link on a post without it: not certain, so asked.
+          const extra = (post.text.match(T_CO) ?? []).length > xLinks(text).length;
+          const bare = extra ? post.text.replace(MEDIA_LINK_AT_END, '') : post.text;
           // Images alone: any post of as many images and no words may be another; never taken as ours.
           if (wordless) {
             if (count === imageCount && bare.trim() === '') return 'cannot_check';
             continue;
           }
-          if (!matchesXText(text, bare) && !matchesXText(text, post.text)) continue;
-          if (count === imageCount) return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
+          if (!matchesXText(text, bare)) continue;
+          if (count === imageCount && (extra || xLinks(text).length === 0)) return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
           otherImages = true;
         }
         // A page X answered only in part cannot prove the post is not there.
@@ -473,10 +476,10 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
   if (!xCountsAsLinkPost(text, imageCount)) return { kind: 'fits', ...withPlan };
   const allowance = plan ? plan.linkPostsPerMonth : config.linkPostsPerMonth;
   const linked = monthPosts.filter((post) => xCountsAsLinkPost(post.text, post.imageCount)).length;
-  // Counted for its images alone: posting it without them is the fix, not removing a link it does not have.
-  const forImages = xLinks(text).length === 0 ? { images: true } : {};
-  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth, ...forImages };
-  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance, ...forImages }, ...withPlan, monthUntil: nextMonth };
+  // With images, the fix must name them: alone (no link to remove), or beside a link (removing the link alone is not enough).
+  const pictured = imageCount > 0 ? (xLinks(text).length === 0 ? 'alone' : 'and_link') : undefined;
+  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', from: month, until: nextMonth, ...(pictured ? { images: pictured } : {}) };
+  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance, ...(pictured === 'alone' ? { images: true } : {}) }, ...withPlan, monthUntil: nextMonth };
 }
 
 /**
@@ -576,6 +579,8 @@ export function classifyXUpload(answer: HttpAnswer, now: Date, position: number)
   if (answer.status === 403) {
     if (said.includes('client-forbidden') || said.includes('not enrolled')) return { kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };
     if (said.includes('suspended') || said.includes('locked')) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
+    // X's anti-spam pause on the account, as at the create: a wait, never a failure.
+    if (said.includes('not permitted to perform this action')) return { kind: 'limited', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };
     return { kind: 'rejected', problem: 'refused', detail: text };
   }
   // Too large, a type X does not take, or a file it cannot read: refused as it is.

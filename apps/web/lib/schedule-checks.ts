@@ -9,8 +9,8 @@ import { article } from './network-words';
 import { rowWords } from './schedule-times';
 
 const DAY_MS = 86_400_000;
-/** Said wherever a post with images and no link is counted among X's posts with links. */
-const IMAGES_COUNT = 'A post with images counts as one.';
+/** Said wherever a post with images is counted among X's posts with links. */
+const IMAGES_COUNT = 'A post with images counts as one with a link.';
 
 /**
  * The chosen accounts on a network that counts, each with the words and the number of images it would post (X counts a
@@ -48,6 +48,8 @@ export function leftOutSentence(
 ): string {
   const name = RULES[network].name;
   const { fact, action } = said(network, leftOut, account, now, when, withOthers, partly);
+  // A post with images counted among the posts with links: why, said with the fact, before what to do.
+  if (leftOut.problem === 'allowance_used' && leftOut.images) return `${fact} ${IMAGES_COUNT} ${action}`;
   // A new account's smaller day count is the reason: said before what to do.
   const young = leftOut.problem === 'daily_cap' && leftOut.firstWeekPerDay ? ` In its first week on Builtiz, ${account} posts at most ${leftOut.firstWeekPerDay} times a day on ${name}.` : '';
   return `${fact}${young} ${action}`;
@@ -83,7 +85,7 @@ function said(
   }
   if (leftOut.problem === 'allowance_used') {
     // Counted for its images alone (X counts a post with images as one with a link): the fix is posting it without them.
-    const without = leftOut.images ? `${IMAGES_COUNT} Post it on ${name} without images` : withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
+    const without = leftOut.images === 'alone' ? `Post it on ${name} without images` : leftOut.images === 'and_link' ? `Remove the link and post it on ${name} without images` : withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
     if (leftOut.planCount) {
       const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
       if (from) return { fact: `Your plan does not cover more ${name} posts with links from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
@@ -131,7 +133,7 @@ export function spendWords(network: SocialNetwork, check: Pick<PlaceCheck, 'uses
   if (!plan) return check.uses ? usesWords(network, check.uses, check.monthUntil, when) : null;
   const what = network === 'x' ? `${RULES[network].name} posts` : 'posts';
   const links = check.uses ? `, ${check.uses.used} of your ${check.uses.of} with links` : '';
-  const pictured = check.uses?.images ? ` A post with images counts as one with a link.` : '';
+  const pictured = check.uses?.images ? ` ${IMAGES_COUNT}` : '';
   return `Post ${plan.used} of your ${plan.of} ${what}${links}.${pictured}${againWords(check.monthUntil, when)}`;
 }
 
