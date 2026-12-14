@@ -5,6 +5,7 @@ import {
   accounts,
   assistants,
   assistantSocialAccounts,
+  authDeviceCodes,
   authOauthAccessTokens,
   authOneTimeCodes,
   authOauthClients,
@@ -17,6 +18,7 @@ import {
   type Database,
 } from '@builtiz/db';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { ASSISTANT_SCOPES, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, scopesFor } from './sign-in/assistant-sign-in.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { emails, type Mailer } from './sign-in/mailer.js';
 
@@ -370,11 +372,21 @@ export type AllowRefusal = 'unknown_social_account';
  */
 export async function allowAssistant(
   db: Database,
-  input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[]; assistantPostEmails?: boolean },
-): Promise<{ id: string; widened: boolean } | AllowRefusal> {
+  input: {
+    accountId: string;
+    userId: string;
+    client: AssistantClient;
+    canPost: boolean;
+    socialAccountIds: string[];
+    assistantPostEmails?: boolean;
+    /** The library's yes given in the same transaction (a terminal's code): false refuses the whole Allow, nothing kept. */
+    claim?: (tx: Database) => Promise<boolean>;
+  },
+): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> {
   const wanted = [...new Set(input.socialAccountIds)];
-  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean } | AllowRefusal> => {
+  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> => {
     if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
+    if (input.claim && !(await input.claim(tx as unknown as Database))) return 'request_ended';
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
     const [live] = await tx
@@ -419,7 +431,7 @@ export async function allowAssistant(
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
-    return { id, widened };
+    return { id, widened, wasConnected: Boolean(live?.connected) };
   });
 }
 
@@ -592,6 +604,8 @@ async function forgetSignIn(db: Database, accountId: string, clientId: string): 
 const CODE_START = '{"type":"authorization_code",';
 async function forgetPendingCodes(db: Database, userIds: string[], clientId?: string): Promise<void> {
   if (userIds.length === 0) return;
+  // A terminal's code allowed and not yet collected (`builtiz login`) ends the same way.
+  await db.delete(authDeviceCodes).where(and(inArray(authDeviceCodes.userId, userIds), clientId === undefined ? undefined : eq(authDeviceCodes.oauthClientId, clientId)));
   const pending = await db
     .select({ id: authOneTimeCodes.id, value: authOneTimeCodes.value })
     .from(authOneTimeCodes)
@@ -619,7 +633,9 @@ export async function forgetSpentTokens(db: Database): Promise<number> {
         and not exists (select 1 from auth_oauth_access_tokens a where a.refresh_token_id = r.id)`,
   );
   const proofs = await db.execute(sql`delete from auth_oauth_client_assertions where expires_at < now()`);
-  return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0);
+  // A terminal's code past its 10 minutes can no longer be allowed or collected.
+  const codes = await db.execute(sql`delete from auth_device_codes where expires_at < now()`);
+  return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0) + (codes.rowCount ?? 0);
 }
 
 /**
@@ -669,10 +685,87 @@ export async function forgetUnallowedClients(db: Database): Promise<number> {
     .where(
       and(
         sql`${authOauthClients.createdAt} < now() - interval '1 day'`,
+        // Builtiz's own command line is not an app that registered itself.
+        ne(authOauthClients.clientId, COMMAND_LINE_CLIENT_ID),
         sql`not exists (select 1 from ${assistants} where ${assistants.clientId} = "auth_oauth_clients"."client_id")`,
         sql`not exists (select 1 from ${authOauthConsents} where ${authOauthConsents.clientId} = "auth_oauth_clients"."client_id")`,
       ),
     )
     .returning({ id: authOauthClients.id });
   return gone.length;
+}
+
+/**
+ * Builtiz's own command line, as the permission screen and Settings show it. Its address says where a sign-in with a
+ * code starts, since a code has no return address: the person compares the code instead.
+ */
+export const COMMAND_LINE: Omit<AssistantClient, 'clientId'> = { name: 'Command line', address: 'builtiz login, in a terminal' };
+
+/**
+ * Makes Builtiz's own command-line app if it is not there yet (a new copy, or a database emptied by tests). Public, with
+ * no secret and no return address: it signs in only with a code the person allows, and renews its key. Run before each
+ * code is asked for; inserts that do nothing once the app and its link exist.
+ */
+export async function ensureCommandLineClient(db: Database, mcpUrl: string): Promise<void> {
+  await db
+    .insert(authOauthClients)
+    .values({
+      clientId: COMMAND_LINE_CLIENT_ID,
+      name: COMMAND_LINE.name,
+      redirectUris: [],
+      tokenEndpointAuthMethod: 'none',
+      grantTypes: [DEVICE_CODE_GRANT, 'refresh_token'],
+      responseTypes: [],
+      scopes: [...ASSISTANT_SCOPES],
+      applicationType: 'native',
+      requirePKCE: false,
+      disabled: false,
+    })
+    .onConflictDoNothing({ target: authOauthClients.clientId });
+  // Its keys are for the MCP server alone: the library gives a key only for a place the app is linked to.
+  await db.execute(sql`insert into auth_oauth_client_resources (client_id, resource_address)
+    select ${COMMAND_LINE_CLIENT_ID}, r.address from auth_oauth_resources r
+    where r.address = ${mcpUrl}
+      and not exists (select 1 from auth_oauth_client_resources l where l.client_id = ${COMMAND_LINE_CLIENT_ID} and l.resource_address = r.address)`);
+}
+
+/** A code as a person may type it: any case, with a dash or spaces. The library's codes are 8 of `A-Z` without I and O, and `2-9`. */
+export function readUserCode(typed: unknown): string | undefined {
+  if (typeof typed !== 'string' || typed.length > 40) return undefined;
+  const code = typed.replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-HJ-NP-Z2-9]{8}$/.test(code) ? code : undefined;
+}
+
+/** A terminal's code that can still be allowed: Builtiz's command line's, waiting, within its 10 minutes. */
+const codeWaiting = (userCode: string) =>
+  and(eq(authDeviceCodes.userCode, userCode), eq(authDeviceCodes.status, 'pending'), eq(authDeviceCodes.oauthClientId, COMMAND_LINE_CLIENT_ID), sql`${authDeviceCodes.expiresAt} > now()`);
+
+/** Whether a code can still be allowed. */
+export async function codeIsWaiting(db: Database, userCode: string): Promise<boolean> {
+  const [row] = await db.select({ id: authDeviceCodes.id }).from(authDeviceCodes).where(codeWaiting(userCode));
+  return row !== undefined;
+}
+
+/**
+ * The person's yes to a terminal's code, given to the library's row: approved, for this person, with the scopes asked
+ * for that their choice allows ("Drafts only" grants no `posts`). One conditional update, so a code is allowed once.
+ */
+export async function approveCode(db: Database, userCode: string, userId: string, canPost: boolean): Promise<boolean> {
+  const allowed = scopesFor(canPost);
+  const [row] = await db
+    .select({ scope: authDeviceCodes.scope })
+    .from(authDeviceCodes)
+    .where(codeWaiting(userCode))
+    .for('update');
+  if (!row) return false;
+  const asked = row.scope?.split(' ').filter(Boolean) ?? allowed;
+  const scope = asked.filter((name) => allowed.includes(name)).join(' ');
+  const done = await db.update(authDeviceCodes).set({ status: 'approved', userId, scope }).where(codeWaiting(userCode)).returning({ id: authDeviceCodes.id });
+  return done.length === 1;
+}
+
+/** Not now, for a terminal's code: the command line is told no. */
+export async function denyCode(db: Database, userCode: string, userId: string): Promise<boolean> {
+  const done = await db.update(authDeviceCodes).set({ status: 'denied', userId }).where(codeWaiting(userCode)).returning({ id: authDeviceCodes.id });
+  return done.length === 1;
 }

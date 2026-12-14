@@ -86,6 +86,9 @@ describe('hostPlan on the site host', () => {
     }
     // On the app's host, /assistants/allow is the app's page as before, and nothing under /assistants is the site.
     expect(plan('app.builtiz.com', '/assistants/allow')).toEqual({ kind: 'next', noindex: true });
+    // A terminal's code screen (builtiz login) is the app's too.
+    expect(plan('builtiz.com', '/assistants/code')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/assistants/code' });
+    expect(plan('app.builtiz.com', '/assistants/code')).toEqual({ kind: 'next', noindex: true });
     expect(plan('app.builtiz.com', '/site/assistants')).toEqual({ kind: 'not-found' });
   });
 

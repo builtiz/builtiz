@@ -446,6 +446,7 @@ describe('drafts from an assistant', () => {
     expect((await tool(token, 'update_draft', { id: beas.body.id, revision: 1, text: 'x' })).isError).toBe(true);
     const list = await tool(token, 'list_drafts');
     expect(list.data.drafts.map((one: { id: string }) => one.id)).toEqual([made.data.draft.id]);
+    expect(list.text).toMatch(/^1 draft is not scheduled\. This page has 1\. Nothing was changed\./);
     const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
     expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
   });

@@ -340,7 +340,8 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from auth_sign_in_methods where user_id in (${ids})) as auth_sign_in_methods,
         (select count(*) from auth_oauth_refresh_tokens where user_id in (${ids})) as auth_oauth_refresh_tokens,
         (select count(*) from auth_oauth_access_tokens where user_id in (${ids})) as auth_oauth_access_tokens,
-        (select count(*) from auth_oauth_consents where user_id in (${ids})) as auth_oauth_consents`);
+        (select count(*) from auth_oauth_consents where user_id in (${ids})) as auth_oauth_consents,
+        (select count(*) from auth_device_codes where user_id in (${ids})) as auth_device_codes`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
     // A waiting password-reset link keeps whose it is as the person's id (its purpose is stored hashed).
     // An AI assistant's sign-in code that waits to be exchanged (10 minutes) keeps the person's id inside its value.
