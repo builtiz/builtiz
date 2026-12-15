@@ -22,19 +22,19 @@ describe("where a draft starts: the accounts it is set to post on", () => {
 
   it('a saved draft with no set (written before posts could go to several accounts, or every chip unticked) starts like a new one', () => {
     expect(startingChoice({ saved: [], last: ['sky'], accounts: [SKY, LINKED] })).toEqual(['sky']);
-    expect(startingChoice({ saved: [], last: [], accounts: [SKY, LINKED] })).toEqual(['sky', 'linked']);
+    expect(startingChoice({ saved: [], last: [], accounts: [SKY, LINKED] })).toEqual([]);
   });
 
   it('a new draft starts with the set chosen last, as it can still be chosen', () => {
     expect(startingChoice({ saved: null, last: ['linked', 'gone', 'sky'], accounts: [SKY, LINKED, GONE] })).toEqual(['linked', 'sky']);
   });
 
-  it('a new draft with nothing chosen before is set to post on every connected account: writing once for all is the usual case', () => {
-    expect(startingChoice({ saved: null, last: [], accounts: [SKY, GONE] })).toEqual(['sky']);
-    expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual(['sky']);
-    expect(startingChoice({ saved: null, last: [], accounts: [SKY, LINKED] })).toEqual(['sky', 'linked']);
-    // One that needs reconnecting is not chosen for the person: its post would wait on hold.
-    expect(startingChoice({ saved: null, last: [], accounts: [SKY, WAITING] })).toEqual(['sky']);
+  it('a new draft with nothing kept in this browser starts on no account: nothing is posted anywhere the person did not pick (Register 15 Dec)', () => {
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY, GONE] })).toEqual([]);
+    // A kept set whose accounts are all gone says nothing either.
+    expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual([]);
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY, LINKED] })).toEqual([]);
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY, WAITING] })).toEqual([]);
     // None connected: the test network, as today.
     expect(startingChoice({ saved: null, last: [], accounts: [] })).toEqual([]);
   });
@@ -241,10 +241,10 @@ describe('the chips above the words', () => {
 
 describe('where a dropped draft goes', () => {
   const accounts = [account('a'), account('b'), account('c', { state: 'disconnected' })];
-  it('its own set, else the set chosen last', () => {
+  it('its own set, else the set chosen last, else nowhere: the dialog then asks where it goes', () => {
     expect(dropChoice(['b'], ['a'], accounts).map((one) => one.id)).toEqual(['b']);
     expect(dropChoice([], ['a', 'c'], accounts).map((one) => one.id)).toEqual(['a']);
-    expect(dropChoice([], [], accounts).map((one) => one.id)).toEqual(['a', 'b']);
+    expect(dropChoice([], [], accounts).map((one) => one.id)).toEqual([]);
   });
 });
 

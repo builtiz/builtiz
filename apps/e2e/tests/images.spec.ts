@@ -3,6 +3,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../ports.mjs';
 
+
 /**
  * A post's images, the way a person adds and arranges them (docs/slice-recipe.md: the main paths of a slice are
  * walked in a browser). Files go through the real path: the file chooser, the signed upload to storage's stand-in,
@@ -48,6 +49,12 @@ async function addImages(page: Page, files: Array<ReturnType<typeof file>>) {
   await (await chooser).setFiles(files);
 }
 const tiles = (page: Page) => page.getByRole('group', { name: 'Images' }).getByRole('button', { name: /^Image \d+ of \d+/ });
+/** A new draft starts on no account (Register 15 Dec): the one account here is picked as a person picks it. */
+async function newPostOnBluesky(page: Page) {
+  await page.goto('/drafts/new');
+  await page.getByRole('button', { name: 'Bluesky, @pictures.bsky.social' }).click();
+  await expect(page.getByRole('button', { name: 'Choose where this posts' })).toHaveCount(0);
+}
 const names = async (page: Page) => (await tiles(page).evaluateAll((all) => all.map((one) => one.getAttribute('aria-label') ?? ''))) as string[];
 
 test.describe('images on a post', () => {
@@ -118,8 +125,13 @@ test.describe('images on a post', () => {
     expect(loaded).toBe(true);
   });
 
-  test('a post of one image and no words: the draft is made by the image, kept after a reload, and Schedule is offered', async ({ page }) => {
+  test('a new draft with no set kept in this browser starts nowhere, and the button asks where it posts (Register 15 Dec)', async ({ page }) => {
     await page.goto('/drafts/new');
+    await expect(page.getByRole('button', { name: 'Choose where this posts' })).toBeVisible();
+  });
+
+  test('a post of one image and no words: the draft is made by the image, kept after a reload, and Schedule is offered', async ({ page }) => {
+    await newPostOnBluesky(page);
     await addImages(page, [BLUE]);
     await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
     // The image made the draft: it has its own address now, and a reload shows it.
@@ -184,7 +196,7 @@ test.describe('images on a post', () => {
   });
 
   test('before Schedule: the preview shows the images, and the check says which have no description, with the way to add one', async ({ page }) => {
-    await page.goto('/drafts/new');
+    await newPostOnBluesky(page);
     await page.getByRole('textbox', { name: 'Text' }).fill('Two colours for Bluesky.');
     await addImages(page, [RED, GREEN]);
     await expect(tiles(page)).toHaveCount(2, { timeout: 30_000 });
