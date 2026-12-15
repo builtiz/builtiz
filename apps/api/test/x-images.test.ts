@@ -308,6 +308,18 @@ describe('images on X', () => {
     expect(stand.creates).toBe(1);
   });
 
+  it('a lost reply of a post with images and no words, listed with no words, no images and no media link, is never "not there"', async () => {
+    const id = postId(await scheduled('', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    // An X post with no words can only be a post of images: one listed empty may be ours with its images withheld.
+    stand.posts.find((one) => (one.mediaIds ?? []).length === 1)!.attachmentsHidden = true;
+    stand.mediaLinkInText = false;
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
   it('a lost reply of a post with images and no words is never matched to another such post: the person is asked', async () => {
     stand.postByHand(AUTHOR, '', new Date(), ['1']);
     const id = postId(await scheduled('', await images(1)));

@@ -494,9 +494,10 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       const sameWords = candidates.filter((status) => letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
       const likely = sameWords.filter((status) => images(status) === (imageCount ?? 0));
       const otherImages = sameWords.length > likely.length;
-      // A post of images with no words cannot be told from one the person posted by hand: with any such post since the
-      // post's time, the person is asked; with none, it is clearly not there.
-      if (text.trim() === '' && (imageCount ?? 0) > 0) return likely.length > 0 ? 'cannot_check' : 'absent';
+      // A post of images with no words cannot be told from one the person posted by hand, and one with other images
+      // or none may be ours with an image removed since: with any post of no words since the post's time, the person
+      // is asked; with none, it is clearly not there.
+      if (text.trim() === '' && (imageCount ?? 0) > 0) return sameWords.length > 0 ? 'cannot_check' : 'absent';
       if (likely.length > CHECK_SOURCES) throw new Error(`${likely.length} posts with the same words since the post's time: too many to compare`);
       // Then by the post's own words where the server keeps them (`/source`, 3.5 and later).
       const unsure: string[] = [];
