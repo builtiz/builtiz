@@ -320,6 +320,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -348,6 +349,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -375,6 +377,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -403,6 +406,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -430,6 +434,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -458,6 +463,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -485,6 +491,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok Build: its words, where it posts and the time Grok Build proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -512,6 +519,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From VS Code: its words, where it posts and the time VS Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -539,6 +547,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Antigravity: its words, where it posts and the time Antigravity proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -566,6 +575,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -594,6 +604,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -737,6 +748,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Devin Desktop: its words, where it posts and the time Devin Desktop proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -764,6 +776,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Gemini CLI: its words, where it posts and the time Gemini CLI proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -791,6 +804,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Zed: its words, where it posts and the time Zed proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -818,6 +832,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Muse Code: its words, where it posts and the time Muse Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -845,6 +860,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok Bot: its words, where it posts and the time Grok Bot proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -872,6 +888,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok: its words, where it posts and the time Grok proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
