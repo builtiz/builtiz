@@ -15,6 +15,38 @@ concurrency:
 
 # Outside actions are pinned to exact commits; the comment names the release.
 jobs:
+  changes:
+    # Whether a pull request changes only Markdown files (docs, notes, READMEs). Then the API's tests, the browser
+    # tests and the image are skipped: nothing they build or run reads a .md file, and `check`, whose tests and copy
+    # check do read docs, always runs. A push to dev or main runs everything, and so does a failure here: the jobs
+    # below run unless this job says "true". A renamed file counts by its old name too.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      docs-only: ${{ steps.files.outputs.docs-only }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "docs-only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          # Each name indented, so a file named like a runner command (::stop-commands::) is printed, never obeyed.
+          printf '%s\n' "$files" | sed 's/^/  /'
+          # GitHub lists at most 3,000 files: a longer list may hide code, so it never counts as Markdown only.
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          if [ -n "$files" ] && [ "$count" -lt 3000 ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then docs=true; else docs=false; fi
+          echo "Only Markdown files: $docs"
+          echo "docs-only=$docs" >> "$GITHUB_OUTPUT"
+
   check:
     # Everything `pnpm test` runs except the API's tests, which have their own job below. None of it needs Postgres.
     runs-on: ubuntu-latest
@@ -46,6 +78,8 @@ jobs:
     # four was measured: they fight over its two cores and take as long). --shard splits the files by their measured times
     # (apps/api/vitest.shard.ts), so the parts end close together and a new test file always lands in one part.
     name: api-tests (part ${{ matrix.part }} of 4)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -138,17 +172,18 @@ jobs:
   api-tests-done:
     # One name for branch protection to require, whatever the number of parts: green only when every part passed.
     # It runs even when a part failed or was cancelled, so a red part never leaves it skipped (a skipped check counts
-    # as passed).
+    # as passed). The parts are skipped on purpose only for a pull request of Markdown files alone (`changes`).
     if: always()
-    needs: api-tests
+    needs: [changes, api-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           RESULT: ${{ needs.api-tests.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs-only }}
         run: |
-          echo "api-tests: $RESULT"
-          test "$RESULT" = success
+          echo "api-tests: $RESULT, only Markdown files: $DOCS_ONLY"
+          test "$RESULT" = success || { test "$RESULT" = skipped && test "$DOCS_ONLY" = true; }
 
   names:
     # The founder's name never reaches GitHub (docs/public-repo.md): the pull request's commit messages and its title.
@@ -172,6 +207,8 @@ jobs:
   e2e:
     # Browser tests on a production build: every app screen signed in, nothing to PostHog from the app, no person's
     # words in a Sentry report (apps/e2e). Its own database, dropped and made again by the run.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -216,6 +253,8 @@ jobs:
           git /repo --redact --no-banner --exit-code 1
 
   image:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
