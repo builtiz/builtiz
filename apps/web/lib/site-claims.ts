@@ -81,7 +81,7 @@ const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google' };
 /** What a page says of a network in review, wherever it names one: never that it is open. */
 export function reviewLine(network: Network): string {
   const name = RULES[network].name;
-  return `${name} is in review. ${REVIEWED_BY[network] ?? name} is checking how Builtiz uses ${name}. Until it approves, only Builtiz's test accounts can connect ${name}.`;
+  return `${name} is in review. Builtiz is asking ${REVIEWED_BY[network] ?? name} to check how it uses ${name}. Until it approves, only Builtiz's test accounts can connect ${name}.`;
 }
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the site's order. */

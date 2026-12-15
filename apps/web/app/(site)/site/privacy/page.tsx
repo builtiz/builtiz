@@ -154,8 +154,8 @@ export default function PrivacyPage() {
                     YouTube: your channel's ID, name, handle and picture, and the ID of its uploads list. Whether the channel may upload long
                     videos. Also the sign-in Google gives Builtiz when you allow it there. That sign-in lets Builtiz upload videos to your channel and see
                     your YouTube account, and nothing more. Builtiz uploads only the videos you schedule, with the title, the description and
-                    who can watch, as you chose. It reads your newest uploads only to check that a video it sent arrived. It reads your channel's name
-                    and picture again each time it renews the sign-in. It deletes them if it has not read them again for 30 days. The section
+                    who can watch, as you chose. It reads your newest uploads only to check that a video it sent arrived. It reads your channel's name,
+                    handle and picture again each time it renews the sign-in. It deletes them if it has not read them again for 30 days. The section
                     “YouTube and Google” below says more.
                   </li>
                 ) : null}
@@ -329,18 +329,18 @@ export default function PrivacyPage() {
                   the <A href="https://www.google.com/policies/privacy">Google Privacy Policy</A>.
                 </P>
                 <P>
-                  Builtiz’s use of information received from Google APIs will adhere to the{' '}
+                  Builtiz’s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
                   <A href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</A>, including the
                   Limited Use requirements. Builtiz uses what it reads from YouTube only to post your videos and show your channel to you. It
                   never sells it and never uses it for ads. It shares it only with the services that run Builtiz, listed below. An AI assistant
-                  you connect sees your channel's name and handle. Builtiz also shares it when the law requires. Nobody at Builtiz reads it
+                  sees your channel's name and handle only if you connect one. Builtiz also shares it when the law requires. Nobody at Builtiz reads it
                   unless you ask for help with it. Builtiz may also read it to keep Builtiz safe, or when the law requires.
                 </P>
                 <P>
-                  To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then tells Google at
-                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. It keeps only a one-way code of the ID, made with a key only Builtiz holds. A reconnect uses it to find your waiting posts. You can also remove Builtiz on{' '}
+                  To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then asks Google at
+                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account. You can also remove Builtiz on{' '}
                   <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Builtiz
-                  then deletes what it keeps from YouTube within 30 days.
+                  then deletes its sign-in and your channel’s details within 30 days. Links of posted videos stay.
                 </P>
                 <P>
                   Deleting your data at Builtiz does not delete anything on YouTube. To delete a video, use YouTube or YouTube Studio. Questions
@@ -391,7 +391,7 @@ export default function PrivacyPage() {
           <li>Your account and your work: until you delete your account.</li>
           <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
-            delete your account.{youtube ? ' For YouTube, Builtiz deletes the ID, name, handle and picture at once too. It keeps only a one-way code of the ID, made with a key only Builtiz holds. A reconnect uses it to find your waiting posts.' : ''}
+            delete your account.{youtube ? ' For YouTube, Builtiz deletes the ID, name, handle and picture at once too. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account.' : ''}
           </li>
           <li>
             An AI assistant you connect: until you delete your account. When you disconnect it, its sign-in ends at once, and Builtiz deletes the one-way

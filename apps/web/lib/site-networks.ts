@@ -398,7 +398,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     access: [
       "Builtiz asks Google for two things: to upload videos to your YouTube channel, and to see your YouTube account. It uploads only the videos you schedule. It reads your YouTube channel's name, handle and picture to show it. It reads your newest YouTube uploads only to check that a video it sent arrived.",
-      "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name, handle and picture again each time. It deletes them when you disconnect, or if it has not read them again for 30 days.",
+      "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name, handle and picture again each time it renews the sign-in. It deletes them when you disconnect, or if it has not read them again for 30 days.",
       "When you post to YouTube, you agree to YouTube's Terms of Service. Google's Privacy Policy covers what Google keeps.",
     ],
     notDone: [
@@ -409,14 +409,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     disconnect: {
       builtiz:
-        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz tells Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. It keeps only a one-way code of the ID, made with a key only Builtiz holds. Posts you scheduled for it wait, on hold, until you connect the channel again.",
+        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz asks Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. It keeps only a one-way code of the ID, made with Builtiz's own key, until you delete your account. Links of videos it already posted stay with your posts. Posts you scheduled for it wait, on hold, until you connect the channel again.",
       network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
     },
     faq: [
       { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it works once Google approves.` },
       {
         q: 'Will I have to connect YouTube again later?',
-        a: 'No. Builtiz renews its sign-in itself. You connect again only if you disconnect, or remove Builtiz in your Google Account.',
+        a: 'No. Builtiz renews its sign-in itself. You connect again if you disconnect, remove Builtiz at Google, or Google ends the sign-in.',
       },
       {
         q: 'What happens if YouTube does not answer when a video is due?',

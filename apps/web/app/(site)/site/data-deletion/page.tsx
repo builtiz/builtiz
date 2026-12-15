@@ -35,7 +35,7 @@ export default function DataDeletionPage() {
         <P>
           To remove one network and keep your account, sign in and open Social accounts. Press Disconnect on that network. Builtiz deletes its sign-in at
           once. Its name, handle, picture and account ID stay with your posts until you delete your account.
-          {youtube ? ' For YouTube, Builtiz also tells Google to end Builtiz’s access. It deletes the channel’s ID, name, handle and picture at once. It keeps only a one-way code of the ID, made with a key only Builtiz holds. A reconnect uses it to find your waiting posts.' : ''}
+          {youtube ? ' For YouTube, Builtiz also asks Google to end Builtiz’s access. It deletes the channel’s ID, name, handle and picture at once. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account.' : ''}
         </P>
       ),
     },
@@ -69,7 +69,7 @@ export default function DataDeletionPage() {
               <li>
                 YouTube: in your Google Account, open{' '}
                 <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Choose Builtiz and remove its
-                access. Builtiz then deletes what it keeps from YouTube within 30 days.
+                access. Builtiz then deletes its sign-in and your channel’s details within 30 days. Links of posted videos stay.
               </li>
             ) : null}
           </List>
