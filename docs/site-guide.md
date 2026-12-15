@@ -182,7 +182,7 @@ Picture (8 Dec): Builtiz's own Approvals with a sample draft marked "From {assis
 
 ### Assistant x network (`/assistants/{assistant}/{network}`)
 
-**Replaced (Register 10 Dec, 17):** no pair pages for now. Each network page names the assistants tested with it, each assistant page its tested networks, and searched questions such as "Can Claude post to LinkedIn?" are answered on those pages from a real test. A pair page waits for search volumes. The build session (Task Board card Launch 7) rewrites this section and the mentions of pair pages below; the plan is in `docs/research/2026-12-10-assistant-site/plan.md`. The template below is kept only until then.
+**Replaced (Register 10 Dec, 17):** no pair pages for now. From the build (Task Board card Launch 7), each network page will name the assistants tested with it, each assistant page will list its tested networks, and searched questions such as "Can Claude post to LinkedIn?" will be answered on those pages from a real test. A pair page waits for search volumes. The build session rewrites this section and the mentions of pair pages elsewhere in this file; the plan is in `docs/research/2026-12-10-assistant-site/plan.md`. The template below is kept only until then.
 
 **Purpose:** "post to Bluesky from Claude Code", for a pair Builtiz has tested end to end.
 

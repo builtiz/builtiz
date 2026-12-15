@@ -13,7 +13,7 @@ As of 10 Dec 2026. **Answered 10 Dec: A, A, B** (the founder: "4: A A B"), recor
   - Postiz and OpenTweet are built around agents and make them their headline.
   - Typefully has one card in a grid.
   - Post Bridge, Hypefury and Metricool keep it to a line, the bar or the footer; nothing was found on Publer's.
-- Where a rival shows the moment of asking, it is drawn: a chat built in HTML (Buffer, OpenTweet) or a designed picture (Postiz). No real capture was found. Our never-list rules out the drawn chat, and the 7 Dec decision allows only captures of Builtiz's own screens.
+- Where a rival shows the moment of asking, it is drawn: a chat built in HTML (Buffer, OpenTweet) or a designed picture (Postiz). No real capture was found. Our never-list rules out the drawn chat, and the 7 Dec decision allows only captures of Builtiz's own screens. (15 Dec: the assistant pages show real chats from the walks, in "Try it" (`ChatPicture`): ChatGPT's since 10 Dec, Claude's and Claude Code's since 12 Dec (Register 10 Dec, 10 and 13 Dec, 2).)
 - On Mobbin, 5 of 10 sections naming AI assistants offer something to copy, an address, a command or a prompt. None of the 10 could be confirmed as a home-page section (`study.md` §3).
 - The address to copy is the same for every assistant, but it opens a sign-in that only works once sign-ups are open.
 - Home has 3 picture screens; the 9 Dec skim test caps it at 5 (9 Dec site canvas).
@@ -34,7 +34,7 @@ As of 10 Dec 2026. **Answered 10 Dec: A, A, B** (the founder: "4: A A B"), recor
   - Cost: about 2 hours now, and half a day at launch.
 - **D. A real capture of an assistant drafting** (Claude Code in its terminal), then the Approvals picture.
   - Pros: shows the asking moment for real, which no rival was found doing.
-  - Cons: reverses 7 Dec. It shows another company's app, and needs a retake each time that app changes.
+  - Cons: reverses 7 Dec. It shows another company's app, and needs a retake each time that app changes. (15 Dec: the assistant pages show real chats from the walks, in "Try it" (`ChatPicture`): ChatGPT's since 10 Dec, Claude's and Claude Code's since 12 Dec (Register 10 Dec, 10 and 13 Dec, 2), so on Home it would no longer be the site's first.)
   - Cost: about 1 day, plus retakes.
 
 **Recommendation: A.** The assistant pages are already live and open to search. A home screen that leads to them is consistent with the rest of the site, which shows connect steps before sign-ups open. The copy waits for launch, when it works. **What would change it:** if Home should not change before launch, B.
@@ -91,7 +91,7 @@ As of 10 Dec 2026. **Answered 10 Dec: A, A, B** (the founder: "4: A A B"), recor
   - Autocomplete shows that people type a phrase, not how many do; no volumes were available.
 - **What ranks:** for 4 assistant x network searches, 11 of 32 results were scheduler pages for that one pair, and 10 were Zapier-type pages (the search tool's order, not Google's).
 - **Rivals:**
-  - Postiz has 225 template pair pages. Each holds that network's settings and limits written as commands for that agent, and shares 9% with its agent page and 2% with its network page.
+  - Postiz's sitemap lists 225 template pair addresses (9 agents x 25 networks), some of which answer 404. Each page holds that network's settings and limits written as commands for that agent, and shares 9% with its agent page and 2% with its network page.
   - OpenTweet has 22 pair pages: two of its hand-written how-tos share 12% of their sentences, and its `/answers` pages, titled as searched questions, share 38% to 46%.
   - Metricool has 6 blog guides and Post Bridge 1.
   - Buffer, Typefully, Hypefury and Publer have none.

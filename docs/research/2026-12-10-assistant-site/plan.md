@@ -61,7 +61,7 @@ The founder's 10 Dec go-ahead covers the home page, docs and assistant x network
 ## Risks
 
 - **Search evidence is thin:** autocomplete shows that people type a phrase, not how many do. The search tool's results are not Google's order. Whether rivals' pair pages bring traffic, or are indexed, was not checked.
-- **Logos on Home:** the makers' logos move onto the most-seen page. The risk was accepted on 10 Dec: they come out if either company asks.
-- **Until sign-ups open, Home's new screen leads to steps no visitor can finish**, as the assistant and network pages already do.
+- **Logos on Home:** the makers' logos have been on the most-seen page since 13 Dec (#141, Home's assistant rows); they come out if either company asks.
+- **Until sign-ups open, Home's assistant rows (built 13 Dec, #141) lead to steps no visitor can finish**, as the assistant and network pages do.
 - **The overlap check is not built as a script yet** (`scripts/check-pages.mjs`); tests check it from data.
 - **Re-tests:** every shown answer needs its test every 90 days, or it hides itself. The two LinkedIn answers add two tests a quarter to the founder's hands.
