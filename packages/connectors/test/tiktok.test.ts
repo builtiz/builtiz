@@ -395,6 +395,19 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     expect(stand.creates).toHaveLength(0);
   });
 
+  it('before the audit, a stored visibility other than Only you sends nothing and holds the post, on a private account too (review, 15 Dec)', async () => {
+    const connection = await connect();
+    // A private account offers Followers and Friends in creator_info; before the audit Builtiz offers only Only you.
+    for (const visibility of ['FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'PUBLIC_TO_EVERYONE']) {
+      expect(await send(connection, [photo(1)], { ...chosen, visibility })).toMatchObject({ kind: 'held', problem: 'network_choice_changed' });
+    }
+    expect(stand.creates).toHaveLength(0);
+    // The same post as Only you goes, once.
+    expect(await send(connection, [photo(1)], { ...chosen, visibility: 'SELF_ONLY' })).not.toMatchObject({ kind: 'held' });
+    expect(stand.creates).toHaveLength(1);
+    expect(stand.creates[0]!.body).toMatchObject({ post_info: { privacy_level: 'SELF_ONLY' } });
+  });
+
   it('sends nothing for words alone, a video with photos, or a file with no address', async () => {
     const connection = await connect();
     expect(await send(connection, [])).toMatchObject({ kind: 'rejected', problem: 'images_not_taken' });
@@ -435,6 +448,26 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     stand.validAccessTokens.clear();
     const { ctx } = ctxOf(connection);
     await expect(connector.checkProcessing!(ctx, { postKey: (outcome as { postKey: string }).postKey, text: '', sentAfter: now })).rejects.toBeInstanceOf(PassExpired);
+  });
+
+  it("reads the account's choices for TikTok's tab: the nickname, what Builtiz offers before the audit, what is turned off", async () => {
+    const connection = await connect();
+    const { ctx } = ctxOf(connection);
+    stand.creator.commentsOff = true;
+    expect(await connector.accountChoices!(ctx)).toEqual({ nickname: 'Builtiz Test', visibilities: ['SELF_ONLY'], commentsOff: true, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false });
+    // A public account before the audit: TikTok takes none of its posts, so nothing is offered and the tab says why.
+    stand.creator.private = false;
+    expect(await connector.accountChoices!(ctx)).toMatchObject({ visibilities: [], mustBePrivate: true });
+  });
+
+  it("asks the engine to renew when TikTok refuses the token at the choices' read, and throws when TikTok fails", async () => {
+    const connection = await connect();
+    const { ctx } = ctxOf(connection);
+    stand.validAccessTokens.clear();
+    await expect(connector.accountChoices!(ctx)).rejects.toBeInstanceOf(PassExpired);
+    const again = await connect();
+    stand.creatorRefusal = 'internal_error';
+    await expect(connector.accountChoices!(ctxOf(again).ctx)).rejects.toThrow(/creator_info/);
   });
 
   it('never puts a media address or a token in what it answers', async () => {

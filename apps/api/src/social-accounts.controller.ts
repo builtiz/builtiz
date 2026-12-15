@@ -1,6 +1,6 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { SOCIAL_NETWORKS, waitWords, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
@@ -9,6 +9,7 @@ import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { outageOver, reportOutage } from './error-reports.js';
 import { callLimitsOf } from './call-limit.js';
+import { readAccountChoices } from './networks/account-choices.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
@@ -320,6 +321,22 @@ export class SocialAccountsController {
     const row = await nameAccount(this.db, this.networks, currentAccount(request), id.toLowerCase(), name);
     if (!row) throw notFound();
     return { id: row.id, name: row.name };
+  }
+
+  /**
+   * What this social account may choose for a post now, read from its network each time (TikTok's tab). Not found for
+   * another person's account, and for a network with no choices of its own.
+   */
+  @Get(':id/choices')
+  async choices(@Req() request: object, @Param('id') id: string): Promise<AccountChoices> {
+    const notFound = () => new NotFoundException("Builtiz couldn't find this social account.");
+    if (!UUID.test(id)) throw notFound();
+    const read = await readAccountChoices(this.db, this.networks, currentAccount(request), id.toLowerCase());
+    if (read === 'not_found') throw notFound();
+    const name = 'TikTok';
+    if (read === 'ended') throw new ConflictException(`${name} ended Builtiz's sign-in. Reconnect ${name}, then choose again.`);
+    if (read === 'unreachable') throw new ServiceUnavailableException(`Builtiz couldn't reach ${name} to read this account's choices. Try again in 1 minute.`);
+    return read;
   }
 
   /**

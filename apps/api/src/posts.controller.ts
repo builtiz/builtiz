@@ -15,7 +15,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -127,6 +127,18 @@ function tooLate(post: ApiPost, edit = false): ConflictException {
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
   return new ConflictException(edit ? `Builtiz is posting this now. ${TOO_LATE_EDIT}` : POSTING_NOW);
+}
+
+/**
+ * Reads `consent`: the networks whose declaration the Schedule dialog showed before the press (TikTok's). Only the
+ * composer's dialog sends it.
+ */
+function readConsent(value: unknown, nothing: string): SocialNetwork[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > SOCIAL_NETWORKS.length || !value.every((one) => typeof one === 'string' && (SOCIAL_NETWORKS as readonly string[]).includes(one))) {
+    throw new BadRequestException(`Builtiz couldn't read \`consent\`. ${nothing} Send it as a list of networks, like \`["tiktok"]\`.`);
+  }
+  return value as SocialNetwork[];
 }
 
 @Controller()
@@ -252,8 +264,9 @@ export class PostsController {
     }
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountIds = readSocialAccounts(input, nothing);
+    const consent = readConsent(input.consent, nothing);
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check, undefined, this.readFirst);
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created':
         // Schedule again at a time in another plan month frees the place the replaced post had, and one moved behind

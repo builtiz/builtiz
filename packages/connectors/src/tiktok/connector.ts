@@ -18,7 +18,7 @@ import {
   type Secrets,
 } from '../contract.js';
 import { overLimit } from '../rules.js';
-import { readTikTokDetails, tiktokChoiceProblem, TIKTOK_VISIBILITIES, type TikTokCreator, type TikTokVisibility } from './details.js';
+import { isPublicAccount, readTikTokDetails, tiktokChoiceProblem, visibilitiesOffered, TIKTOK_VISIBILITIES, type TikTokCreator, type TikTokVisibility } from './details.js';
 import { TIKTOK_PHOTOS_MAX, TIKTOK_RULES, TIKTOK_VIDEO } from './rules.js';
 
 /**
@@ -424,6 +424,24 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       const publishId = object(json(answer).data).publish_id;
       if (answer.status === 200 && (codeOf(answer) === 'ok' || codeOf(answer) === '') && isPublishId(publishId)) return { kind: 'processing', postKey: publishId, detail: detail(answer) };
       return classifyTikTokCreate(answer, ctx.now());
+    },
+
+    async accountChoices(ctx) {
+      const read = await creatorInfo(ctx, ctx.secrets);
+      if ('answer' in read) {
+        if (codeOf(read.answer) === 'access_token_invalid') throw new PassExpired(`creator_info ${detail(read.answer)}`);
+        throw new Error(`creator_info ${detail(read.answer)}`);
+      }
+      const { creator } = read;
+      return {
+        nickname: creator.nickname,
+        visibilities: visibilitiesOffered(creator, config.audited),
+        commentsOff: creator.commentsOff,
+        duetOff: creator.duetOff,
+        stitchOff: creator.stitchOff,
+        maxVideoSeconds: creator.maxVideoSeconds,
+        mustBePrivate: !config.audited && isPublicAccount(creator),
+      };
     },
 
     async checkProcessing(ctx, { postKey }) {

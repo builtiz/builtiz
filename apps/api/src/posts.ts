@@ -199,6 +199,21 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
  * `images`: how many images the post goes out with on that network.
  */
 /** A network's details as the post keeps them: only a network that asks for some sets the column. */
+/**
+ * TikTok's choices and its declaration are shown only on the post in Builtiz, and pressing Schedule there is the
+ * person's consent (TikTok's Content Sharing Guidelines): any other way to schedule a TikTok post is refused.
+ */
+const TIKTOK_ELSEWHERE: Required<Refusal> = {
+  reason: "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.",
+  more: 'Open the post in Builtiz and schedule it there.',
+};
+
+/** A TikTok post changed after the person agreed to it is agreed again: it goes back to drafts and is scheduled anew. */
+const TIKTOK_CHANGED: Required<Refusal> = {
+  reason: "Builtiz can't change a scheduled TikTok post: TikTok asks you to agree to what it posts.",
+  more: 'Unschedule it, change it, then schedule it again.',
+};
+
 function detailsToCopy(chosen: { details: Record<string, unknown> | null } | { refusal: unknown }): { networkDetails?: Record<string, unknown> } {
   return 'details' in chosen && chosen.details ? { networkDetails: chosen.details } : {};
 }
@@ -299,7 +314,16 @@ export async function schedule(
   accountId: string,
   draftId: string,
   /** `publishAt: 'now'` is Post now: the post waits `POST_NOW_SECONDS`, so the person can still undo it. */
-  input: { revision: number; publishAt: Date | 'now'; socialAccountIds?: string[] | null },
+  input: {
+    revision: number;
+    publishAt: Date | 'now';
+    socialAccountIds?: string[] | null;
+    /**
+     * The networks whose own declaration the person saw on Builtiz's Schedule dialog before pressing (TikTok's).
+     * Only the composer's dialog sends it; every other way to schedule leaves it out, so TikTok is refused there.
+     */
+    consent?: readonly SocialNetwork[];
+  },
   /** A network's own check before Schedule (an allowance, a daily cap). Left out: no network checks. */
   check?: CheckPlace,
   /** Scheduled by an AI assistant after the person's yes in the chat (assistant-posting.ts). Left out: the person. */
@@ -362,6 +386,8 @@ export async function schedule(
       const images = await imagesOfDraft(tx, draftId);
       const details = await detailsOfDraft(tx, draftId);
       for (const place of due) {
+        // TikTok first: any other way in is refused before it is told what to fix or choose.
+        if (place?.network === 'tiktok' && !input.consent?.includes('tiktok')) return { kind: 'refused', ...TIKTOK_ELSEWHERE };
         // The draft's images for this network, by the rules the composer shows: a network that cannot take them
         // is refused in words, never posted with the images quietly left off.
         const pictured = images(place?.network ?? 'test', words(place?.network ?? 'test'));
@@ -370,7 +396,7 @@ export async function schedule(
         if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
         const characters = refuseCharacters(place?.network ?? 'test', words(place?.network ?? 'test'));
         if (characters) return { kind: 'refused', reason: characters };
-        const chosen = details(place?.network ?? 'test');
+        const chosen = details(place?.network ?? 'test', place?.id);
         if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
       }
       if (input.publishAt !== 'now') {
@@ -818,6 +844,7 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
+    if (network === 'tiktok') return { kind: 'refused', ...TIKTOK_CHANGED };
     const draftWords = await wordsOf(tx, row.draftId);
     const text = draftWords.words(network);
     const formatted = draftWords.formatted(network);
@@ -859,7 +886,7 @@ export async function changeSocialAccount(
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails })
+      .select({ status: posts.status, network: posts.network, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -875,6 +902,8 @@ export async function changeSocialAccount(
     if (unfit) return { kind: 'refused', ...unfit };
     const characters = refuseCharacters(place.network, row.text);
     if (characters) return { kind: 'refused', reason: characters };
+    // TikTok's choices belong to the account they were made for, and were agreed for it; a TikTok post keeps them.
+    if (place.network === 'tiktok' || row.network === 'tiktok') return { kind: 'refused', ...TIKTOK_CHANGED };
     // YouTube's title and the rest were approved with the post: one going there must have them already.
     if (place.network === 'youtube' && !row.networkDetails) return { kind: 'refused', reason: "This post has no YouTube title yet.", more: "Move it to drafts, fill in YouTube's tab, then schedule it." };
     // One account per post on a network that asks for it (X): the draft's other live posts count.
@@ -1095,6 +1124,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     const networkOf = (row: { network: string }) => (row.network === 'fake' ? 'test' : (row.network as PostNetwork));
     const images = await imagesOfDraft(tx, draftId);
     const details = await detailsOfDraft(tx, draftId);
+    if (waiting.some((row) => networkOf(row) === 'tiktok')) return { kind: 'refused', ...TIKTOK_CHANGED };
     for (const row of waiting) {
       const pictured = images(networkOf(row), words(networkOf(row)));
       const reason = refuseText(words(networkOf(row)), networkOf(row), row.textMax, 'images' in pictured ? pictured.images.length : 0, formatted(networkOf(row))) ?? refuseCharacters(networkOf(row), words(networkOf(row)));

@@ -173,6 +173,17 @@ describe('schedule_post', () => {
     expect(now[0]).toMatchObject({ id: paused!.id, status: 'on_hold', problem: 'posting_paused' });
   });
 
+  it("is refused on TikTok, whose declaration only the Schedule dialog in Builtiz shows; nothing is scheduled (review, 14 Dec)", async () => {
+    const person = await api.person();
+    const [tiktok] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'tiktok', networkAccountId: `tt:${person.accountId}`, handle: 'maya' }).returning();
+    const claude = await connect(person, { socialAccountIds: [tiktok!.id] });
+    const draft = await newDraft(claude.token, [tiktok!.id]);
+    const answer = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(2), socialAccountIds: [tiktok!.id] });
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('Builtiz schedules a TikTok post only from the post itself');
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
   it('a post the person schedules says nobody scheduled it', async () => {
     const person = await api.person();
     const social = await socialAccount(person);

@@ -1,5 +1,5 @@
 import type { DraftPage, DraftSummary, Draft, DraftVersions, NetworkDetails, SocialNetwork } from '@builtiz/contracts';
-import { readYoutubeDetails } from '@builtiz/connectors/rules';
+import { readTikTokDraft, readYoutubeDetails } from '@builtiz/connectors/rules';
 import { draftNetworkDetails, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import type { Refusal } from './networks/schedule-checks.js';
 import { readForNewPost } from './networks/social-accounts.js';
@@ -295,7 +295,8 @@ export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string,
     for (const [network, details] of Object.entries(change.networkDetails ?? {})) {
       if (details === null) await tx.delete(draftNetworkDetails).where(and(eq(draftNetworkDetails.draftId, id), eq(draftNetworkDetails.network, network as SocialNetwork)));
       else {
-        const kept = readYoutubeDetails(details) ?? {};
+        // Each network's own reader: only its known fields are kept.
+        const kept: Record<string, unknown> = { ...((network === 'tiktok' ? readTikTokDraft(details) : readYoutubeDetails(details)) ?? {}) };
         await tx
           .insert(draftNetworkDetails)
           .values({ draftId: id, network: network as SocialNetwork, details: kept })

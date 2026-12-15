@@ -1,0 +1,108 @@
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { E2E } from '../ports.mjs';
+
+/**
+ * TikTok's tab, the way a person fills it, and the check before Schedule that carries TikTok's declaration (TikTok's
+ * Content Sharing Guidelines): who can see it starts unchosen, the account's nickname is shown, and the post is
+ * scheduled only from that check. The account's choices are TikTok's answer, given here at the browser's edge: the
+ * API's own read of TikTok is tested against the stand-in in apps/api/test/tiktok.test.ts. Nothing is posted.
+ */
+
+function runDatabase(): string {
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  if (!database.endsWith(`/${E2E.database}`)) throw new Error(`This test seeds only ${E2E.database}; E2E_DATABASE_URL names another database.`);
+  return database;
+}
+const sql = (text: string): string => execFileSync('psql', ['-X', runDatabase(), '-At', '-v', 'ON_ERROR_STOP=1', '-c', text]).toString().trim();
+
+const ACCOUNT = '77777777-7777-4777-8777-777777777777';
+const PHOTO = '88888888-8888-4888-8888-888888888888';
+const CHOICES = { nickname: 'Maya Builds', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false };
+let draft = '';
+let failing = '';
+
+/** TikTok's answer about the account, as the API passes it on. */
+const answerChoices = (page: Page, status = 200) =>
+  page.route(`**/api/social-accounts/${ACCOUNT}/choices`, (route) =>
+    route.fulfill(status === 200 ? { status, contentType: 'application/json', body: JSON.stringify(CHOICES) } : { status, contentType: 'application/json', body: JSON.stringify({ message: "Builtiz couldn't reach TikTok to read this account's choices. Try again in 1 minute." }) }),
+  );
+
+test.describe("TikTok's tab and its declaration", () => {
+  test.beforeAll(() => {
+    const account = sql('select id from accounts order by created_at limit 1');
+    sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${ACCOUNT}', '${account}', 'tiktok', 'open-e2e-tiktok', 'maya.builds', 'Maya Builds')`);
+    sql(`insert into media (id, account_id, kind, content_type, bytes, width, height, storage_key, etag, received_at, uploaded_at) values ('${PHOTO}', '${account}', 'image', 'image/jpeg', 200000, 1080, 1920, 'e2e/tiktok.jpg', 'e2e', now(), now())`);
+    for (const title of ['A photo for TikTok', 'TikTok cannot be read']) {
+      const id = sql(`insert into drafts (account_id, title) values ('${account}', '${title}') returning id`).split('\n')[0]!;
+      sql(`insert into draft_texts (draft_id, text) values ('${id}', 'Launch day: the new editor is out.')`);
+      sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${id}', '${ACCOUNT}')`);
+      sql(`insert into draft_media (draft_id, media_id, position) values ('${id}', '${PHOTO}', 0)`);
+      if (title === 'A photo for TikTok') draft = id;
+      else failing = id;
+    }
+  });
+  test.afterAll(() => {
+    sql(`delete from posts where social_account_id = '${ACCOUNT}'`);
+    sql(`delete from drafts where id in ('${draft}', '${failing}')`);
+    sql(`delete from media where id = '${PHOTO}'`);
+    sql(`delete from social_accounts where id = '${ACCOUNT}'`);
+  });
+
+  test('nothing chosen for the person; the check before Schedule names who can see it and says the declaration; the post keeps the choices', async ({ page }, info) => {
+    await answerChoices(page);
+    await page.goto(`/drafts/${draft}`);
+    const tab = page.getByRole('tab', { name: /TikTok/ });
+    // The tab says a choice is missing before it is opened.
+    await expect(tab).toContainText("TikTok's choices need a look");
+    await tab.click();
+    const fields = page.getByRole('group', { name: 'TikTok details' });
+    await expect(fields.getByText('Posts to TikTok as', { exact: false })).toBeVisible();
+    await expect(fields.getByText('Maya Builds')).toBeVisible();
+    // No default: before the audit TikTok offers "Only you" alone, and it is still unchosen.
+    await expect(fields.getByLabel('Only you')).not.toBeChecked();
+    await expect(fields.getByText('Choose who can see it on TikTok.')).toBeVisible();
+    writeFileSync(info.outputPath('tiktok-tab-words.txt'), (await fields.innerText()).trim());
+
+    // Branded content can't be seen by you alone, and before the audit Only you is all there is: it is greyed from
+    // the start, with the reason, so it can never grey out the one choice of who can see it (review, 15 Dec).
+    await fields.getByLabel(/Disclose this post/).check();
+    await expect(fields.getByLabel(/Branded content/)).toBeDisabled();
+    await expect(fields.getByText("TikTok doesn't allow branded content that only you can see. Until TikTok approves Builtiz, only you can see its posts.")).toBeVisible();
+    await expect(fields.getByLabel('Only you')).toBeEnabled();
+    await fields.getByLabel('Only you').check();
+    await expect(tab).toContainText("TikTok's choices need a look");
+    await expect(fields.getByText('Tick Your brand or Branded content to disclose this post.')).toBeVisible();
+    await fields.getByLabel(/Your brand/).check();
+    await expect(tab).not.toContainText("TikTok's choices need a look");
+    await fields.getByLabel(/Made with AI/).check();
+    await page.screenshot({ path: info.outputPath('tiktok-tab-wide.png'), fullPage: true });
+    await expect.poll(() => sql(`select details->>'visibility' from draft_network_details where draft_id = '${draft}' and network = 'tiktok'`), { timeout: 15_000 }).toBe('SELF_ONLY');
+    expect(sql(`select details->>'nicknameSeen' from draft_network_details where draft_id = '${draft}' and network = 'tiktok'`)).toBe('Maya Builds');
+
+    await page.getByRole('button', { name: /^Schedule/ }).first().click();
+    const check = page.getByRole('dialog');
+    await expect(check.getByText('Only you can see it')).toBeVisible();
+    await expect(check.getByText("By posting, you agree to TikTok's Music Usage Confirmation.")).toBeVisible();
+    await page.screenshot({ path: info.outputPath('tiktok-check.png') });
+    await check.getByRole('button', { name: /^Schedule on TikTok/ }).click();
+    await expect.poll(() => sql(`select network_details->>'visibility' from posts where draft_id = '${draft}'`), { timeout: 15_000 }).toBe('SELF_ONLY');
+    expect(sql(`select (network_details->>'disclose_your_brand') || ' ' || (network_details->>'made_with_ai') from posts where draft_id = '${draft}'`)).toBe('true true');
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  });
+
+  test("says in words when TikTok can't be read, and reads again on Try again", async ({ page }) => {
+    await answerChoices(page, 503);
+    await page.goto(`/drafts/${failing}`);
+    await page.getByRole('tab', { name: /TikTok/ }).click();
+    const fields = page.getByRole('group', { name: 'TikTok details' });
+    await expect(fields.getByText("Builtiz couldn't read your TikTok account's choices. Try again in 1 minute.")).toBeVisible();
+    await page.unroute(`**/api/social-accounts/${ACCOUNT}/choices`);
+    await answerChoices(page);
+    await fields.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('group', { name: 'TikTok details' }).getByLabel('Only you')).toBeVisible();
+  });
+});

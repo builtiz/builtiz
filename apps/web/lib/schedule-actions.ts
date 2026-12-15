@@ -28,7 +28,10 @@ export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
  * showed (empty for the test network), or `socialAccountId` from older callers. Where is never left out, so the API
  * never chooses a place the screen did not name; an account no longer connected is refused.
  */
-export type ScheduleInput = ({ revision: number; publishAt: string } | { revision: number; now: true }) & ({ socialAccountId: string | null } | { socialAccountIds: string[] });
+export type ScheduleInput = ({ revision: number; publishAt: string } | { revision: number; now: true }) & ({ socialAccountId: string | null } | { socialAccountIds: string[] }) & {
+  /** The networks whose declaration the check before Schedule showed (TikTok's): the API schedules TikTok only with it. */
+  consent?: SocialNetwork[];
+};
 
 /** The answer to Schedule: every live post of the draft after the press. `existed`: every account sent already had one. */
 export interface ScheduledPosts {
@@ -456,7 +459,14 @@ export async function scheduleWhatFits(
   deps: ActionDeps,
   saver: SaverWithPosts,
   at: number | 'now',
-  input: { chosen: readonly TargetAccount[]; connected: number; /** The person's zone, so a full day says when it comes back in their time. */ zone?: string },
+  input: {
+    chosen: readonly TargetAccount[];
+    connected: number;
+    /** The person's zone, so a full day says when it comes back in their time. */
+    zone?: string;
+    /** The networks whose declaration the press was made under (TikTok's, said in the check before Schedule). */
+    consent?: SocialNetwork[];
+  },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
   const nothing = now ? NOTHING_POSTED : NOTHING_SCHEDULED;
@@ -499,7 +509,7 @@ export async function scheduleWhatFits(
   const when = now ? { now: true as const } : { publishAt: new Date(at).toISOString() };
   const where = onTest ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
   try {
-    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where });
+    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where, ...(input.consent ? { consent: input.consent } : {}) });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
     return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {

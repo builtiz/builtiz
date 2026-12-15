@@ -1,5 +1,6 @@
 'use client';
 
+import { withoutTikTok } from './tiktok-tab';
 import { RULES } from '@builtiz/connectors/rules';
 import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { toast } from 'sonner';
@@ -472,8 +473,9 @@ export async function copyToNewDraft(words: { title: string; text: string; versi
     // So are its images, with their descriptions and what each network takes.
     const media = words.media && words.media.length > 0 ? words.media.map(({ id, description }) => ({ id, description })) : null;
     const choices = media && words.mediaChoices && Object.keys(words.mediaChoices).length > 0 ? words.mediaChoices : null;
-    // And a network's details (YouTube's title and the rest).
-    const details = words.networkDetails && Object.keys(words.networkDetails).length > 0 ? words.networkDetails : null;
+    // And a network's details (YouTube's title and the rest). TikTok's are chosen again on the copy: never a default.
+    const kept = words.networkDetails ? withoutTikTok(words.networkDetails) : {};
+    const details = Object.keys(kept).length > 0 ? kept : null;
     if (!existed && (versions || media || details)) {
       await api.save(draft.id, { title: draft.title, text: draft.text, ...(versions ? { versions } : {}), ...(media ? { media } : {}), ...(choices ? { mediaChoices: choices } : {}), ...(details ? { networkDetails: details } : {}), revision: draft.revision });
     }
