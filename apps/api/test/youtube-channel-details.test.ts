@@ -127,14 +127,18 @@ describe("a YouTube channel's name and picture", () => {
     expect(yt.knowsToken()).toBe(false);
   });
 
-  it("are not asked again after Google's firm refusal (any 4xx): the revoke counts as done", async () => {
-    for (const status of [401, 429]) {
+  it("are not asked again after Google's firm refusal, which is reported as not ended; a busy Google is asked again", async () => {
+    const stored = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    for (const status of [401, 403]) {
       const asked = yt.revokes;
       yt.nextRevokes(status);
-      const stored = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
-      expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(true);
+      expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(false);
       expect(yt.revokes - asked).toBe(1);
     }
+    const asked = yt.revokes;
+    yt.nextRevokes(429);
+    expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(true);
+    expect(yt.revokes - asked).toBe(2);
   });
 
   it('keep Disconnect waiting on Google 5 seconds at most, however long Google stays silent', async () => {

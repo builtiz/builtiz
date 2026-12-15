@@ -400,9 +400,10 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
     async signOut(_account, secrets, ctx) {
       const token = secrets.refreshToken || secrets.accessToken;
       if (!token) return;
-      // YouTube's Developer Policies (III.D.2) ask that access be revoked: an unreachable or failing Google (no answer,
-      // a 5xx) is asked again twice, a moment apart, within 5 seconds in all. Any 4xx is Google's firm answer (the token
-      // is unknown, already revoked, or refused): nothing is left for Builtiz to end, so it is done.
+      // YouTube's Developer Policies (III.D.2) ask that access be revoked. 400: Google no longer knows the token (already
+      // revoked, or removed by the person), so nothing is left to end. No answer, a 5xx or a 429 (busy) is asked again,
+      // twice at most, a moment apart, within 5 seconds in all. Any other 4xx is Google's firm refusal: never asked
+      // again, and thrown, so the token left open is logged and reported, never counted as ended.
       const ends = Date.now() + REVOKE_BUDGET_MS;
       for (let tries = 1; ; tries += 1) {
         let answer: HttpAnswer | undefined;
@@ -418,7 +419,8 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
         } catch (error) {
           if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries >= ends) throw error;
         }
-        if (answer && answer.status < 500) return;
+        if (answer && (answer.status === 200 || answer.status === 400)) return;
+        if (answer && answer.status !== 429 && answer.status < 500) throw new Error(detail('the revoke', answer));
         if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries >= ends) throw new Error(answer ? detail('the revoke', answer) : 'the revoke had no answer');
         await new Promise((resolve) => setTimeout(resolve, REVOKE_WAIT_MS * tries));
       }
