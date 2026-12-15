@@ -2,7 +2,7 @@ import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, media, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, media, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -188,7 +188,7 @@ describe('without sign-in', () => {
     expect(short.isError).toBe(false);
     expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
     const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
-    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram and Discord\. It is too long for Bluesky and X\. Nothing was saved\./);
+    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord and YouTube\. It is too long for Bluesky and X\. Nothing was saved\./);
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
@@ -779,5 +779,197 @@ describe('analytics', () => {
     expect(assistantKind('Visual Studio Code')).toBe('vscode');
     expect(assistantKind('Antigravity')).toBe('antigravity');
     expect(assistantKind(`My own ${CANARY}`)).toBe('other');
+  });
+});
+
+/**
+ * YouTube from an assistant (14 Dec 2026). The assistant may write the video's title, who can see it and made with
+ * AI. Made for kids and the video are the person's alone (YouTube's own rules, details.ts), so an assistant never
+ * sets or erases them, and a schedule without them is refused with nothing written.
+ */
+describe('YouTube from an assistant', () => {
+  async function youtubeChannel(person: TestPerson): Promise<string> {
+    const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'youtube', networkAccountId: `UC${person.accountId.slice(0, 22)}`, handle: 'buildership' }).returning();
+    return row!.id;
+  }
+  /** The person adds a video to the draft in Builtiz, as the composer does. Answers the new revision. */
+  async function personAddsVideo(person: TestPerson, draftId: string): Promise<number> {
+    const [video] = await handle.db
+      .insert(media)
+      .values({ accountId: person.accountId, kind: 'video', contentType: 'video/mp4', bytes: 1_000, width: 1920, height: 1080, durationMs: 30_000, etag: 'mark', storageKey: `videos/${randomBytes(6).toString('hex')}.mp4`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const now = (await person.agent.get(`/api/drafts/${draftId}`).expect(200)).body;
+    const saved = await person.agent.patch(`/api/drafts/${draftId}`).send({ revision: now.revision, media: [{ id: video!.id, description: '' }] }).expect(200);
+    return saved.body.revision as number;
+  }
+  /** The person's own choices in YouTube's tab: the composer sends them all at once. */
+  async function personAnswers(person: TestPerson, draftId: string, youtube: Record<string, unknown>): Promise<number> {
+    const now = (await person.agent.get(`/api/drafts/${draftId}`).expect(200)).body;
+    const saved = await person.agent.patch(`/api/drafts/${draftId}`).send({ revision: now.revision, networkDetails: { youtube: { ...now.networkDetails.youtube, ...youtube } } }).expect(200);
+    return saved.body.revision as number;
+  }
+  const detailsOf = async (person: TestPerson, draftId: string) => (await person.agent.get(`/api/drafts/${draftId}`).expect(200)).body.networkDetails;
+
+  it('offers create_draft and update_draft only the title, who can see it and made with AI: never made for kids', async () => {
+    const { message } = await rpc(undefined, 'tools/list');
+    const tools = message.result.tools as Array<{ name: string; inputSchema: { properties: Record<string, any> } }>;
+    for (const name of ['create_draft', 'update_draft']) {
+      const youtube = tools.find((one) => one.name === name)!.inputSchema.properties.youtube;
+      const shape = youtube.anyOf ? youtube.anyOf.find((one: { type?: string }) => one.type === 'object') : youtube;
+      expect(Object.keys(shape.properties).sort(), name).toEqual(['madeWithAi', 'videoTitle', 'visibility']);
+      expect(JSON.stringify(youtube), name).not.toContain('"madeForKids"');
+    }
+  });
+
+  it("saves YouTube's title, who can see it and made with AI; never erases the person's made for kids answer, not even with null", async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    expect(made.isError).toBe(false);
+    expect(made.text).toMatch(/^Saved the draft\. Nothing was scheduled\./);
+    const id = made.data.draft.id as string;
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+
+    await personAnswers(ada, id, { madeForKids: false });
+    const read = await tool(token, 'get_draft', { id });
+    expect(read.data.draft.youtube).toEqual({ videoTitle: 'Week 12', visibility: 'unlisted', madeForKids: false, madeWithAi: false });
+    // Only what it sends changes: the title and made with AI. Who can see it and the person's answer stay.
+    const changed = await tool(token, 'update_draft', { id, revision: read.data.draft.revision, youtube: { videoTitle: 'Week 13', madeWithAi: true } });
+    expect(changed.isError).toBe(false);
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 13', visibility: 'unlisted', madeForKids: false, madeWithAi: true } });
+
+    // null removes the assistant's choices; the person's answer stays, since only the person gives or takes it back.
+    const removed = await tool(token, 'update_draft', { id, revision: changed.data.draft.revision, youtube: null });
+    expect(removed.isError).toBe(false);
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { madeForKids: false } });
+    expect((await tool(token, 'get_draft', { id })).data.draft.youtube).toEqual({ videoTitle: null, visibility: null, madeForKids: false, madeWithAi: false });
+  });
+
+  it('never lets an assistant answer made for kids: refused in words, and nothing saved', async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const refusedNew = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Week 12', visibility: 'public', madeForKids: false } });
+    expect(refusedNew).toMatchObject({
+      isError: true,
+      text: 'Only the person can answer whether a YouTube video is made for kids. Nothing was saved. Send `youtube` without `madeForKids`. The person answers it in Builtiz.',
+    });
+    expect(await handle.db.select().from(drafts)).toHaveLength(0);
+
+    const made = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Week 12', visibility: 'public' } });
+    const id = made.data.draft.id as string;
+    const revision = made.data.draft.revision as number;
+    const refusedChange = await tool(token, 'update_draft', { id, revision, youtube: { madeForKids: true } });
+    expect(refusedChange.isError).toBe(true);
+    expect(refusedChange.text).toContain('Only the person can answer whether a YouTube video is made for kids. Nothing was saved.');
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 12', visibility: 'public' } });
+    expect((await tool(token, 'get_draft', { id })).data.draft.revision).toBe(revision);
+  });
+
+  it('refuses YouTube details it cannot use, in words, and saves nothing', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    const everyone = await tool(token, 'create_draft', { text: 'Hi', youtube: { visibility: 'everyone' } });
+    expect(everyone).toMatchObject({ isError: true, text: 'Builtiz couldn\'t read who can see the YouTube video. Nothing was saved. Send `visibility` as `public`, `unlisted` or `private`.' });
+    const long = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'a'.repeat(101) } });
+    expect(long).toMatchObject({ isError: true, text: 'YouTube takes a title of up to 100 characters. Nothing was saved. Send a shorter `videoTitle`.' });
+    const arrows = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Faster <3' } });
+    expect(arrows).toMatchObject({ isError: true, text: "YouTube doesn't take < or > in a title. Nothing was saved. Send a `videoTitle` without them." });
+    const nul = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Week\u0000 12' } });
+    expect(nul).toMatchObject({ isError: true, text: "Builtiz couldn't read the YouTube title. Nothing was saved. Send `videoTitle` as plain text." });
+    const misnamed = await tool(token, 'create_draft', { text: 'Hi', youtube: { title: 'Week 12' } });
+    expect(misnamed).toMatchObject({ isError: true, text: "Builtiz couldn't read YouTube's choices. Nothing was saved. Send `youtube` with only `videoTitle`, `visibility` and `madeWithAi`." });
+    expect(await handle.db.select().from(drafts)).toHaveLength(0);
+  });
+
+  it('says in get_draft what a YouTube post still needs, and whose step each is', async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel] });
+    const id = made.data.draft.id as string;
+    const bare = await tool(token, 'get_draft', { id });
+    expect(bare.text.split('\n')[0]).toBe(
+      'Here is the draft. YouTube still needs a title for the video and who can see it. Send them in `youtube` with update_draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.',
+    );
+    expect(bare.data.draft.youtube).toBeNull();
+
+    await tool(token, 'update_draft', { id, revision: bare.data.draft.revision, youtube: { videoTitle: 'Week 12', visibility: 'public' } });
+    const titled = await tool(token, 'get_draft', { id });
+    expect(titled.text.split('\n')[0]).toBe('Here is the draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.');
+    expect(titled.data.draft.youtube).toEqual({ videoTitle: 'Week 12', visibility: 'public', madeForKids: null, madeWithAi: false });
+
+    await personAddsVideo(ada, id);
+    const filmed = await tool(token, 'get_draft', { id });
+    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
+
+    await personAnswers(ada, id, { madeForKids: false });
+    const ready = await tool(token, 'get_draft', { id });
+    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Nothing was changed.');
+
+    // A draft with no YouTube account and no YouTube details says nothing about YouTube; an empty `youtube` adds none.
+    const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
+    await tool(token, 'update_draft', { id: plain.data.draft.id, revision: plain.data.draft.revision, youtube: {} });
+    expect((await tool(token, 'get_draft', { id: plain.data.draft.id })).text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
+  });
+
+  it('refuses schedule_post and post_now on YouTube without the video or the made for kids answer: nothing is written', async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    const id = made.data.draft.id as string;
+    const link = `http://builtiz.test/drafts/${id}`;
+    const nothingWritten = async () => {
+      expect(await handle.db.select().from(posts)).toHaveLength(0);
+      expect((await handle.db.select().from(assistantActions)).filter((row) => row.outcome === 'scheduled' || row.outcome === 'posting_soon')).toHaveLength(0);
+      expect(await handle.db.select().from(undoLinks)).toHaveLength(0);
+    };
+
+    const noVideo = await tool(token, 'schedule_post', { draftId: id, revision: made.data.draft.revision, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(noVideo).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was scheduled. Only the person can add it, in Builtiz: ${link}` });
+    const noVideoNow = await tool(token, 'post_now', { draftId: id, revision: made.data.draft.revision, socialAccountIds: [channel] });
+    expect(noVideoNow).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was posted. Only the person can add it, in Builtiz: ${link}` });
+    await nothingWritten();
+
+    const revision = await personAddsVideo(ada, id);
+    const noAnswer = await tool(token, 'schedule_post', { draftId: id, revision, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(noAnswer).toMatchObject({ isError: true, text: `YouTube asks whether the video is made for kids. Nothing was scheduled. Only the person can answer it, in Builtiz: ${link}` });
+    const noAnswerNow = await tool(token, 'post_now', { draftId: id, revision, socialAccountIds: [channel] });
+    expect(noAnswerNow).toMatchObject({ isError: true, text: `YouTube asks whether the video is made for kids. Nothing was posted. Only the person can answer it, in Builtiz: ${link}` });
+    await nothingWritten();
+
+    // Without a title, the assistant is told to send one.
+    const untitled = await tool(token, 'update_draft', { id, revision, youtube: null });
+    const noTitle = await tool(token, 'schedule_post', { draftId: id, revision: untitled.data.draft.revision, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(noTitle).toMatchObject({ isError: true, text: 'YouTube needs a title for the video. Nothing was scheduled. Send `videoTitle` and `visibility` in `youtube` with update_draft, and show the person the new revision.' });
+    await nothingWritten();
+
+    // Once the person answers, it schedules, and the post carries the person's answer.
+    await tool(token, 'update_draft', { id, revision: untitled.data.draft.revision, youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    const answered = await personAnswers(ada, id, { madeForKids: true });
+    const scheduled = await tool(token, 'schedule_post', { draftId: id, revision: answered, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(scheduled.isError).toBe(false);
+    const [post] = await handle.db.select().from(posts);
+    expect(post!.networkDetails).toEqual({ videoTitle: 'Week 12', visibility: 'unlisted', madeForKids: true, madeWithAi: false });
+  });
+
+  it("previews YouTube's description: 5,000 characters, also 5,000 bytes, no < or >, and says the post also needs a video and a title", async () => {
+    const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
+    const youtube = short.data.networks.find((one: { network: string }) => one.network === 'YouTube');
+    expect(youtube).toMatchObject({ fits: true, characters: 24, limit: 5000, alsoNeeds: 'A YouTube post also needs a video, which only the person can add in Builtiz, and a title.' });
+    // Each € is 1 character and 3 bytes: under 5,000 characters, over 5,000 bytes.
+    const euros = await tool(undefined, 'preview_post', { text: '€'.repeat(2_000) });
+    const heavy = euros.data.networks.find((one: { network: string }) => one.network === 'YouTube');
+    expect(heavy).toMatchObject({ fits: false, characters: 2000, limit: 5000 });
+    expect(Array.from(heavy.cutAfter as string).length).toBe(40);
+    expect(euros.text).toContain('too long for');
+    expect(euros.text).toMatch(/too long for [^.]*YouTube/);
+    const arrows = await tool(undefined, 'preview_post', { text: 'Faster builds <3' });
+    const refused = arrows.data.networks.find((one: { network: string }) => one.network === 'YouTube');
+    expect(refused).toMatchObject({ fits: false, notTaken: ['<'] });
+    expect(arrows.text).toContain("YouTube doesn't take < in a description. Remove it to post there.");
+    expect(arrows.text).not.toMatch(/^This post fits on every network/);
   });
 });

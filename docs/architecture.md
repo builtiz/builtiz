@@ -532,12 +532,12 @@ Built 4 Dec 2026 (the assistant slice, pull request 1 of 4: the sign-in base). A
 
 | MCP tool | Needs | Does |
 |---|---|---|
-| `preview_post` | Nothing | Per network: fits or not, characters used, the limit, the last words before the cut, links over the limit |
+| `preview_post` | Nothing | Per network: fits or not, characters used, the limit (and bytes where the network counts them: YouTube's 5,000), the last words before the cut, links over the limit, what the network does not take (`notTaken`, YouTube's < and >) and what the post also needs (`alsoNeeds`, YouTube's video and title) |
 | `find_mastodon_limit` | Nothing | A Mastodon address or its end in; that server's limit (`/api/v2/instance`, else `/api/v1/instance`; a v1 answer without a limit gives Mastodon's own 500, said as such; only an object that names its server or version counts, so a site that is not Mastodon is never shown as one), read through `guardedHttp` (5 s for both addresses together, 300 KB). The host parser `mastodonHost` is in `@builtiz/contracts`, shared with the page. Each answer is kept for 10 minutes in the API's memory (a server that did not answer, for 1 minute); two calls for one host share one lookup; at most 10 lookups run at once, 2 per caller, so the tool cannot make Builtiz call one host over and over. The reader is `apps/api/src/mastodon-limits.ts`, shared with the public page's lookup |
 | `list_social_accounts` | A connected assistant | The account's social accounts, each with `mayPost` (allowed and not Drafts only) |
 | `list_drafts`, `get_draft` | A connected assistant | As the drafts routes, with a link to each |
-| `create_draft` | A connected assistant | A draft with its words, each network's own words, social accounts and proposed time, marked as the assistant's; the repeat check below. Refused while 100 drafts already wait in Approvals (`WAITING_MAX`) |
-| `update_draft` | A connected assistant | Changes a draft at the revision read; words, time and social accounts in one transaction |
+| `create_draft` | A connected assistant | A draft with its words, each network's own words, social accounts and proposed time, marked as the assistant's, and YouTube's title, who can see it and made with AI (`youtube`, saved by the composer's own `saveDraftIn`; never made for kids or the video, which are the person's, refused in words); the repeat check below. Refused while 100 drafts already wait in Approvals (`WAITING_MAX`) |
+| `update_draft` | A connected assistant | Changes a draft at the revision read; words, time, social accounts and `youtube` in one transaction (`youtube` fields not sent stay; the person's made for kids answer always stays) |
 | `list_posts`, `get_post` | A connected assistant | As the posts routes |
 | `get_approve_link` | A connected assistant | `{APP_URL}/approvals` and how many drafts wait |
 | `schedule_post` | Posting allowed (scope `posts`) | A draft at the revision read, at a time 5 minutes to a year away, on its social accounts or those named; within 1 hour (`ASSISTANT_EMAIL_WITHIN_MINUTES`, by the database clock), with the email and its Undo as Post now (email notices on); destructive |
