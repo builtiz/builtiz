@@ -31,7 +31,7 @@ export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules
 export { X_FIRST_WEEK } from './x/rules.ts';
 export { isShort, YOUTUBE_SHORT_MAX_MS, YOUTUBE_TITLE_MAX } from './youtube/rules.ts';
 export * from './youtube/details.ts';
-export { INSTAGRAM_RATIO, instagramHashtags, instagramMentions } from './instagram/rules.ts';
+export { INSTAGRAM_RATIO, instagramTags, instagramNames } from './instagram/rules.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
 export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
@@ -114,7 +114,7 @@ export function linksOver(network: PostNetwork, text: string): number {
  * The first count past the network's most besides characters and links (Instagram's #tags, then its @names), with
  * how many the text holds; null when every one fits.
  */
-export function tagsOver(network: PostNetwork, text: string): { kind: 'hashtags' | 'mentions'; max: number; count: number } | null {
+export function tagsOver(network: PostNetwork, text: string): { kind: 'tags' | 'names'; max: number; count: number } | null {
   for (const tag of RULES[network].tags ?? []) {
     const count = tag.count(text);
     if (count > tag.max) return { kind: tag.kind, max: tag.max, count };

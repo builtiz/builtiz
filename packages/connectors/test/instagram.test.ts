@@ -8,8 +8,8 @@ import {
   HttpFailure,
   imageProblems,
   instagramConnector,
-  instagramHashtags,
-  instagramMentions,
+  instagramTags,
+  instagramNames,
   instagramScheduleCheck,
   INSTAGRAM_DEFAULTS,
   overLimit,
@@ -42,14 +42,14 @@ describe('Instagram rules', () => {
   });
 
   it('counts hashtags and @mentions as Instagram does: the same one twice is twice, an email is no mention', () => {
-    expect(instagramHashtags('#a #b #a, and #c')).toBe(4);
-    expect(instagramHashtags('no tags, or a # alone, or issue#1')).toBe(0);
-    expect(instagramMentions('@maya and @sam.ships, mail me at a@b.dev')).toBe(2);
+    expect(instagramTags('#a #b #a, and #c')).toBe(4);
+    expect(instagramTags('no tags, or a # alone, or issue#1')).toBe(0);
+    expect(instagramNames('@maya and @sam.ships, mail me at a@b.dev')).toBe(2);
     const thirty = Array.from({ length: 30 }, (_, i) => `#t${i}`).join(' ');
     expect(tagsOver('instagram', thirty)).toBeNull();
-    expect(tagsOver('instagram', `${thirty} #one_more`)).toMatchObject({ kind: 'hashtags', max: 30, count: 31 });
+    expect(tagsOver('instagram', `${thirty} #one_more`)).toMatchObject({ kind: 'tags', max: 30, count: 31 });
     const mentions = Array.from({ length: 21 }, (_, i) => `@p${i}`).join(' ');
-    expect(tagsOver('instagram', mentions)).toMatchObject({ kind: 'mentions', max: 20, count: 21 });
+    expect(tagsOver('instagram', mentions)).toMatchObject({ kind: 'names', max: 20, count: 21 });
     // Networks without tag rules have nothing over.
     expect(tagsOver('bluesky', `${thirty} #one_more`)).toBeNull();
   });
@@ -430,6 +430,35 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
     await expect(connector.findPost(ctx, { postKey: key!, text: 'x', sentAfter })).rejects.toThrow(/more than one/);
     clock += 11 * 60_000;
     expect(await connector.findPost({ ...ctx, now: () => new Date(clock) }, { postKey: key!, text: 'x', sentAfter })).toEqual({ externalId: key!.split(':')[0], url: 'https://www.instagram.com/sam.ships' });
+  });
+
+  it('a carousel is made on the images\' clock, even when the extras\' 30 seconds were spent while Meta fetched its items', async () => {
+    const connection = await connect();
+    const spent = new AbortController();
+    spent.abort();
+    const ready = await connector.prepare(ctxOf(connection), { text: 'slow items', media: [image('a'), image('b')] }, spent.signal, connector.newPostKey(), AbortSignal.timeout(10_000));
+    expect(ready).toMatchObject({ prepared: { images: 2 } });
+  });
+
+  it('never takes a post with other words for this one; a container still publishing is read again, then absent', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const sentAfter = new Date(Date.now() - 1_000);
+    stand.next('lost_reply');
+    const { key } = await send(connection, 'ours, not listed yet');
+    // Published, but not in the list yet; the person posted another image by hand since the post's time.
+    const ours = stand.posts.findIndex((post) => post.containerId === key!.split(':')[0]);
+    const [listedLater] = stand.posts.splice(ours, 1);
+    stand.postedByHand(MAYA, 'IMAGE', 1, 'a photo from the beach');
+    await expect(connector.findPost(ctx, { postKey: key!, text: 'x', sentAfter })).rejects.toThrow(/not in the list yet/);
+    stand.posts.push(listedLater!);
+    expect(await connector.findPost(ctx, { postKey: key!, text: 'x', sentAfter })).toMatchObject({ externalId: listedLater!.id });
+    // A container Meta is still publishing: read again for 2 minutes after the try, then absent.
+    const waiting = await prepare(connection, 'still publishing');
+    stand.containers.get(waiting.postKey!.split(':')[0]!)!.status = 'IN_PROGRESS';
+    await expect(connector.findPost(ctx, { postKey: waiting.postKey!, text: 'x', sentAfter, triedAt: new Date(clock) })).rejects.toThrow(/read again/);
+    clock += 3 * 60_000;
+    expect(await connector.findPost({ ...ctx, now: () => new Date(clock) }, { postKey: waiting.postKey!, text: 'x', sentAfter })).toBe('absent');
   });
 
   it('a container Meta no longer has is read again later, never called absent', async () => {

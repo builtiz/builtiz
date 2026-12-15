@@ -411,6 +411,10 @@ describe('making an image fit', () => {
     // A wide banner, 3:1: bars above and below to 1.91:1; its longest side stays.
     const wide = await fitImage({ bytes: await make(1200, 400), contentType: 'image/jpeg', width: 1200, height: 400 }, rules.maxBytes, rules.fit);
     expect(wide).toMatchObject({ width: 1200, height: Math.ceil(1200 / 1.91) });
+    // Exactly 1.91:1 in its stored size, just past it once resized to 1200 (628.3 rounds to 628): bars, never a shape
+    // Instagram refuses.
+    const edge = await fitImage({ bytes: await make(1910, 1000), contentType: 'image/jpeg', width: 1910, height: 1000 }, rules.maxBytes, { ...rules.fit!, maxSide: 1200 });
+    expect(edge!.width / edge!.height).toBeLessThanOrEqual(1.91);
     // A square within the size and shape goes as it is.
     const square = { bytes: await make(1000, 1000), contentType: 'image/jpeg', width: 1000, height: 1000 };
     expect(await fitImage(square, rules.maxBytes, rules.fit)).toBe(square);

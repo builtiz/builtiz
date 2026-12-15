@@ -20,8 +20,8 @@ import { threadsCount } from '../threads/rules.ts';
  * - **Posts a day:** Meta's pages say 100 and 50; Builtiz counts 50 in 24 hours until the account's own limit is read.
  */
 export const INSTAGRAM_TEXT_MAX = 2_200;
-export const INSTAGRAM_HASHTAGS_MAX = 30;
-export const INSTAGRAM_MENTIONS_MAX = 20;
+export const INSTAGRAM_TAGS_MAX = 30;
+export const INSTAGRAM_NAMES_MAX = 20;
 /** Builtiz's own cap until the live check proves Meta's 20. */
 export const INSTAGRAM_CAROUSEL_MAX = 10;
 /** "Maximum 2200 characters": the caption, counted as Threads counts (see above). */
@@ -38,14 +38,14 @@ const MENTION = /(^|[^\p{L}\p{N}_.@/])@([A-Za-z0-9._]{1,30})/gu;
 const withoutLinks = (text: string) => text.replace(/\bhttps?:\/\/[^\s<>"]+/gi, ' ');
 
 /** The #tags in a caption, as Instagram's 30 may count them. */
-export function instagramHashtags(text: string): number {
+export function instagramTags(text: string): number {
   // Every one counts, a repeat too: Meta's page says "30 hashtags" without saying whether a repeat counts, so Builtiz
   // never counts fewer than Instagram might and a post it takes is never refused for its tags.
   return Array.from(withoutLinks(text).matchAll(HASHTAG)).length;
 }
 
 /** The @names in a caption, every one counted, as the hashtags. */
-export function instagramMentions(text: string): number {
+export function instagramNames(text: string): number {
   return Array.from(withoutLinks(text).matchAll(MENTION)).filter((found) => found[2]!.replace(/\.+$/, '') !== '').length;
 }
 
@@ -59,8 +59,8 @@ export const INSTAGRAM_RULES: NetworkRules = {
     countNote: { words: 'On Instagram, Builtiz counts an emoji as more than 1 character, to stay under its limit.', when: (text) => /[\p{Emoji_Presentation}\p{Regional_Indicator}⃣️]/u.test(text) },
   },
   tags: [
-    { kind: 'hashtags', max: INSTAGRAM_HASHTAGS_MAX, count: instagramHashtags },
-    { kind: 'mentions', max: INSTAGRAM_MENTIONS_MAX, count: instagramMentions },
+    { kind: 'tags', max: INSTAGRAM_TAGS_MAX, count: instagramTags },
+    { kind: 'names', max: INSTAGRAM_NAMES_MAX, count: instagramNames },
   ],
   // JPEG only, 8 MB, 4:5 to 1.91:1, alt text up to 1,000. A photo of another type, wider than 1440 px or of another
   // shape is fitted on the worker and the media host the same way: a JPEG within 1440 px, with white bars to the

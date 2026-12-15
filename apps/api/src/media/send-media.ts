@@ -144,13 +144,17 @@ async function shrink(image: FittedImage, maxBytes: number, maxSide?: number, ra
     if (step.side !== null) pipeline = pipeline.resize({ width: step.side, height: step.side, fit: 'inside', withoutEnlargement: true });
     // A shape the network does not take gets white bars to the nearest one it does (Instagram): the whole picture
     // stays, nothing is cut off. The bars go on the shorter sides, so the longest side never grows.
-    if (outsideRatio(image.width, image.height, ratio)) {
+    // Asked of the resized picture, not the stored one: rounding can carry a picture at the edge (1.91:1) just past it.
+    if (ratio) {
       const sized = await pipeline.flatten({ background: '#ffffff' }).raw().toBuffer({ resolveWithObject: true });
       const { width, height } = sized.info;
-      const wide = width / height > ratio!.max;
-      const across = wide ? 0 : Math.max(0, Math.ceil(height * ratio!.min) - width);
-      const down = wide ? Math.max(0, Math.ceil(width / ratio!.max) - height) : 0;
-      pipeline = sharp(sized.data, { raw: sized.info }).extend({ left: Math.floor(across / 2), right: Math.ceil(across / 2), top: Math.floor(down / 2), bottom: Math.ceil(down / 2), background: '#ffffff' });
+      pipeline = sharp(sized.data, { raw: sized.info });
+      if (outsideRatio(width, height, ratio)) {
+        const wide = width / height > ratio.max;
+        const across = wide ? 0 : Math.max(0, Math.ceil(height * ratio.min) - width);
+        const down = wide ? Math.max(0, Math.ceil(width / ratio.max) - height) : 0;
+        pipeline = pipeline.extend({ left: Math.floor(across / 2), right: Math.ceil(across / 2), top: Math.floor(down / 2), bottom: Math.ceil(down / 2), background: '#ffffff' });
+      }
     }
     // The plain encoder, not the slower one the stored file was made with: this runs while a post waits to go out
     // (measured 13 Dec 2026 on a laptop: four 12-megapixel pictures full of detail took 66 seconds with it, and 4

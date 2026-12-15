@@ -1,2 +1,2 @@
 export { classifyInstagramAnswer, instagramConnector, instagramScheduleCheck, scrubInstagram, INSTAGRAM_DEFAULTS, INSTAGRAM_GRAPH_VERSION, INSTAGRAM_PERMISSIONS, type InstagramConfig } from './connector.js';
-export { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_HASHTAGS_MAX, INSTAGRAM_MENTIONS_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_RULES, INSTAGRAM_TEXT_MAX, INSTAGRAM_VIDEO, instagramCount, instagramHashtags, instagramMentions } from './rules.js';
+export { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_TAGS_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_RULES, INSTAGRAM_TEXT_MAX, INSTAGRAM_VIDEO, instagramCount, instagramTags, instagramNames } from './rules.js';

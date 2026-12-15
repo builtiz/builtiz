@@ -211,8 +211,9 @@ export function refuseText(text: string, network: PostNetwork = 'test', textMax?
   const tags = tagsOver(network, text);
   if (tags) {
     const extra = tags.count - tags.max;
-    const what = tags.kind === 'hashtags' ? (extra === 1 ? 'hashtag' : 'hashtags') : extra === 1 ? '@mention' : '@mentions';
-    return `Remove ${extra} ${what} to post this on ${RULES[network].name}.`;
+    const on = RULES[network].name;
+    if (tags.kind === 'tags') return extra === 1 ? `Remove 1 tag to post this on ${on}.` : `Remove ${extra} tags to post this on ${on}.`;
+    return extra === 1 ? `Remove 1 @name to post this on ${on}.` : `Remove ${extra} @names to post this on ${on}.`;
   }
   const over = overLimit(network, text, textMax, formatted);
   if (over > 0 && network === 'test') return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;

@@ -138,7 +138,7 @@ describe('connecting on the network\'s own page', () => {
     expect(readReturn('?network=instagram&problem=no_professional_account')).toEqual({ kind: 'refused', network: 'instagram', problem: 'no_professional_account' });
     expect(readReturn('?network=instagram&problem=several_accounts')).toEqual({ kind: 'refused', network: 'instagram', problem: 'several_accounts' });
     expect(refusedBackWords('instagram', 'no_professional_account')).toEqual({
-      words: "Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. Switch your account in Instagram's settings, under Account type and tools, then try again.",
+      words: "Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In Instagram's settings, choose \"Account type and tools\" to switch, then try again.",
       tryAgain: true,
     });
     expect(refusedBackWords('instagram', 'several_accounts')).toEqual({ words: 'You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.', tryAgain: true });

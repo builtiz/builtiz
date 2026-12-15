@@ -61,7 +61,7 @@ export function privateOnlyNote(network: PostNetwork): string {
  * Said under the networks to connect while Instagram is among them: it posts only from a professional account, and
  * Meta's page asks for a business portfolio first, which surprises a person who has never had one.
  */
-export const INSTAGRAM_NOTE = "Instagram posts only from business and creator accounts. Switching is free in the Instagram app, under Settings, then Account type and tools. On Meta's page, pick your business portfolio, then your account.";
+export const INSTAGRAM_NOTE = "Instagram posts only from business and creator accounts. Switching is free in the Instagram app, under Settings, then \"Account type and tools\". On Meta's page, pick your business portfolio, then your account.";
 
 /** A network's connect button, by what it adds: the first account, another account, or another place (a Discord channel). */
 export function connectButtonName(network: PostNetwork, hasOne: boolean): string {
@@ -167,7 +167,7 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
     case 'limited':
       return { words: `${name} asked Builtiz to wait. Nothing was connected. Try again in ${RULES[network].signInWaitMinutes ?? 10} minutes.`, tryAgain: false };
     case 'no_professional_account':
-      return { words: `${name} didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. Switch your account in ${possessive(name)} settings, under Account type and tools, then try again.`, tryAgain: true };
+      return { words: `${name} didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In ${possessive(name)} settings, choose \"Account type and tools\" to switch, then try again.`, tryAgain: true };
     case 'several_accounts':
       return { words: `You shared more than one ${name} account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`, tryAgain: true };
     case 'needs_plan':

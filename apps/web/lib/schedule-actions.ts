@@ -78,8 +78,9 @@ export function refuseText(text: string, network: PostNetwork = 'test', images =
   const tags = tagsOver(network, text);
   if (tags) {
     const extra = tags.count - tags.max;
-    const what = tags.kind === 'hashtags' ? (extra === 1 ? 'hashtag' : 'hashtags') : extra === 1 ? '@mention' : '@mentions';
-    return `Remove ${extra} ${what} to post this on ${RULES[network].name}.`;
+    const on = RULES[network].name;
+    if (tags.kind === 'tags') return extra === 1 ? `Remove 1 tag to post this on ${on}.` : `Remove ${extra} tags to post this on ${on}.`;
+    return extra === 1 ? `Remove 1 @name to post this on ${on}.` : `Remove ${extra} @names to post this on ${on}.`;
   }
   const over = overLimit(network, text, undefined, formatted);
   if (over <= 0) return null;
@@ -333,8 +334,9 @@ function leftReason(account: TargetAccount, draft: FitDraft, named = false): str
   }
   const tags = tagsOver(account.network, words);
   if (tags) {
-    const what = tags.kind === 'hashtags' ? 'hashtags' : '@mentions';
-    return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${tags.max} ${what}, and this has ${tags.count}, so this will not post there.`;
+    const who = named ? `${shownName(account)} on ${name}` : name;
+    if (tags.kind === 'tags') return `${who} takes at most ${tags.max} tags, and this has ${tags.count}, so this will not post there.`;
+    return `${who} takes at most ${tags.max} @names, and this has ${tags.count}, so this will not post there.`;
   }
   const over = overLimit(account.network, words, account.textMax, formattedFor(account.network, draft));
   // The words fit: the images are asked next, by the rules the API reads.

@@ -68,12 +68,12 @@ describe('the Instagram gate (INSTAGRAM_OFFERED)', () => {
 });
 
 describe('the words Instagram refuses before Schedule', () => {
-  it('more than 30 hashtags or 20 @mentions, with a sentence that says how many to remove', () => {
+  it('more than 30 tags or 20 @names, with a sentence that says how many to remove', () => {
     const tags = (count: number, mark = '#') => Array.from({ length: count }, (_, i) => `${mark}t${i}`).join(' ');
     expect(refuseText(tags(30), 'instagram')).toBeUndefined();
-    expect(refuseText(tags(31), 'instagram')).toBe('Remove 1 hashtag to post this on Instagram.');
-    expect(refuseText(tags(33), 'instagram')).toBe('Remove 3 hashtags to post this on Instagram.');
-    expect(refuseText(tags(22, '@'), 'instagram')).toBe('Remove 2 @mentions to post this on Instagram.');
+    expect(refuseText(tags(31), 'instagram')).toBe('Remove 1 tag to post this on Instagram.');
+    expect(refuseText(tags(33), 'instagram')).toBe('Remove 3 tags to post this on Instagram.');
+    expect(refuseText(tags(22, '@'), 'instagram')).toBe('Remove 2 @names to post this on Instagram.');
     // Other networks count no tags.
     expect(refuseText(tags(31), 'linkedin')).toBeUndefined();
     expect(refuseText('a'.repeat(2201), 'instagram')).toBe('Cut 1 character to post this on Instagram.');

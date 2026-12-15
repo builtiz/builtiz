@@ -113,7 +113,7 @@ export interface NetworkRules {
    * Counts the network caps in the words besides characters and links (Instagram: 30 #tags and 20 @names), each with
    * its own count. A post over one is left out before Schedule, as for too many links.
    */
-  tags?: ReadonlyArray<{ kind: 'hashtags' | 'mentions'; max: number; count: (text: string) => number }>;
+  tags?: ReadonlyArray<{ kind: 'tags' | 'names'; max: number; count: (text: string) => number }>;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */

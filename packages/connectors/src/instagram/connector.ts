@@ -463,7 +463,8 @@ export function instagramConnector(config: InstagramConfig): Connector {
         if (read.startsWith('ERROR ')) return { kind: 'rejected', problem: 'image_refused', detail: `image ${at + 1}: the container failed: ${read.slice(6)}` };
         return { kind: 'not_sent', detail: `image ${at + 1}: ${read}` };
       }
-      const made = await make(ctx, { media_type: 'CAROUSEL', children: ids.join(','), ...caption }, signal);
+      // On the images' clock, as its items: the extras' 30 seconds may be spent by the time Meta finished them.
+      const made = await make(ctx, { media_type: 'CAROUSEL', children: ids.join(','), ...caption }, clock);
       if (!('id' in made)) return made.kind === 'auth' ? { prepared: carry(made, token) } : made;
       return { prepared: { containerId: made.id, video: false, images: media.length }, postKey: keyOf(made.id, content.text, media) };
     },
@@ -539,11 +540,12 @@ export function instagramConnector(config: InstagramConfig): Connector {
         throw new Error(`the container could not be read: ${read.detail}`);
       }
       if (read.status === 'GONE') throw new Error('the container is no longer at Instagram');
-      // Not published. A publish whose answer was lost may still be running at Meta: read again for 2 minutes after the
-      // last try before "absent".
+      // Not published. A publish whose answer was lost may still be running at Meta (FINISHED, or IN_PROGRESS, which
+      // Meta calls "still in the publishing process"): read again for 2 minutes after the last try before "absent".
       if (read.status !== 'PUBLISHED') {
         const since = Math.max(sentAfter.getTime(), triedAt?.getTime() ?? 0);
-        if (read.status === 'FINISHED' && ctx.now().getTime() - since < 2 * 60_000) throw new Error('the container is not published yet; read again');
+        const mayStillPublish = read.status === 'FINISHED' || read.status === 'IN_PROGRESS';
+        if (mayStillPublish && ctx.now().getTime() - since < 2 * 60_000) throw new Error('the container is not published yet; read again');
         return 'absent';
       }
       // Published. The status names no post, so the post is found among the account's newest: of the right kind, made at
@@ -566,10 +568,12 @@ export function instagramConnector(config: InstagramConfig): Connector {
         const children = (post.children as { data?: unknown[] } | undefined)?.data;
         return !Array.isArray(children) || children.length === container.images;
       });
-      // Its words tell it apart from posts made around it (the key holds their mark); where Instagram changed or dropped
-      // the caption, a post is this one only when it is the only one of its kind and time.
+      // Its words tell it apart from posts made around it (the key holds their mark). A post with no caption (Instagram
+      // dropped it, or the post had no words) is this one only when it is the only one of its kind and time; a post with
+      // other words is someone else's, so this one is not listed yet.
       const worded = matches.filter((post) => typeof post.caption === 'string' && markOf(post.caption) === container.words);
-      const found = worded.length > 0 ? worded : matches;
+      const uncaptioned = matches.filter((post) => typeof post.caption !== 'string' || post.caption === '');
+      const found = worded.length > 0 ? worded : uncaptioned;
       if (found.length === 1) {
         const match = found[0]!;
         const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
