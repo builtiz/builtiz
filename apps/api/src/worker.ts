@@ -165,7 +165,7 @@ async function main(): Promise<void> {
     if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
     // What Builtiz keeps of a YouTube channel, not read again for 30 days (`profileDays`): its name and picture, and for
     // an account no longer connected (disconnected, or removed at Google) its sign-in and ID too.
-    const forgotten = await forgetOldProfiles(db);
+    const forgotten = await forgetOldProfiles(db, networks);
     if (forgotten > 0) console.log(`[worker] social accounts whose details were past their days, forgotten: ${forgotten}`);
     // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
     const lapsed = await endLapsedSignIns(db, networks);

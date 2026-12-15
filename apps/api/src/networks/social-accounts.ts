@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
 import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
@@ -207,9 +207,10 @@ export async function saveConnection(
   // A network whose account ID Builtiz keeps only as a one-way code once it forgets the account (YouTube): connecting the
   // same account again finds it by that code, as an account the network moved, so its waiting posts are found again.
   const forgets = networks.connectors[network].rules.profileDays !== undefined;
-  const forgotten = forgets ? forgottenId(accountId, account.networkAccountId) : undefined;
+  const forgotten = forgets ? await findForgotten(db, keys, accountId, network, account.networkAccountId) : undefined;
   const movedFrom = connection.movedFrom ?? forgotten;
-  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId && reconnecting.networkAccountId !== forgotten) {
+  const isForgotten = reconnecting !== undefined && forgets && isForgottenAs(keys, accountId, account.networkAccountId, reconnecting.networkAccountId);
+  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId && !isForgotten) {
     await keepOtherSignIn(db, networks, accountId, network, connection);
     return { kind: 'refused', problem: 'other_account' };
   }
@@ -394,7 +395,7 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
     // A network that lets Builtiz keep the account's details only while it may read them (YouTube): deleted at once,
     // the ID too, kept only as a one-way code, so connecting the same channel again finds the posts that wait for it.
     if (networks.connectors[row.network].rules.profileDays !== undefined) {
-      const kept = row.networkAccountId.startsWith(FORGOTTEN) ? row.networkAccountId : forgottenId(row.accountId, row.networkAccountId);
+      const kept = row.networkAccountId.startsWith(FORGOTTEN) ? row.networkAccountId : codeFor(networks.keys, row.accountId, row.networkAccountId);
       await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, id));
     }
     const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
@@ -835,41 +836,65 @@ const PROFILE_DAYS = (Object.keys(RULES) as Array<keyof typeof RULES>).flatMap((
   return days === undefined ? [] : [{ network: name as Network, days }];
 });
 
-/** How a forgotten account's ID is kept: a one-way code of it, never the ID. */
+/** How a forgotten account's ID is kept: a code of it that only Builtiz's keys can make, never the ID. */
 const FORGOTTEN = 'forgotten:';
+const FORGOTTEN_PURPOSE = 'forgotten social account';
 
 /**
  * The code an account's ID is kept as once Builtiz forgets the account (YouTube, Developer Policies III.D.2 and
- * III.E.4): a SHA-256 of the Builtiz account and the network's ID, which only connecting the same account again matches.
- * `forgetOldProfiles` writes the same in SQL; a test connects again after each.
+ * III.E.4): a mark of the Builtiz account and the network's ID made with `TOKEN_KEYS` (HMAC, a key of its own for this
+ * purpose). A network's IDs are often public (a YouTube channel's is), so a plain hash could be matched by anyone holding
+ * the table; this one only by Builtiz, when the same account connects again.
  */
-export function forgottenId(accountId: string, networkAccountId: string): string {
-  return `${FORGOTTEN}${createHash('sha256').update(`${accountId}:${networkAccountId}`).digest('hex')}`;
+export function forgottenId(keys: TokenKeys, accountId: string, networkAccountId: string): string {
+  return `${FORGOTTEN}${keys.sign(FORGOTTEN_PURPOSE, `${accountId}:${networkAccountId}`)}`;
+}
+
+/** The code to keep: with no keys (social accounts turned off) one nothing can match, so nothing of the ID is kept. */
+function codeFor(keys: TokenKeys | undefined, accountId: string, networkAccountId: string): string {
+  return keys ? forgottenId(keys, accountId, networkAccountId) : `${FORGOTTEN}${randomUUID()}`;
+}
+
+/** Whether a kept ID is the code of this network ID, made by any key still held (so a new key never loses a channel). */
+function isForgottenAs(keys: TokenKeys, accountId: string, networkAccountId: string, kept: string): boolean {
+  return kept.startsWith(FORGOTTEN) && keys.verify(FORGOTTEN_PURPOSE, `${accountId}:${networkAccountId}`, kept.slice(FORGOTTEN.length));
+}
+
+/** The account's forgotten account on this network whose code is this network ID's, if there is one. */
+async function findForgotten(db: Database, keys: TokenKeys, accountId: string, network: Network, networkAccountId: string): Promise<string | undefined> {
+  const kept = await db
+    .select({ id: socialAccounts.networkAccountId })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), sql`${socialAccounts.networkAccountId} like ${`${FORGOTTEN}%`}`));
+  return kept.find((one) => isForgottenAs(keys, accountId, networkAccountId, one.id))?.id;
 }
 
 /**
  * Forgets what Builtiz keeps from a network that limits it (YouTube: 30 days, Developer Policies III.E.4) once it was
  * not read again in that time. A connected account loses only its name, handle and picture: it still posts, and its
  * next renewal reads them again. An account that is not connected (disconnected, or its sign-in removed at the network,
- * III.D.2: within 30 days, found at its renewal) also loses its sign-in and its ID, kept only as a one-way code, so
- * connecting it again still finds its posts. Answers how many accounts it changed.
+ * III.D.2: within 30 days, found at its renewal) also loses its sign-in and its ID, kept only as a code
+ * (`forgottenId`), so connecting it again still finds its posts. Answers how many accounts it changed.
  */
-export async function forgetOldProfiles(db: Database): Promise<number> {
+export async function forgetOldProfiles(db: Database, networks: Pick<Networks, 'keys'>): Promise<number> {
   let cleared = 0;
   for (const { network, days } of PROFILE_DAYS) {
     cleared += await inTransaction(db, async ({ db: tx }) => {
-      // The account's row, then its sign-in: the order everywhere.
+      // The accounts' rows, locked, then their sign-ins: the order everywhere.
       const rows = (await tx.execute(sql`
-        update social_accounts s set name = '', handle = '', avatar_url = null,
-          network_account_id = case when s.status <> 'connected' and s.network_account_id not like ${`${FORGOTTEN}%`}
-            then ${FORGOTTEN} || encode(sha256(convert_to(s.account_id::text || ':' || s.network_account_id, 'UTF8')), 'hex')
-            else s.network_account_id end
+        select s.id, s.account_id, s.network_account_id, s.status from social_accounts s
         where s.network = ${network}
           and s.profile_read_at < now() - make_interval(days => ${days})
           and (s.name <> '' or s.handle <> '' or s.avatar_url is not null
             or (s.status <> 'connected' and (s.network_account_id not like ${`${FORGOTTEN}%`}
               or exists (select 1 from social_account_secrets k where k.social_account_id = s.id))))
-        returning s.id, s.status`)).rows as Array<{ id: string; status: string }>;
+        order by s.id
+        for update of s`)).rows as Array<{ id: string; account_id: string; network_account_id: string; status: string }>;
+      for (const one of rows) {
+        const ended = one.status !== 'connected';
+        const kept = ended && !one.network_account_id.startsWith(FORGOTTEN) ? codeFor(networks.keys, one.account_id, one.network_account_id) : one.network_account_id;
+        await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, one.id));
+      }
       const ended = rows.filter((one) => one.status !== 'connected').map((one) => one.id);
       if (ended.length > 0) await tx.delete(socialAccountSecrets).where(inArray(socialAccountSecrets.socialAccountId, ended));
       return rows.length;
