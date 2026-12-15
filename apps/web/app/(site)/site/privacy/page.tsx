@@ -144,7 +144,7 @@ export default function PrivacyPage() {
                   <li>
                     Instagram: your Instagram username, name, picture and account ID. Also the ID of the business portfolio you picked on Meta's
                     page. And the sign-in Meta gives Builtiz when you allow it there. That sign-in lets Builtiz read those details and your posts,
-                    and post photos, carousels and Reels as you. Builtiz reads only your newest posts, to check that a post it
+                    and post photos, carousels and Reels as you. Builtiz sends Instagram only the images and videos you add to a post, with the images' descriptions. Builtiz reads only your newest posts, to check that a post it
                     sent arrived. Meta fetches the pictures of a post from Builtiz by a link that works only while Builtiz sends that post. Builtiz uploads a
                     Reel's video to Meta itself. The sign-in works until you remove Builtiz from your business portfolio. To do that, open Meta
                     Business, then "Integrations", then "Connected apps".
