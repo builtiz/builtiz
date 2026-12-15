@@ -109,7 +109,7 @@ export default function PrivacyPage() {
                   <li>
                     Mastodon: your Mastodon address, display name, picture and account ID. Also the sign-in Mastodon gives Builtiz when you allow it
                     there. That sign-in lets Builtiz read those details and your posts, post as you and upload images. Builtiz reads only your
-                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. To let you connect, Builtiz
+                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post, with their descriptions. To let you connect, Builtiz
                     registers itself as an app on Mastodon. It does so once for each part after the last @, such as mastodon.social. It does so
                     again when it needs a new permission. It keeps that app's details, which name Builtiz, not you.
                   </li>
@@ -446,7 +446,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-13"
+      effective="2026-12-14"
       summary={{
         title: 'In short',
         body: (
