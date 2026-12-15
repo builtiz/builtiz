@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { Button } from '@/components/ui/button';
-import { COUNTING_LINES, HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
+import { COUNTING_LINES, HOSTED_NETWORKS, PRIVACY_EMAIL, reviewLine, reviewNetworks } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-map';
 
@@ -56,6 +56,7 @@ export default function DataDeletionPage() {
       title: 'Remove Builtiz from a network',
       body: (
         <>
+          {reviewNetworks().length > 0 ? <P>{reviewNetworks().map(reviewLine).join(' ')}</P> : null}
           <P>Deleting your Builtiz data ends each network sign-in at Builtiz. To remove Builtiz on the network too:</P>
           <List>
             {bluesky ? <li>Bluesky: in Bluesky's settings, open "App passwords" and delete the one you made for Builtiz.</li> : null}
@@ -126,7 +127,7 @@ export default function DataDeletionPage() {
   return (
     <LegalPage
       title="Delete your Builtiz data"
-      effective="2026-12-14"
+      effective="2026-12-15"
       summary={{
         title: 'How to delete your data',
         body: (

@@ -45,7 +45,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
   // go-ahead: the network page, privacy lines and /networks row are connected pieces awaiting approval.
   tiktok: 'hidden',
-  // Built in #193; Meta is reviewing Builtiz's use of Instagram (App Review). Its page and the legal pages are public;
+  // Built in #193; Builtiz is getting ready to ask Meta for App Review (not submitted, 15 Dec 2026: `REVIEW_NOT_ASKED`).
+  // Its page and the legal pages are public, for Meta's reviewer;
   // only the founder's account can connect it (`INSTAGRAM_OFFERED=accounts`).
   instagram: 'review',
 };
@@ -82,10 +83,24 @@ export function reviewNetworks(): Network[] {
 /** Who reviews Builtiz for a network, where it is not the network itself: Google, for YouTube; Meta, for Instagram. */
 const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google', instagram: 'Meta' };
 
+/**
+ * A network in `review` whose review Builtiz has not asked for yet: its pages say Builtiz is getting ready to ask,
+ * never that the review is under way (Instagram: Meta's App Review is not submitted, 15 Dec 2026). Removed from here
+ * the day the request is sent.
+ */
+const REVIEW_NOT_ASKED: ReadonlySet<Network> = new Set(['instagram']);
+
 /** What a page says of a network in review, wherever it names one: never that it is open. */
 export function reviewLine(network: Network): string {
   const name = RULES[network].name;
-  return `${name} is in review. Builtiz is asking ${REVIEWED_BY[network] ?? name} to check how it uses ${name}. Until it approves, only Builtiz's test accounts can connect ${name}.`;
+  const by = REVIEWED_BY[network] ?? name;
+  if (REVIEW_NOT_ASKED.has(network)) return `${name} is not open yet. Builtiz is getting ready to ask ${by} to check how it uses ${name}. Until ${by} approves, only Builtiz's test accounts can connect ${name}.`;
+  return `${name} is in review. Builtiz is asking ${by} to check how it uses ${name}. Until it approves, only Builtiz's test accounts can connect ${name}.`;
+}
+
+/** The short label of a network in review, on /networks: "In review.", or "Not open yet." before the review is asked for. */
+export function reviewLabel(network: Network): string {
+  return REVIEW_NOT_ASKED.has(network) ? 'Not open yet.' : 'In review.';
 }
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the site's order. */

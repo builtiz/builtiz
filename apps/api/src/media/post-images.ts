@@ -1,9 +1,9 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { media, postMedia, posts, type Database } from '@builtiz/db';
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { TokenKeys } from '../networks/secrets.js';
 import { IMAGE_MAX_BYTES, oneAtATime } from './convert.js';
-import { fitImage, needsFitting } from './send-media.js';
+import { fitImage, needsFitting, shapedFor } from './send-media.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
@@ -46,6 +46,16 @@ export async function postImage(db: Database, storage: Storage | null, keys: Tok
   const rules = row ? (RULES as Record<string, (typeof RULES)[keyof typeof RULES] | undefined>)[row.network]?.images : undefined;
   if (!row || !rules?.byAddress || !row.storageKey || !row.etag || !row.contentType || row.bytes === null || !row.width || !row.height) return null;
   const { storageKey, etag, contentType, width, height } = row;
+  // A carousel's pictures at the first one's shape, as the worker checked them (send-media.ts, `imagesToSend`).
+  const shapes = rules.fit?.ratio
+    ? await db
+        .select({ width: media.width, height: media.height })
+        .from(postMedia)
+        .innerJoin(media, eq(media.id, postMedia.mediaId))
+        .where(and(eq(postMedia.postId, postId), eq(media.kind, 'image')))
+        .orderBy(asc(postMedia.position))
+    : [];
+  const shaped = shapedFor(rules, shapes.map((one) => ({ width: one.width ?? 0, height: one.height ?? 0 })));
   // A file over the cap is opened and fitted: one at a time in this process, as everywhere a picture is opened
   // (convert.ts), since a network fetches a carousel's images at once. A file within it is only read, never waits.
   const serve = async () => {
@@ -58,8 +68,8 @@ export async function postImage(db: Database, storage: Storage | null, keys: Tok
     }
     // Only the file that was checked: the same mark of its bytes and the same size.
     if (!stored || stored.object.etag !== etag || stored.body.length !== Number(row.bytes)) return null;
-    const fitted = await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes, rules.fit);
+    const fitted = await fitImage({ bytes: stored.body, contentType, width, height }, shaped.maxBytes, shaped.fit);
     return fitted ? { bytes: fitted.bytes, contentType: fitted.contentType } : null;
   };
-  return needsFitting({ contentType, width, height, bytes: Number(row.bytes) }, rules) ? oneAtATime(serve) : serve();
+  return needsFitting({ contentType, width, height, bytes: Number(row.bytes) }, shaped) ? oneAtATime(serve) : serve();
 }

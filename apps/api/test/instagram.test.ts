@@ -264,6 +264,21 @@ describe('Instagram, the whole send through the API', () => {
     expect([meta.width, meta.height]).toEqual([1152, 1440]);
   });
 
+  it("a carousel's pictures are all sent at the first one's shape, with white bars, since Meta cuts every item to it", async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(1000, 1000), await jpeg(900, 1600), await jpeg(1600, 900)]);
+    expect(await publishPost(deps, post.id)).toBe('posted');
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const shapes = await Promise.all(
+      post.files.map(async (file) => {
+        const meta = await sharp(Buffer.from(await (await fetch(networks.imageAddress!(post.id, file.id))).arrayBuffer())).metadata();
+        return [meta.width, meta.height];
+      }),
+    );
+    // The square goes as it is; the tall and the wide pictures are padded to squares, never cut.
+    expect(shapes).toEqual([[1000, 1000], [1440, 1440], [1440, 1440]]);
+  });
+
   it('a lost reply is settled as posted by the check, never sent twice', async () => {
     const row = await connected();
     const post = await postWith(row, [await jpeg(500, 500)]);

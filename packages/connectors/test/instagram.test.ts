@@ -9,6 +9,7 @@ import {
   imageProblems,
   instagramConnector,
   barsFor,
+  carouselRatio,
   INSTAGRAM_RATIO,
   instagramTags,
   instagramNames,
@@ -54,6 +55,21 @@ describe('Instagram rules', () => {
     // No shape rule, or no size known: no bars.
     expect(barsFor(1000, 2000, undefined)).toEqual({ across: 0, down: 0 });
     expect(barsFor(0, 0, INSTAGRAM_RATIO)).toEqual({ across: 0, down: 0 });
+  });
+
+  it("pads a carousel's pictures to the first one's shape, as Meta cuts them all to it; one picture keeps its own range", () => {
+    // One picture: Instagram's own range.
+    expect(carouselRatio([{ width: 900, height: 1600 }], INSTAGRAM_RATIO)).toEqual(INSTAGRAM_RATIO);
+    // A square first: every item to 1:1.
+    expect(carouselRatio([{ width: 1000, height: 1000 }, { width: 900, height: 1600 }], INSTAGRAM_RATIO)).toEqual({ min: 1, max: 1 });
+    // A first picture outside the range: its nearest edge, the shape it is sent at.
+    expect(carouselRatio([{ width: 900, height: 1600 }, { width: 1000, height: 1000 }], INSTAGRAM_RATIO)).toEqual({ min: 0.8, max: 0.8 });
+    expect(carouselRatio([{ width: 3000, height: 1000 }, { width: 1000, height: 1000 }], INSTAGRAM_RATIO)).toEqual({ min: 1.91, max: 1.91 });
+    // The second item, tall, gets bars left and right to the square; a wide one, above and below.
+    expect(barsFor(900, 1600, { min: 1, max: 1 })).toEqual({ across: 700, down: 0 });
+    expect(barsFor(1600, 900, { min: 1, max: 1 })).toEqual({ across: 0, down: 700 });
+    // No shape rule: none.
+    expect(carouselRatio([{ width: 1, height: 1 }, { width: 2, height: 1 }], undefined)).toBeUndefined();
   });
 
   it('counts hashtags and @mentions as Instagram does: the same one twice is twice, an email is no mention', () => {

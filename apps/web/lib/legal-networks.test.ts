@@ -46,6 +46,10 @@ describe('the legal pages and the networks people can connect', () => {
     expect(page('terms')).toContain("Instagram's Terms of Use");
   });
 
+  it('say on each legal page that a network in review is not open, with the line its own page shows (15 Dec 2026)', () => {
+    for (const name of ['privacy', 'terms', 'data-deletion']) expect(page(name), name).toContain('reviewNetworks().map(reviewLine)');
+  });
+
   it('cover Mastodon, live on the hosted copy since 28 Nov 2026', () => {
     expect(connectable).toContain('mastodon');
   });

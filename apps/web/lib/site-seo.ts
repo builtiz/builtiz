@@ -107,8 +107,8 @@ export const SITE_SEO = {
   },
   // In review (decision 1A): the title and description say so, so a search result never reads as open.
   '/networks/instagram': {
-    title: 'Instagram in Builtiz, in review',
-    description: 'How Builtiz posts your photos, carousels and Reels to Instagram. Meta is reviewing Builtiz, so Instagram is not open yet.',
+    title: 'Instagram in Builtiz, not open yet',
+    description: 'How Builtiz will post your photos, carousels and Reels to Instagram. Builtiz asks Meta to review it first, so Instagram is not open yet.',
   },
   '/networks/youtube': {
     title: 'YouTube in Builtiz, in review',

@@ -67,7 +67,7 @@ const IMAGES_NOT_CHECKED = (name: string) => `Builtiz has not yet posted an imag
 
 const number = (value: number) => value.toLocaleString('en-US');
 
-/** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
+/** Where Instagram folds a caption, from its rules: a page never says "about 0". */
 function instagramFold(): number {
   const fold = RULES.instagram.preview?.fold;
   if (!fold) throw new Error('Instagram has no fold in its rules: its page says where a caption folds.');
@@ -81,6 +81,7 @@ function instagramShapes(): string {
 }
 const INSTAGRAM_SHAPES = instagramShapes();
 
+/** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
 function linkedinFold(): number {
   const fold = RULES.linkedin.preview?.fold;
   if (!fold) throw new Error('LinkedIn has no fold in its rules: its page says where a post folds.');
@@ -469,7 +470,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-14',
   },
-  // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram, and it says so.
+  // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram; it says Builtiz has not asked yet.
   instagram: {
     slug: 'instagram',
     counts: `Photos, carousels and Reels, with a caption of ${number(instagram.text.max)} characters`,
@@ -485,6 +486,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts so that a caption it accepts is never too long there. Instagram shows about the first ${number(instagramFold())} characters before "more".`,
       `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
       `Instagram takes pictures from ${INSTAGRAM_SHAPES}. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.`,
+      "In a carousel, Instagram shows every picture at the first one's shape. Builtiz adds white bars to the others to match, so none is cut.",
       `A Reel is an MP4 or MOV video from ${INSTAGRAM_VIDEO.minDurationMs / 1000} seconds to ${INSTAGRAM_VIDEO.maxDurationMs / 60_000} minutes long, up to ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB.`,
       `Builtiz posts up to ${INSTAGRAM_POSTS_PER_DAY} times a day to one Instagram account, the lower of the limits Meta gives. It tells you before you schedule more.`,
     ],
@@ -505,7 +507,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       network: 'In Meta Business, open your business portfolio\'s settings, then "Integrations", then "Connected apps". Choose Builtiz and remove it.',
     },
     faq: [
-      { q: 'Can I connect Instagram in Builtiz now?', a: `Not yet. ${reviewLine('instagram')} This page says how it works once Meta approves.` },
+      { q: 'Can I connect Instagram in Builtiz now?', a: `Not yet. ${reviewLine('instagram')} This page says how it will work once Meta approves.` },
       {
         q: 'Can I post to a personal Instagram account?',
         a: 'No. Instagram lets apps post only to Business and Creator accounts. Switching is free, and you can switch back in the Instagram app.',
@@ -520,7 +522,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'Why does my picture have white bars?',
-        a: `Instagram takes pictures only from ${INSTAGRAM_SHAPES}. Builtiz fits a taller or wider picture inside white bars, never cutting it. The preview shows the bars first.`,
+        a: `Instagram takes pictures only from ${INSTAGRAM_SHAPES}. Builtiz fits a taller or wider picture inside white bars, never cutting it. In a carousel, it fits each picture to the first one's shape. The preview shows the bars first.`,
       },
     ],
     checkedOn: '2026-12-14',

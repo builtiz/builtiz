@@ -76,6 +76,19 @@ export function barsFor(width: number, height: number, ratio: { min: number; max
   return { across: 0, down: 0 };
 }
 
+/**
+ * The shapes a post's pictures are fitted to. One picture: the network's own range. A carousel on Instagram: every
+ * picture to the first one's shape (its nearest edge when it is outside the range), since Meta cuts every item of a
+ * carousel to the first one's shape. Padding to it keeps each picture whole. The send, the address Meta fetches from
+ * and the composer's preview all read it.
+ */
+export function carouselRatio(images: ReadonlyArray<{ width: number; height: number }>, ratio: { min: number; max: number } | undefined): { min: number; max: number } | undefined {
+  const first = images[0];
+  if (!ratio || images.length < 2 || !first || first.width <= 0 || first.height <= 0) return ratio;
+  const shape = Math.min(ratio.max, Math.max(ratio.min, first.width / first.height));
+  return { min: shape, max: shape };
+}
+
 export function isNetwork(value: unknown): value is Network {
   return typeof value === 'string' && (NETWORKS as readonly string[]).includes(value);
 }

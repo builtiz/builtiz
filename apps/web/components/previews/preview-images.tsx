@@ -1,15 +1,18 @@
 'use client';
 
 import type { AttachedMedia } from '@builtiz/contracts';
-import { barsFor } from '@builtiz/connectors/rules';
+import { barsFor, carouselRatio } from '@builtiz/connectors/rules';
 
 /**
  * A post's images (or its video) in a preview, under its words: one image whole, two side by side, three or more in a grid of four
  * with "+2" on the last for the rest. Each network's own crop and grid differ a little; the preview says it only
  * looks close. An image's description is its text for people who cannot see it, as on the network.
  */
-export function PreviewImages({ images, fit }: { images: readonly AttachedMedia[]; fit?: { min: number; max: number } | undefined }) {
+export function PreviewImages({ images, fit: range }: { images: readonly AttachedMedia[]; fit?: { min: number; max: number } | undefined }) {
   if (images.length === 0) return null;
+  // A carousel's pictures at the first one's shape (`carouselRatio`), as the send pads them.
+  const pictures = images.filter((image) => image.kind !== 'video');
+  const fit = carouselRatio(pictures, range);
   const shown = images.slice(0, 4);
   const more = images.length - shown.length;
   // A network that takes only some shapes (Instagram) gets white bars where the send adds them (`barsFor`).
@@ -49,13 +52,16 @@ export function PreviewImages({ images, fit }: { images: readonly AttachedMedia[
           </div>
         ))}
       </div>
-      {barred ? <p className="mt-1 text-xs text-muted-foreground">{FIT_NOTE}</p> : null}
+      {barred ? <p className="mt-1 text-xs text-muted-foreground">{pictures.length > 1 ? CAROUSEL_FIT_NOTE : FIT_NOTE}</p> : null}
     </>
   );
 }
 
 /** Instagram's note under a preview whose pictures get white bars. */
 export const FIT_NOTE = 'Instagram takes pictures from 4:5 tall to 1.91:1 wide, so white bars fill the rest.';
+
+/** The same note under a carousel: Instagram shows every picture at the first one's shape. */
+export const CAROUSEL_FIT_NOTE = "In a carousel, Instagram shows every picture at the first one's shape, so white bars fill the rest.";
 
 /** Whether the send pads this picture with white bars. */
 export function hasBars(image: Pick<AttachedMedia, 'width' | 'height'>, fit: { min: number; max: number }): boolean {

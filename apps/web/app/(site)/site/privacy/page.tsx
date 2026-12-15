@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
-import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
+import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL, reviewLine, reviewNetworks } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-map';
 
@@ -103,6 +103,8 @@ export default function PrivacyPage() {
           {bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube || instagram ? (
             <>
               <H3>The networks you connect</H3>
+              {/* A network in review is named here before it opens (decision 1A): each says so, never that it is open. */}
+              {reviewNetworks().length > 0 ? <P>{reviewNetworks().map(reviewLine).join(' ')}</P> : null}
               <List>
                 {bluesky ? (
                   <li>
