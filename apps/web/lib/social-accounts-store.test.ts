@@ -16,7 +16,7 @@ vi.mock('./current-account', () => ({ currentAccount: () => signedIn }));
 
 const store = await import('./social-accounts-store');
 const { postsSeen } = await import('./posts-seen');
-const { forgetFailedPictures, pictureFailed } = await import('./account-picture');
+const { forgetFailedPictures, pictureFailed, usablePicture } = await import('./account-picture');
 
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
@@ -293,6 +293,25 @@ describe('a picture that did not load', () => {
     const stop = await open(answerOf([account({ avatarUrl: OLD })]));
     pictureFailed('https://cdn.example.test/someone-else.png');
     expect(pictureReads).toHaveLength(0);
+    stop();
+  });
+
+  it('asks about a picture that failed before the list was read, once the list is here', async () => {
+    store.resetSocialAccountsStore();
+    const stop = store.subscribeForTest(() => undefined);
+    pictureFailed(OLD);
+    expect(pictureReads).toHaveLength(0);
+    calls.at(-1)!.answer(answerOf([account({ avatarUrl: OLD })]));
+    await tick();
+    expect(pictureReads.map((read) => read.avatarUrl)).toEqual([OLD]);
+    stop();
+  });
+
+  it('sends the address as saved, though the picture shown is that address read as a URL', async () => {
+    const saved = 'https://CDN.example.test/old.png';
+    const stop = await open(answerOf([account({ avatarUrl: saved })]));
+    pictureFailed(usablePicture(saved)!);
+    expect(pictureReads.map((read) => read.avatarUrl)).toEqual([saved]);
     stop();
   });
 

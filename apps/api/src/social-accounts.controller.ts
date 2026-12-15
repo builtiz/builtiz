@@ -189,7 +189,9 @@ export class SocialAccountsController {
   @HttpCode(200)
   async pictureFailed(@Req() request: object, @Body() body: unknown): Promise<PictureRead> {
     const raw = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).avatarUrl : undefined;
-    if (typeof raw !== 'string' || raw === '' || raw.length > 2048) throw new BadRequestException({ message: 'Send `avatarUrl` as the address of the picture that did not load. Nothing was changed.' });
+    if (typeof raw !== 'string' || raw === '' || raw.length > 2048 || raw.includes('\u0000')) {
+      throw new BadRequestException({ message: "That isn't a picture's address. Nothing was changed. Send `avatarUrl` as the address of the picture that did not load." });
+    }
     return { socialAccount: await readPictureAgain(this.db, this.networks, currentAccount(request), raw) };
   }
 

@@ -130,7 +130,8 @@ describe('a picture that stopped loading', () => {
     const read = connector.readPicture!.bind(connector);
     connector.readPicture = async (ctx) => {
       const picture = await read(ctx);
-      await handle.db.update(socialAccounts).set({ status: 'disconnected', avatarUrl: null }).where(eq(socialAccounts.id, id));
+      // A real Disconnect: Bluesky's keeps the name and the picture with the posts.
+      await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
       return picture;
     };
     try {
@@ -138,15 +139,37 @@ describe('a picture that stopped loading', () => {
     } finally {
       connector.readPicture = read;
     }
-    expect((await saved(id)).avatarUrl).toBeNull();
+    const row = await saved(id);
+    expect(row.status).toBe('disconnected');
+    expect(row.avatarUrl).toBe(FIRST);
+  });
+
+  it('never overwrites a picture a reconnect saved while the network was being read', async () => {
+    const person = await api.person();
+    const id = await connected(person);
+    builder.avatar = CHANGED;
+    const connector = networks.connectors.bluesky;
+    const read = connector.readPicture!.bind(connector);
+    connector.readPicture = async (ctx) => {
+      await read(ctx);
+      // A reconnect meanwhile saved what the network shows then.
+      await handle.db.update(socialAccounts).set({ avatarUrl: 'https://cdn.example.test/reconnect.png' }).where(eq(socialAccounts.id, id));
+      return 'https://cdn.example.test/stale.png';
+    };
+    try {
+      expect((await failed(person, FIRST).expect(200)).body).toEqual({ socialAccount: null });
+    } finally {
+      connector.readPicture = read;
+    }
+    expect((await saved(id)).avatarUrl).toBe('https://cdn.example.test/reconnect.png');
   });
 
   it('answers a plain sentence for a body that names no address', async () => {
     const person = await api.person();
-    for (const body of [{}, { avatarUrl: 5 }, { avatarUrl: '' }, { avatarUrl: 'x'.repeat(3000) }]) {
+    for (const body of [{}, { avatarUrl: 5 }, { avatarUrl: '' }, { avatarUrl: 'x'.repeat(3000) }, { avatarUrl: 'https://a.test/\u0000.png' }]) {
       const answer = await person.agent.post('/api/social-accounts/picture').send(body);
-      expect(answer.status).toBe(400);
-      expect(answer.body.message).toMatch(/Nothing was changed\.$/);
+      expect(answer.status, JSON.stringify(body)).toBe(400);
+      expect(answer.body.message).toMatch(/Nothing was changed\./);
     }
   });
 });

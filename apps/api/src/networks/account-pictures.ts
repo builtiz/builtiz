@@ -37,7 +37,9 @@ export async function readPictureAgain(db: Database, networks: Networks, account
     if (!secrets) return null;
     picture = await connector.readPicture({ ...(await contextFor(db, networks, row)), account: asNetworkAccount(row), secrets });
   } catch (error) {
-    console.error(`[pictures] a ${row.network} picture could not be read again: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
+    // The network's own words, on one line: a person's own server (Mastodon) could send any character.
+    const said = error instanceof Error ? error.message.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 300) : 'unknown';
+    console.error(`[pictures] a ${row.network} picture could not be read again: ${said}`);
     return null;
   }
   const [saved] = await db
