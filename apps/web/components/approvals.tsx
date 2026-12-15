@@ -34,6 +34,7 @@ import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { ensureZone, useTimeZone } from '@/lib/time-zone';
 import { say, undoShowing } from '@/lib/toasts';
+import { WHO_CAN_WATCH } from '@/components/youtube-fields';
 
 const UNREACHABLE = 'Builtiz did not answer. Some posts may be scheduled. Check Scheduled before you try again.';
 /** How long the Undo of Approve all stays: as long as a post's own Undo. */
@@ -356,6 +357,14 @@ function ApprovalRow({
             <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
           </div>
         ))}
+        {/* YouTube's own choices: Approve all posts them too, so a title or who can watch the person never read is never approved. */}
+        {draft.youtube && (draft.youtube.videoTitle || draft.youtube.visibility) ? (
+          <div className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
+            <p className="text-xs font-semibold text-ink-secondary">On YouTube</p>
+            <p className="text-body [overflow-wrap:anywhere]">Title: {draft.youtube.videoTitle?.trim() || 'not chosen yet'}</p>
+            <p className="text-body">Who can watch: {WHO_CAN_WATCH.find((one) => one.value === draft.youtube?.visibility)?.label ?? 'not chosen yet'}</p>
+          </div>
+        ) : null}
         {/* Its images, in the order they post: Approve all posts them too, so they are shown, each with its description as its name. */}
         {draft.images && draft.images.length > 0 ? (
           <ul aria-label={draft.images.length === 1 ? '1 image' : `${draft.images.length} images`} className="flex flex-wrap gap-1.5">

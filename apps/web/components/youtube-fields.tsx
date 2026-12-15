@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 type Details = NonNullable<NetworkDetails['youtube']>;
 
 /** Who can watch, in YouTube's own words. */
-const WHO_CAN_WATCH = [
+export const WHO_CAN_WATCH = [
   { value: 'public', label: 'Public: anyone can find it' },
   { value: 'unlisted', label: 'Unlisted: only people with the link' },
   { value: 'private', label: 'Private: only you' },

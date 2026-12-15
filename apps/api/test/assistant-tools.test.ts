@@ -830,6 +830,9 @@ describe('YouTube from an assistant', () => {
     expect(made.text).toMatch(/^Saved the draft\. Nothing was scheduled\./);
     const id = made.data.draft.id as string;
     expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    // Approvals shows them, so the person never approves a title or who can see it they did not read.
+    const waiting = (await ada.agent.get('/api/approvals').expect(200)).body.drafts;
+    expect(waiting.find((one: { id: string }) => one.id === id).youtube).toEqual({ videoTitle: 'Week 12', visibility: 'unlisted' });
 
     await personAnswers(ada, id, { madeForKids: false });
     const read = await tool(token, 'get_draft', { id });

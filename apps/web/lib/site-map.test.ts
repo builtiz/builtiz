@@ -118,7 +118,7 @@ describe("the footer's groups", () => {
   it('links every page the sitemap lists but home and a network in review, and nothing else', () => {
     const on = day('2026-12-13');
     const linked = footerGroups(siteMap(on)).flatMap((group) => group.links.map((link) => link.href));
-    const review = networkPages().filter((page) => page.inReview).map((page) => page.href);
+    const review: string[] = networkPages().filter((page) => page.inReview).map((page) => page.href);
     expect(review).toEqual(['/networks/youtube']);
     expect(linked.sort()).toEqual(sitemapPaths(on).filter((path) => path !== '/' && !review.includes(path)).sort());
   });
