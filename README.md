@@ -2,7 +2,7 @@
 
 Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
 
-**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and waits for its check on real Threads. See `docs/PROGRESS.md`.
+**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and waits for its check on real Threads; YouTube is built and in Google's review. See `docs/PROGRESS.md`.
 
 Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
 
