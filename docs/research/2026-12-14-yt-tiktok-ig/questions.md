@@ -2,7 +2,7 @@
 
 As of 14 Dec 2026. **All answered 14 Dec:** question 1, A without a fixed date (TikTok's app review is asked for the day the TikTok slice passes its live check; Register 14 Dec, networks 3); question 2, A (Unified Login, the app owned by a business portfolio; Register 14 Dec, networks 1); question 3, A (a gate per account; Register 14 Dec, networks 2).
 
-Three questions, asked once. Not asked again: building all three before launch, each for the founder's own accounts first (Register 13 Dec, 44); a verified business for Meta (question 1 of the media research, still open, its options private). Names, the upload timing on YouTube, sending TikTok media by address and the order of checks are Claude's calls, each with its evidence in the briefs (`youtube.md`, `tiktok.md`, `instagram.md`, `shared.md`).
+Three questions, asked once. Not asked again: building all three before launch, each for the founder's own accounts first (Register 13 Dec, 44); a verified business for Meta (question 1 of the media research, its options private; answered 14 Dec: in stages, no dates, Register 14 Dec, networks 6). Names, the upload timing on YouTube, sending TikTok media by address and the order of checks are Claude's calls, each with its evidence in the briefs (`youtube.md`, `tiktok.md`, `instagram.md`, `shared.md`).
 
 ## 1. When does Builtiz ask TikTok to review it? (Answered 14 Dec: A, the day the live check passes, no fixed date)
 
