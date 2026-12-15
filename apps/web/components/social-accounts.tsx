@@ -115,8 +115,9 @@ export function SocialAccountsScreen() {
       socialAccountDisconnected(account.id, onHold);
       postsChanged();
       const removeAt = disconnectedAction(account.network, accessEnded);
+      // Access possibly still open at the network: not a success, and it stays until the person closes it.
       say(disconnectedWords(shownName(account), onHold, account.network, accessEnded), {
-        tone: 'worked',
+        tone: removeAt ? 'failed' : 'worked',
         ...(removeAt ? { action: { label: removeAt.label, onClick: () => window.open(removeAt.href, '_blank', 'noopener,noreferrer') } } : {}),
       });
     } catch (problem) {

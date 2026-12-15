@@ -950,10 +950,11 @@ export async function forgetOldProfiles(db: Database, networks: Networks): Promi
     });
     cleared += count;
     // A sign-in deleted here is also ended at the network (a revoke at Google, III.D.2), once the deletion has
-    // committed: a removal at Google answers that the token is gone, which counts as ended.
+    // committed: a removal at Google answers that the token is gone, which counts as ended. The row is read again
+    // first: one reconnected meanwhile is skipped, as a revoke ends every token of the grant, the new connection's too.
     for (const one of deleted) {
       const [row] = await db.select().from(socialAccounts).where(eq(socialAccounts.id, one.id));
-      if (row) await signOutAtNetwork(db, networks, row, one.secrets);
+      if (row && row.status !== 'connected') await signOutAtNetwork(db, networks, row, one.secrets);
     }
   }
   return cleared;

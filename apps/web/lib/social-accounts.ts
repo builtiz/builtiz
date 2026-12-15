@@ -326,8 +326,12 @@ export function disconnectQuestion(
 export function disconnectedWords(handle: string, onHold: number, network?: SocialAccount['network'], accessEnded = true): string {
   const done = onHold <= 0 ? `Disconnected ${handle}.` : onHold === 1 ? `Disconnected ${handle}. 1 post is on hold.` : `Disconnected ${handle}. ${onHold} posts are on hold.`;
   if (!network || !disconnectedAction(network, accessEnded)) return done;
-  return `${done} ${RULES[network].name} did not confirm that Builtiz's access ended. Remove Builtiz there too.`;
+  const owner = accessOwner(network);
+  return `${done} ${owner} did not confirm that Builtiz's access ended. Remove Builtiz at ${owner} too.`;
 }
+
+/** Who holds the page where Builtiz's access is removed: Google for YouTube, otherwise the network itself. */
+const accessOwner = (network: SocialAccount['network']): string => (network === 'youtube' ? 'Google' : RULES[network].name);
 
 /**
  * The button after a disconnect the network did not confirm (a revoke at Google still failing): its own page where the
@@ -336,7 +340,7 @@ export function disconnectedWords(handle: string, onHold: number, network?: Soci
 export function disconnectedAction(network: SocialAccount['network'], accessEnded: boolean): { label: string; href: string } | null {
   const href = RULES[network].removeAccessAt;
   if (accessEnded || !href) return null;
-  return { label: `Remove Builtiz on ${RULES[network].name}`, href };
+  return { label: `Remove Builtiz at ${accessOwner(network)}`, href };
 }
 
 /**

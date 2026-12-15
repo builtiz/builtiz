@@ -316,8 +316,8 @@ describe('Disconnect', () => {
     expect(disconnectedWords('@demo.bsky.social', 1)).toBe('Disconnected @demo.bsky.social. 1 post is on hold.');
     expect(disconnectedWords('@demo.bsky.social', 0)).toBe('Disconnected @demo.bsky.social.');
     // The network did not confirm the access ended: one more line, and its own page to remove Builtiz.
-    expect(disconnectedWords('Builder ships', 0, 'youtube', false)).toBe("Disconnected Builder ships. YouTube did not confirm that Builtiz's access ended. Remove Builtiz there too.");
-    expect(disconnectedAction('youtube', false)).toEqual({ label: 'Remove Builtiz on YouTube', href: 'https://security.google.com/settings/security/permissions' });
+    expect(disconnectedWords('Builder ships', 0, 'youtube', false)).toBe("Disconnected Builder ships. Google did not confirm that Builtiz's access ended. Remove Builtiz at Google too.");
+    expect(disconnectedAction('youtube', false)).toEqual({ label: 'Remove Builtiz at Google', href: 'https://security.google.com/settings/security/permissions' });
     expect(disconnectedWords('Builder ships', 0, 'youtube', true)).toBe('Disconnected Builder ships.');
     expect(disconnectedAction('youtube', true)).toBeNull();
     // A network that names no page of its own says nothing more.
