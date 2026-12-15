@@ -207,8 +207,9 @@ export async function saveConnection(
   // A network whose account ID Builtiz keeps only as a one-way code once it forgets the account (YouTube): connecting the
   // same account again finds it by that code, as an account the network moved, so its waiting posts are found again.
   const forgets = networks.connectors[network].rules.profileDays !== undefined;
-  const forgotten = forgets ? await findForgotten(db, keys, accountId, network, account.networkAccountId) : undefined;
-  const movedFrom = connection.movedFrom ?? forgotten;
+  // Read here for the event only; the write finds it again under the rows' locks, as a Disconnect or the sweep may
+  // code the ID between the two.
+  const forgottenBefore = forgets ? await findForgotten(db, keys, accountId, network, account.networkAccountId) : undefined;
   const isForgotten = reconnecting !== undefined && forgets && isForgottenAs(keys, accountId, account.networkAccountId, reconnecting.networkAccountId);
   if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId && !isForgotten) {
     await keepOtherSignIn(db, networks, accountId, network, connection);
@@ -219,10 +220,15 @@ export async function saveConnection(
   const [before] = await db
     .select({ id: socialAccounts.id })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...(movedFrom ? [movedFrom] : [])])));
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...[connection.movedFrom ?? forgottenBefore].filter((id): id is string => id !== undefined)])));
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
+    // The account kept under its raw ID and the account's forgotten ones, locked: a Disconnect or the sweep coding the
+    // raw ID meanwhile is waited for, and the row is then found by its code, never made twice.
+    const forgotten = forgets ? await findForgotten(tx, keys, accountId, network, account.networkAccountId, true) : undefined;
+    const movedFrom = connection.movedFrom ?? forgotten;
     // The network moved the account to a new id: the account kept here under the old one is moved with it, under its
     // row lock, so it keeps its posts and is never doubled.
+    let renamed: { id: string; from: string } | undefined;
     if (movedFrom) {
       const [old] = await tx
         .select({ id: socialAccounts.id })
@@ -234,7 +240,10 @@ export async function saveConnection(
         .from(socialAccounts)
         .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)))
         .for('update');
-      if (old && !taken) await tx.update(socialAccounts).set({ networkAccountId: account.networkAccountId }).where(eq(socialAccounts.id, old.id));
+      if (old && !taken) {
+        await tx.update(socialAccounts).set({ networkAccountId: account.networkAccountId }).where(eq(socialAccounts.id, old.id));
+        renamed = { id: old.id, from: movedFrom };
+      }
       if (old && taken) {
         // The new id is already another account here (connected on its own): the two are one. The old one's posts that
         // are not settled move to it (a draft already going there keeps its own post): waiting, being sent, or
@@ -254,7 +263,11 @@ export async function saveConnection(
     // The plan's social accounts on this network (billing on): counted under the plan lock, so two connects at once
     // cannot both take the last one. A reconnect of an account still here is not a new one, and is never refused.
     const refusal = await planRefusesConnect(tx, networks, accountId, network, account.networkAccountId);
-    if (refusal) return { kind: 'refused' as const, problem: refusal };
+    if (refusal) {
+      // Refused: the account keeps the ID it had (a forgotten one its code, so the raw ID is never left behind).
+      if (renamed) await tx.update(socialAccounts).set({ networkAccountId: renamed.from }).where(eq(socialAccounts.id, renamed.id));
+      return { kind: 'refused' as const, problem: refusal };
+    }
     const values = {
       handle: account.handle,
       name: account.name,
@@ -335,7 +348,7 @@ export async function saveConnection(
     result = await write();
   } catch (error) {
     // A move raced a connect of the new id, which took it first: written again, now as the case where both are here.
-    if (!movedFrom || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
+    if ((!connection.movedFrom && !forgets) || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
     result = await write();
   }
   if (result.kind === 'refused') {
@@ -395,7 +408,7 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
     // A network that lets Builtiz keep the account's details only while it may read them (YouTube): deleted at once,
     // the ID too, kept only as a one-way code, so connecting the same channel again finds the posts that wait for it.
     if (networks.connectors[row.network].rules.profileDays !== undefined) {
-      const kept = row.networkAccountId.startsWith(FORGOTTEN) ? row.networkAccountId : codeFor(networks.keys, row.accountId, row.networkAccountId);
+      const kept = row.networkAccountId.startsWith(FORGOTTEN) ? row.networkAccountId : await freeCodeFor(tx, networks.keys, row.accountId, row.network, row.networkAccountId);
       await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, id));
     }
     const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
@@ -822,7 +835,10 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         ended += 1;
       } else {
         // Tried again tomorrow, so an account that keeps failing never stands in front of the others.
-        await db.update(socialAccountSecrets).set({ renewedAt: sql`${socialAccountSecrets.renewedAt} + interval '1 day'` }).where(eq(socialAccountSecrets.socialAccountId, account.id));
+        // On a network whose details are read again from 25 days (`profileDays`), that pick runs once the sign-in is a day
+        // old: the try is counted from now, or it would run at every sweep.
+        const retryAt = networks.connectors[account.network].rules.profileDays !== undefined ? sql`now()` : sql`${socialAccountSecrets.renewedAt} + interval '1 day'`;
+        await db.update(socialAccountSecrets).set({ renewedAt: retryAt }).where(eq(socialAccountSecrets.socialAccountId, account.id));
         console.error(`[social-accounts] a quiet renewal failed and will be tried again in 1 day: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
       }
     }
@@ -861,12 +877,33 @@ function isForgottenAs(keys: TokenKeys, accountId: string, networkAccountId: str
 }
 
 /** The account's forgotten account on this network whose code is this network ID's, if there is one. */
-async function findForgotten(db: Database, keys: TokenKeys, accountId: string, network: Network, networkAccountId: string): Promise<string | undefined> {
-  const kept = await db
+async function findForgotten(db: Database | TxDatabase, keys: TokenKeys, accountId: string, network: Network, networkAccountId: string, lock = false): Promise<string | undefined> {
+  // With the lock, the raw ID's row too: a Disconnect coding it meanwhile is waited for, then read again by its code.
+  const query = db
     .select({ id: socialAccounts.networkAccountId })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), sql`${socialAccounts.networkAccountId} like ${`${FORGOTTEN}%`}`));
+    .where(and(
+      eq(socialAccounts.accountId, accountId),
+      eq(socialAccounts.network, network),
+      or(sql`${socialAccounts.networkAccountId} like ${`${FORGOTTEN}%`}`, lock ? eq(socialAccounts.networkAccountId, networkAccountId) : sql`false`),
+    ))
+    .orderBy(asc(socialAccounts.id));
+  const kept = lock ? await query.for('update') : await query;
   return kept.find((one) => isForgottenAs(keys, accountId, networkAccountId, one.id))?.id;
+}
+
+/**
+ * The code to write for an account forgotten now. Another account of this person on this network may already hold the
+ * same code (only after a race this code waits out); then a code nothing matches, so nothing of the ID is kept and the
+ * write never fails.
+ */
+async function freeCodeFor(tx: TxDatabase, keys: TokenKeys | undefined, accountId: string, network: Network, networkAccountId: string): Promise<string> {
+  const code = codeFor(keys, accountId, networkAccountId);
+  const [held] = await tx
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, code)));
+  return held ? `${FORGOTTEN}${randomUUID()}` : code;
 }
 
 /**
@@ -884,7 +921,7 @@ export async function forgetOldProfiles(db: Database, networks: Pick<Networks, '
       const rows = (await tx.execute(sql`
         select s.id, s.account_id, s.network_account_id, s.status from social_accounts s
         where s.network = ${network}
-          and s.profile_read_at < now() - make_interval(days => ${days})
+          and (s.profile_read_at < now() - make_interval(days => ${days}) or s.status = 'disconnected')
           and (s.name <> '' or s.handle <> '' or s.avatar_url is not null
             or (s.status <> 'connected' and (s.network_account_id not like ${`${FORGOTTEN}%`}
               or exists (select 1 from social_account_secrets k where k.social_account_id = s.id))))
@@ -892,7 +929,7 @@ export async function forgetOldProfiles(db: Database, networks: Pick<Networks, '
         for update of s`)).rows as Array<{ id: string; account_id: string; network_account_id: string; status: string }>;
       for (const one of rows) {
         const ended = one.status !== 'connected';
-        const kept = ended && !one.network_account_id.startsWith(FORGOTTEN) ? codeFor(networks.keys, one.account_id, one.network_account_id) : one.network_account_id;
+        const kept = ended && !one.network_account_id.startsWith(FORGOTTEN) ? await freeCodeFor(tx, networks.keys, one.account_id, network, one.network_account_id) : one.network_account_id;
         await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, one.id));
       }
       const ended = rows.filter((one) => one.status !== 'connected').map((one) => one.id);

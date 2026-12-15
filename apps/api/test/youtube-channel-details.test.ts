@@ -166,6 +166,30 @@ describe("a YouTube channel's name and picture", () => {
     expect(await row()).toMatchObject({ status: 'connected', name: 'Builder ships', networkAccountId: channel.id });
   });
 
+  it('are found by a reconnect that races a Disconnect coding the ID: one account, never two', async () => {
+    // A Disconnect holds the account's row, its ID already coded, while the reconnect starts.
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query(`update social_accounts set status = 'disconnected', network_account_id = $1, name = '' where id = $2`, [forgottenId(networks.keys!, social.accountId, channel.id), social.id]);
+      const reconnect = connect(social.accountId);
+      await new Promise((done) => setTimeout(done, 300));
+      await client.query('commit');
+      expect((await reconnect).id).toBe(social.id);
+    } finally {
+      client.release();
+    }
+    const rows = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, social.accountId));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'connected', networkAccountId: channel.id });
+  });
+
+  it('are forgotten by the worker at once for a channel disconnected before this rule, whatever its age', async () => {
+    await handle.db.update(socialAccounts).set({ status: 'disconnected', disconnectedAt: sql`now()` }).where(eq(socialAccounts.id, social.id));
+    expect(await forgetOldProfiles(handle.db, networks)).toBe(1);
+    expect(await row()).toMatchObject({ name: '', handle: '', avatarUrl: null, networkAccountId: forgottenId(networks.keys!, social.accountId, channel.id) });
+  });
+
   it('keep the details of a connected channel when only they are old, and its sign-in, which it still posts with', async () => {
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '31 days'` }).where(eq(socialAccounts.id, social.id));
     expect(await forgetOldProfiles(handle.db, networks)).toBe(1);
