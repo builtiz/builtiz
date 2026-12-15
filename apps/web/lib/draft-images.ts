@@ -68,6 +68,8 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `${name} takes videos up to ${spanWords(problem.maxMs)} long.`;
     case 'video_too_short':
       return `${name} takes videos at least ${spanWords(problem.minMs)} long.`;
+    case 'video_too_large':
+      return `${name} takes videos up to ${number(Math.floor(problem.maxBytes / 1_000_000))} MB.`;
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return `${name} is ${number(over)} ${over === 1 ? 'character' : 'characters'} over with images, so this will not post there.`;
@@ -90,6 +92,8 @@ export function imageTag(problem: ImageProblem): string {
       return 'Too long';
     case 'video_too_short':
       return 'Too short';
+    case 'video_too_large':
+      return 'Too large';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':

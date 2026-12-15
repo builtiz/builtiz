@@ -41,6 +41,9 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
   // go-ahead: the network page, privacy lines and /networks row are connected pieces awaiting approval.
   tiktok: 'hidden',
+  // Built behind INSTAGRAM_OFFERED (accounts: the founder's own, for the live check) while Meta's App Review is pending;
+  // its public page and /networks row say "in review" until it opens (connected pieces of the Instagram slice).
+  instagram: 'hidden',
 };
 
 /**

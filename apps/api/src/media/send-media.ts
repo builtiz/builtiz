@@ -114,7 +114,13 @@ export interface FittedImage {
 export async function fitImage(image: FittedImage, maxBytes: number, fit?: ImageRules['fit']): Promise<FittedImage | null> {
   if (!needsFitting({ ...image, bytes: image.bytes.length }, { maxBytes, fit })) return image;
   if (image.contentType === 'image/gif') return null;
-  return shrink(image, maxBytes, fit?.maxSide);
+  return shrink(image, maxBytes, fit?.maxSide, fit?.ratio);
+}
+
+/** Whether a picture's shape is outside the shapes a network takes (`fit.ratio`, Instagram's 4:5 to 1.91:1). */
+function outsideRatio(width: number, height: number, ratio?: { min: number; max: number }): boolean {
+  if (!ratio || width <= 0 || height <= 0) return false;
+  return width / height < ratio.min || width / height > ratio.max;
 }
 
 /**
@@ -125,10 +131,10 @@ export async function fitImage(image: FittedImage, maxBytes: number, fit?: Image
 export function needsFitting(file: { contentType: string; width: number; height: number; bytes: number }, rules: Pick<ImageRules, 'maxBytes' | 'fit'>): boolean {
   if (file.bytes > rules.maxBytes) return true;
   if (!rules.fit) return false;
-  return !rules.fit.types.includes(file.contentType) || Math.max(file.width, file.height) > rules.fit.maxSide;
+  return !rules.fit.types.includes(file.contentType) || Math.max(file.width, file.height) > rules.fit.maxSide || outsideRatio(file.width, file.height, rules.fit.ratio);
 }
 
-async function shrink(image: FittedImage, maxBytes: number, maxSide?: number): Promise<FittedImage | null> {
+async function shrink(image: FittedImage, maxBytes: number, maxSide?: number, ratio?: { min: number; max: number }): Promise<FittedImage | null> {
   // A picture more than twice the size cannot fit by a lower quality alone: those steps are not tried.
   const tried = image.bytes.length > maxBytes * 2 ? FIT_STEPS.filter((step) => step.side !== null) : FIT_STEPS;
   // A network with a longest side (TikTok's 1080): no step is larger, and the first steps are that side.
@@ -136,6 +142,16 @@ async function shrink(image: FittedImage, maxBytes: number, maxSide?: number): P
   for (const step of steps) {
     let pipeline = sharp(image.bytes, { limitInputPixels: IMAGE_MAX_PIXELS, failOn: 'error' });
     if (step.side !== null) pipeline = pipeline.resize({ width: step.side, height: step.side, fit: 'inside', withoutEnlargement: true });
+    // A shape the network does not take gets white bars to the nearest one it does (Instagram): the whole picture
+    // stays, nothing is cut off. The bars go on the shorter sides, so the longest side never grows.
+    if (outsideRatio(image.width, image.height, ratio)) {
+      const sized = await pipeline.flatten({ background: '#ffffff' }).raw().toBuffer({ resolveWithObject: true });
+      const { width, height } = sized.info;
+      const wide = width / height > ratio!.max;
+      const across = wide ? 0 : Math.max(0, Math.ceil(height * ratio!.min) - width);
+      const down = wide ? Math.max(0, Math.ceil(width / ratio!.max) - height) : 0;
+      pipeline = sharp(sized.data, { raw: sized.info }).extend({ left: Math.floor(across / 2), right: Math.ceil(across / 2), top: Math.floor(down / 2), bottom: Math.ceil(down / 2), background: '#ffffff' });
+    }
     // The plain encoder, not the slower one the stored file was made with: this runs while a post waits to go out
     // (measured 13 Dec 2026 on a laptop: four 12-megapixel pictures full of detail took 66 seconds with it, and 4
     // seconds without).

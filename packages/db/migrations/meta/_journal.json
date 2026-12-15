@@ -260,6 +260,13 @@
       "when": 1797269027619,
       "tag": "0036_tiktok_network",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797315719716,
+      "tag": "0037_instagram_network",
+      "breakpoints": true
     }
   ]
 }

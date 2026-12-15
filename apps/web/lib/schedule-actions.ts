@@ -11,7 +11,7 @@
  */
 
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
-import { linksOver, overLimit, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, tagsOver, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
 import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
@@ -75,6 +75,12 @@ export function refuseText(text: string, network: PostNetwork = 'test', images =
   if (text.trim() === '') return images > 0 ? null : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
+  const tags = tagsOver(network, text);
+  if (tags) {
+    const extra = tags.count - tags.max;
+    const what = tags.kind === 'hashtags' ? (extra === 1 ? 'hashtag' : 'hashtags') : extra === 1 ? '@mention' : '@mentions';
+    return `Remove ${extra} ${what} to post this on ${RULES[network].name}.`;
+  }
   const over = overLimit(network, text, undefined, formatted);
   if (over <= 0) return null;
   // On a social account the sentence names the network, as the API's does.
@@ -324,6 +330,11 @@ function leftReason(account: TargetAccount, draft: FitDraft, named = false): str
   if (extra > 0) {
     const most = RULES[account.network].links!.max;
     return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links, and this has ${most + extra}, so this will not post there.`;
+  }
+  const tags = tagsOver(account.network, words);
+  if (tags) {
+    const what = tags.kind === 'hashtags' ? 'hashtags' : '@mentions';
+    return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${tags.max} ${what}, and this has ${tags.count}, so this will not post there.`;
   }
   const over = overLimit(account.network, words, account.textMax, formattedFor(account.network, draft));
   // The words fit: the images are asked next, by the rules the API reads.

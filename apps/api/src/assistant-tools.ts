@@ -38,10 +38,10 @@ const INSTRUCTIONS =
 
 /** Tools that answer without sign-in. Every other tool needs a connected assistant. */
 /**
- * The networks an assistant's preview counts for: those named in its description. TikTok joins once it is offered and
- * its place in the assistants' tools is approved (a connected piece of the TikTok slice).
+ * The networks an assistant's preview counts for: those named in its description. TikTok and Instagram join once each is offered and
+ * its place in the assistants' tools is approved (a connected piece of its slice).
  */
-const PREVIEWED = NETWORKS.filter((network) => network !== 'tiktok');
+const PREVIEWED = NETWORKS.filter((network) => network !== 'tiktok' && network !== 'instagram');
 
 export const FREE_TOOLS: ReadonlySet<string> = new Set(['preview_post', 'find_mastodon_limit']);
 

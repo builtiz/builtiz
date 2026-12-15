@@ -78,6 +78,8 @@ export const INSTAGRAM_RULES: NetworkRules = {
   needsMedia: true,
   imagesOrVideo: true,
   linkPreview: 'none',
+  // Instagram shows about 125 characters of a caption under the picture, then "… more".
+  preview: { fold: 125 },
   check: 'exact',
   signIn: 'network-page',
   // The sign-in is a token of the person's business portfolio that does not end (Builtiz's configuration, 14 Dec
