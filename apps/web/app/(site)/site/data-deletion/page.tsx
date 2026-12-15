@@ -35,7 +35,7 @@ export default function DataDeletionPage() {
         <P>
           To remove one network and keep your account, sign in and open Social accounts. Press Disconnect on that network. Builtiz deletes its sign-in at
           once. Its name, handle, picture and account ID stay with your posts until you delete your account.
-          {youtube ? ' For YouTube, Builtiz also tells Google to end Builtiz’s access. It deletes the channel’s ID, name, handle and picture at once.' : ''}
+          {youtube ? ' For YouTube, Builtiz also tells Google to end Builtiz’s access. It deletes the channel’s ID, name, handle and picture at once. It keeps only a code made from the ID, which cannot be turned back. A reconnect uses it to find your waiting posts.' : ''}
         </P>
       ),
     },

@@ -338,7 +338,7 @@ export default function PrivacyPage() {
                 </P>
                 <P>
                   To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then tells Google at
-                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. You can also remove Builtiz on{' '}
+                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. It keeps only a code made from the ID, which cannot be turned back. A reconnect uses it to find your waiting posts. You can also remove Builtiz on{' '}
                   <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Builtiz
                   then deletes what it keeps from YouTube within 30 days.
                 </P>
@@ -391,7 +391,7 @@ export default function PrivacyPage() {
           <li>Your account and your work: until you delete your account.</li>
           <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
-            delete your account.{youtube ? ' For YouTube, Builtiz deletes the name, handle and picture at once too, and keeps only the channel’s ID.' : ''}
+            delete your account.{youtube ? ' For YouTube, Builtiz deletes the ID, name, handle and picture at once too. It keeps only a code made from the ID, which cannot be turned back. A reconnect uses it to find your waiting posts.' : ''}
           </li>
           <li>
             An AI assistant you connect: until you delete your account. When you disconnect it, its sign-in ends at once, and Builtiz deletes the one-way

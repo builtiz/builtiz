@@ -409,7 +409,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     disconnect: {
       builtiz:
-        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz tells Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. Posts you scheduled for it wait, on hold, until you connect the channel again.",
+        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz tells Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. It keeps only a code made from the ID that cannot be turned back into it. Posts you scheduled for it wait, on hold, until you connect the channel again.",
       network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
     },
     faq: [
