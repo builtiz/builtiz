@@ -119,7 +119,7 @@ describe("the footer's groups", () => {
     const on = day('2026-12-13');
     const linked = footerGroups(siteMap(on)).flatMap((group) => group.links.map((link) => link.href));
     const review: string[] = networkPages().filter((page) => page.inReview).map((page) => page.href);
-    expect(review).toEqual(['/networks/youtube']);
+    expect(review).toEqual(['/networks/instagram', '/networks/youtube']);
     expect(linked.sort()).toEqual(sitemapPaths(on).filter((path) => path !== '/' && !review.includes(path)).sort());
   });
 

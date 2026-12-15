@@ -40,7 +40,7 @@ const INSTRUCTIONS =
 /** Tools that answer without sign-in. Every other tool needs a connected assistant. */
 /**
  * The networks an assistant's preview counts for: those named in its description. TikTok joins once it is offered and
- * its place in the assistants' tools is approved (a connected piece of the TikTok slice).
+ * its place in the assistants' tools is approved (a connected piece of its slice); Instagram's was, 15 Dec 2026.
  */
 const PREVIEWED = NETWORKS.filter((network) => network !== 'tiktok');
 
@@ -135,7 +135,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Preview a post on every network',
       description:
-        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads, Telegram, Discord and YouTube count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. On YouTube the words are the video\'s description, and a post there also needs a video and a title. It needs no sign-in and saves nothing.',
+        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads, Telegram, Discord, YouTube and Instagram count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. On YouTube the words are the video\'s description, and a post there also needs a video and a title. On Instagram it counts tags and @names too, and a post there also needs photos or a video. It needs no sign-in and saves nothing.',
       inputSchema: z.object({
         text: z.string().max(100_000).describe('The words of the post.'),
         mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('The limit of one Mastodon address, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),
@@ -152,6 +152,8 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         fits.length === networks.length ? 'This post fits on every network.' : fits.length > 0 ? `This post fits on ${list(fits)}.` : '',
         long.length === networks.length ? 'It is too long for every network.' : long.length > 0 ? `It is too long for ${list(long)}.` : '',
         links.length > 0 ? `It has too many links for ${list(links)}.` : '',
+        // Instagram's tags and @names, as its own limits.
+        ...networks.flatMap((one) => ('tooMany' in one ? (one.tooMany ?? []) : []).map((over) => `It has ${over.used} ${over.kind === 'tags' ? 'tags' : '@names'}, and ${one.network} takes ${over.most}.`)),
         // A character the network never takes (YouTube: < and >), as Schedule says it.
         ...PREVIEWED.map((network) => refuseCharacters(network, text) ?? ''),
         'Nothing was saved.',
@@ -684,7 +686,9 @@ function previewOn(network: SocialNetwork, text: string, textMax?: number) {
   const links = linksOver(network, text);
   const { maxBytes } = RULES[network].text;
   const notTaken = (RULES[network].forbidden?.characters ?? []).filter((character) => text.includes(character));
-  const fits = over === 0 && links === 0 && notTaken.length === 0;
+  // Instagram's tags and @names, each with its own most (30 and 20).
+  const tagsOver = (RULES[network].tags ?? []).map((rule) => ({ kind: rule.kind, used: rule.count(text), most: rule.max })).filter((one) => one.used > one.most);
+  const fits = over === 0 && links === 0 && notTaken.length === 0 && tagsOver.length === 0;
   const name = RULES[network].name;
   return {
     network: name,
@@ -696,7 +700,12 @@ function previewOn(network: SocialNetwork, text: string, textMax?: number) {
     ...(over > 0 ? { cutAfter: cutAt(network, text, textMax) } : {}),
     ...(links > 0 ? { tooManyLinks: links } : {}),
     ...(notTaken.length > 0 ? { notTaken } : {}),
-    ...(RULES[network].needsVideo ? { alsoNeeds: `A ${name} post also needs a video, which only the person can add in Builtiz, and a title.` } : {}),
+    ...(tagsOver.length > 0 ? { tooMany: tagsOver } : {}),
+    ...(RULES[network].needsVideo
+      ? { alsoNeeds: `A ${name} post also needs a video, which only the person can add in Builtiz, and a title.` }
+      : RULES[network].needsMedia
+        ? { alsoNeeds: `${/^[AEIOU]/.test(name) ? 'An' : 'A'} ${name} post also needs photos or a video, which only the person can add in Builtiz.` }
+        : {}),
   };
 }
 

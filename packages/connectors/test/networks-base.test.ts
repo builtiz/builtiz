@@ -4,15 +4,15 @@ import { addressNetworkConnector, startAddressNetwork } from '../src/testing/ind
 
 describe('the rules of the three networks the shared base adds', () => {
   it('every network has its rules in its own folder, collected in one list', () => {
-    expect(NETWORKS).toEqual(['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok']);
+    expect(NETWORKS).toEqual(['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram']);
     expect(RULES.x).toMatchObject({ name: 'X', check: 'words', signIn: 'network-page', renewal: 'builtiz', onePerPost: true, checksBeforeSchedule: true, color: null });
     expect(RULES.mastodon).toMatchObject({ name: 'Mastodon', signIn: 'network-page-by-address', renewal: 'builtiz', color: '#6364FF' });
     expect(RULES.threads).toMatchObject({ name: 'Threads', check: 'exact', publishWaitSeconds: 60, color: null });
     expect(RULES.linkedin).toMatchObject({ preview: { fold: 210 }, removeAccessAt: 'https://www.linkedin.com/mypreferences/d/permitted-services' });
     expect(RULES.telegram).toMatchObject({ name: 'Telegram', check: 'none', signIn: 'app-password', renewal: 'builtiz', color: '#2AABEE' });
     // The base's networks were read in late November; Telegram, which came after it, on 8 Dec 2026.
-    // YouTube and TikTok on 14 Dec 2026.
-    for (const network of NETWORKS) expect(RULES[network].readOn).toMatch(network === 'telegram' || network === 'discord' ? /^2026-12-08$/ : network === 'youtube' || network === 'tiktok' ? /^2026-12-14$/ : /^2026-11-2\d$/);
+    // YouTube, TikTok and Instagram on 14 Dec 2026.
+    for (const network of NETWORKS) expect(RULES[network].readOn).toMatch(network === 'telegram' || network === 'discord' ? /^2026-12-08$/ : network === 'youtube' || network === 'tiktok' || network === 'instagram' ? /^2026-12-14$/ : /^2026-11-2\d$/);
     expect(RULES.tiktok).toMatchObject({ name: 'TikTok', check: 'exact', signIn: 'network-page', renewal: 'builtiz', onePerPost: true, needsMedia: true, imagesOrVideo: true, color: null });
     expect(RULES.discord).toMatchObject({ name: 'Discord', check: 'none', signIn: 'network-page', namedByPerson: true, place: 'channel', color: '#5865F2', readOn: '2026-12-08' });
   });

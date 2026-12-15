@@ -43,6 +43,11 @@ const refusals = (name: string): Record<ConnectProblem, string> => ({
   address_shape: `That is not a ${name} address. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
   address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the last @.`,
   ...TELEGRAM_REFUSALS,
+  // These three come back only from Instagram, through Meta's page.
+  // The same words as the web app's (`refusedBackWords`) and docs/ui-copy.md, "Instagram".
+  no_professional_account: `Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In Instagram's settings, choose "Account type and tools" to switch, then try again.`,
+  several_accounts: `You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`,
+  already_connected: `The Instagram account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`,
   // These two come only with billing on, from the person's plan.
   needs_plan: `${name} needs a plan. ${NOTHING}`,
   plan_accounts_used: `Your plan's ${name} accounts are all connected. ${NOTHING} Disconnect one to connect another.`,

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/network-mark';
 import { ClosedLine } from '@/components/site/closed-line';
-import { liveNetworkNames, networksAnswer, soonAnswer } from '@/lib/site-claims';
+import { liveNetworkNames, networksAnswer, reviewLabel, soonAnswer } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { demoNetworks } from '@/lib/site-demo';
 import { readSiteSettings } from '@/lib/site-host';
@@ -57,7 +57,7 @@ export default function NetworksPage() {
                 page.inReview ? (
                   <>
                     {/* In ink and semibold, so the row never reads as open beside "Connect … in 3 steps". */}
-                    <strong className="font-semibold text-foreground">In review.</strong> {page.counts}
+                    <strong className="font-semibold text-foreground">{reviewLabel(page.slug)}</strong> {page.counts}
                   </>
                 ) : (
                   page.counts

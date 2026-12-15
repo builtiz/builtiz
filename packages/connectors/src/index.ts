@@ -1,6 +1,7 @@
 import { blueskyConnector, BLUESKY_DEFAULTS, type BlueskyConfig } from './bluesky/index.js';
 import type { Connector } from './contract.js';
 import { DISCORD_DEFAULTS, discordConnector, type DiscordConfig } from './discord/index.js';
+import { INSTAGRAM_DEFAULTS, instagramConnector, type InstagramConfig } from './instagram/index.js';
 import { LINKEDIN_DEFAULTS, linkedinConnector, type LinkedInConfig } from './linkedin/index.js';
 import { MASTODON_DEFAULTS, mastodonConnector, type MastodonConfig } from './mastodon/index.js';
 import type { Network } from './rules.js';
@@ -21,6 +22,7 @@ export * from './telegram/index.js';
 export * from './discord/index.js';
 export * from './tiktok/index.js';
 export * from './youtube/index.js';
+export * from './instagram/index.js';
 export { buildLinkPreview, readPage } from './link-preview.js';
 export { notBuiltConnector } from './not-built.js';
 
@@ -41,6 +43,8 @@ export interface ConnectorsConfig {
   tiktok?: Partial<TikTokConfig>;
   /** Builtiz's Google project for YouTube; without it YouTube is not offered. */
   youtube?: Partial<YoutubeConfig>;
+  /** Builtiz's Meta app for Instagram and its login configuration; without them Instagram is not offered. */
+  instagram?: Partial<InstagramConfig>;
 }
 
 /**
@@ -58,5 +62,6 @@ export function connectors(config: ConnectorsConfig = {}): Record<Network, Conne
     discord: discordConnector({ clientId: '', clientSecret: '', ...DISCORD_DEFAULTS, ...config.discord }),
     tiktok: tiktokConnector({ clientKey: '', clientSecret: '', audited: false, ...TIKTOK_DEFAULTS, ...config.tiktok }),
     youtube: youtubeConnector({ clientId: '', clientSecret: '', ...YOUTUBE_DEFAULTS, ...config.youtube }),
+    instagram: instagramConnector({ appId: '', appSecret: '', configId: '', ...INSTAGRAM_DEFAULTS, ...config.instagram }),
   };
 }

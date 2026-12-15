@@ -59,7 +59,15 @@ export interface ImageRules {
    * The only photos the network takes, where it limits more than bytes (TikTok: JPEG or WebP, at most 1080 on the longer
    * side). A stored photo that is another type or larger is fitted: made a JPEG within `maxSide` and `maxBytes`.
    */
-  fit?: { maxSide: number; types: readonly string[] };
+  fit?: {
+    maxSide: number;
+    types: readonly string[];
+    /**
+     * The shapes the network takes, as width over height (Instagram: 4:5 to 1.91:1). A photo of another shape is
+     * fitted with white bars to the nearest one it takes, never cut.
+     */
+    ratio?: { min: number; max: number };
+  };
 }
 
 export interface NetworkRules {
@@ -101,6 +109,11 @@ export interface NetworkRules {
    * The network takes a post's images or one video, never both in one post (TikTok: a photo post or a video post).
    */
   imagesOrVideo?: true;
+  /**
+   * Counts the network caps in the words besides characters and links (Instagram: 30 #tags and 20 @names), each with
+   * its own count. A post over one is left out before Schedule, as for too many links.
+   */
+  tags?: ReadonlyArray<{ kind: 'tags' | 'names'; max: number; count: (text: string) => number }>;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */

@@ -13,6 +13,7 @@
  */
 import { BLUESKY_RULES } from './bluesky/rules.ts';
 import { DISCORD_RULES } from './discord/rules.ts';
+import { INSTAGRAM_RULES } from './instagram/rules.ts';
 import { LINKEDIN_RULES } from './linkedin/rules.ts';
 import { MASTODON_RULES } from './mastodon/rules.ts';
 import { TELEGRAM_RULES } from './telegram/rules.ts';
@@ -30,9 +31,10 @@ export type { CountFunction, ImageRules, NetworkRules, TextCount } from './rules
 export { X_FIRST_WEEK } from './x/rules.ts';
 export { isShort, YOUTUBE_SHORT_MAX_MS, YOUTUBE_TITLE_MAX } from './youtube/rules.ts';
 export * from './youtube/details.ts';
+export { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, instagramTags, instagramNames } from './instagram/rules.ts';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
-export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
+export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type Network = (typeof NETWORKS)[number];
 export type PostNetwork = Network | 'test';
 
@@ -46,6 +48,7 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
   discord: DISCORD_RULES,
   youtube: YOUTUBE_RULES,
   tiktok: TIKTOK_RULES,
+  instagram: INSTAGRAM_RULES,
   // The test network keeps the limit every post had before a social account could be connected.
   test: {
     name: 'Test network',
@@ -60,6 +63,31 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
     readOn: '2026-11-22',
   },
 };
+
+/**
+ * The white bars, in pixels, that bring a picture into the shapes a network takes (`fit.ratio`, Instagram's 4:5 to
+ * 1.91:1): on the shorter sides only, so the longest side never grows, and rounded up so the result never lands past
+ * the edge. None when the picture is inside them. The send pads by it, and the composer's preview shows the same.
+ */
+export function barsFor(width: number, height: number, ratio: { min: number; max: number } | undefined): { across: number; down: number } {
+  if (!ratio || width <= 0 || height <= 0) return { across: 0, down: 0 };
+  if (width / height > ratio.max) return { across: 0, down: Math.max(0, Math.ceil(width / ratio.max) - height) };
+  if (width / height < ratio.min) return { across: Math.max(0, Math.ceil(height * ratio.min) - width), down: 0 };
+  return { across: 0, down: 0 };
+}
+
+/**
+ * The shapes a post's pictures are fitted to. One picture: the network's own range. A carousel on Instagram: every
+ * picture to the first one's shape (its nearest edge when it is outside the range), since Meta cuts every item of a
+ * carousel to the first one's shape. Padding to it keeps each picture whole. The send, the address Meta fetches from
+ * and the composer's preview all read it.
+ */
+export function carouselRatio(images: ReadonlyArray<{ width: number; height: number }>, ratio: { min: number; max: number } | undefined): { min: number; max: number } | undefined {
+  const first = images[0];
+  if (!ratio || images.length < 2 || !first || first.width <= 0 || first.height <= 0) return ratio;
+  const shape = Math.min(ratio.max, Math.max(ratio.min, first.width / first.height));
+  return { min: shape, max: shape };
+}
 
 export function isNetwork(value: unknown): value is Network {
   return typeof value === 'string' && (NETWORKS as readonly string[]).includes(value);
@@ -105,6 +133,18 @@ export function textMaxOf(network: PostNetwork, textMax?: number | null): number
 export function linksOver(network: PostNetwork, text: string): number {
   const links = RULES[network].links;
   return links ? Math.max(0, links.count(text) - links.max) : 0;
+}
+
+/**
+ * The first count past the network's most besides characters and links (Instagram's #tags, then its @names), with
+ * how many the text holds; null when every one fits.
+ */
+export function tagsOver(network: PostNetwork, text: string): { kind: 'tags' | 'names'; max: number; count: number } | null {
+  for (const tag of RULES[network].tags ?? []) {
+    const count = tag.count(text);
+    if (count > tag.max) return { kind: tag.kind, max: tag.max, count };
+  }
+  return null;
 }
 
 /**
@@ -188,6 +228,8 @@ export type ImageProblem =
   | { kind: 'video_too_long'; maxMs: number }
   /** The video is shorter than the network takes. */
   | { kind: 'video_too_short'; minMs: number }
+  /** The video is larger than the network takes (Instagram's Reels: 300 MB). */
+  | { kind: 'video_too_large'; maxBytes: number }
   | { kind: 'too_many'; max: number; count: number }
   | { kind: 'description_too_long'; position: number; max: number; length: number }
   | { kind: 'gif_not_taken'; position: number }
@@ -214,6 +256,15 @@ export function imageProblems(network: PostNetwork, images: readonly RuledImage[
     const [one] = videos;
     if (one?.durationMs != null && one.durationMs > video.maxDurationMs) return [{ kind: 'video_too_long', maxMs: video.maxDurationMs }];
     if (one?.durationMs != null && one.durationMs < video.minDurationMs) return [{ kind: 'video_too_short', minMs: video.minDurationMs }];
+    return [];
+  }
+  // A network that takes images or one video (Instagram's Reel): a post of one video is held to the video's limits.
+  if (video && videos.length > 0) {
+    if (videos.length > 1) return [{ kind: 'too_many_videos', max: 1 }];
+    const [one] = videos;
+    if (one?.durationMs != null && one.durationMs > video.maxDurationMs) return [{ kind: 'video_too_long', maxMs: video.maxDurationMs }];
+    if (one?.durationMs != null && one.durationMs < video.minDurationMs) return [{ kind: 'video_too_short', minMs: video.minDurationMs }];
+    if (one?.bytes != null && one.bytes > video.maxBytes) return [{ kind: 'video_too_large', maxBytes: video.maxBytes }];
     return [];
   }
   const rules = RULES[network].images;

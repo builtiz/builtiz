@@ -12,7 +12,7 @@
  * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
  * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
  */
-import { DRAFT_IMAGES_MAX, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
@@ -67,6 +67,20 @@ const IMAGES_NOT_CHECKED = (name: string) => `Builtiz has not yet posted an imag
 
 const number = (value: number) => value.toLocaleString('en-US');
 
+/** Where Instagram folds a caption, from its rules: a page never says "about 0". */
+function instagramFold(): number {
+  const fold = RULES.instagram.preview?.fold;
+  if (!fold) throw new Error('Instagram has no fold in its rules: its page says where a caption folds.');
+  return fold;
+}
+
+/** Instagram's shapes in words, from the registry: "4:5 tall to 1.91:1 wide". A changed tallest shape fails the build here. */
+function instagramShapes(): string {
+  if (INSTAGRAM_RATIO.min !== 4 / 5) throw new Error('Instagram\'s tallest shape changed: say it in words on its page.');
+  return `4:5 tall to ${INSTAGRAM_RATIO.max}:1 wide`;
+}
+const INSTAGRAM_SHAPES = instagramShapes();
+
 /** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
 function linkedinFold(): number {
   const fold = RULES.linkedin.preview?.fold;
@@ -81,6 +95,7 @@ const x = RULES.x;
 const telegram = RULES.telegram;
 const discord = RULES.discord;
 const youtube = RULES.youtube;
+const instagram = RULES.instagram;
 
 /** YouTube's longest video, from its rules, in hours: a page never retypes it. */
 function youtubeHours(): number {
@@ -400,7 +415,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
-  // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube, and it says so.
+  // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube; it says Builtiz has not asked yet.
   youtube: {
     slug: 'youtube',
     counts: `A video, with a description of ${number(youtube.text.max)} characters`,
@@ -435,7 +450,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
     },
     faq: [
-      { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it works once Google approves.` },
+      { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it will work once Google approves.` },
       {
         q: 'Will I have to connect YouTube again later?',
         a: 'No. Builtiz renews its sign-in itself. You connect again if you disconnect, remove Builtiz at Google, or Google ends the sign-in.',
@@ -451,6 +466,63 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       {
         q: 'Can an AI assistant post my video?',
         a: 'An AI assistant you allowed can write the title and choose who can watch. You add the video and answer whether it is made for kids yourself, in Builtiz.',
+      },
+    ],
+    checkedOn: '2026-12-14',
+  },
+  // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram; it says Builtiz has not asked yet.
+  instagram: {
+    slug: 'instagram',
+    counts: `Photos, carousels and Reels, with a caption of ${number(instagram.text.max)} characters`,
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('Instagram'),
+      "Meta's own page opens. Sign in if it asks. Pick the portfolio, then your Instagram account, and allow Builtiz to post.",
+      'You come back to Builtiz, and your Instagram account shows in Social accounts.',
+    ],
+    capture: 'connect-instagram',
+    captureNote: "Meta's own page opens next.",
+    limits: [
+      `Instagram lets apps post only to professional accounts, Business or Creator. Switching is free in the Instagram app, under Settings, then "Account type and tools".`,
+      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts so that a caption it accepts is never too long there. Instagram shows about the first ${number(instagramFold())} characters before "more".`,
+      `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
+      `Instagram takes pictures from ${INSTAGRAM_SHAPES}. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.`,
+      "In a carousel, Instagram shows every picture at the first one's shape. Builtiz adds white bars to the others to match, so none is cut.",
+      `A Reel is an MP4 or MOV video from ${INSTAGRAM_VIDEO.minDurationMs / 1000} seconds to ${INSTAGRAM_VIDEO.maxDurationMs / 60_000} minutes long, up to ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB.`,
+      `Builtiz posts up to ${INSTAGRAM_POSTS_PER_DAY} times a day to one Instagram account, the lower of the limits Meta gives. It tells you before you schedule more.`,
+    ],
+    access: [
+      "Builtiz asks Meta for two things: to see your Instagram account, and to post to it. It posts only what you schedule. It reads your Instagram account's username, name and picture to show it. It reads your newest posts only to check that a post it sent arrived.",
+      'Builtiz keeps the Meta sign-in encrypted. It does not end on a date, so Builtiz never asks you to connect again on a schedule.',
+      "When you post to Instagram, Instagram's Terms of Use apply. Meta's Privacy Policy covers what Meta keeps.",
+    ],
+    accessLink: { href: '/privacy#instagram', label: 'How Builtiz handles Instagram data' },
+    notDone: [
+      'Builtiz posts photos, carousels and Reels. It does not post Stories, or a video inside a carousel.',
+      'It never changes or deletes a post once it is on Instagram. Do that in the Instagram app.',
+      'It adds no location, no tagged people, no collaborators and no music.',
+      'It never reads your comments, your messages, who follows you or how your posts do. It never comments or replies.',
+    ],
+    disconnect: {
+      builtiz: DISCONNECT_IN_BUILTIZ('Instagram'),
+      network: 'In Meta Business, open your business portfolio\'s settings, then "Integrations", then "Connected apps". Choose Builtiz and remove it.',
+    },
+    faq: [
+      { q: 'Can I connect Instagram in Builtiz now?', a: `Not yet. ${reviewLine('instagram')} This page says how it will work once Meta approves.` },
+      {
+        q: 'Can I post to a personal Instagram account?',
+        a: 'No. Instagram lets apps post only to Business and Creator accounts. Switching is free, and you can switch back in the Instagram app.',
+      },
+      {
+        q: 'Will I have to connect Instagram again later?',
+        a: 'No, not on a schedule. You connect again if you remove Builtiz or move the account. Also if you switch it back to personal, or Meta ends the sign-in.',
+      },
+      {
+        q: 'What happens if Instagram does not answer when a post is due?',
+        a: 'Builtiz asks Instagram about the same post before it tries again, so it never posts twice. If it cannot tell, it asks you to look at your account.',
+      },
+      {
+        q: 'Why does my picture have white bars?',
+        a: `Instagram takes pictures only from ${INSTAGRAM_SHAPES}. Builtiz fits a taller or wider picture inside white bars, never cutting it. In a carousel, it fits each picture to the first one's shape. The preview shows the bars first.`,
       },
     ],
     checkedOn: '2026-12-14',

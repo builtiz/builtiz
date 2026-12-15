@@ -53,6 +53,8 @@ function sentence(network: PostNetwork, problem: ImageProblem): Required<Refusal
       return { reason: `${name} takes videos up to ${spanWords(problem.maxMs)} long.`, more: `Choose a shorter video for ${name}.` };
     case 'video_too_short':
       return { reason: `${name} takes videos at least ${spanWords(problem.minMs)} long.`, more: `Choose a longer video for ${name}.` };
+    case 'video_too_large':
+      return { reason: `${name} takes videos up to ${Math.floor(problem.maxBytes / 1_000_000).toLocaleString('en-US')} MB.`, more: `Choose a smaller video for ${name}.` };
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return { reason: over === 1 ? `Cut 1 character to post this with images on ${name}.` : `Cut ${over.toLocaleString('en-US')} characters to post this with images on ${name}.`, more: `${name} takes ${problem.max.toLocaleString('en-US')} characters with images.` };

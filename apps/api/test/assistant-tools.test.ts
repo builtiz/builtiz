@@ -188,7 +188,7 @@ describe('without sign-in', () => {
     expect(short.isError).toBe(false);
     expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
     const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
-    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord and YouTube\. It is too long for Bluesky and X\. Nothing was saved\./);
+    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord, YouTube and Instagram\. It is too long for Bluesky and X\. Nothing was saved\./);
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
@@ -197,6 +197,16 @@ describe('without sign-in', () => {
     const links = await tool(undefined, 'preview_post', { text: [1, 2, 3, 4, 5, 6].map((n) => `https://example.com/${n}`).join(' ') });
     expect(links.text).toContain('It has too many links for Threads.');
     expect(links.text).not.toMatch(/too long for[^.]*Threads/);
+  });
+
+  it("counts Instagram's tags and @names, and says a post there needs photos or a video (approved 15 Dec 2026)", async () => {
+    const tags = Array.from({ length: 31 }, (_, n) => `#tag${n}`).join(' ');
+    const many = await tool(undefined, 'preview_post', { text: `Shipped ${tags}` });
+    expect(many.text).toContain('It has 31 tags, and Instagram takes 30.');
+    const instagram = many.data.networks.find((one: { network: string }) => one.network === 'Instagram');
+    expect(instagram).toMatchObject({ fits: false, tooMany: [{ kind: 'tags', used: 31, most: 30 }], alsoNeeds: 'An Instagram post also needs photos or a video, which only the person can add in Builtiz.' });
+    const names = await tool(undefined, 'preview_post', { text: Array.from({ length: 21 }, (_, n) => `@maker${n}`).join(' ') });
+    expect(names.text).toContain('It has 21 @names, and Instagram takes 20.');
   });
 
   it("reads a Mastodon server's limit, from an address on it too, and says so in words when it cannot", async () => {

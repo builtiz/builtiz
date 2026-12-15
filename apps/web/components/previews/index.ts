@@ -2,6 +2,7 @@ import type { PostNetwork } from '@builtiz/connectors/rules';
 import type { ComponentType, ReactNode } from 'react';
 import { BlueskyPreview } from './bluesky';
 import { DiscordPreview } from './discord';
+import { InstagramPreview } from './instagram';
 import { LinkedInPreview } from './linkedin';
 import { MastodonPreview } from './mastodon';
 import { PreviewCard } from './preview-card';
@@ -27,6 +28,7 @@ const PREVIEWS: Record<PostNetwork, PreviewComponent> = {
   // TikTok's 9:16 phone frame comes with its tab (docs/research/2026-12-14-editor/design.md); until then the shared card.
   tiktok: PreviewCard,
   youtube: YoutubePreview,
+  instagram: InstagramPreview,
 };
 
 export function previewFor(network: PostNetwork): PreviewComponent {

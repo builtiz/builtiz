@@ -111,8 +111,8 @@ const hardCoded = [
   [/[$€£¥]\s?\d/, 'a price'],
   [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
 ];
-/** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Discord's settings, Claude's and VS Code's connect labels). */
-const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
+/** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Meta Business's settings for Instagram, Discord's settings, Claude's and VS Code's connect labels). */
+const QUOTED_LABELS = ['Apps and sessions', 'Revoke', 'Integrations'];
 /**
  * The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`), and the
  * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only

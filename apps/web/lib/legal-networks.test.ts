@@ -22,7 +22,8 @@ describe('the legal pages and the networks people can connect', () => {
   it('say how to remove Builtiz on each connectable network', () => {
     const deletion = page('data-deletion');
     // YouTube's is Google's page, not YouTube's settings: Google holds the sign-in (Developer Policies, III.A.2.i).
-    for (const network of connectable.filter((one) => one !== 'youtube')) expect(deletion, network).toMatch(new RegExp(`<li>${RULES[network].name}: in ${possessive(RULES[network].name)} settings`));
+    // Instagram's is Meta Business: the sign-in belongs to the business portfolio, not to the Instagram app.
+    for (const network of connectable.filter((one) => one !== 'youtube' && one !== 'instagram')) expect(deletion, network).toMatch(new RegExp(`<li>${RULES[network].name}: in ${possessive(RULES[network].name)} settings`));
   });
 
   it("cover YouTube in review the way YouTube's Developer Policies ask (III.A, III.D.2, read 14 Dec 2026)", () => {
@@ -36,6 +37,17 @@ describe('the legal pages and the networks people can connect', () => {
     const deletion = page('data-deletion');
     expect(deletion).toContain('https://security.google.com/settings/security/permissions');
     expect(deletion).toContain('does not change anything on YouTube');
+  });
+
+  it('cover Instagram in review: removing Builtiz in Meta Business, and the terms people agree to', () => {
+    expect(connectable).toContain('instagram');
+    expect(page('data-deletion')).toContain('https://business.facebook.com/settings/connected-apps');
+    expect(page('privacy')).toContain('"Connected apps"');
+    expect(page('terms')).toContain("Instagram's Terms of Use");
+  });
+
+  it('say on each legal page that a network in review is not open, with the line its own page shows (15 Dec 2026)', () => {
+    for (const name of ['privacy', 'terms', 'data-deletion']) expect(page(name), name).toContain('reviewNetworks().map(reviewLine)');
   });
 
   it('cover Mastodon, live on the hosted copy since 28 Nov 2026', () => {

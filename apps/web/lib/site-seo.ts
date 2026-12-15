@@ -106,9 +106,13 @@ export const SITE_SEO = {
     description: "Look up any Mastodon server's character limit, read from the server itself, and check that your post fits. Free, with no account.",
   },
   // In review (decision 1A): the title and description say so, so a search result never reads as open.
+  '/networks/instagram': {
+    title: 'Instagram in Builtiz, not open yet',
+    description: 'How Builtiz will post your photos, carousels and Reels to Instagram. Builtiz asks Meta to review it first, so Instagram is not open yet.',
+  },
   '/networks/youtube': {
-    title: 'YouTube in Builtiz, in review',
-    description: 'How Builtiz uploads your video to YouTube with its title and who can watch it. Google is reviewing Builtiz, so YouTube is not open yet.',
+    title: 'YouTube in Builtiz, not open yet',
+    description: 'How Builtiz will upload your video to YouTube with its title and who can watch it. Builtiz asks Google to review it first, so YouTube is not open yet.',
   },
   '/networks/telegram': {
     title: 'Telegram scheduler for builders',

@@ -328,7 +328,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -439,6 +439,12 @@ export const CONNECT_PROBLEMS = [
   'chat_not_found',
   'bot_cannot_post',
   'bot_in_use',
+  /** Instagram: no professional (business or creator) account was shared on Meta's page. */
+  'no_professional_account',
+  /** Instagram: more than one account was shared; each is connected on its own. */
+  'several_accounts',
+  /** Instagram: every account Meta handed back is connected already. */
+  'already_connected',
   /** The plan in force has no X (Free): X needs a plan. */
   'needs_plan',
   /** The plan's social accounts on this network are all connected. */

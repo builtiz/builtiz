@@ -6,6 +6,7 @@ import connectX from '@/public/site/captures/connect-x.webp';
 import connectTelegram from '@/public/site/captures/connect-telegram.webp';
 import connectDiscord from '@/public/site/captures/connect-discord.webp';
 import connectYoutube from '@/public/site/captures/connect-youtube.webp';
+import connectInstagram from '@/public/site/captures/connect-instagram.webp';
 
 /**
  * The captures a network page shows (lib/site-captures.json), by their id. Imported, so the build knows each one's
@@ -20,4 +21,5 @@ export const NETWORK_PICTURES: Record<string, StaticImageData> = {
   'connect-telegram': connectTelegram,
   'connect-discord': connectDiscord,
   'connect-youtube': connectYoutube,
+  'connect-instagram': connectInstagram,
 };

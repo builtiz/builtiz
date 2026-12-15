@@ -28,7 +28,7 @@ import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { legalLinks } from '../lib/legal-links';
-import { CONNECT_NOTE, connectButtonName, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { CONNECT_NOTE, connectButtonName, INSTAGRAM_NOTE, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving, useLeavingTo } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
@@ -265,6 +265,11 @@ export function SocialAccountsScreen() {
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
               <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
+              {offered.includes('instagram') ? (
+                <p data-network-note="Instagram" className="text-xs text-ink-secondary">
+                  {INSTAGRAM_NOTE}
+                </p>
+              ) : null}
               {/* YouTube's Developer Policies, III.A.1: the terms a person agrees to, linked where they connect (14 Dec 2026). */}
               {offered.includes('youtube') ? (
                 <p data-network-note="YouTube" className="text-xs text-ink-secondary">
