@@ -222,6 +222,23 @@ describe('two servers with different limits', () => {
   });
 });
 
+describe('a shorter limit with images', () => {
+  it('counts Telegram to its caption limit once the post has an image there, and to its message limit without', async () => {
+    const { counters, limitLine, limitsOf, markFrom } = await import('./network-words');
+    const accounts = [{ network: 'telegram' as const }, { network: 'bluesky' as const }];
+    const image = { id: 'a', kind: 'image' as const, url: '/api/media/a/file', description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000 };
+    const words = { text: 'x'.repeat(1025), versions: {} };
+    expect(limitsOf(accounts, { ...words, media: [] }).telegram).toBe(4096);
+    const pictured = { ...words, media: [image] };
+    expect(limitsOf(accounts, pictured)).toEqual({ telegram: 1024, bluesky: 300 });
+    const telegram = counters(['telegram'], pictured, limitsOf(accounts, pictured));
+    expect(limitLine(telegram, 'telegram').over).toBe('1 over on Telegram');
+    expect(markFrom('telegram', ['telegram'], pictured, limitsOf(accounts, pictured))).toBe(1024);
+    // Telegram posts its words alone (no images ticked for it): its message limit again.
+    expect(limitsOf(accounts, { ...pictured, mediaChoices: { telegram: { mode: 'none' } } }).telegram).toBe(4096);
+  });
+});
+
 describe('the article before a name', () => {
   it('is said as the name sounds', async () => {
     const { writeVersionLabel } = await import('./network-words');
@@ -379,5 +396,21 @@ describe("every network's own count, as the editor relies on it", () => {
   }
   it('runs for each network that counts with a function of its own (none yet on this branch is fine)', () => {
     expect(NETWORKS.length).toBeGreaterThan(0);
+  });
+});
+
+describe('counting formatted words (Register 13 Dec, 51)', () => {
+  it('counts Telegram without the marks where the words are formatted, Discord with them', () => {
+    const words = { text: `**${'a'.repeat(4096)}**`, versions: {}, formattedWords: ['shared'] };
+    const [telegram, discord] = counters(['telegram', 'discord'], words);
+    expect(telegram).toMatchObject({ used: 4096, over: 0 });
+    expect(discord).toMatchObject({ used: 4100 });
+    expect(counters(['telegram'], { ...words, formattedWords: [] })[0]).toMatchObject({ used: 4100, over: 4 });
+  });
+
+  it('marks Telegram\'s overflow from the place the words without marks pass 4,096', () => {
+    const text = `**${'a'.repeat(4096)}**b`;
+    expect(markFrom('shared', ['telegram'], { text, versions: {}, formattedWords: ['shared'] })).toBe(4100);
+    expect(markFrom('shared', ['telegram'], { text, versions: {} })).toBe(4096);
   });
 });

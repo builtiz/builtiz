@@ -8,6 +8,7 @@ import { PreviewCard } from './preview-card';
 import { TelegramPreview } from './telegram';
 import { ThreadsPreview } from './threads';
 import { XPreview } from './x';
+import { YoutubePreview } from './youtube';
 
 export { PreviewCard, type PreviewItem } from './preview-card';
 
@@ -23,6 +24,9 @@ const PREVIEWS: Record<PostNetwork, PreviewComponent> = {
   threads: ThreadsPreview,
   telegram: TelegramPreview,
   discord: DiscordPreview,
+  // TikTok's 9:16 phone frame comes with its tab (docs/research/2026-12-14-editor/design.md); until then the shared card.
+  tiktok: PreviewCard,
+  youtube: YoutubePreview,
 };
 
 export function previewFor(network: PostNetwork): PreviewComponent {

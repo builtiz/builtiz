@@ -38,12 +38,12 @@ const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
 
 /**
  * Top-level names that both the app and the site answer under. The app keeps the sub-addresses listed here (the page
- * where a person allows an AI assistant, `/assistants/allow`, on the app's host); on the site host every other address
+ * where a person allows an AI assistant, `/assistants/allow`, and a terminal's code, `/assistants/code`, on the app's host); on the site host every other address
  * under the name is the site's: `/assistants` is the site's list of AI assistants (docs/site-guide.md, "AI
  * assistants"), which answers the site's not-found while it is hidden.
  */
 export const SHARED_ROUTES: Readonly<Record<string, readonly string[]>> = {
-  assistants: ['allow'],
+  assistants: ['allow', 'code'],
 };
 
 /**

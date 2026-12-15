@@ -118,7 +118,12 @@ const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
  * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only
  * sign-in (11 Dec 2026). A printed line (`prints`) is read as quoted, as the page draws it as the terminal's words.
  */
-const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope'];
+const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope', 'Submit'];
+/**
+ * Assistants' names that hold a word the list bars ("Bot", kept for Telegram), read as a name on the assistant pages and
+ * in Settings' steps (14 Dec 2026): xAI's agent is called "Grok Bot". The word alone is still barred there.
+ */
+const ASSISTANT_NAMES = ['Grok Bot'];
 /**
  * A network's own words for its places, allowed only in a sentence that names the network (decided 8 Dec 2026,
  * "Allow, scoped"): a Discord channel and its server, and a Mastodon server (Mastodon's own word, and the free tool's
@@ -149,10 +154,14 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = ['Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.'];
+const SETTINGS_STEP_LABELS = ['Add custom connector', 'Add a custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Submit', 'grok.com/connectors', 'New Connector'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
+// Words that were text in a page and moved into lib/ (13 Dec site audit): the home page's list, and the labels in the
+// list of pages (a page's label, its group's "All …" link, a footer group's title). Read whatever their shape.
+const WORD_LISTS = { 'apps/web/lib/site-claims.ts': 'HOME_WORDS' };
+const WORD_FIELDS = { 'apps/web/lib/site-map.ts': /^(label|all|title)$/ };
 const TELEGRAM_FILES = new Set(['apps/web/components/telegram-dialog.tsx', 'apps/web/lib/telegram-connect.ts']);
 const TELEGRAM_REFUSALS_FILE = 'apps/api/src/telegram-connect.controller.ts';
 const TELEGRAM_REFUSALS = 'TELEGRAM_REFUSALS';
@@ -165,7 +174,8 @@ function checkText(at, key, raw) {
   // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
   const labels = key === 'settings.assistants.steps' ? SETTINGS_STEP_LABELS : key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
   const quoted = (left, list) => list.reduce((rest, label) => rest.split(`"${label}"`).join('""'), left);
-  const pages = quoted(text, labels);
+  const named = key === 'settings.assistants.steps' || key.startsWith('site.assistants.') ? ASSISTANT_NAMES.reduce((rest, name) => rest.split(name).join('Name'), text) : text;
+  const pages = quoted(named, labels);
   // In a sentence that names a network with words of its own for its places, those words and its quoted labels are its own.
   const ours = pages
     .split(/(?<=[.?!])\s+/)
@@ -297,6 +307,24 @@ if (ts) {
     return null;
   };
 
+  // The attributes whose value a person reads or hears; `q` is a question's words (`Question` on the public pages).
+  // A prop a component shows as words: the HTML ones, and this repo's own (a question's `q`, a picture's `caption`, a
+  // fieldset's `legend`, a hint, the thing a Copy button names, a waiting line).
+  const TEXT_ATTRIBUTES = /^(aria-label|title|placeholder|alt|label|q|caption|legend|hint|what|waitingWords|showLabel)$/;
+  // The strings an expression in braces shows: itself, either side of `? :`, `??` and `||`, the right side of `&&`, and
+  // inside parentheses or an `as`. Not a string it compares (`id === 'claude'`), looks up or passes to a function.
+  const shownLiterals = (expression) => {
+    if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression) || ts.isTemplateExpression(expression)) return [expression];
+    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) return shownLiterals(expression.expression);
+    if (ts.isConditionalExpression(expression)) return [...shownLiterals(expression.whenTrue), ...shownLiterals(expression.whenFalse)];
+    if (ts.isBinaryExpression(expression)) {
+      const op = expression.operatorToken.kind;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken) return shownLiterals(expression.right);
+      if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken) return [...shownLiterals(expression.left), ...shownLiterals(expression.right)];
+    }
+    return [];
+  };
+
   // 3. Text in components: in the catalogue once it exists, and plain words until then.
   for (const file of JSX_DIRS.flatMap((d) => walk(join(root, d), '.tsx'))) {
     const src = parse(file, ts.ScriptKind.TSX);
@@ -312,11 +340,25 @@ if (ts) {
           else checkText(where(), jsxKey, t);
         }
       }
-      if (ts.isJsxAttribute(n) && /^(aria-label|title|placeholder|alt|label)$/.test(n.name.getText())) {
+      if (ts.isJsxAttribute(n) && TEXT_ATTRIBUTES.test(n.name.getText())) {
         const init = n.initializer;
         if (init && ts.isStringLiteral(init) && /\p{L}{2,}/u.test(init.text)) {
           if (hasCatalogue) fail(where(), `${n.name.getText()}="${init.text.slice(0, 40)}" is written in the component; move it to the catalogue`);
           else checkText(where(), jsxKey, init.text);
+        }
+      }
+      // Words in braces are words too: `{'Not yet.'}`, `{ready ? 'Saved.' : 'Saving…'}`, `{`${name} refused this post.`}`,
+      // as a child or as a text attribute's value (the 13 Dec site audit found the home page's questions here, unread).
+      // Only what the expression shows is read, never a value it compares, looks up or passes to a function.
+      if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent) || (ts.isJsxAttribute(n.parent) && TEXT_ATTRIBUTES.test(n.parent.name.getText())))) {
+        for (const literal of shownLiterals(n.expression)) {
+          // A template made only of values writes no words of its own here (`${place[0].toUpperCase()}${place.slice(1)}`).
+          const own = ts.isTemplateExpression(literal) ? literal.head.text + literal.templateSpans.map((span) => span.literal.text).join('') : literal.text;
+          const text = literalText(literal)?.replace(/\s+/g, ' ').trim();
+          if (!text || !/\p{L}{2,}/u.test(own)) continue;
+          const at = `${relative(root, file)}:${lineOf(src, literal)}`;
+          if (hasCatalogue) fail(at, `text "${text.slice(0, 40)}" is written in the component; move it to the catalogue`);
+          else checkText(at, jsxKey, text);
         }
       }
       ts.forEachChild(n, visit);
@@ -358,7 +400,23 @@ if (ts) {
     const fileKey = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
-    const visit = (n, inRefusals = false) => {
+    const visit = (n, inRefusals = false, whole = false) => {
+      // The home page's words (WORD_LISTS) and the list of pages' labels (WORD_FIELDS) were text in a page, read whatever
+      // their shape; moved into lib/, they are read the same way, short labels too, so no word escapes by moving.
+      if (WORD_LISTS[libPath] && ts.isVariableDeclaration(n) && n.name.getText() === WORD_LISTS[libPath]) {
+        ts.forEachChild(n, (child) => visit(child, inRefusals, true));
+        return;
+      }
+      // A sample post's state is a code, and its times are the sample's own, drawn as data.
+      if (whole && ts.isPropertyAssignment(n) && /^(state|when|failedAt)$/.test(n.name.getText())) return;
+      const field =
+        WORD_FIELDS[libPath] &&
+        ((ts.isPropertyAssignment(n) && WORD_FIELDS[libPath].test(n.name.getText()) && n.initializer) ||
+          (ts.isCallExpression(n) && n.expression.getText() === 'own' && n.arguments[1]));
+      if (field) {
+        const label = literalText(field);
+        if (label !== null && !isSentence(label.trim())) checkText(`${relative(root, file)}:${lineOf(src, n)}`, fileKey, label.trim());
+      }
       // Telegram's refusals, and only they, say Telegram's words in the API.
       if (libPath === TELEGRAM_REFUSALS_FILE && ts.isVariableDeclaration(n) && n.name.getText() === TELEGRAM_REFUSALS) {
         ts.forEachChild(n, (child) => visit(child, true));
@@ -372,7 +430,7 @@ if (ts) {
       // A line an assistant prints is its words, drawn quoted on its page: only the quoted labels above may hold a barred word.
       const printed = literal !== null && fileKey === 'site.assistants.page' && ts.isPropertyAssignment(n.parent) && n.parent.name.getText() === 'prints';
       const text = printed ? `"${literal.trim()}"` : literal;
-      if (text !== null && isSentence(text.trim())) {
+      if (text !== null && (isSentence(text.trim()) || (whole && text.trim() !== ''))) {
         checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
         if (alsoKey) checkText(`${relative(root, file)}:${lineOf(src, n)}`, alsoKey, text.trim());
       }
@@ -381,7 +439,7 @@ if (ts) {
         const subject = literalText(n.initializer);
         if (subject !== null) checkText(`${relative(root, file)}:${lineOf(src, n)}`, 'email.subject', subject);
       }
-      ts.forEachChild(n, (child) => visit(child, inRefusals));
+      ts.forEachChild(n, (child) => visit(child, inRefusals, whole));
     };
     visit(src);
   }
@@ -389,10 +447,17 @@ if (ts) {
 
 // 6. A network page promises its labels are read on the network's own pages each month (lib/site-networks.ts,
 // `checkedOn`). Past 31 days, in UTC, it warns: CI shows it on the run, and it fails nothing.
+// `CHECK_COPY_TODAY=YYYY-MM-DD` sets the day for steps 6 and 7, to see their warnings before the day comes.
+const today = (() => {
+  const set = process.env.CHECK_COPY_TODAY;
+  if (set && !/^\d{4}-\d{2}-\d{2}$/.test(set)) throw new Error(`CHECK_COPY_TODAY must be YYYY-MM-DD, not ${set}`);
+  const now = set ? new Date(`${set}T00:00:00Z`) : new Date();
+  if (set && (Number.isNaN(now.getTime()) || now.toISOString().slice(0, 10) !== set)) throw new Error(`CHECK_COPY_TODAY is not a day: ${set}`);
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+})();
 {
   const file = 'apps/web/lib/site-networks.ts';
   const src = readFileSync(join(root, file), 'utf8');
-  const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
   for (const m of src.matchAll(/checkedOn:\s*'(\d{4}-\d{2}-\d{2})'/g)) {
     const age = Math.round((today - Date.parse(`${m[1]}T00:00:00Z`)) / 86_400_000);
     if (age > 31) {
@@ -400,6 +465,34 @@ if (ts) {
       warnings.push(`${file}:${line}: a network's labels were last read ${age} days ago (${m[1]}); read them again on its own pages and update checkedOn`);
       if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::Network labels last read ${m[1]}, ${age} days ago. Read them again and update checkedOn.`);
     }
+  }
+}
+
+// 7. An assistant's page is hidden 90 days after its steps were last tested (lib/site-assistants.ts, `lastTested`;
+// `testDue` is the same rule, tested). From day 75 it warns, which leaves 15 days to test it again. A file it cannot
+// read fails the check, so the warning never goes quiet by finding nothing.
+{
+  const file = 'apps/web/lib/site-assistants.ts';
+  const src = readFileSync(join(root, file), 'utf8');
+  const due = Number(src.match(/export const TEST_DUE_DAYS = (\d+);/)?.[1]);
+  const good = Number(src.match(/export const TEST_GOOD_DAYS = (\d+);/)?.[1]);
+  const tests = [...src.matchAll(/lastTested:\s*'(\d{4}-\d{2}-\d{2})'/g)];
+  if (!due || !good || tests.length === 0) errors.push(`${file}: step 7 found no TEST_DUE_DAYS, TEST_GOOD_DAYS or lastTested day to read; fix the step to read the file as it is now`);
+  else for (const m of tests) {
+    const line = src.slice(0, m.index).split('\n').length;
+    // The assistant is the last name written before its test day (its entry's `name`).
+    const name = [...src.slice(0, m.index).matchAll(/\bname:\s*'([^']+)'/g)].at(-1)?.[1] ?? 'An assistant';
+    const tested = Date.parse(`${m[1]}T00:00:00Z`);
+    // A day that does not exist hides the page at once (`testAge`), so it fails here rather than going quiet.
+    if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== m[1]) {
+      errors.push(`${file}:${line}: ${name}'s lastTested '${m[1]}' is not a day, so its page is hidden; write the day it was tested`);
+      continue;
+    }
+    const age = Math.round((today - tested) / 86_400_000);
+    if (age < due) continue;
+    const state = age < good ? `its page is hidden in ${good - age} days` : 'its page is hidden';
+    warnings.push(`${file}:${line}: ${name}'s steps were last tested ${age} days ago (${m[1]}), and ${state}; test them again on the real assistant and update lastTested`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::${name}'s steps last tested ${m[1]}, ${age} days ago; ${state}. Test them again and update lastTested.`);
   }
 }
 

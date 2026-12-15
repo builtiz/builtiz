@@ -4,26 +4,9 @@ import { RULES } from '@builtiz/connectors/rules';
 import { cn } from '@/lib/utils';
 import type { ReactNode } from 'react';
 import { previewOf } from '../../lib/network-words';
-import { markedParts } from '../../lib/posted-text';
+import { telegramShown } from '../../lib/styled-text';
 import { AccountPicture } from '../account-picture';
-import type { PreviewItem } from './preview-card';
-
-/** Words as Telegram shows them: links and hashtags marked; line breaks kept by the paragraph's own white space. */
-function Marked({ text }: { text: string }) {
-  return (
-    <>
-      {markedParts(text).map((part, index) =>
-        part.mark ? (
-          <span key={index} className={part.mark === 'link' ? 'text-link underline underline-offset-2' : 'text-link'}>
-            {part.text}
-          </span>
-        ) : (
-          part.text
-        ),
-      )}
-    </>
-  );
-}
+import { Marked, type PreviewItem } from './preview-card';
 
 /**
  * How a post looks where the person's bot posts it on Telegram. In a channel the channel is the sender: its title,
@@ -34,7 +17,9 @@ function Marked({ text }: { text: string }) {
  * preview has no post time to show, and a clock read here would be wrong for a scheduled post.
  */
 export function TelegramPreview({ item, extra, className }: { item: PreviewItem; extra?: ReactNode; className?: string }) {
-  const { shown, cut } = previewOf('telegram', item.words, item.account?.textMax);
+  // Formatted words show without their marks, bold and italic, and are counted that way, as Telegram gets them.
+  const sent = telegramShown(item.words, item.formatted === true);
+  const { shown, cut } = previewOf('telegram', sent.text, item.account?.textMax);
   const network = RULES.telegram.name;
   const handle = item.account?.handle ?? '';
   const place = item.account?.name?.trim() || handle || network;
@@ -53,7 +38,7 @@ export function TelegramPreview({ item, extra, className }: { item: PreviewItem;
           <p className="text-muted-foreground">The words show here as you write.</p>
         ) : (
           <p className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
-            <Marked text={shown} />
+            <Marked text={shown} entities={sent.entities} />
             {cut ? (
               <>
                 <span className="sr-only">{` Over the ${network} limit, not posted: `}</span>

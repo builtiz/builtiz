@@ -14,4 +14,4 @@ describeConnector('a network that names the post itself', () => fakeHarness('exa
 // A network that takes images and keeps an upload for a retry (as X and Mastodon state they do; Bluesky keeps none).
 describeConnector('a network that takes images and keeps an upload', () => fakeHarness('exact', { images: { max: 4, maxBytes: 1_000_000, descriptionMax: 1000, gif: 'no', keptSeconds: 3600 } }), { images: true });
 // LinkedIn, against a stand-in LinkedIn: signs in on its own page, cannot check, and cannot renew.
-describeConnector('LinkedIn', linkedinHarness);
+describeConnector('LinkedIn', linkedinHarness, { images: true });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONTACT_EMAIL } from './site-claims';
-import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess } from './early-access';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess } from './early-access';
 
 function answering(status: number, body: unknown): typeof fetch {
   return (async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch;
@@ -79,5 +79,37 @@ describe('the ids the launch links lead to', () => {
     const form = readFileSync(join(__dirname, '..', 'components', 'site', 'early-access-form.tsx'), 'utf8');
     expect(form.startsWith("'use client'")).toBe(true);
     expect(form).not.toMatch(/export const [A-Z_]+ =/);
+  });
+});
+
+describe('the cursor on arriving at the form (the 13 Dec site audit)', () => {
+  const at = { hash: '#early-access', typingElsewhere: false, fieldTop: 300, fieldBottom: 348, viewportHeight: 800 };
+
+  it('goes to the field at the form\'s own address, while the field is on screen', () => {
+    expect(placeCursorOnArrival(at)).toBe(true);
+    // Partly on screen counts: the browser has brought the form into view.
+    expect(placeCursorOnArrival({ ...at, fieldTop: 780, fieldBottom: 828 })).toBe(true);
+    expect(placeCursorOnArrival({ ...at, hash: '' })).toBe(false);
+    expect(placeCursorOnArrival({ ...at, hash: '#early-access-email' })).toBe(false);
+  });
+
+  it('stays where it is after a reload or Back that left the field off screen, so Space still scrolls', () => {
+    expect(placeCursorOnArrival({ ...at, fieldTop: 2400, fieldBottom: 2448 })).toBe(false);
+    expect(placeCursorOnArrival({ ...at, fieldTop: -200, fieldBottom: -152 })).toBe(false);
+  });
+
+  it('never takes the keys from another field the visitor is typing in, as the demo before the code loads', () => {
+    expect(placeCursorOnArrival({ ...at, typingElsewhere: true })).toBe(false);
+  });
+
+  it('knows a link to the form on the page it is on, which changes no address when pressed again', () => {
+    const here = 'https://builtiz.com/pricing#early-access';
+    expect(leadsToFormHere('#early-access', here)).toBe(true);
+    expect(leadsToFormHere('/pricing#early-access', here)).toBe(true);
+    expect(leadsToFormHere('https://builtiz.com/pricing#early-access', 'https://builtiz.com/pricing')).toBe(true);
+    // Another page's form is reached by arriving there, not by this.
+    expect(leadsToFormHere('/#early-access', here)).toBe(false);
+    expect(leadsToFormHere('https://app.builtiz.com/pricing#early-access', here)).toBe(false);
+    expect(leadsToFormHere('#plans', here)).toBe(false);
   });
 });

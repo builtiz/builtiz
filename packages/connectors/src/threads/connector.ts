@@ -8,6 +8,7 @@ import {
   type CallContext,
   type Connection,
   type Connector,
+  type ContentMedia,
   type HttpAnswer,
   type Outcome,
   type Prepared,
@@ -67,6 +68,8 @@ const UNLISTED_GIVE_UP_MS = 10 * 60_000;
 const LONG_LIVED_SECONDS = 60 * 86_400;
 /** Between two reads of a container that is still being built. */
 const READY_POLL_MS = 2_000;
+/** Between two reads of a carousel item whose image Threads is still fetching. */
+const ITEM_POLL_MS = 1_000;
 /** "Wait about 30 seconds before publishing a Threads media container" (Meta's posts page, read 29 Nov 2026). */
 const PUBLISH_AFTER_MS = 30_000;
 /** Threads has no documented time to come back after a limit; its quotas run over a rolling day. */
@@ -84,13 +87,21 @@ const markOf = (text: string) => createHash('sha256').update(text).digest('hex')
  * included; a post found under earlier words is matched by the kept mark. A key with no marks (an id alone) is still
  * read: its words are unknown, so its container is never used again.
  */
-const keyOf = (containerId: string, text: string) => `${containerId}:${markOf(text)}:${markOf(keptAs(text))}`;
-function containerOf(postKey: string | undefined): { id: string; exact?: string; kept?: string } | undefined {
-  const [id, exact, kept, ...rest] = (postKey ?? '').split(':');
+const keyOf = (containerId: string, text: string, media: readonly ContentMedia[] = []) =>
+  `${containerId}:${markOf(text)}:${markOf(keptAs(text))}${media.length > 0 ? `:${imagesMark(media)}` : ''}`;
+/**
+ * A mark of a post's images: how many (`<n>x`), which files, in which order, with which descriptions. A post with images has it as a
+ * fourth part of its key, so its container is used again only for the very same images; a key without it (every key
+ * written before images) stands for a post with none.
+ */
+const imagesMark = (media: readonly ContentMedia[]) => `${media.length}x${markOf(media.map((image) => `${image.id}\u0000${image.description}`).join('\u0001'))}`;
+function containerOf(postKey: string | undefined): { id: string; exact?: string; kept?: string; images?: string } | undefined {
+  const [id, exact, kept, images, ...rest] = (postKey ?? '').split(':');
   const mark = (value: string | undefined) => value === undefined || /^[0-9a-f]{12}$/.test(value);
-  if (!isThreadsId(id) || rest.length > 0 || !mark(exact) || !mark(kept)) return undefined;
+  const imagesOk = images === undefined || /^\d{1,2}x[0-9a-f]{12}$/.test(images);
+  if (!isThreadsId(id) || rest.length > 0 || !mark(exact) || !mark(kept) || !imagesOk || (images !== undefined && kept === undefined)) return undefined;
   // `<id>:<mark>`, written before the second mark: its mark is of the exact words.
-  return exact === undefined ? { id } : kept === undefined ? { id, exact } : { id, exact, kept };
+  return exact === undefined ? { id } : kept === undefined ? { id, exact } : images === undefined ? { id, exact, kept } : { id, exact, kept, images };
 }
 
 function json(answer: HttpAnswer): Record<string, unknown> {
@@ -128,7 +139,12 @@ function scrub(words: string): string {
     .replace(/TH\|[^|\s]*\|\S+/g, '[app token]')
     // A token has small letters or digits; Meta's own error names (`THREADS_API__…`) have neither and stay.
     .replace(/\b(?:TH|EAA)(?=[A-Z_-]*[a-z0-9])[A-Za-z0-9_-]{16,}/g, '[token]')
-    .replace(/\b[0-9a-f]{32}\b/gi, '[secret]');
+    .replace(/\b[0-9a-f]{32}\b/gi, '[secret]')
+    // An image's address holds a mark that stands for a key (`ContentMedia.url`): Meta may repeat it in its words.
+    .replace(/\bhttps?:\/\/\S+/gi, '[address]')
+    // Also when repeated URL-encoded, or without its start.
+    .replace(/\bhttps?%3A%2F%2F\S+/gi, '[address]')
+    .replace(/\S*post-images\S*/gi, '[address]');
 }
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
@@ -211,7 +227,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const body = json(answer);
       const status = body.status;
       if (status === 'IN_PROGRESS' || status === 'FINISHED' || status === 'PUBLISHED' || status === 'ERROR' || status === 'EXPIRED') {
-        return { status, ...(typeof body.error_message === 'string' ? { error: body.error_message.slice(0, 100) } : {}) };
+        return { status, ...(typeof body.error_message === 'string' ? { error: scrub(body.error_message).slice(0, 100) } : {}) };
       }
       throw new Error(`the container's status read ${detail(answer)}`);
     }
@@ -230,6 +246,31 @@ export function threadsConnector(config: ThreadsConfig): Connector {
    * engine has renewed it, the post is simply tried again and builds its container then.
    */
   const carry = (outcome: Extract<Outcome, { kind: 'auth' }>, token: string | undefined): Prepared => ({ refused: outcome, refusedWith: token ?? '' });
+
+  /**
+   * Reads a carousel item until Threads has its image: FINISHED, `ERROR <why>`, a sign-in refused or a limit, or why it
+   * stopped (expired, gone, or out of time). A read that got no answer is tried again until the clock runs out.
+   */
+  async function untilFinished(ctx: CallContext, id: string, clock: AbortSignal | undefined): Promise<string | Exclude<Outcome, { kind: 'posted' }>> {
+    const on = clock ?? AbortSignal.timeout(PUBLISH_AFTER_MS * 4);
+    for (;;) {
+      if (on.aborted) return 'out of time while Threads fetched it';
+      try {
+        const read = await statusOf(ctx, id, on);
+        if ('kind' in read) return read;
+        if (read.status === 'FINISHED') return 'FINISHED';
+        if (read.status === 'ERROR') return `ERROR ${read.error ?? 'UNKNOWN'}`;
+        if (read.status !== 'IN_PROGRESS') return `the container is ${read.status.toLowerCase()}`;
+      } catch {
+        if (on.aborted) return 'out of time while Threads fetched it';
+      }
+      try {
+        await pause(ITEM_POLL_MS, on);
+      } catch {
+        return 'out of time while Threads fetched it';
+      }
+    }
+  }
 
   return {
     network: 'threads',
@@ -376,12 +417,19 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     // Threads too, under Settings, Account, Website permissions.
     async signOut() {},
 
-    async prepare(ctx, content, _signal, postKey) {
+    async prepare(ctx, content, signal, postKey, uploadSignal) {
       if (overLimit('threads', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Threads takes' };
       if (threadsLinks(content.text) > THREADS_LINK_MAX) return { kind: 'rejected', problem: 'refused', detail: `more than ${THREADS_LINK_MAX} different links` };
+      const media = content.media ?? [];
+      if (media.length > 20) return { kind: 'rejected', problem: 'images_not_taken', detail: `${media.length} images, and Threads takes 20` };
+      for (const [at, image] of media.entries()) {
+        // The rules stop a GIF before the post is scheduled; one that comes anyway is refused here, never sent.
+        if (image.contentType !== 'image/jpeg' && image.contentType !== 'image/png') return { kind: 'rejected', problem: 'image_refused', detail: `image ${at + 1} is ${image.contentType}, and Threads takes JPEG and PNG` };
+        if (!image.url) return { kind: 'not_sent', detail: `image ${at + 1} has no address for Threads to fetch it from` };
+      }
       // A container from an earlier try that is still good is used again: never a second container for one post. Only
-      // for the same words: a person who edited the post while it waited gets a container of the new words, and the
-      // old one, never published, lapses at Threads.
+      // for the same words and the same images: a person who edited the post while it waited gets a new container,
+      // and the old one, never published, lapses at Threads.
       const before = containerOf(postKey);
       if (before) {
         let earlier;
@@ -391,30 +439,69 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           return { kind: 'not_sent', detail: `the earlier container could not be read: ${failure(error)}` };
         }
         if ('kind' in earlier) return earlier.kind === 'auth' ? { prepared: carry(earlier, ctx.secrets.accessToken) } : earlier;
-        const sameWords = before.exact === markOf(content.text);
-        if ((earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') && sameWords) return { prepared: { containerId: before.id }, postKey: postKey! };
+        const same = before.exact === markOf(content.text) && (before.images ?? '') === (media.length > 0 ? imagesMark(media) : '');
+        if ((earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') && same) return { prepared: { containerId: before.id, images: media.length }, postKey: postKey! };
         // Published already: the engine's check settles it, nothing is sent.
         if (earlier.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the earlier container is already published' };
-        // ERROR, EXPIRED, gone, or made for other words: a new container.
+        // ERROR, EXPIRED, gone, or made for other words or images: a new container.
       }
-      let answer: HttpAnswer;
-      try {
-        answer = await ctx.http.request({
-          method: 'POST',
-          url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads`),
-          ...form({ media_type: 'TEXT', text: content.text, access_token: ctx.secrets.accessToken ?? '' }),
-          timeoutMs: CALL_TIMEOUT_MS,
-          maxBytes: 100_000,
-        });
-      } catch (error) {
-        // A container is not a post: one that was made without its answer is never published.
-        return { kind: 'not_sent', detail: `the container: ${failure(error)}` };
+      const token = ctx.secrets.accessToken ?? '';
+      /** Makes one container; its id, or what Threads answered instead. A container is not a post, so a lost reply sends nothing. */
+      const make = async (fields: Record<string, string>, on?: AbortSignal): Promise<{ id: string } | Exclude<Outcome, { kind: 'posted' }>> => {
+        let answer: HttpAnswer;
+        try {
+          answer = await ctx.http.request({
+            method: 'POST',
+            url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads`),
+            ...form({ ...fields, access_token: token }),
+            timeoutMs: CALL_TIMEOUT_MS,
+            maxBytes: 100_000,
+            ...(on ? { signal: on } : {}),
+          });
+        } catch (error) {
+          return { kind: 'not_sent', detail: `the container: ${failure(error)}` };
+        }
+        const id = json(answer).id;
+        if (answer.status === 200 && isThreadsId(id)) return { id };
+        return classifyThreadsAnswer(answer, 'container', ctx.now());
+      };
+      /** What a refusal at one image's container means: that image's, unless it is the sign-in, a limit or no answer. */
+      const ofImage = (outcome: Exclude<Outcome, { kind: 'posted' }>, at: number): Exclude<Outcome, { kind: 'posted' }> | { prepared: Prepared } => {
+        if (outcome.kind === 'auth') return { prepared: carry(outcome, token) };
+        if (outcome.kind === 'rejected' && outcome.problem === 'refused') return { kind: 'rejected', problem: 'image_refused', detail: `image ${at + 1}: ${outcome.detail}` };
+        return outcome;
+      };
+      const textFields: Record<string, string> = content.text !== '' ? { text: content.text } : {};
+      const imageFields = (image: ContentMedia): Record<string, string> => ({ media_type: 'IMAGE', image_url: image.url!, ...(image.description !== '' ? { alt_text: image.description } : {}) });
+
+      if (media.length === 1) {
+        const made = await make({ ...imageFields(media[0]!), ...textFields }, uploadSignal);
+        if (!('id' in made)) return ofImage(made, 0);
+        return { prepared: { containerId: made.id, madeAt: Date.now(), images: 1 }, postKey: keyOf(made.id, content.text, media) };
       }
-      const id = json(answer).id;
+      if (media.length > 1) {
+        // A carousel: each image its own container, made at once on the images' clock; each is then waited for, so a
+        // failed fetch names its image, and only then is the carousel made of them (whether Threads takes items that
+        // are still being fetched is not documented).
+        const clock = uploadSignal ?? signal;
+        const items = await Promise.all(media.map((image) => make({ ...imageFields(image), is_carousel_item: 'true' }, clock)));
+        for (const [at, item] of items.entries()) if (!('id' in item)) return ofImage(item, at);
+        const ids = items.map((item) => (item as { id: string }).id);
+        const waited = await Promise.all(ids.map((id) => untilFinished(ctx, id, clock)));
+        for (const [at, read] of waited.entries()) {
+          if (read === 'FINISHED') continue;
+          if (typeof read === 'object') return ofImage(read, at);
+          if (read.startsWith('ERROR ')) return { kind: 'rejected', problem: 'image_refused', detail: `image ${at + 1}: the container failed: ${read.slice(6)}` };
+          return { kind: 'not_sent', detail: `image ${at + 1}: ${read}` };
+        }
+        const made = await make({ media_type: 'CAROUSEL', children: ids.join(','), ...textFields });
+        if (!('id' in made)) return made.kind === 'auth' ? { prepared: carry(made, token) } : made;
+        return { prepared: { containerId: made.id, madeAt: Date.now(), images: media.length }, postKey: keyOf(made.id, content.text, media) };
+      }
+      const made = await make({ media_type: 'TEXT', text: content.text });
+      if (!('id' in made)) return made.kind === 'auth' ? { prepared: carry(made, token) } : made;
       // When it was made, so the publish waits Threads' time after it (`waitUntilReady`).
-      if (answer.status === 200 && isThreadsId(id)) return { prepared: { containerId: id, madeAt: Date.now() }, postKey: keyOf(id, content.text) };
-      const outcome = classifyThreadsAnswer(answer, 'container', ctx.now());
-      return outcome.kind === 'auth' ? { prepared: carry(outcome, ctx.secrets.accessToken) } : outcome;
+      return { prepared: { containerId: made.id, madeAt: Date.now() }, postKey: keyOf(made.id, content.text) };
     },
 
     async waitUntilReady(ctx, prepared, postKey, signal) {
@@ -440,7 +527,13 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           if (left > 0) await pause(left, signal);
           return;
         }
-        if (read.status === 'ERROR') return { kind: 'rejected', problem: 'refused', detail: `the container failed: ${read.error ?? 'UNKNOWN'}` };
+        // One image that failed (Threads could not fetch it, or refused it) is that image's problem; a carousel's
+        // items were each waited for before it was made, so a carousel that fails says no image.
+        const images = typeof prepared.images === 'number' ? prepared.images : Number(containerOf(postKey)?.images?.split('x')[0] ?? 0);
+        // A container with images from an earlier try (no `madeAt`): Threads may have fetched while that post was not
+        // being sent, and found nothing. Not the image's fault, so the next try makes a new container.
+        if (read.status === 'ERROR' && images > 0 && typeof prepared.madeAt !== 'number') return { kind: 'not_sent', detail: `the earlier container failed: ${read.error ?? 'UNKNOWN'}` };
+        if (read.status === 'ERROR') return { kind: 'rejected', problem: images === 1 ? 'image_refused' : 'refused', detail: `${images === 1 ? 'image 1: ' : ''}the container failed: ${read.error ?? 'UNKNOWN'}` };
         if (read.status === 'EXPIRED' || read.status === 'GONE') return { kind: 'not_sent', detail: `the container is ${read.status.toLowerCase()}` };
         if (read.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the container is already published' };
         await pause(READY_POLL_MS, signal);
@@ -524,7 +617,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const answer = await ctx.http.request({
         method: 'GET',
         url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads`, {
-          fields: 'id,text,permalink,timestamp',
+          fields: 'id,text,permalink,timestamp,media_type',
           since: String(Math.floor(sentAfter.getTime() / 1000) - CLOCK_SLACK_S),
           limit: '100',
           access_token: ctx.secrets.accessToken ?? '',
@@ -535,17 +628,29 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
       const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
       const edited = container.exact !== undefined && container.exact !== markOf(text);
-      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && (edited ? (container.kept !== undefined ? markOf(keptAs(post.text)) === container.kept : markOf(post.text) === container.exact || markOf(keptAs(post.text)) === container.exact) : sameWords(post.text, text)));
+      // A post of one image is listed as IMAGE, of more as CAROUSEL_ALBUM, of words as TEXT_POST; a post with no words
+      // may be listed with no `text` (not documented), read as empty.
+      const count = container.images !== undefined ? Number(container.images.split('x')[0]) : 0;
+      const kinds = count === 0 ? ['TEXT_POST'] : count === 1 ? ['IMAGE'] : ['CAROUSEL_ALBUM'];
+      const wordsOf = (post: Record<string, unknown>) => (typeof post.text === 'string' ? post.text : '');
+      const matches = data.filter((post) => {
+        if (!isThreadsId(post.id) || (typeof post.media_type === 'string' && !kinds.includes(post.media_type))) return false;
+        const words = wordsOf(post);
+        return edited ? (container.kept !== undefined ? markOf(keptAs(words)) === container.kept : markOf(words) === container.exact || markOf(keptAs(words)) === container.exact) : sameWords(words, text);
+      });
+      // Posts of the same words and kind (most often images with no words): which is this one cannot be told, so it
+      // is asked again later, and after 10 minutes the profile stands in, as for a post not listed yet.
+      const match = matches.length === 1 || (matches.length > 1 && keptAs(text) !== '' && container.images === undefined) ? matches[0] : undefined;
       if (match) {
         const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
-        return { externalId: match.id as string, url, ...(edited ? { text: match.text as string } : {}) };
+        return { externalId: match.id as string, url, ...(edited ? { text: wordsOf(match) } : {}) };
       }
       // Published but not yet listed: thrown, so the check is tried again later, never answered "absent". The status
       // already proves it is out, so 10 minutes after the last send (deleted or changed on Threads) the profile
       // stands in.
       const since = Math.max(sentAfter.getTime(), triedAt?.getTime() ?? 0);
       if (ctx.now().getTime() - since > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
-      throw new Error('the container is published, but its post is not in the list yet');
+      throw new Error(matches.length > 1 ? 'the container is published, and more than one post in the list could be it' : 'the container is published, but its post is not in the list yet');
     },
   };
 

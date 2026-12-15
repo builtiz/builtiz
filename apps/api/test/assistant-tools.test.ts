@@ -192,6 +192,8 @@ describe('without sign-in', () => {
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
+    // Not TikTok until its place here is approved.
+    expect(long.data.networks.map((one: { network: string }) => one.network)).not.toContain('TikTok');
     const links = await tool(undefined, 'preview_post', { text: [1, 2, 3, 4, 5, 6].map((n) => `https://example.com/${n}`).join(' ') });
     expect(links.text).toContain('It has too many links for Threads.');
     expect(links.text).not.toMatch(/too long for[^.]*Threads/);
@@ -446,6 +448,7 @@ describe('drafts from an assistant', () => {
     expect((await tool(token, 'update_draft', { id: beas.body.id, revision: 1, text: 'x' })).isError).toBe(true);
     const list = await tool(token, 'list_drafts');
     expect(list.data.drafts.map((one: { id: string }) => one.id)).toEqual([made.data.draft.id]);
+    expect(list.text).toMatch(/^1 draft is not scheduled\. This page has 1\. Nothing was changed\./);
     const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
     expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
   });

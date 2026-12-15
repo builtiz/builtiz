@@ -36,7 +36,7 @@ export function countedNetwork(network: string | null | undefined): SocialNetwor
  * change first.
  */
 export function retryable(problem: Problem): boolean {
-  return !(['too_long', 'duplicate', 'account_cannot_post', 'image_too_large', 'images_not_taken', 'image_changed'] as Problem[]).includes(problem);
+  return !(['too_long', 'duplicate', 'account_cannot_post', 'image_too_large', 'images_not_taken', 'image_changed', 'image_refused', 'video_refused'] as Problem[]).includes(problem);
 }
 
 /** One post written by Schedule, an assistant's schedule or Approve all. */

@@ -32,6 +32,11 @@ export interface ImageRules {
   descriptionMax: number | null;
   /** The most characters of the words when the post has images, where that differs (Telegram's caption: 1,024). */
   textMaxWithImages?: number;
+  /**
+   * The most a photo's longer side may be over its shorter one, where the network limits it (Telegram: 20). A GIF is
+   * not held to it.
+   */
+  maxRatio?: number;
   /** An animated GIF: `no` not taken, `alone` only as the post's one image (X), `any` like a photo. */
   gif: 'no' | 'alone' | 'any';
   /**
@@ -39,6 +44,22 @@ export interface ImageRules {
    * margin. A retry within it uses the saved upload again. Left out: the network states none, so every try uploads again.
    */
   keptSeconds?: number;
+  /**
+   * The network fetches each image from an address Builtiz gives (Threads), instead of taking the file in the call:
+   * the engine reads no file for it (one over `maxBytes` is fitted once to check it can be), and each image's `url`
+   * is set. The address answers only while the post is being sent.
+   */
+  byAddress?: true;
+  /**
+   * The network fetches the files after it has taken the post (TikTok downloads them while the post is Checking), so
+   * the address keeps answering for a while after the try was armed (`MEDIA_PULL_WINDOW_MS`), on the media host only.
+   */
+  fetchedAfterTake?: true;
+  /**
+   * The only photos the network takes, where it limits more than bytes (TikTok: JPEG or WebP, at most 1080 on the longer
+   * side). A stored photo that is another type or larger is fitted: made a JPEG within `maxSide` and `maxBytes`.
+   */
+  fit?: { maxSide: number; types: readonly string[] };
 }
 
 export interface NetworkRules {
@@ -61,10 +82,35 @@ export interface NetworkRules {
    * not scheduled to it. Each network adds its own, read from its documentation, when its images are built.
    */
   images?: ImageRules;
+  /**
+   * What the network takes of videos. Left out: Builtiz does not post videos there yet, and a post with a video is
+   * not scheduled to it (`video_not_taken`). Each network adds its own in its video slice (slice 4 of
+   * docs/research/2026-12-14-media-and-networks/plan.md).
+   */
+  video?: { maxBytes: number; maxDurationMs: number; minDurationMs: number };
+  /** A post here is a video (YouTube): a draft with none leaves the network out (`video_needed`), and it takes one. */
+  needsVideo?: boolean;
+  /** Characters the network refuses in a post's words (YouTube: `<` and `>`). */
+  forbidden?: { characters: string[] };
+  /**
+   * The network posts no words alone: a post needs a video or images (TikTok). Without one the network is left out
+   * of the post before Schedule (`media_needed`).
+   */
+  needsMedia?: true;
+  /**
+   * The network takes a post's images or one video, never both in one post (TikTok: a photo post or a video post).
+   */
+  imagesOrVideo?: true;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
   linkPreview: 'network' | 'builtiz' | 'none';
+  /**
+   * How the network takes bold and italic (`marks.ts`), where it shows them. `kept`: it reads `**` and `*` in the
+   * words itself (Discord). `entities`: it is sent the words without marks and their places (Telegram). Left out: it
+   * shows the stars as typed, so the editor offers no Bold or Italic for it.
+   */
+  marks?: 'kept' | 'entities';
   /**
    * Whether a lost reply can be settled. `exact`: the post is read back by its key. `words`: the account's newest
    * posts are read and one with the same words, sent after the post's time, is taken as it. `none`: the network

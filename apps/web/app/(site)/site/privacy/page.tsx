@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 
 /**
  * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,
@@ -66,6 +66,15 @@ export default function PrivacyPage() {
           <H3>What you write</H3>
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
+          {bluesky || mastodon ? (
+            <P>
+              {bluesky && mastodon
+                ? 'In a post to Bluesky or Mastodon, typing @ and 2 letters sends them to find people to name. Bluesky gets them without your name. Your Mastodon server gets them with your sign-in.'
+                : bluesky
+                  ? 'In a post to Bluesky, typing @ and 2 letters sends them to Bluesky to find people to name. It gets them without your name.'
+                  : 'In a post to Mastodon, typing @ and 2 letters asks your Mastodon server for people to name. It gets them with your sign-in.'}{" Builtiz doesn't keep these letters or write them to its logs."}
+            </P>
+          ) : null}
 
           <H3>AI assistants you connect</H3>
           <P>You can connect an AI assistant to your account. Builtiz then keeps:</P>
@@ -99,9 +108,10 @@ export default function PrivacyPage() {
                 {mastodon ? (
                   <li>
                     Mastodon: your Mastodon address, display name, picture and account ID. Also the sign-in Mastodon gives Builtiz when you allow it
-                    there. That sign-in lets Builtiz read those details, read your newest posts and post as you, and nothing more. Builtiz reads only
-                    your newest posts, to check that a post it sent arrived. To let you connect, Builtiz registers itself as an app on Mastodon. It does
-                    so once for each part after the last @, such as mastodon.social. It keeps that app's details, which name Builtiz, not you.
+                    there. That sign-in lets Builtiz read those details and your posts, post as you and upload images. Builtiz reads only your
+                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. To let you connect, Builtiz
+                    registers itself as an app on Mastodon. It does so once for each part after the last @, such as mastodon.social. It does so
+                    again when it needs a new permission. It keeps that app's details, which name Builtiz, not you.
                   </li>
                 ) : null}
                 {x ? (

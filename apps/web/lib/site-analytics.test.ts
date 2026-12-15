@@ -13,7 +13,7 @@ import {
   type AnalyticsClient,
 } from './site-analytics';
 import { sitemapPaths, sitemapXml } from './site-crawl';
-import { networkPaths } from './site-networks';
+import { siteMap } from './site-map';
 
 /** The addresses counted: the sitemap's, as the site's layout hands them over. */
 const PAGES = new Set(sitemapPaths());
@@ -163,7 +163,7 @@ describe('what leaves the page', () => {
     const listed = [...sitemapXml('https://builtiz.com').matchAll(/<loc>https:\/\/builtiz\.com([^<]*)<\/loc>/g)].map((match) => match[1]);
     expect([...PAGES].sort()).toEqual(listed.sort());
     expect(PAGES.has('/networks')).toBe(true);
-    for (const page of networkPaths()) {
+    for (const page of siteMap().filter((one) => one.group === 'networks')) {
       expect(keepOnly({ event: '$pageview', properties: { $pathname: page.href } }, PAGES)).not.toBeNull();
       expect(keepOnly({ event: '$pageview', properties: { $pathname: `${page.href}/` } }, PAGES)).not.toBeNull();
     }

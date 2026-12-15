@@ -34,6 +34,8 @@ export const posts = pgTable(
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
+    /** Copied with the words at approval: Bold or Italic was used in them, so Telegram is sent them without the marks, as entities. */
+    formatted: boolean('formatted').notNull().default(false),
     /** The network's name: `bluesky`, or `fake` for Builtiz's own test network (a post with no social account). */
     network: text('network').notNull().default('fake'),
     /** The social account the post goes to. Empty means the test network: nothing appears anywhere. */
@@ -82,6 +84,18 @@ export const posts = pgTable(
      * sent again unasked. Empty on every post no restore touched.
      */
     restoredAt: timestamp('restored_at', { withTimezone: true, precision: 3 }),
+    /**
+     * A network's own choices for this post, copied from the draft at approval as `text` is (`draft_network_details`):
+     * on YouTube the video's title, who can see it, made for kids and made with AI. Empty for a network that has none.
+     */
+    networkDetails: jsonb('network_details').$type<Record<string, unknown>>(),
+    /**
+     * Where the network takes this post's file in parts (YouTube's resumable upload session), saved before the first
+     * byte, encrypted with the sign-in keys: anyone holding it can send bytes into that upload, so it is never logged
+     * or answered. A lost answer is settled by asking this address; never a second upload while it may still finish.
+     * Cleared once the post is settled.
+     */
+    uploadSessionUrl: text('upload_session_url'),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
@@ -310,7 +324,7 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 /** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
 export const SIGN_IN_REMINDERS = ['week', 'day'] as const;
@@ -449,6 +463,12 @@ export const serverApps = pgTable(
      * address changes, the app is registered again with the new one.
      */
     returnTo: text('return_to').notNull(),
+    /**
+     * The scopes the app was registered with, as sent (space between them). A server lets the app ask only for these,
+     * so when Builtiz asks for others (`write:media` for images, 13 Dec 2026) the app is registered again. Empty: an
+     * app registered before the scopes were kept, registered again at the next connect there.
+     */
+    scopes: text('scopes'),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [
@@ -575,6 +595,8 @@ export const draftTexts = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     networkFamily: text('network_family').$type<NetworkFamily>().notNull().default('short'),
     text: text('text').notNull().default(''),
+    /** The person used Bold or Italic in these words, so `**` and `*` are marks (Telegram is sent them as entities). Set on the first press; false: every star is a star. */
+    formatted: boolean('formatted').notNull().default(false),
   },
   (t) => [
     check('draft_texts_network_family_check', sql`${t.networkFamily} in (${oneOf(NETWORK_FAMILIES)})`),
@@ -597,6 +619,8 @@ export const draftVersions = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     network: text('network').$type<SocialNetwork>().notNull(),
     text: text('text').notNull(),
+    /** The person used Bold or Italic in these words, so `**` and `*` are marks (Telegram is sent them as entities). Set on the first press; false: every star is a star. */
+    formatted: boolean('formatted').notNull().default(false),
   },
   (t) => [
     check('draft_versions_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
@@ -627,7 +651,27 @@ export const draftSocialAccounts = pgTable(
   ],
 ).enableRLS();
 
-/** What a stored file is. `video` comes with the video base; nothing reads it yet. */
+/**
+ * A draft's own choices for one network that are not words or files (the editor design, 14 Dec 2026): on YouTube
+ * the video's title, who can see it (`public`, `unlisted`, `private`), made for kids and made with AI. The shape of
+ * `details` is the network's own, checked by the API. Copied to `posts.network_details` at approval. Not words, so
+ * not part of the draft's revision. Reached only through its draft, which carries the account.
+ */
+export const draftNetworkDetails = pgTable(
+  'draft_network_details',
+  {
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull(),
+    /** When the person last chose them. */
+    chosenAt: timestamp('chosen_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.draftId, t.network] }), check('draft_network_details_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`)],
+).enableRLS();
+
+/** What a stored file is: an image, or a video (the video base, 14 Dec 2026). */
 export const MEDIA_KINDS = ['image', 'video'] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
@@ -656,12 +700,21 @@ export const media = pgTable(
     bytes: bigint('bytes', { mode: 'number' }),
     width: integer('width'),
     height: integer('height'),
+    /** A video's length in milliseconds, read from the stored file. Empty for an image. */
+    durationMs: integer('duration_ms'),
+    /**
+     * A video goes to storage in parts: storage's id for that upload while it is open, so Builtiz can finish it with
+     * the parts that arrived, or stop it. Empty for an image, and once the upload is finished or stopped.
+     */
+    uploadId: text('upload_id'),
     /** Storage's own mark for the stored file's bytes. The worker compares it before a post sends the file. */
     etag: text('etag'),
     /** Where the stored file is. Empty until the upload was checked. */
     storageKey: text('storage_key'),
     /** When the browser said the upload was in storage and its check was queued. */
     receivedAt: timestamp('received_at', { withTimezone: true, precision: 3 }),
+    /** When the worker first began converting a video; empty for an image. A video still not ready 4 hours later is refused. */
+    convertStartedAt: timestamp('convert_started_at', { withTimezone: true, precision: 3 }),
     /** When the upload was checked and stored: from then on a draft can carry it. */
     uploadedAt: timestamp('uploaded_at', { withTimezone: true, precision: 3 }),
     /** Why the file was refused, as one of our own codes (`MEDIA_PROBLEMS` in packages/contracts). */
@@ -677,6 +730,8 @@ export const media = pgTable(
     // The sweep: uploads never finished, and files not deleted yet, oldest first.
     index('media_open_idx').on(t.createdAt).where(sql`${t.uploadedAt} is null and ${t.deletedAt} is null`),
     index('media_kept_idx').on(t.uploadedAt).where(sql`${t.uploadedAt} is not null and ${t.deletedAt} is null`),
+    // The sweep: video uploads in parts still open in storage (few at any time).
+    index('media_open_parts_idx').on(t.id).where(sql`${t.uploadId} is not null`),
     // The nightly copy: kept files not yet in the backup bucket, oldest first.
     index('media_not_backed_up_idx')
       .on(t.uploadedAt, t.id)
@@ -1117,6 +1172,35 @@ export const authOauthClientAssertions = pgTable('auth_oauth_client_assertions',
   id: text('id').primaryKey(),
   expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
 }).enableRLS();
+
+/**
+ * A sign-in started in a terminal (`builtiz login`, RFC 8628): the code the person compares on Builtiz's screen
+ * (`user_code`) and the secret one the command line collects its key with (`device_code`). Lives 10 minutes; once
+ * the person allows it the command line collects its key once and the row is gone. Only Builtiz's own command line
+ * client may start one. Read and written by the sign-in library by property name, and by Builtiz's Allow.
+ */
+export const authDeviceCodes = pgTable(
+  'auth_device_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    deviceCode: text('device_code').notNull(),
+    userCode: text('user_code').notNull(),
+    /** The person who allowed it, set at Allow. */
+    userId: uuid('user_id').references(() => authUsers.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+    /** `pending`, `approved` or `denied`. */
+    status: text('status').notNull(),
+    lastPolledAt: timestamp('last_polled_at', { withTimezone: true, precision: 3 }),
+    pollingInterval: integer('polling_interval_ms'),
+    clientId: text('client_id'),
+    /** The scopes asked for, narrowed at Allow to what the person chose. */
+    scope: text('scopes'),
+    oauthClientId: text('oauth_client_id').references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    /** The MCP server's address: the one place its key is for. */
+    resources: text('resources').array(),
+  },
+  (t) => [uniqueIndex('auth_device_codes_device_code_unique').on(t.deviceCode), uniqueIndex('auth_device_codes_user_code_unique').on(t.userCode), index('auth_device_codes_expires_at_idx').on(t.expiresAt)],
+).enableRLS();
 
 /** The keys that sign assistants' access tokens. The private half is stored encrypted with the sign-in secret. */
 export const authSigningKeys = pgTable('auth_signing_keys', {

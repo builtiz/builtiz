@@ -9,6 +9,9 @@ import approvalsChatgpt from '@/site-pictures/assistants/approvals-chatgpt.webp'
 import approvalsDevinDesktop from '@/site-pictures/assistants/approvals-devin-desktop.webp';
 import approvalsGeminiCli from '@/site-pictures/assistants/approvals-gemini-cli.webp';
 import approvalsZed from '@/site-pictures/assistants/approvals-zed.webp';
+import approvalsMuseCode from '@/site-pictures/assistants/approvals-muse-code.webp';
+import approvalsGrokBot from '@/site-pictures/assistants/approvals-grok-bot.webp';
+import approvalsGrok from '@/site-pictures/assistants/approvals-grok.webp';
 import approvalsClaudePhone from '@/site-pictures/assistants/approvals-claude-phone.webp';
 import approvalsClaudeCodePhone from '@/site-pictures/assistants/approvals-claude-code-phone.webp';
 import approvalsCodexPhone from '@/site-pictures/assistants/approvals-codex-phone.webp';
@@ -42,6 +45,9 @@ export const ASSISTANT_PICTURES: Record<string, StaticImageData> = {
   'devin-desktop': approvalsDevinDesktop,
   'gemini-cli': approvalsGeminiCli,
   'zed': approvalsZed,
+  'muse-code': approvalsMuseCode,
+  'grok-bot': approvalsGrokBot,
+  'grok': approvalsGrok,
 };
 
 /**

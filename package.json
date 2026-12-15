@@ -10,7 +10,8 @@
   "scripts": {
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "pnpm -r run test && node --test scripts/check-deploy.test.mjs",
+    "test": "pnpm --filter @builtiz/api run test && pnpm test:rest",
+    "test:rest": "pnpm -r --filter '!@builtiz/api' run test && node --test scripts/check-deploy.test.mjs",
     "check:copy": "node scripts/check-copy.mjs && node scripts/check-names.mjs",
     "check:captures": "node scripts/check-captures.mjs",
     "e2e": "pnpm --filter @builtiz/e2e run e2e",

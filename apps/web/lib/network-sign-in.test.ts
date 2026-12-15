@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, CONNECT_NOTE, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { beforeLeaving, CONNECT_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -54,6 +54,11 @@ describe('connecting on the network\'s own page', () => {
     for (const sentence of CONNECT_NOTE.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
   });
 
+  it('says, before a TikTok account is connected, that it must be private until TikTok approves Builtiz', () => {
+    expect(privateOnlyNote('tiktok')).toBe('Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app.');
+    for (const sentence of privateOnlyNote('tiktok').split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
+  });
+
   it('names each network\'s connect button by what it adds: a first account, another account, or another place', () => {
     expect(connectButtonName('bluesky', false)).toBe('Connect Bluesky');
     expect(connectButtonName('bluesky', true)).toBe('Add another Bluesky account');
@@ -68,7 +73,7 @@ describe('connecting on the network\'s own page', () => {
     expect(signsInOnItsPage('bluesky')).toBe(false);
     expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
     // Mastodon's page lists every scope Builtiz asks for; the line says why it reads posts, and nothing more.
-    expect(beforeLeaving('mastodon')).toBe("Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture.");
+    expect(beforeLeaving('mastodon')).toBe("Mastodon's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. Builtiz posts only what you schedule, and reads your name and picture.");
     expect(beforeLeaving('x')).toBe("X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet. Builtiz posts only what you schedule, and reads your name and picture.");
     // Threads: why it reads posts, and the 90 days a private profile has, which Threads does not say on its page.
     expect(beforeLeaving('threads')).toBe("Builtiz reads only your newest Threads posts, to check that a post it sent arrived. If your profile is private, Threads asks you to sign in again every 90 days. Builtiz posts only what you schedule, and reads your name and picture.");

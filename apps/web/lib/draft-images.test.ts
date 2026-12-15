@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AttachedMedia, MediaChoices } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, postsFirst, undescribedLine, withFirstImages, withoutImages, withTick } from './draft-images';
+import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
 import { fixesFor, fixWords, leftOutOf, railNetworks } from './network-rail';
 import { chipStates } from './post-targets';
 import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
@@ -63,6 +63,9 @@ describe('what the screen says about a network and its images', () => {
     expect(undescribedLine(['bluesky'], { media: [image('a')] })).toBe('1 image has no description');
     expect(undescribedLine(['bluesky'], { media: [image('a', { description: 'A chart' })] })).toBeNull();
     expect(undescribedLine(['bluesky'], { media: six, mediaChoices: { bluesky: { mode: 'none' } } })).toBeNull();
+    // Telegram shows no description: nothing to add for it alone; with Bluesky too, the line counts Bluesky's.
+    expect(undescribedLine(['telegram'], { media: [image('a')] })).toBeNull();
+    expect(undescribedLine(['telegram', 'bluesky'], { media: [image('a')] })).toBe('1 image has no description');
   });
 });
 
@@ -180,5 +183,28 @@ describe('the strip as plain rules', () => {
     expect(m.sheetTitle(2, 4)).toBe('Image 2 of 4');
     expect([m.dropWords(1), m.dropWords(3), m.dropWords(0)]).toEqual(['Drop to add 1 image', 'Drop to add 3 images', 'Drop to add images']);
     expect([m.fullWords(10, 10), m.fullWords(9, 10)]).toEqual(['10 of 10 images', null]);
+  });
+});
+
+describe('a post that holds a video, on a network that takes no video yet', () => {
+  const video = (id: string) => image(id, { kind: 'video', contentType: 'video/mp4', durationMs: 7000 });
+
+  it('"Post on Bluesky without the video" keeps its images, and Bluesky is no longer left out', () => {
+    const held = draft([image('a'), video('v'), image('b')]);
+    expect(imageProblemOn('bluesky', held, held.text)).toEqual({ kind: 'video_not_taken' });
+    const choices = withoutVideos(held, 'bluesky');
+    expect(imagesOn('bluesky', { ...held, mediaChoices: choices }).map((one) => one.id)).toEqual(['a', 'b']);
+    expect(imageProblemOn('bluesky', { ...held, mediaChoices: choices }, held.text)).toBeNull();
+  });
+
+  it('a video among more images than the network takes: it posts the first images it takes, none of them lost to the video', () => {
+    const held = draft([video('v'), ...['a', 'b', 'c', 'd', 'e'].map((id) => image(id))]);
+    expect(imageProblemOn('bluesky', held, held.text)).toEqual({ kind: 'video_not_taken' });
+    const choices = withoutVideos(held, 'bluesky');
+    expect(imagesOn('bluesky', { ...held, mediaChoices: choices }).map((one) => one.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('with only a video, the network posts the words alone', () => {
+    expect(withoutVideos(draft([video('v')]), 'bluesky')).toEqual({ bluesky: { mode: 'none' } });
   });
 });

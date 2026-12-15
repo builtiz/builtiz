@@ -6,7 +6,7 @@
  * not-found, and Settings keeps "Paste this address into your AI assistant".
  *
  * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (days are counted in UTC; a day ahead of it hides
- * the assistant). That one line draws its row, its page, its footer link and sitemap lines and its step in Settings.
+ * the assistant). That one line draws its row, its page, its footer link and sitemap lines (lib/site-map.ts) and its step in Settings.
  * The site's pages and sitemap are redrawn on the first visit more than a day after their last drawing (ISR,
  * `revalidate` in app/(site)/layout.tsx and the sitemap), so a lapsed test is hidden from the visit after that redraw;
  * Settings reads the list on the server for each visit, so it hides there at once.
@@ -46,12 +46,16 @@ export interface Assistant {
 /** How long a test stays good: past this, the assistant is hidden again until tested again. */
 export const TEST_GOOD_DAYS = 90;
 
+/** When a test is due again: from this day on `pnpm check:copy` warns, so there are 15 days to test before the page is hidden. */
+export const TEST_DUE_DAYS = 75;
+
 /**
- * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
- * its maker's documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's and Claude's on 12 Dec). Claude, Claude
- * Code, Codex and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted copy (Register 9 Dec, 15 and 21),
- * ChatGPT again on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, and their steps follow those tests. The
- * other six are UNTESTED.
+ * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026, then the three added on 14 Dec
+ * 2026 (Register 14 Dec, assistants 1 and 2: Muse Code, Grok Bot and Grok). Every step was read from its maker's
+ * documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's and Claude's on 12 Dec, Antigravity's and the three
+ * new ones' on 14 Dec). Claude, Claude Code, Codex and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted
+ * copy (Register 9 Dec, 15 and 21), ChatGPT again on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, and
+ * their steps follow those tests. The other nine are UNTESTED.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
@@ -153,17 +157,24 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'antigravity',
     name: 'Antigravity',
-    // UNTESTED.
+    // UNTESTED. Re-read 14 Dec 2026 (antigravity.google/docs/mcp; Register 14 Dec, assistants 3: the page walks the
+    // Antigravity app, 2.0). The app, the editor and the agy command line share ~/.gemini/config/mcp_config.json (the
+    // 8 Dec steps named the editor's "View raw config" and an older file), and each signs in on its own. It signs in by
+    // itself to a server with dynamic registration or a client metadata document, returning to
+    // https://antigravity.google/oauth-callback, and the person pastes the code back. WAITS FOR THE WALK (read 14 Dec
+    // 2026 through a summary of the page, not word for word): "Customizations", "Installed", "MCP Servers",
+    // "Authenticate", "Copy to Clipboard", "Enter authorization code", "Submit".
     lastTested: null,
     step: {
-      words: 'In Antigravity, open the agent panel\'s "…" menu, then "MCP Servers", "Manage MCP Servers" and "View raw config". Add builtiz to "mcpServers" as below, and save.',
+      words: 'In ~/.gemini/config/mcp_config.json, the file that lists your servers for Antigravity, add builtiz to "mcpServers" as below. Save the file.',
       copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }`,
     },
     steps: [
-      { words: 'Open Customizations, then "Installed", then "MCP Servers". Press "Authenticate" beside builtiz.', copy: null },
-      { words: 'Builtiz opens in your browser. Sign in, choose what Antigravity may do, press Allow, and paste the code you get back into Antigravity.', copy: null },
+      { words: 'In the Antigravity app, open "Customizations", then "Installed". Under "MCP Servers", press "Authenticate" beside builtiz.', copy: null },
+      { words: 'Builtiz opens in your browser. Sign in, choose what Antigravity may do, and press Allow.', copy: null },
+      { words: 'Copy the code your browser shows next. Paste it into "Enter authorization code" in Antigravity, and press "Submit".', copy: null },
     ],
-    source: { url: 'https://antigravity.google/docs/mcp', readOn: '2026-12-08' },
+    source: { url: 'https://antigravity.google/docs/mcp', readOn: '2026-12-14' },
   },
   // Added on 8 Dec 2026.
   {
@@ -232,6 +243,54 @@ export const ASSISTANTS: readonly Assistant[] = [
     steps: [{ words: 'Zed asks you to sign in. Sign in to Builtiz, choose what Zed may do, and press Allow.', copy: null }],
     source: { url: 'https://zed.dev/docs/ai/mcp', readOn: '2026-12-08' },
   },
+  // Added on 14 Dec 2026 (Register 14 Dec, assistants 1 and 2).
+  {
+    id: 'muse-code',
+    name: 'Muse Code',
+    // UNTESTED. Meta's coding agent for the terminal, read 14 Dec 2026 (dev.meta.ai/docs/muse-code, /configuration,
+    // /extending and /changelog to 1.4.25): servers in the "mcp_servers" block of ~/.config/muse/settings.json, which
+    // must keep "schema_version": 1; a web server as "transport": "streamable_http" with its "url"; `muse mcp login`
+    // signs in with OAuth 2.1 and registers itself (since 1.1.1). WAITS FOR THE WALK: the settings lines are put
+    // together from the keys Meta documents (its only example is a server on the computer); `muse mcp add` exists
+    // since 1.4.15, but its flags are not documented, so the step edits the file until the walk reads `--help`.
+    lastTested: null,
+    step: {
+      words: 'In ~/.config/muse/settings.json, the file that lists your servers for Muse Code, add builtiz to "mcp_servers" as below. A new file needs the "schema_version" line too.',
+      copy: `{ "schema_version": 1, "mcp_servers": { "builtiz": { "transport": "streamable_http", "url": "${ADDRESS}" } } }`,
+    },
+    steps: [
+      { words: 'In your terminal, run this command. Builtiz opens in your browser: sign in, choose what Muse Code may do, and press Allow.', copy: 'muse mcp login builtiz' },
+    ],
+    source: { url: 'https://dev.meta.ai/docs/muse-code/extending', readOn: '2026-12-14' },
+  },
+  {
+    id: 'grok-bot',
+    name: 'Grok Bot',
+    // UNTESTED. xAI's agent with a computer in the cloud, read 14 Dec 2026 (docs.grok.com/grok-bot/computer-and-apps,
+    // "Connect an app", and docs.grok.com/grok-bot/mcp): a custom connector is added in the desktop app; it signs in with
+    // OAuth 2.1, by dynamic registration or a client metadata document. On the Premium, Super and Ultra plans
+    // (docs.grok.com/x-subscription/grok-bot). WAITS FOR THE WALK: "Connect apps", "Add a custom connector", "Name",
+    // "Remote HTTPS", "Server URL", "Add plugin", and whether its sign-in opens Builtiz by itself.
+    lastTested: null,
+    step: {
+      words: 'In the Grok Bot desktop app, open "Connect apps" and choose "Add a custom connector" at the bottom. Type Builtiz as its "Name", choose "Remote HTTPS", paste this address as the "Server URL", and press "Add plugin".',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'Grok Bot opens Builtiz to sign in. Sign in, choose what Grok Bot may do, and press Allow.', copy: null }],
+    source: { url: 'https://docs.grok.com/grok-bot/computer-and-apps', readOn: '2026-12-14' },
+  },
+  {
+    id: 'grok',
+    name: 'Grok',
+    // UNTESTED. xAI's chat, read 14 Dec 2026 (docs.grok.com/grok/connectors): "Go to grok.com/connectors. Click New
+    // Connector, then select Custom. Enter the MCP server URL and complete any required authentication." For all Grok
+    // users, on the web and the phone apps (grok.com/news/grok-connectors, 6 May 2026). WAITS FOR THE WALK: the form's
+    // other fields and how it signs in are not documented.
+    lastTested: null,
+    step: { words: 'Go to "grok.com/connectors". Press "New Connector", choose "Custom", and paste this address.', copy: ADDRESS },
+    steps: [{ words: 'Grok opens Builtiz to sign in. Sign in, choose what Grok may do, and press Allow.', copy: null }],
+    source: { url: 'https://docs.grok.com/grok/connectors', readOn: '2026-12-14' },
+  },
 ];
 
 /** The address of the list. */
@@ -239,17 +298,27 @@ export const ASSISTANTS_HREF = '/assistants';
 
 const DAY_MS = 86_400_000;
 
-/** Whether an assistant is shown on `day`: tested within the last 90 days, never in the future. */
-export function isShown(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
-  if (!assistant.lastTested) return false;
+/** Whole days from an assistant's test to `day`, by the calendar in UTC (day 0 is the test day), or null when it is untested. */
+export function testAge(assistant: Pick<Assistant, 'lastTested'>, day: Date): number | null {
+  if (!assistant.lastTested) return null;
   const tested = Date.parse(`${assistant.lastTested}T00:00:00Z`);
   // A day that does not exist (2026-02-31) is refused, not read as another day.
-  if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== assistant.lastTested) return false;
-  // Whole days, by the calendar in UTC.
+  if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== assistant.lastTested) return null;
   const today = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
-  const age = (today - tested) / DAY_MS;
+  return (today - tested) / DAY_MS;
+}
+
+/** Whether an assistant is shown on `day`: tested within the last 90 days, never in the future. */
+export function isShown(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
+  const age = testAge(assistant, day);
   // Day 0 is the test day, so `< 90` keeps it for 90 days: tested 8 Dec, shown through 7 Mar.
-  return age >= 0 && age < TEST_GOOD_DAYS;
+  return age !== null && age >= 0 && age < TEST_GOOD_DAYS;
+}
+
+/** Whether an assistant's test is due again on `day`: 75 days or more since it, shown or already hidden. */
+export function testDue(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
+  const age = testAge(assistant, day);
+  return age !== null && age >= TEST_DUE_DAYS;
 }
 
 /** The assistants shown on `day`. */
@@ -257,24 +326,8 @@ export function shownAssistants(day: Date = new Date(), all: readonly Assistant[
   return all.filter((one) => isShown(one, day));
 }
 
-/** The addresses of the assistant part of the site: none while no assistant is shown. */
-export function assistantPaths(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string }[] {
-  const shown = shownAssistants(day, all);
-  return shown.length > 0 ? [{ href: ASSISTANTS_HREF }, ...shown.map((one) => ({ href: assistantHref(one) }))] : [];
-}
-
-/**
- * The footer's AI assistants group (Register 10 Dec, 6): "All assistants", then each shown assistant's page by name,
- * in the list's order, so every page is one click from the footer (9 Dec, 7). Empty while none is shown, and a name
- * leaves with its lapsed test, as `assistantPaths` does.
- */
-export function footerAssistantLinks(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string; label: string; id?: string }[] {
-  const shown = shownAssistants(day, all);
-  return shown.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'All assistants' }, ...shown.map((one) => ({ href: assistantHref(one), label: one.name, id: one.id }))] : [];
-}
-
 /** An assistant's own page. */
-export function assistantHref(assistant: Pick<Assistant, 'id'>): string {
+export function assistantHref(assistant: Pick<Assistant, 'id'>): `/assistants/${string}` {
   return `${ASSISTANTS_HREF}/${assistant.id}`;
 }
 

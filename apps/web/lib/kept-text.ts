@@ -65,6 +65,8 @@ export function keptStore(account: string | null, storage: Storage | null, still
           // Kept before a draft could have images, or in a shape this code does not know: it says nothing about them.
           ...(Array.isArray(value.media) && value.media.every(isAttachedMedia) ? { media: value.media } : {}),
           ...(isMediaChoices(value.mediaChoices) ? { mediaChoices: value.mediaChoices } : {}),
+          // Kept before a network had details of its own: it says nothing about them.
+          ...(typeof value.networkDetails === 'object' && value.networkDetails !== null && !Array.isArray(value.networkDetails) ? { networkDetails: value.networkDetails } : {}),
           revision: typeof value.revision === 'number' ? value.revision : null,
         };
       } catch {

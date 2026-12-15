@@ -59,13 +59,37 @@ export const PROBLEMS = [
    * engine's, found before any call to the network: the post is failed.
    */
   'image_changed',
-  /** An image of the post cannot be made small enough for the network. The engine's, found before any call to the network: the post is failed. */
+  /**
+   * An image of the post cannot be made small enough for the network: found by the engine before any call, or a
+   * network that takes the files inside the send refused it for its size, writing nothing. The post is failed.
+   */
   'image_too_large',
   /**
    * The post has images the network does not take: none at all, or more than it takes. Builtiz's own rule, a backstop
    * behind scheduling, found before any call to the network: the post is failed.
    */
   'images_not_taken',
+  /**
+   * A network that takes the files inside the send refused an image of the post (its type, its shape, a file it
+   * could not read), writing nothing; or Builtiz's own check found the same before the send. The post is failed.
+   */
+  'image_refused',
+  /**
+   * Something the person chose for the network is no longer allowed by it (TikTok: who can see it, an interaction the
+   * account turned off, a video longer than the account may post). Read at posting, before anything is sent: the post
+   * waits on hold until the person chooses again.
+   */
+  'network_choice_changed',
+  /** The post's video is longer than the network lets this account post (TikTok reads each account's own limit). Found before anything is sent: on hold. */
+  'video_too_long',
+  /** The network takes posts from Builtiz only from a private account for now (TikTok before its audit), and this one is public. Found before anything is sent: on hold. */
+  'account_not_private',
+  /** The network says the account cannot post more for now (TikTok's daily posts). Found before anything is sent: on hold, for the person to try again. */
+  'cannot_post_now',
+  /** The network took the post, then refused its video (its format, length, frame rate or size). Nothing was posted: failed. */
+  'video_refused',
+  /** The network took the post, then could not fetch its files from Builtiz's address. Nothing was posted: failed, and safe to schedule again. */
+  'fetch_failed',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -166,7 +190,8 @@ export type Outcome =
   /** Provably nothing left this machine, or the network answered before writing anything and trying again is safe. */
   /**
    * `staleMedia`: the network refused the create because it no longer knows an upload saved earlier
-   * (`network_media_id`). Nothing was written: the engine forgets the saved uploads, and the next try uploads again.
+   * (`network_media_id`), or an upload in parts (`uploadSession`) that ended before any video came of it. Nothing was
+   * written: the engine forgets the saved uploads and the upload, and the next try uploads again.
    */
   | { kind: 'not_sent'; detail: string; staleMedia?: boolean }
   /** A definite refusal: it will not work unchanged. */
@@ -197,7 +222,28 @@ export type Outcome =
    * Refused before writing because of Builtiz's own account at the network, not the person's (X: no credit left).
    * The post waits until `retryAt`, and the instance's owner is told once.
    */
-  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string };
+  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string }
+  /**
+   * The network took the post and is still finishing it (TikTok downloads, processes and moderates a video): not yet
+   * posted. `postKey` is the network's own name for the post, the one a check reads; the engine saves it in the same
+   * write that marks the post Checking, and the check (`findPost`) settles it.
+   */
+  | { kind: 'processing'; postKey: string; detail: string }
+  /**
+   * Refused before anything was sent because of a choice only the person can change (`HELD_PROBLEMS`): the post waits
+   * on hold for them. Unlike `auth`, the account's sign-in is fine and is left as it is.
+   */
+  | { kind: 'held'; problem: HeldProblem; detail: string };
+
+/** The problems a connector may answer as `held`. */
+export const HELD_PROBLEMS = ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now'] as const satisfies readonly Problem[];
+export type HeldProblem = (typeof HELD_PROBLEMS)[number];
+
+/**
+ * What a check answers of a post the network took and was still finishing (`processing`): `pending`, not finished yet,
+ * so the post stays Checking and is read again soon; or `failed`, the network says it posted nothing, with why.
+ */
+export type CheckAnswer = Found | 'absent' | 'cannot_check' | 'resume' | 'pending' | { failed: Extract<Problem, 'video_refused' | 'fetch_failed' | 'refused' | 'account_cannot_post'>; detail: string };
 
 /** One HTTP answer, whatever its status. */
 export interface HttpAnswer {
@@ -227,6 +273,11 @@ export interface HttpRequest {
   /** A JSON value, or raw bytes with their own content type in `headers`. */
   json?: unknown;
   bytes?: Uint8Array;
+  /**
+   * Bytes read as they are sent, never held whole (a video of up to 1 GB on a worker with 512 MB): `length` is
+   * sent as the body's size, and the stream must hold exactly that many bytes.
+   */
+  stream?: { length: number; body: AsyncIterable<Uint8Array> };
   timeoutMs: number;
   /** The most bytes of answer to read. More is a failure, unless `cut` is set: then the answer stops there. */
   maxBytes?: number;
@@ -313,6 +364,12 @@ export interface PostLookup {
    * only when it also holds this many images, so the same words posted by hand with other images are never ours.
    */
   imageCount?: number;
+  /** The post's own choices at the network (YouTube's video title), read by a network that matches by them. */
+  networkDetails?: Record<string, unknown>;
+  /** Where the post's file was being sent in parts, when `prepare` named such an address (`Content.uploadSession`). */
+  uploadSession?: string;
+  /** The size of the post's video in bytes, when it has one: asking an upload session names the whole size. */
+  videoBytes?: number;
 }
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
@@ -410,12 +467,49 @@ export interface ContentMedia {
   description: string;
   bytes?: Uint8Array;
   networkMediaId?: string;
+  /**
+   * Where the network fetches the file from, for a network that takes images by address (`ImageRules.byAddress`,
+   * Threads): Builtiz's own address for this post's image, answering only while the post is being sent. It holds a
+   * mark that stands for a key: never put it in a detail, a log line or an answer.
+   */
+  url?: string;
+  /** A video's length, in milliseconds (`media.duration_ms`). Left out for an image. */
+  durationMs?: number;
 }
 
+/**
+ * The video of a post, read from storage as it is sent, never held whole. `open(start)` reads the stored file from
+ * byte `start` to its end (a resumed upload sends only what the network does not have yet).
+ */
+export interface ContentVideo {
+  id: string;
+  contentType: string;
+  bytes: number;
+  width: number;
+  height: number;
+  durationMs: number;
+  open(start: number, signal?: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
+}
 export interface Content {
   text: string;
+  /**
+   * The person used Bold or Italic in these words (`formatted` on the post), so `**` and `*` are marks, not stars
+   * (`marks.ts`). A network whose rules take marks as `entities` is sent the words without them; any other network
+   * gets the words as typed. False or left out: every star is a star.
+   */
+  formatted?: boolean;
   /** The post's images, when it has any. Only a connector whose rules have `images` is given them. */
   media?: ContentMedia[];
+  /** The post's video, when it has one. Only a connector whose rules have `video` is given it. */
+  video?: ContentVideo;
+  /** The network's own choices for the post (`posts.network_details`), in the network's own shape: YouTube's title; TikTok's who can see it, interactions and
+   * disclosure. Each network reads its own shape and refuses one it cannot read. Left out: none were chosen. */
+  networkDetails?: Record<string, unknown>;
+  /**
+   * Where an earlier try of this post began sending its file in parts (YouTube's upload session), as `prepare` named
+   * it. A connector given one never opens a new one: the earlier one may still finish.
+   */
+  uploadSession?: string;
 }
 
 /** An upload `prepare` made that the network keeps for a while: saved before the create, and used again by a retry while fresh. */
@@ -513,6 +607,11 @@ export interface Connector {
    */
   registerApp?(serverUrl: string, returnTo: string, ctx: BaseContext): Promise<{ clientId: string; clientSecret: string }>;
   /**
+   * The scopes `registerApp` registers with. A server lets an app ask only for the scopes it was registered with, so
+   * the engine registers again on a server whose app it registered with other ones.
+   */
+  readonly appScopes?: string;
+  /**
    * The address of the network's own sign-in page. `state` comes back unchanged with the person; `returnTo` is
    * where the network sends them, and must be one the network has on its list. `codeChallenge`: the S256 challenge
    * of a verifier the engine keeps for the return (PKCE), for a network that takes one. `app`: Builtiz's app on the
@@ -521,9 +620,10 @@ export interface Connector {
   signInAddress?(input: { state: string; returnTo: string; codeChallenge: string; app?: ServerApp | undefined; address?: string | undefined }): string;
   /**
    * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
-   * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person.
+   * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person. `alreadyHere`: the
+   * Builtiz account already has an account on this network, so the network's grant may be the one it posts with.
    */
-  finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined }, ctx: BaseContext): Promise<Connection>;
+  finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined; alreadyHere?: boolean }, ctx: BaseContext): Promise<Connection>;
   /**
    * The chats a bot was added to lately, for the person to pick one (Telegram: from the bot's own updates, kept 24
    * hours). `secret` is what the person pasted (the bot's token); nothing is kept. Throws `ConnectRefused`.
@@ -561,7 +661,9 @@ export interface Connector {
    * An upload that fails answers `not_sent` (or `limited`, `auth`), never a post without its image. `signal` is the
    * clock of the extras (30 seconds between them); an upload runs on `uploadSignal`, the job's own, so slow extras
    * never cut an upload short. `uploads`: what the network called each new upload, where it keeps them
-   * (`images.keptSeconds`); the engine saves them before the create.
+   * (`images.keptSeconds`); the engine saves them before the create. `uploadSession`: an address where the network
+   * takes the post's file in parts (YouTube), opened here and saved by the engine, encrypted, before anything is sent
+   * to it; given back as `Content.uploadSession` on every later try, so no second one is ever opened.
    */
   prepare(
     ctx: CallContext,
@@ -569,7 +671,7 @@ export interface Connector {
     signal?: AbortSignal,
     postKey?: string,
     uploadSignal?: AbortSignal,
-  ): Promise<{ prepared: Prepared; postKey?: string | undefined; uploads?: SavedUpload[] | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
+  ): Promise<{ prepared: Prepared; postKey?: string | undefined; uploads?: SavedUpload[] | undefined; uploadSession?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
   /**
    * A network that builds the post first and asks Builtiz to wait until it is ready (`publishWaitSeconds`, Threads'
    * container): the wait happens here, after `prepare` and before anything is armed, on a clock of its own, so
@@ -588,8 +690,16 @@ export interface Connector {
   /**
    * Reads the post back: by its key (`check: 'exact'`), or by its words among the account's newest posts sent
    * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
+   * `resume`: the post is not on the network yet, and its file was sent in part to an upload the network still holds
+   * open (`uploadSession`): nothing else can make it appear, and only the same upload may finish it. The engine sends
+   * it again, under a new claim, and the connector sends only the rest of the file to that same upload.
    */
-  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
+  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check' | 'resume'>;
+  /**
+   * For a network whose create answers `processing`: reads the post the network is still finishing, by the key it
+   * named. Used by the check in place of `findPost` (`CheckAnswer`). Throws on a read that failed, so it is tried again.
+   */
+  checkProcessing?(ctx: CallContext, lookup: PostLookup): Promise<CheckAnswer>;
   /**
    * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
    * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts

@@ -1,9 +1,10 @@
-import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { PassExpired, SignInEnded, type AppContext, type CallContext, type CheckAnswer, type Connector, type ContentMedia, type ImageRules, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
 import { RULES } from '@builtiz/connectors/rules';
 import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { MEDIA_PULL_WINDOW_MS } from '../media/media-host.js';
 import { SendError } from '../http-client.js';
-import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, saveUploads } from '../media/send-media.js';
+import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, readPostVideo, saveUploads, videoToSend } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
@@ -148,6 +149,16 @@ export interface RouterSeams {
   heldElsewhere?: (post: Post, externalId: string) => Promise<boolean>;
 }
 
+/**
+ * Where a network that fetches a post's files is told to fetch them: the media host for one that fetches after taking
+ * the post (TikTok), for the pull's whole window; #172's image address for one that fetches while it is sent (Threads).
+ */
+export function fileAddress(rules: ImageRules, networks: Pick<Networks, 'imageAddress' | 'mediaAddress'>): ((postId: string, fileId: string) => string) | undefined {
+  if (!rules.fetchedAfterTake) return networks.imageAddress;
+  const mediaAddress = networks.mediaAddress;
+  return mediaAddress ? (post, file) => mediaAddress(post, file, new Date(Date.now() + MEDIA_PULL_WINDOW_MS)) : undefined;
+}
+
 export function networkRouter(db: Database, networks: Networks, fallback: NetworkAdapter, seams: RouterSeams = {}): NetworkAdapter {
   const fail = (outcome: Exclude<Outcome, { kind: 'posted' }>): SendError => {
     switch (outcome.kind) {
@@ -163,6 +174,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         return new SendError('limited', outcome.detail, undefined, { problem: 'limited', retryAt: outcome.retryAt });
       case 'held_by_builtiz':
         return new SendError('held_by_builtiz', outcome.detail, undefined, { problem: 'held_by_builtiz', retryAt: outcome.retryAt });
+      // Taken, not yet posted: Checking under the network's own name for it, which the check reads.
+      case 'processing':
+        return new SendError('unknown', outcome.detail, undefined, { postKey: outcome.postKey });
+      // A choice only the person can change: on hold, as a refused sign-in is, without touching the sign-in.
+      case 'held':
+        return new SendError('auth', outcome.detail, undefined, { problem: outcome.problem });
     }
   };
 
@@ -188,11 +205,18 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
   async function readImages(postId: string, rules: ImageRules, count: number, signal?: AbortSignal): Promise<ContentMedia[]> {
     if (!networks.storage) throw new SendError('not_sent', 'the post has images and no image storage is set up here');
     try {
-      return await imagesToSend(db, networks.storage, postId, rules, count, signal);
+      return await imagesToSend(db, networks.storage, postId, rules, count, signal, fileAddress(rules, networks));
     } catch (error) {
       if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
       throw new SendError('not_sent', `an image could not be read: ${text(error)}`);
     }
+  }
+
+  /** The upload in parts an earlier try of this post opened (`posts.upload_session_url`), read back, or undefined. */
+  function savedSession(post: Post): string | undefined {
+    if (!post.uploadSessionUrl) return undefined;
+    if (!networks.keys) throw new SendError('not_sent', "the post's upload cannot be read without the sign-in keys");
+    return networks.keys.decrypt(post.uploadSessionUrl, sessionContext(post.id));
   }
 
   /** The account's sign-in, renewed when due. A refusal for good marks the account and puts the post on hold. */
@@ -258,10 +282,10 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * prepared for this account, so nothing of it was sent. A post the person said is not on the network
    * (`not_on_network`, "It's not there") is settled by their answer and not read for.
    */
-  async function replacedPosts(post: Post, connector: Connector): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'publishAt'>>> {
+  async function replacedPosts(post: Post, connector: Connector): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'formatted' | 'publishAt'>>> {
     if (!post.socialAccountId) return [];
     const siblings = await db
-      .select({ id: posts.id, postKey: posts.postKey, text: posts.text, publishAt: posts.publishAt })
+      .select({ id: posts.id, postKey: posts.postKey, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt })
       .from(posts)
       .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.postKey), isNull(posts.foundAbsentAt), or(isNull(posts.problem), ne(posts.problem, 'not_on_network'))))
       .orderBy(desc(posts.createdAt));
@@ -277,11 +301,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * in one transaction, only while it is still being sent with the key it had (a second run finds the earlier key
    * already there). The earlier post is left as it was. Answers false when the post changed meanwhile.
    */
-  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text'>): Promise<boolean> {
+  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text' | 'formatted'>): Promise<boolean> {
     return inTransaction(db, async ({ db: tx }) => {
       const [taken] = await tx
         .update(posts)
-        .set({ postKey: earlier.postKey, text: earlier.text })
+        .set({ postKey: earlier.postKey, text: earlier.text, formatted: earlier.formatted })
         .where(and(eq(posts.id, postId), eq(posts.postKey, ownKey), eq(posts.status, 'publishing')))
         .returning({ id: posts.id });
       if (!taken) return false;
@@ -350,6 +374,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       const imageCount = await countPostImages(db, post.id);
       if (imageCount > 0 && !connector.rules.images) throw new SendError('rejected', 'the post has images and Builtiz sends none to this network', undefined, { problem: 'images_not_taken' });
       const withImages = imageCount > 0 ? { imageCount } : {};
+      // A post with a video goes only where Builtiz sends videos (YouTube); Scheduling refuses the others.
+      const videoRow = await readPostVideo(db, post.id);
+      if (videoRow && !connector.rules.video) throw new SendError('rejected', 'the post has a video and Builtiz sends none to this network', undefined, { problem: 'images_not_taken' });
+      // Where an earlier try began sending the file in parts (YouTube's session): every later try and check asks it.
+      const uploadSession = savedSession(post);
+      const aboutUpload = { ...(uploadSession ? { uploadSession } : {}), ...(videoRow?.bytes != null ? { videoBytes: videoRow.bytes } : {}), ...(post.networkDetails ? { networkDetails: post.networkDetails } : {}) };
       const unprepared: Ready = { account, connector, secrets, base, prepared: {}, postKey, imageCount };
       // An earlier try may have reached the network (a send that was put back after a limit, a run that was
       // lost). Where the network can say, by the key or by the words, ask before sending: a post that is already
@@ -367,7 +397,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         const triedAt = await lastArmed(db, post.id);
         let found;
         try {
-          found = await readOnce(account, connector, ctx, { postKey, text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}), ...withImages });
+          found = await readOnce(account, connector, ctx, { postKey, text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}), ...withImages, ...aboutUpload });
         } catch (error) {
           // The sign-in ended (the account is marked): the post goes on hold, as for any refused sign-in.
           if (error instanceof SendError) throw error;
@@ -379,6 +409,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (typeof found === 'object' && (await heldElsewhere(post, found.externalId))) found = 'cannot_check';
         if (found === 'cannot_check') throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
         if (typeof found === 'object') return { ...unprepared, already: found } satisfies Ready;
+        // `resume`: the earlier try's upload waits for the rest of its file. The connector is handed that same upload
+        // below and sends only the rest: never a new one.
       }
       // "Schedule again": the post that failed (or was moved to drafts) was set aside and this one written in its
       // place, with a key of its own and no try, so the look above finds nothing to ask about. Before it goes out, the
@@ -429,7 +461,25 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (imageCount > 0 && connector.rules.images) images = await readImages(post.id, connector.rules.images, imageCount, uploadSignal);
       const extras = AbortSignal.timeout(networks.prepareMs ?? PREPARE_MS);
       // The extras get 30 seconds; an upload of an image runs on the job's own clock, never on theirs.
-      const content = images.length > 0 ? { text: post.text, media: images } : { text: post.text };
+      // `formatted`: the person used Bold or Italic, so a network sent marks as entities (Telegram) reads them.
+      let video;
+      if (videoRow) {
+        if (!networks.storage) throw new SendError('not_sent', 'the post has a video and no storage is set up here');
+        try {
+          video = videoToSend(networks.storage, videoRow);
+        } catch (error) {
+          if (error instanceof ImagesRefused) throw new SendError('rejected', error.message, undefined, { problem: error.problem });
+          throw error;
+        }
+      }
+      const content = {
+        text: post.text,
+        formatted: post.formatted,
+        ...(images.length > 0 ? { media: images } : {}),
+        ...(video ? { video } : {}),
+        ...(post.networkDetails ? { networkDetails: post.networkDetails } : {}),
+        ...(uploadSession ? { uploadSession } : {}),
+      };
       let result = await connector.prepare(ctx, content, signal ? AbortSignal.any([signal, extras]) : extras, postKey, uploadSignal);
       // The pass ended between the renewal check and an upload. Nothing was posted (preparing never posts), so it is
       // renewed once, under the row lock, and the post prepared again with it; a second refusal is the account's.
@@ -443,6 +493,17 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // The images took longer than they may: nothing was sent, and nothing is armed this late.
       if (imagesClock?.aborted) throw new SendError('not_sent', 'the images took too long to send');
       const prepared = result;
+      // A new upload in parts (YouTube's session) is saved, encrypted, before a byte goes to it: from then on every try
+      // and check asks it, and no second one is opened. Only while the post is still this try's, with none saved.
+      if (prepared.uploadSession && prepared.uploadSession !== uploadSession) {
+        if (uploadSession || !networks.keys) throw new SendError('not_sent', 'the network opened a second upload for a post that has one');
+        const [saved] = await db
+          .update(posts)
+          .set({ uploadSessionUrl: networks.keys.encrypt(prepared.uploadSession, sessionContext(post.id)) })
+          .where(and(eq(posts.id, post.id), eq(posts.status, 'publishing'), isNull(posts.uploadSessionUrl)))
+          .returning({ id: posts.id });
+        if (!saved) throw new SendError('not_sent', 'the upload could not be saved before sending');
+      }
       // What the network called each new upload is saved before the create, as the post's key is: a retry within
       // the time the network keeps an upload uses it again and uploads nothing twice.
       if (prepared.uploads?.length && connector.rules.images?.keptSeconds) {
@@ -497,6 +558,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // the same way and forgets them then.
       if (outcome.kind === 'not_sent' && outcome.staleMedia) {
         await forgetUploads(db, post.id).catch((error: unknown) => console.error(`[publish] ${post.id}: the saved uploads were not forgotten: ${text(error).slice(0, 200)}`));
+        await db.update(posts).set({ uploadSessionUrl: null }).where(and(eq(posts.id, post.id), isNotNull(posts.uploadSessionUrl))).catch((error: unknown) => console.error(`[publish] ${post.id}: the ended upload was not forgotten: ${text(error).slice(0, 200)}`));
       }
       if (outcome.kind === 'unknown' && outcome.alreadyThere) {
         await db
@@ -530,7 +592,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           throw askAfter('the look-back read', error);
         }
         // Not found, or found but held by another post here: the person is asked, since ours may be up.
-        if (found === 'cannot_check' || found === 'absent') throw ask();
+        if (found === 'cannot_check' || found === 'absent' || found === 'resume') throw ask();
         let held: boolean;
         try {
           held = await heldElsewhere(post, found.externalId);
@@ -540,9 +602,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (held) throw ask();
         outcome = { kind: 'posted', externalId: found.externalId, url: found.url };
       }
-      if (outcome.kind === 'posted') {
-        // A post went out: whatever held the network is fixed.
+      // The network took a post (posted, or taken to finish later: TikTok): whatever held the network is fixed.
+      if (outcome.kind === 'posted' || outcome.kind === 'processing') {
         await db.delete(heldNetworks).where(eq(heldNetworks.network, ready.account.network)).catch(() => undefined);
+        // Its upload is finished: the address that could send bytes into it is kept no longer.
+        await db.update(posts).set({ uploadSessionUrl: null }).where(and(eq(posts.id, post.id), isNotNull(posts.uploadSessionUrl))).catch(() => undefined);
+      }
+      if (outcome.kind === 'posted') {
         // It went out, but not where the person chose (a Discord webhook moved to another channel): the post is
         // posted, and the account asks for a reconnect so nothing more goes there. A failure here never unposts it.
         if (outcome.thenReconnect && networks.keys) {
@@ -639,11 +705,14 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       const triedAt = await lastArmed(db, post.id);
       const imageCount = await countPostImages(db, post.id);
       const withImages = imageCount > 0 ? { imageCount } : {};
+      const videoRow = post.uploadSessionUrl ? await readPostVideo(db, post.id) : null;
+      const uploadSession = savedSession(post);
+      const aboutUpload = { ...(uploadSession ? { uploadSession } : {}), ...(videoRow?.bytes != null ? { videoBytes: videoRow.bytes } : {}), ...(post.networkDetails ? { networkDetails: post.networkDetails } : {}) };
       const read = (with_: Secrets) =>
         wordsRead
           ? wordsRead({ ...base, account: asNetworkAccount(account), secrets: with_ }, { text: post.text, sentAfter: post.publishAt, ...withImages })
-          : networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey ?? '', text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}), ...withImages });
-      let found: Awaited<ReturnType<Connector['findPost']>>;
+          : (networks.connectors[account.network].checkProcessing ?? networks.connectors[account.network].findPost).call(networks.connectors[account.network], { ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey ?? '', text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}), ...withImages, ...aboutUpload });
+      let found: CheckAnswer;
       try {
         found = await read(secrets);
       } catch (error) {
@@ -666,10 +735,15 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       }
       // Words found that another post here already holds are that post's; this one may be further down the list, so
       // the network cannot say, and the person is asked. Never "absent": that would fail a post that may be up.
-      if ((needsSignIn || wordsRead) && typeof found === 'object' && (await heldElsewhere(post, found.externalId))) return 'cannot_check';
+      if ((needsSignIn || wordsRead) && typeof found === 'object' && 'externalId' in found && (await heldElsewhere(post, found.externalId))) return 'cannot_check';
       return found;
     },
   };
+}
+
+/** What an upload address is encrypted with, so it can be read back only as this post's. */
+function sessionContext(postId: string): string {
+  return `posts:${postId}:upload_session_url`;
 }
 
 /** When the last try of a post went to the network (it was armed), or null when none did. */

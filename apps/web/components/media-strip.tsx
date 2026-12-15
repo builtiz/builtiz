@@ -25,6 +25,7 @@ export function MediaStrip({
   going,
   canTick = false,
   room,
+  videos = false,
   onAdd,
   onOpen,
   onRemove,
@@ -47,6 +48,8 @@ export function MediaStrip({
   /** Whether one more image can be ticked for the open network. */
   canTick?: boolean;
   room: number;
+  /** This copy of Builtiz takes videos too: Add says so. */
+  videos?: boolean;
   onAdd: () => void;
   onOpen: (id: string) => void;
   onRemove: (id: string) => void;
@@ -92,7 +95,7 @@ export function MediaStrip({
   const drop = (quietly = false) => {
     if (!picked) return;
     const now = media.findIndex((image) => image.id === picked.id);
-    if (!quietly && now >= 0 && now !== picked.from) say(movedSaid(picked.from + 1, now + 1, media.length));
+    if (!quietly && now >= 0 && now !== picked.from) say(movedSaid(picked.from + 1, now + 1, media.length, media[now]!.kind));
     setPicked(null);
   };
 
@@ -111,7 +114,7 @@ export function MediaStrip({
         type="button"
         data-tile-button="add"
         tabIndex={rove === 'add' ? 0 : -1}
-        aria-label="Add image"
+        aria-label={videos ? 'Add image or video' : 'Add image'}
         onClick={onAdd}
         onFocus={() => setCurrent('add')}
         onKeyDown={(event) => {
@@ -131,13 +134,13 @@ export function MediaStrip({
         {ticks
           ? `Tick the images ${RULES[network].name} posts.`
           : editable
-            ? 'The arrow keys move between images. Enter opens one. Space picks one up to move it. Delete removes it.'
+            ? `The arrow keys move between ${videos ? 'images and videos' : 'images'}. Enter opens one. Space picks one up to move it. Delete removes it.`
             : 'Enter opens an image.'}
       </span>
       <div
         ref={group}
         role="group"
-        aria-label={ticks ? `Images on ${RULES[network].name}` : 'Images'}
+        aria-label={ticks ? `${videos ? 'Images and videos' : 'Images'} on ${RULES[network].name}` : videos ? 'Images and videos' : 'Images'}
         aria-describedby={hintId}
         className={phone ? 'flex gap-2 overflow-x-auto pb-1' : 'flex flex-wrap gap-2'}
         onBlur={(event) => {
@@ -163,7 +166,7 @@ export function MediaStrip({
       >
         {phone ? addTile : null}
         {media.map((image, index) => {
-          const place = index + 1;
+          const position = index + 1;
           const goes = !ticks || (going?.has(image.id) ?? false);
           const lifted = picked?.id === image.id || dragged.id === image.id;
           const over = dragged.id !== null && dragged.over === image.id && dragged.id !== image.id;
@@ -179,7 +182,7 @@ export function MediaStrip({
                   type="button"
                   role="checkbox"
                   aria-checked={goes}
-                  aria-label={tickName(place, network)}
+                  aria-label={tickName(position, network, image.kind)}
                   aria-disabled={!editable || (!goes && !canTick)}
                   data-tile-button={image.id}
                   onClick={() => {
@@ -189,7 +192,7 @@ export function MediaStrip({
                   aria-describedby={!goes && full ? fullId : undefined}
                   className="absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <img src={image.url} alt="" draggable={false} className={`size-full object-contain ${goes ? '' : 'opacity-35'}`} />
+                  <Thumb media={image} className={goes ? '' : 'opacity-35'} />
                   <span
                     aria-hidden="true"
                     className={`absolute top-1 left-1 flex size-5 items-center justify-center rounded-md border ${goes ? 'border-foreground bg-foreground text-card' : 'border-input-edge bg-card'}`}
@@ -208,7 +211,7 @@ export function MediaStrip({
                     type="button"
                     data-tile-button={image.id}
                     tabIndex={rove === image.id ? 0 : -1}
-                    aria-label={tileName(place, media.length, image.description)}
+                    aria-label={tileName(position, media.length, image.description, image.kind)}
                     onFocus={() => setCurrent(image.id)}
                     onPointerDown={(event) => {
                       if (moves && event.button === 0 && event.pointerType !== 'touch') drag.press(image.id, event.clientX, event.clientY);
@@ -234,7 +237,7 @@ export function MediaStrip({
                         if (picked?.id === image.id) drop();
                         else {
                           setPicked({ id: image.id, from: index });
-                          say(pickedUpSaid(place));
+                          say(pickedUpSaid(position, image.kind));
                         }
                       } else if (event.key === 'Escape' && picked?.id === image.id) {
                         // Back where it was; the sheet or panel around the strip stays open.
@@ -242,7 +245,7 @@ export function MediaStrip({
                         event.stopPropagation();
                         keep.current = image.id;
                         onMove(image.id, picked.from, true);
-                        say(putBackSaid(picked.from + 1));
+                        say(putBackSaid(picked.from + 1, image.kind));
                         setPicked(null);
                       } else if ((event.key === 'Delete' || event.key === 'Backspace') && editable) {
                         event.preventDefault();
@@ -257,21 +260,21 @@ export function MediaStrip({
                     }}
                     className={`absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${moves ? 'cursor-grab' : ''}`}
                   >
-                    <img src={image.url} alt="" draggable={false} className="size-full object-contain" />
+                    <Thumb media={image} />
                   </button>
                   {/* Its place, while it has the keyboard or is being moved. */}
                   <span
                     aria-hidden="true"
                     className={`pointer-events-none absolute top-1 left-1 h-5 min-w-5 items-center justify-center rounded-md bg-foreground px-1 text-xs font-semibold text-card tabular-nums ${lifted ? 'flex' : 'hidden group-focus-within/tile:flex'}`}
                   >
-                    {place}
+                    {position}
                   </span>
                   {/* The × keeps to its corner (44 px where the pointer is a finger, on a 96 px tile): a press on the tile's middle opens the image, never removes it. */}
                   {editable ? (
                     <button
                       type="button"
                       tabIndex={-1}
-                      aria-label={`Remove image ${place}`}
+                      aria-label={`Remove ${image.kind === 'video' ? 'video' : 'image'} ${position}`}
                       onClick={() => {
                         // The keyboard goes where Delete would send it, never to the page.
                         const next = order[index + 1] ?? order[index - 1] ?? 'add';
@@ -306,7 +309,13 @@ export function MediaStrip({
         {shown.map((upload, at) => (
           // A group, not an image: a screen reader enters it and reaches Stop adding inside.
           <div key={upload.key} role="group" aria-label={upload.state === 'checking' ? `${upload.name}, getting it ready` : `${upload.name}, uploading`} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
-            {upload.preview ? <img src={upload.preview} alt="" className="size-full object-contain opacity-40" /> : null}
+            {upload.preview ? (
+              upload.video ? (
+                <video src={upload.preview} muted playsInline preload="metadata" aria-hidden="true" className="size-full object-contain opacity-40" />
+              ) : (
+                <img src={upload.preview} alt="" className="size-full object-contain opacity-40" />
+              )
+            ) : null}
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-1 text-center text-xs text-ink-secondary">
               {upload.state === 'checking' ? (
                 <>
@@ -342,6 +351,10 @@ export function MediaStrip({
         ))}
         {phone ? null : addTile}
       </div>
+      {shown.some((upload) => upload.video && upload.state === 'checking') ? (
+        // A video takes minutes to get ready, and joins the draft only while the composer is open.
+        <p className="text-xs text-ink-secondary">Getting a video ready can take a few minutes. Keep this page open.</p>
+      ) : null}
       {full ? (
         <p id={fullId} className="text-xs text-ink-secondary">
           {full}
@@ -376,4 +389,25 @@ function Ring({ part }: { part: number }) {
       <circle cx="18" cy="18" r="14" fill="none" strokeWidth="3" strokeLinecap="round" strokeDasharray={around} strokeDashoffset={around * (1 - Math.min(1, Math.max(0, part)))} className="stroke-foreground transition-[stroke-dashoffset]" />
     </svg>
   );
+}
+
+/** A tile's picture: the image, or a video's first frame with its length in the corner. */
+function Thumb({ media, className = '' }: { media: AttachedMedia; className?: string }) {
+  if (media.kind !== 'video') return <img src={media.url} alt="" draggable={false} className={`size-full object-contain ${className}`} />;
+  return (
+    <>
+      <video src={media.url} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
+      {typeof media.durationMs === 'number' ? (
+        <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums group-focus-within/tile:hidden">
+          {lengthOf(media.durationMs)}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** A video's length as a phone shows it: 0:07, 1:30, 10:00. */
+export function lengthOf(durationMs: number): string {
+  const seconds = Math.max(0, Math.round(durationMs / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }

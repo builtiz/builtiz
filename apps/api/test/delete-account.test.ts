@@ -33,6 +33,7 @@ const TABLES: Record<string, string | null> = {
   draft_media: 'select count(*) from draft_media x join drafts d on d.id = x.draft_id where d.account_id = $1',
   draft_media_choices: 'select count(*) from draft_media_choices x join drafts d on d.id = x.draft_id where d.account_id = $1',
   draft_media_networks: 'select count(*) from draft_media_networks x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  draft_network_details: 'select count(*) from draft_network_details x join drafts d on d.id = x.draft_id where d.account_id = $1',
   post_media: 'select count(*) from post_media x join posts p on p.id = x.post_id where p.account_id = $1',
   posts: 'select count(*) from posts where account_id = $1',
   publish_attempts: 'select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = $1',
@@ -51,6 +52,8 @@ const TABLES: Record<string, string | null> = {
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
   auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
+  // A terminal's sign-in code (builtiz login): it names the person once they allowed or refused it.
+  auth_device_codes: 'select count(*) from auth_device_codes where user_id::text = any($2)',
   // An assistant's own description of itself (shared by everyone who connects it), what tokens are for, used client
   // proofs, and the keys that sign tokens: none names a person. Registered apps nobody allowed go after a day.
   auth_oauth_clients: null,
@@ -175,6 +178,7 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(`insert into media (account_id) values ($1)`, [person.accountId]);
   await handle.pool.query(`insert into draft_media (draft_id, media_id, position) values ($1, $2, 0)`, [draft.body.id, stored.rows[0].id]);
   await handle.pool.query(`insert into draft_media_choices (draft_id, network, mode) values ($1, 'bluesky', 'chosen')`, [draft.body.id]);
+  await handle.pool.query(`insert into draft_network_details (draft_id, network, details) values ($1, 'youtube', '{"videoTitle":"A"}')`, [draft.body.id]);
   await handle.pool.query(`insert into draft_media_networks (draft_id, network, media_id) values ($1, 'bluesky', $2)`, [draft.body.id, stored.rows[0].id]);
   await handle.pool.query(`insert into post_media (post_id, media_id, position) values ($1, $2, 0)`, [post!.id, stored.rows[0].id]);
   await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
@@ -190,6 +194,7 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   const [assistant] = await handle.db.insert(assistants).values({ accountId: person.accountId, userId: person.userId, clientId, name: 'Claude', clientAddress: 'assistant.test', canPost: true }).returning();
   await handle.db.insert(assistantSocialAccounts).values({ assistantId: assistant!.id, socialAccountId });
   await handle.pool.query(`insert into auth_oauth_consents (client_id, user_id, scopes) values ($1, $2, '{drafts}')`, [clientId, person.userId]);
+  await handle.pool.query(`insert into auth_device_codes (device_code, user_code, user_id, expires_at, status) values ($1, $2, $3, now() + interval '10 minutes', 'approved')`, [randomUUID(), randomUUID().slice(0, 8), person.userId]);
   const refresh = await handle.pool.query(`insert into auth_oauth_refresh_tokens (token_hash, client_id, user_id, scopes) values ($1, $2, $3, '{drafts}') returning id`, [randomUUID(), clientId, person.userId]);
   await handle.pool.query(`insert into auth_oauth_access_tokens (token_hash, client_id, user_id, refresh_token_id, scopes) values ($1, $2, $3, $4, '{drafts}')`, [randomUUID(), clientId, person.userId, refresh.rows[0].id]);
   // A draft the assistant wrote, the record of that call, and a sign-in code still waiting to be exchanged.

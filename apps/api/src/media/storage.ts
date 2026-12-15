@@ -1,4 +1,8 @@
 import { AwsClient } from 'aws4fetch';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { stat, unlink } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 /**
  * Object storage for the files people upload: Cloudflare R2 on the hosted copy, any S3-compatible store on a
@@ -66,6 +70,11 @@ export function readStorageConfig(env: Record<string, string | undefined>): Stor
 }
 
 const CALL_MS = 20_000;
+/** Reading or writing a whole video can take minutes on a small machine; a call still ends if storage stops answering. */
+export const FILE_CALL_MS = 15 * 60_000;
+/** The most parts one upload may have; Builtiz's own part size keeps far below it (S3 and R2 allow 10,000). */
+const PARTS_MAX = 10_000;
+const xmlEscape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const unquote = (etag: string | null) => (etag ?? '').replace(/^W\//, '').replace(/^"|"$/g, '');
 /** A key is letters, digits, "-", "_", "." and "/" only (Builtiz makes every key itself), so it needs no escaping. */
 function checkedKey(key: string): string {
@@ -84,6 +93,12 @@ export function createStorage(config: StorageConfig) {
     contentType: answer.headers.get('content-type') ?? 'application/octet-stream',
   });
   const call = (url: string, init: RequestInit = {}) => client.fetch(url, { ...init, signal: AbortSignal.timeout(CALL_MS) });
+  const headOf = async (key: string, bucket?: string): Promise<StoredObject | null> => {
+    const answer = await call(address(key, bucket), { method: 'HEAD' });
+    if (answer.status === 404) return null;
+    if (!answer.ok) throw new StorageFailure(answer.status, 'head');
+    return described(answer);
+  };
 
   return {
     config,
@@ -101,12 +116,7 @@ export function createStorage(config: StorageConfig) {
     },
 
     /** What storage holds under a key, or `null` when nothing is there. */
-    async head(key: string, bucket?: string): Promise<StoredObject | null> {
-      const answer = await call(address(key, bucket), { method: 'HEAD' });
-      if (answer.status === 404) return null;
-      if (!answer.ok) throw new StorageFailure(answer.status, 'head');
-      return described(answer);
-    },
+    head: headOf,
 
     /** The bytes under a key, or `null`. More than `maxBytes` is never read into memory: it throws. */
     async get(key: string, maxBytes: number): Promise<{ object: StoredObject; body: Buffer } | null> {
@@ -143,6 +153,131 @@ export function createStorage(config: StorageConfig) {
       return etag;
     },
 
+    /** Starts an upload in parts under a key, for one content type. Answers storage's id for it. */
+    async startParts(key: string, contentType: string): Promise<string> {
+      const answer = await call(`${address(key)}?uploads`, { method: 'POST', headers: { 'content-type': contentType } });
+      const said = await answer.text().catch(() => '');
+      const id = /<UploadId>([^<]+)<\/UploadId>/.exec(said)?.[1];
+      if (!answer.ok || !id) throw new StorageFailure(answer.status, 'start parts');
+      return id;
+    },
+
+    /**
+     * One address per part, each signed for its part number and its exact size in bytes, valid for `seconds`: a
+     * browser cannot send a larger part, or a part of another upload, to it.
+     */
+    async partUrls(key: string, uploadId: string, sizes: readonly number[], seconds: number): Promise<string[]> {
+      if (sizes.length < 1 || sizes.length > PARTS_MAX) throw new Error('an upload has 1 to 10,000 parts');
+      return Promise.all(
+        sizes.map(async (size, index) => {
+          const url = new URL(address(key));
+          url.searchParams.set('partNumber', String(index + 1));
+          url.searchParams.set('uploadId', uploadId);
+          url.searchParams.set('X-Amz-Expires', String(seconds));
+          const signed = await client.sign(url.toString(), { method: 'PUT', headers: { 'content-length': String(size) }, aws: { signQuery: true, allHeaders: true } });
+          return signed.url;
+        }),
+      );
+    },
+
+    /**
+     * Finishes an upload in parts with the parts storage says arrived, so the browser never has to read storage's
+     * marks. `missing`: fewer than `count` parts are there (or the upload was stopped): nothing is finished. Safe
+     * twice: once storage has made the file, the upload is gone and the file there answers `done`.
+     */
+    async finishParts(key: string, uploadId: string, count: number): Promise<'done' | 'missing'> {
+      const listed = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}&max-parts=1000`);
+      const said = await listed.text().catch(() => '');
+      if (listed.status === 404 && /NoSuchUpload/.test(said)) return (await headOf(key)) ? 'done' : 'missing';
+      if (!listed.ok || /<IsTruncated>true<\/IsTruncated>/.test(said)) throw new StorageFailure(listed.status, 'list parts');
+      const parts = listedParts(said);
+      for (let number = 1; number <= count; number += 1) if (!parts.some((part) => part.number === number)) return 'missing';
+      const body = `<CompleteMultipartUpload>${parts
+        .filter((part) => part.number <= count)
+        .sort((a, b) => a.number - b.number)
+        .map((part) => `<Part><PartNumber>${part.number}</PartNumber><ETag>${xmlEscape(part.etag)}</ETag></Part>`)
+        .join('')}</CompleteMultipartUpload>`;
+      const answer = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}`, { method: 'POST', body, headers: { 'content-type': 'application/xml' } });
+      const done = await answer.text().catch(() => '');
+      if (answer.status === 404 && /NoSuchUpload/.test(done)) return (await headOf(key)) ? 'done' : 'missing';
+      // A finish can answer 200 and still carry an error in its body. Another finish of the same upload (a second
+      // "done" at the same moment) may have made the file meanwhile: then it is done, not a fault.
+      if (!answer.ok || /<Error>/.test(done)) {
+        if (await headOf(key)) return 'done';
+        throw new StorageFailure(answer.status, 'finish parts');
+      }
+      return 'done';
+    },
+
+    /** Stops an upload in parts and drops what arrived. Stopping one already gone is fine. */
+    async stopParts(key: string, uploadId: string): Promise<void> {
+      const answer = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}`, { method: 'DELETE' });
+      if (!answer.ok && answer.status !== 404) throw new StorageFailure(answer.status, 'stop parts');
+    },
+
+    /**
+     * Reads a stored file into a local file, never into memory. `null` when nothing is there; more than `maxBytes`
+     * is refused before reading (`ObjectTooLarge`), and the local file is removed if the read stops part way.
+     */
+    async download(key: string, path: string, maxBytes: number): Promise<StoredObject | null> {
+      const answer = await client.fetch(address(key), { signal: AbortSignal.timeout(FILE_CALL_MS) });
+      if (answer.status === 404) {
+        if (/NoSuchBucket/.test(await answer.text().catch(() => ''))) throw new StorageFailure(404, 'download (no such bucket)');
+        return null;
+      }
+      if (!answer.ok || !answer.body) throw new StorageFailure(answer.status, 'download');
+      const object = described(answer);
+      if (object.bytes > maxBytes) {
+        await answer.body.cancel();
+        throw new ObjectTooLarge();
+      }
+      let read = 0;
+      const counted = Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream<Uint8Array>).on('data', (part: Buffer) => {
+        read += part.length;
+        if (read > maxBytes) counted.destroy(new ObjectTooLarge());
+      });
+      try {
+        await pipeline(counted, createWriteStream(path));
+      } catch (error) {
+        await unlink(path).catch(() => undefined);
+        throw error;
+      }
+      return { ...object, bytes: read };
+    },
+
+    /** Writes a local file to storage as it is read from disk, and answers storage's mark of it. */
+    async putFile(key: string, path: string, contentType: string): Promise<string> {
+      const { size } = await stat(path);
+      const answer = await client.fetch(address(key), {
+        method: 'PUT',
+        body: Readable.toWeb(createReadStream(path)) as unknown as BodyInit,
+        headers: { 'content-type': contentType, 'content-length': String(size), 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' },
+        signal: AbortSignal.timeout(FILE_CALL_MS),
+        duplex: 'half',
+      } as RequestInit);
+      if (!answer.ok) throw new StorageFailure(answer.status, 'put file');
+      const etag = unquote(answer.headers.get('etag'));
+      if (!etag) throw new StorageFailure(answer.status, 'put file (no etag answered)');
+      return etag;
+    },
+
+    /**
+     * Storage's own answer for a file, to pass on as it streams: all of it, or a range of bytes (a video player
+     * asks for ranges, and Safari plays nothing without them). `null` when nothing is there. With `signal`, the read
+     * lasts until it is aborted, not `FILE_CALL_MS`: a network pulling a 1 GB video may read slowly.
+     */
+    async read(key: string, range?: { start: number; end?: number }, signal?: AbortSignal): Promise<Response | null> {
+      const headers: Record<string, string> = range ? { range: `bytes=${range.start}-${range.end ?? ''}` } : {};
+      const clock = AbortSignal.timeout(FILE_CALL_MS);
+      const answer = await client.fetch(address(key), { headers, signal: signal ? AbortSignal.any([signal, clock]) : clock });
+      if (answer.status === 404) {
+        if (/NoSuchBucket/.test(await answer.text().catch(() => ''))) throw new StorageFailure(404, 'read (no such bucket)');
+        return null;
+      }
+      if (!answer.ok && answer.status !== 416) throw new StorageFailure(answer.status, 'read');
+      return answer;
+    },
+
     /** Removes a key. Removing what is not there is fine: a delete can run twice. */
     async remove(key: string, bucket?: string): Promise<void> {
       const answer = await call(address(key, bucket), { method: 'DELETE' });
@@ -177,4 +312,13 @@ export function storageFromEnv(env: Record<string, string | undefined> = process
   if (config === null) return null;
   if ('missing' in config) throw new Error(`Image storage is half set up. Set ${config.missing.join(', ')}, or remove every STORAGE_ value to run without images.`);
   return createStorage(config);
+}
+
+/** The parts a ListParts answer names, each read from its own `<Part>` block, whatever order its fields come in. */
+export function listedParts(xml: string): Array<{ number: number; etag: string }> {
+  return [...xml.matchAll(/<Part>([\s\S]*?)<\/Part>/g)].flatMap((block) => {
+    const number = /<PartNumber>(\d+)<\/PartNumber>/.exec(block[1]!)?.[1];
+    const etag = /<ETag>([^<]+)<\/ETag>/.exec(block[1]!)?.[1];
+    return number && etag ? [{ number: Number(number), etag: etag.replace(/&quot;/g, '"') }] : [];
+  });
 }

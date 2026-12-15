@@ -623,6 +623,16 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
         ? { ...none, link, words: `${look} connect ${name} again, then pick a time and schedule it again.`, action: { label: 'Connect again', accountId: account.id } }
         : { ...none, link, words: `${look} reconnect ${name}, then pick a time and schedule it again.`, action: { label: 'Reconnect', accountId: account.id } };
     }
+    // Held by the network before anything was sent (TikTok): the line says what the network wants, whatever the
+    // account's state, and Schedule again sends it once that is fixed. An account that needs reconnecting too says so
+    // after, with its button: a reconnect alone never sends a post held at its time.
+    const heldWords = networkHoldWords(post.problem, name);
+    if (heldWords) {
+      if (account.state === 'connected') return { ...none, words: heldWords };
+      return account.state === 'disconnected'
+        ? { ...none, words: `${heldWords} Before that, connect ${name} again.`, action: { label: 'Connect again', accountId: account.id } }
+        : { ...none, words: `${heldWords} Before that, reconnect ${name}.`, action: { label: 'Reconnect', accountId: account.id } };
+    }
     if (post.problem === 'limited_too_late' && account.state === 'connected') return { ...none, words: `Builtiz could not post this for 24 hours. ${name} was still asking Builtiz to wait, so Builtiz stopped trying. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.' };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
@@ -646,10 +656,13 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'image_changed') return { ...none, words: 'An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.' };
     if (post.problem === 'image_too_large') return { ...none, words: `Builtiz couldn't make an image small enough for ${name}. Nothing was posted. Use a smaller image, then schedule it again.` };
+    if (post.problem === 'image_refused') return { ...none, words: `${name} can't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again.` };
     if (post.problem === 'images_not_taken') {
       const takes = RULES[post.network as PostNetwork]?.images;
       return { ...none, words: takes ? tooManyImages(name, takes.max) : `Builtiz can't post images on ${name} yet. Nothing was posted. Remove the images, then schedule it again.` };
     }
+    if (post.problem === 'video_refused') return { ...none, words: `${name} couldn't use a file in this post. Nothing was posted. Change the video or images, then schedule it again.` };
+    if (post.problem === 'fetch_failed') return { ...none, words: `${name} couldn't get this post's video or images. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
@@ -672,6 +685,9 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     };
   }
   if (post.state === 'checking') {
+    // TikTok takes a post, then processes it before it shows: a few minutes of Checking is usual there. A lost answer
+    // reaches Checking too, so the line never says TikTok has the post.
+    if (post.network === 'tiktok') return { ...none, words: `We don't know yet. We are checking with ${name}. ${name} can take a few minutes to process a post.` };
     return { ...none, words: post.network === 'test' ? "We don't know yet. We are checking with the test network." : `We don't know yet. We are checking with ${name}.` };
   }
   if (post.state === 'posted') {
@@ -680,6 +696,23 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return { ...none, words: `Posted on ${name}.`, link: href ? { label: `View on ${name}`, href } : null };
   }
   return none;
+}
+
+/** What a network wants before it takes a post it held before anything was sent (TikTok). Null for any other hold. */
+function networkHoldWords(problem: Post['problem'], name: string): string | null {
+  if (problem === 'network_choice_changed') return `This post's ${name} choices are missing or don't fit what ${name} allows for this account now. Nothing was posted. Change its ${name} choices, then schedule it again.`;
+  if (problem === 'video_too_long') return `This video is longer than ${name} lets this account post. Nothing was posted. Use a shorter video, then schedule it again.`;
+  if (problem === 'account_not_private') return `Until ${name} approves Builtiz, Builtiz can post only to a private ${name} account. Nothing was posted. Turn on "Private account" in the ${name} app, then schedule it again.`;
+  if (problem === 'cannot_post_now') return `${name} isn't taking more posts from this account right now. Nothing was posted. Pick a later time and schedule it again.`;
+  return null;
+}
+
+/**
+ * A post the network held until the person changes something (its choices, its video, the account's privacy): a new
+ * time alone would be held again, so no Try again and no "Give them new times". It still needs them.
+ */
+export function fixFirst(post: Pick<Post, 'state' | 'problem'>): boolean {
+  return post.state === 'on_hold' && (post.problem === 'network_choice_changed' || post.problem === 'video_too_long' || post.problem === 'account_not_private');
 }
 
 /** A post on hold whose social account no longer exists. The "On hold" badge sits beside it. */
@@ -696,6 +729,10 @@ export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAcc
   if (!account) return 'Nothing was posted.';
   if (post.problem === 'needs_plan') return 'Not covered by your plan';
   if (post.problem === 'posting_paused') return 'Builtiz paused posting';
+  if (post.problem === 'network_choice_changed') return `Check ${RULES[post.network].name} choices`;
+  if (post.problem === 'video_too_long') return `Video too long for ${RULES[post.network].name}`;
+  if (post.problem === 'account_not_private') return `Your ${RULES[post.network].name} account must be private`;
+  if (post.problem === 'cannot_post_now') return `${RULES[post.network].name} isn't taking posts now`;
   if (account.state === 'connected') return 'Its time passed. Nothing was posted.';
   if (account.state === 'disconnected' || post.problem === 'disconnected') return `${shownName(account)} is disconnected.`;
   return `${RULES[post.network].name} needs reconnecting.`;

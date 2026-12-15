@@ -38,6 +38,7 @@
       "Bash(pnpm build)",
       "Bash(pnpm typecheck)",
       "Bash(pnpm test *)",
+      "Bash(pnpm test:rest)",
       "Bash(pnpm check:copy)",
       "Bash(pnpm --filter @builtiz/analytics test *)",
       "Bash(pnpm --filter @builtiz/analytics build)",

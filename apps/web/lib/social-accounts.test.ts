@@ -631,11 +631,56 @@ describe('a post Builtiz was more than 24 hours late with', () => {
     expect(postLine(failed).words).toBe("Builtiz couldn't make an image small enough for Bluesky. Nothing was posted. Use a smaller image, then schedule it again.");
   });
 
+  it('failed for an image the network did not take, it names the network and asks to change it', () => {
+    const failed = post({ network: 'telegram', state: 'failed', problem: 'image_refused', socialAccount: { id: 't', network: 'telegram', handle: 'news', name: '', state: 'connected' } });
+    expect(postLine(failed).words).toBe("Telegram can't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again.");
+  });
+
   it('failed for images the network does not take, it says Builtiz\'s rule, never that the network refused', () => {
     const many = post({ network: 'bluesky', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
     expect(postLine(many).words).toBe('Bluesky takes up to 4 images in a post. Nothing was posted. Remove some, then schedule it again.');
     expect(tooManyImages('Bluesky', 1)).toBe('Bluesky takes up to 1 image in a post. Nothing was posted. Remove some, then schedule it again.');
     const none = post({ network: 'x', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' } });
     expect(postLine(none).words).toBe("Builtiz can't post images on X yet. Nothing was posted. Remove the images, then schedule it again.");
+  });
+});
+
+describe('a TikTok post', () => {
+  const tiktok = (more: Partial<Post>) => post({ network: 'tiktok', socialAccount: { id: 'sa-t', network: 'tiktok', handle: 'maya.builds', name: 'Maya', state: 'connected' }, ...more });
+
+  it('held before anything was sent says what TikTok wants, never that the account was not connected', () => {
+    const lines = {
+      network_choice_changed: "This post's TikTok choices are missing or don't fit what TikTok allows for this account now. Nothing was posted. Change its TikTok choices, then schedule it again.",
+      video_too_long: 'This video is longer than TikTok lets this account post. Nothing was posted. Use a shorter video, then schedule it again.',
+      account_not_private: 'Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Nothing was posted. Turn on "Private account" in the TikTok app, then schedule it again.',
+      cannot_post_now: "TikTok isn't taking more posts from this account right now. Nothing was posted. Pick a later time and schedule it again.",
+    } as const;
+    const notes = { network_choice_changed: 'Check TikTok choices', video_too_long: 'Video too long for TikTok', account_not_private: 'Your TikTok account must be private', cannot_post_now: "TikTok isn't taking posts now" } as const;
+    for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now'] as const) {
+      const held = tiktok({ state: 'on_hold', problem });
+      expect(postLine(held).words).toBe(lines[problem]);
+      expect(postLine(held).action).toBeNull();
+      expect(rowNote(held)).toBe(notes[problem]);
+      // Schedule again sends it once fixed: the person picks a time, as for any hold past its time.
+      expect(needsYou(held)).toBe(true);
+      // Its account needs reconnecting too: the line still says what TikTok wants, and offers the reconnect.
+      const away = tiktok({ state: 'on_hold', problem, socialAccount: { id: 'sa-t', network: 'tiktok', handle: 'maya.builds', name: 'Maya', state: 'needs_reconnecting' } });
+      expect(postLine(away).words).toBe(`${lines[problem]} Before that, reconnect TikTok.`);
+      expect(postLine(away).action?.label).toBe('Reconnect');
+      expect(rowNote(away)).toBe(notes[problem]);
+      const gone = tiktok({ state: 'on_hold', problem, socialAccount: { id: 'sa-t', network: 'tiktok', handle: 'maya.builds', name: 'Maya', state: 'disconnected' } });
+      expect(postLine(gone).words).toBe(`${lines[problem]} Before that, connect TikTok again.`);
+      expect(postLine(gone).action?.label).toBe('Connect again');
+    }
+  });
+
+  it('that TikTok took and then could not use says which, and that nothing was posted', () => {
+    expect(postLine(tiktok({ state: 'failed', problem: 'video_refused' })).words).toBe("TikTok couldn't use a file in this post. Nothing was posted. Change the video or images, then schedule it again.");
+    expect(postLine(tiktok({ state: 'failed', problem: 'fetch_failed' })).words).toBe("TikTok couldn't get this post's video or images. Nothing was posted. Pick a time and schedule it again.");
+  });
+
+  it('being checked says it is not known yet, and that TikTok can take a few minutes', () => {
+    expect(postLine(tiktok({ state: 'checking' })).words).toBe("We don't know yet. We are checking with TikTok. TikTok can take a few minutes to process a post.");
+    expect(postLine(post({ state: 'checking' })).words).toBe("We don't know yet. We are checking with Bluesky.");
   });
 });

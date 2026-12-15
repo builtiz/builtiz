@@ -13,8 +13,7 @@
  * network that is not `live` has one.
  */
 import { RULES, type Network } from '@builtiz/connectors/rules';
-import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER, SITE_PAGES } from './site-claims';
-import { ASSISTANTS_HREF, shownAssistants } from './site-assistants';
+import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
 
@@ -265,6 +264,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     checkedOn: '2026-12-07',
   },
   threads: null,
+  tiktok: null,
   telegram: {
     slug: 'telegram',
     counts: `${number(telegram.text.max)} characters, each emoji counted as 2`,
@@ -371,12 +371,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
+  // No public page until YouTube is open on the hosted copy.
+  youtube: null,
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */
 export interface ShownNetworkPage extends NetworkPage {
   name: string;
-  href: string;
+  href: `/networks/${string}`;
   title: string;
   line: string;
   /** The capture's file, from the repository's root as site-captures.json names it, and its words for a screen reader. */
@@ -404,28 +406,6 @@ export function networkPages(): ShownNetworkPage[] {
   });
 }
 
-/**
- * The links at the right of the site's top bar, in order: "Networks" while any network page is drawn, "AI assistants"
- * while any assistant is shown (lib/site-assistants.ts), then the site's own pages under Builtiz (lib/site-pages.ts),
- * never a legal page, which only the footer lists. Each leads to a page that exists. "Networks" joined the bar on
- * 9 Dec 2026, when the How it works link left; the order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1
- * (docs/site-guide.md, "Navigation").
- */
-export function barLinks(
-  pages: readonly unknown[] = networkPages(),
-  sitePages: ReadonlyArray<{ href: string; label: string; group: string }> = SITE_PAGES,
-  assistants: readonly unknown[] = shownAssistants(),
-): { href: string; label: string }[] {
-  const lists = [
-    ...(pages.length > 0 ? [{ href: NETWORKS_HREF, label: 'Networks' }] : []),
-    ...(assistants.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'AI assistants' }] : []),
-  ];
-  const own = sitePages
-    .filter((page) => page.group === 'builtiz' && !lists.some((link) => link.href === page.href))
-    .map(({ href, label }) => ({ href, label }));
-  return [...lists, ...own];
-}
-
 /** "1 step", "3 steps". */
 export function stepCount(steps: number): string {
   return `${steps} ${steps === 1 ? 'step' : 'steps'}`;
@@ -438,11 +418,6 @@ export function connectTitle(name: string, steps: number): string {
 
 /** The list of every network page (docs/site-guide.md, "Networks"). Drawn once there is a network page to list. */
 export const NETWORKS_HREF = '/networks';
-
-/** The addresses of the network part of the site, the list first: what the sitemap and the search fields hold. */
-export function networkPaths(pages: readonly { href: string }[] = networkPages()): { href: string }[] {
-  return pages.length > 0 ? [{ href: NETWORKS_HREF }, ...pages] : [];
-}
 
 /** One page by its address, or null when there is none drawn. */
 export function networkPage(slug: string): ShownNetworkPage | null {

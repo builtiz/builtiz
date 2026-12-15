@@ -27,7 +27,11 @@ import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
+import { postImageAddress } from './media/post-images.js';
+import { mediaAddress, mediaHostFromEnv } from './media/media-host.js';
 import { storageFromEnv } from './media/storage.js';
+import { videoConverterFromEnv } from './media/video-converter.js';
+import { checkVideo } from './media/video.js';
 
 /**
  * The always-on publishing worker. Same image as the API, different command.
@@ -94,6 +98,13 @@ async function main(): Promise<void> {
   // Read before the first post is taken: a post with images reads its files from here.
   const storage = storageFromEnv();
   networks.storage = storage;
+  // Threads fetches a post's images from the web app's address, which passes the call to the API.
+  if (appUrl && /^https?:\/\/[^/]+$/.test(appUrl) && networks.keys) networks.imageAddress = postImageAddress(new URL(appUrl).origin, networks.keys);
+  else if (storage) console.log('[worker] APP_URL (with no path) or TOKEN_KEYS is not set: posts with images wait for Threads, which fetches them from that address');
+  // TikTok fetches a post's files from the media host (media/media-host.ts), after it has taken the post.
+  const mediaHost = mediaHostFromEnv(process.env.MEDIA_HOST);
+  if (mediaHost && networks.keys) networks.mediaAddress = mediaAddress(mediaHost, networks.keys);
+  else if (storage) console.log('[worker] MEDIA_HOST or TOKEN_KEYS is not set: posts with files wait for TikTok, which fetches them from that host');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
   // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
@@ -116,6 +127,14 @@ async function main(): Promise<void> {
   if (storage) {
     await queue.startMediaWorker(async ({ mediaId }) => {
       await reportedJob('media', () => checkUpload({ db, storage }, mediaId), endedByStop);
+    });
+  }
+  // Videos (VIDEO_OFFERED on, with storage): each on its own queue, one at a time, converted by FFmpeg. Where a video
+  // worker of its own runs (video-worker.ts), VIDEO_OFFERED stays unset here and this worker converts none.
+  if (storage && networks.video) {
+    const converter = await videoConverterFromEnv(process.env);
+    await queue.startVideoWorker(async ({ mediaId }, signal) => {
+      await reportedJob('video', () => checkVideo({ db, storage, converter }, mediaId, signal), (error) => isStopAbort(stopping, error, signal));
     });
   }
   // The payment provider's webhooks (BILLING on): each recorded event's job reads the provider and applies its state.
