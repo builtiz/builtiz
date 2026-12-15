@@ -29,24 +29,33 @@ function runs(text: string): Set<string> {
 }
 
 describe('which network pages exist', () => {
-  it('has a page for every network that is live, and fails when one is missing', () => {
+  it('has a page for every network that is live or in review, and fails when one is missing', () => {
     for (const network of NETWORKS) {
-      if (HOSTED_NETWORKS[network] === 'live') expect(NETWORK_PAGES[network], `write a page for "${network}" in NETWORK_PAGES`).not.toBeNull();
+      if (HOSTED_NETWORKS[network] !== 'hidden') expect(NETWORK_PAGES[network], `write a page for "${network}" in NETWORK_PAGES`).not.toBeNull();
     }
   });
 
-  it('draws no page for a network that is not live', () => {
+  it('draws no page for a hidden network', () => {
     for (const network of NETWORKS) {
-      if (HOSTED_NETWORKS[network] !== 'live') expect(networkPage(network), network).toBeNull();
+      if (HOSTED_NETWORKS[network] === 'hidden') expect(networkPage(network), network).toBeNull();
     }
     expect(networkPage('threads')).toBeNull();
     expect(networkPage('nope')).toBeNull();
   });
 
-  it('draws the live networks in the site order: Bluesky, Mastodon, LinkedIn, Threads, then X', () => {
+  it('draws the live networks in the site order, then the ones in review, each marked (decision 1A, 14 Dec 2026)', () => {
     expect([...SITE_NETWORK_ORDER].sort()).toEqual([...NETWORKS].sort());
     const live = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live');
-    expect(networkPages().map((page) => page.slug)).toEqual(live);
+    const review = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'review');
+    expect(networkPages().map((page) => page.slug)).toEqual([...live, ...review]);
+    for (const page of networkPages()) expect(page.inReview, page.slug).toBe(review.includes(page.slug));
+    expect(networkPage('youtube')?.inReview).toBe(true);
+  });
+
+  it('says in its questions that a network in review cannot be connected yet', () => {
+    for (const page of networkPages().filter((one) => one.inReview)) {
+      expect(page.faq[0]!.a, page.slug).toContain(`nobody can connect ${page.name} in Builtiz`);
+    }
   });
 
   it('lives at /networks/{the registry id}, with a title and description for search', () => {
@@ -104,11 +113,12 @@ describe('what a network page says', () => {
   });
 
   it('says what the app says before leaving for a network that words its permission broadly', () => {
-    for (const page of networkPages()) {
+    for (const page of networkPages().filter((one) => !one.inReview)) {
       const broad = RULES[page.slug].beforeLeaving;
       if (broad) expect(page.access, page.slug).toContain(broad);
     }
-    expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);
+    // YouTube's says Google's "unverified app" screen comes first: true only while Google reviews, so not on its page.
+    expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving && !page.inReview).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);
   });
 
   it('has 4 questions or more on every page, none asked twice', () => {
@@ -139,9 +149,10 @@ describe('what a network page says', () => {
   it('quotes the same labels on the network to remove Builtiz as the deletion page', () => {
     const deletion = readFileSync(join(web, 'app/(site)/site/data-deletion/page.tsx'), 'utf8');
     for (const page of networkPages()) {
-      const line = new RegExp(`<li>${page.name}: ([^<]*)</li>`).exec(deletion)?.[1];
+      // A line may hold a link (YouTube's, to Google's page) and run over several lines of the file.
+      const line = new RegExp(`<li>\\s*${page.name}: ([\\s\\S]*?)</li>`).exec(deletion)?.[1];
       expect(line, `the deletion page has no line for ${page.name}`).toBeTruthy();
-      for (const label of line!.match(/"[^"]+"/g) ?? []) expect(page.disconnect.network, page.slug).toContain(label);
+      for (const label of line!.replace(/<[^>]+>/g, '').match(/"[^"]+"/g) ?? []) expect(page.disconnect.network, page.slug).toContain(label);
     }
   });
 

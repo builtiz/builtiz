@@ -22,6 +22,8 @@ export default function DataDeletionPage() {
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
   const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
   const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
+  // In review (decision 1A, 14 Dec 2026), as on the privacy page.
+  const youtube = HOSTED_NETWORKS.youtube !== 'hidden';
   const request = `mailto:${PRIVACY_EMAIL}?subject=Delete%20my%20Builtiz%20data`;
   const mail = <A href={request}>{PRIVACY_EMAIL}</A>;
 
@@ -33,6 +35,7 @@ export default function DataDeletionPage() {
         <P>
           To remove one network and keep your account, sign in and open Social accounts. Press Disconnect on that network. Builtiz deletes its sign-in at
           once. Its name, handle, picture and account ID stay with your posts until you delete your account.
+          {youtube ? ' For YouTube, Builtiz also asks Google to end its access, and deletes the channel’s name, handle and picture at once.' : ''}
         </P>
       ),
     },
@@ -62,6 +65,13 @@ export default function DataDeletionPage() {
               <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, send /token to @BotFather to make a new token. Builtiz then cannot post with the old one.</li>
             ) : null}
             {discord ? <li>Discord: in Discord's settings for your server, open "Integrations", then "Webhooks", and delete the one Builtiz made.</li> : null}
+            {youtube ? (
+              <li>
+                YouTube: in your Google Account, open Google’s page of apps with access to your account, at{' '}
+                <A href="https://security.google.com/settings/security/permissions">security.google.com/settings/security/permissions</A>. Choose Builtiz and remove its
+                access. Builtiz then deletes what it keeps from YouTube within 30 days.
+              </li>
+            ) : null}
           </List>
         </>
       ),
@@ -86,6 +96,7 @@ export default function DataDeletionPage() {
       body: (
         <List>
           <li>Posts already on a network. Builtiz cannot delete them for you. Delete them on the network.</li>
+          {youtube ? <li>Videos on YouTube. Deleting your data at Builtiz does not change anything on YouTube. Delete a video in YouTube or YouTube Studio.</li> : null}
           <li>Backups. Builtiz keeps daily backups for 7 days, so the last one with your data is gone within 7 more days.</li>
           <li>{COUNTING_LINES.backups}</li>
           <li>Emails you wrote to Builtiz about the deletion, with your email address on them. Builtiz keeps them 12 months, as the record that it was done.</li>
@@ -107,7 +118,7 @@ export default function DataDeletionPage() {
   return (
     <LegalPage
       title="Delete your Builtiz data"
-      effective="2026-12-08"
+      effective="2026-12-14"
       summary={{
         title: 'How to delete your data',
         body: (
@@ -125,7 +136,7 @@ export default function DataDeletionPage() {
         ),
       }}
       // "Remove Builtiz from a network" only while a network people can use is open on the hosted copy.
-      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram || discord)}
+      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube)}
     />
   );
 }

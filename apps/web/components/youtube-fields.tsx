@@ -83,6 +83,14 @@ export function YoutubeFields({ details, video, onChange }: { details: Details; 
       <p className="text-xs text-muted-foreground">YouTube picks the cover from the video. You can change it later in YouTube Studio.</p>
       {short ? <p className="text-xs text-muted-foreground">This video is upright and 3 minutes or shorter, so it posts as a Short.</p> : null}
       {problem ? <p className="text-xs text-muted-foreground">{youtubeDetailsSentence(problem).reason}</p> : null}
+      {/* YouTube's Developer Policies, III.A.1: the app shows a link to YouTube's terms where it uploads (14 Dec 2026). */}
+      <p className="text-xs text-muted-foreground">
+        {'Videos you post follow the '}
+        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+          YouTube Terms of Service
+        </a>
+        .
+      </p>
     </div>
   );
 }

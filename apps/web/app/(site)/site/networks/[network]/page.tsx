@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { ClosedLine } from '@/components/site/closed-line';
+import { reviewLine } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { checkedWords, NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
@@ -15,8 +16,9 @@ import { NETWORK_PICTURES } from './pictures';
 /**
  * A network's page (builtiz.com/networks/{network}, docs/site-guide.md "Network"): "Connect {network} in {n} steps"
  * beside a capture of Builtiz's own screen for it, then what a post holds there, what Builtiz may do, what it does
- * not do, how to disconnect, questions, and the other networks. One page per network that is `live`; any other
- * address under /networks answers the site's not-found. Every word is in lib/site-networks.ts.
+ * not do, how to disconnect, questions, and the other networks. One page per network that is `live` or in `review`
+ * (the review line first); any other address under /networks answers the site's not-found. Every word is in
+ * lib/site-networks.ts.
  */
 export const dynamicParams = false;
 
@@ -54,6 +56,12 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </p>
           <h1 className="mt-3 text-hero-phone font-extrabold sm:text-hero">{page.title}</h1>
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.line}</p>
+          {/* A network in review says so first, so nobody reads the steps as open (decision 1A, 14 Dec 2026). */}
+          {page.inReview ? (
+            <p className="mt-5 max-w-[36rem] rounded-lg border border-input-edge/50 bg-card px-4 py-3 text-lead font-semibold">
+              {reviewLine(page.slug)}
+            </p>
+          ) : null}
           {/* Before launch, that the steps need an account no one can make yet (the 13 Dec site audit). */}
           <ClosedLine />
           <p className="mt-3 text-body text-muted-foreground">
@@ -83,7 +91,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           <figure className="m-0 w-full max-w-[22.5rem] justify-self-center lg:justify-self-end">
             <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
             <figcaption className="mt-3 text-xs text-muted-foreground">
-              {`Builtiz's own screen, as a new account sees it.`}
+              {page.inReview ? `Builtiz's own screen, as a new account sees it once ${page.name} is open.` : `Builtiz's own screen, as a new account sees it.`}
               {page.captureNote ? ` ${page.captureNote}` : null}
             </figcaption>
           </figure>
