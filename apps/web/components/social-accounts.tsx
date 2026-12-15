@@ -255,6 +255,16 @@ export function SocialAccountsScreen() {
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
               <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
+              {/* YouTube's Developer Policies, III.A.1: the terms a person agrees to, linked where they connect (14 Dec 2026). */}
+              {offered.includes('youtube') ? (
+                <p data-network-note="YouTube" className="text-xs text-ink-secondary">
+                  {'Connecting YouTube means you agree to the '}
+                  <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    YouTube Terms of Service
+                  </a>
+                  .
+                </p>
+              ) : null}
               {privateOnly
                 .filter((network) => offered.includes(network))
                 .map((network) => (

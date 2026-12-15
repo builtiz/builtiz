@@ -288,7 +288,7 @@ A new thing on the site touches more than one file. Check each line in the same 
 **A new network** (or one going live):
 - `packages/connectors/src/rules.ts` (the registry), then `HOSTED_NETWORKS` (the build fails without it) and `SITE_NETWORK_ORDER`.
 - `NETWORK_LINES` when it stops being `hidden` (a test checks).
-- **In review** (`'review'`, YouTube since 14 Dec, Register 14 Dec, YouTube 1A): a network whose platform must see its pages before it approves. Its network page, the legal pages and `/networks` ("In review." before its counts) show it; its page says who reviews it and that nobody can connect it yet (`reviewLine`, `REVIEWED_BY`), and its first question asks whether it can be connected now. The home page, the demo and the footer leave it out, so nobody is told it is open. Going live is the state set to `'live'`.
+- **In review** (`'review'`, YouTube since 14 Dec, Register 14 Dec, YouTube 1A): a network whose platform must see its pages before it approves. Its network page, the legal pages and `/networks` ("In review." before its counts) show it; its page says who reviews it and that only Builtiz's test accounts can connect it (`reviewLine`, `REVIEWED_BY`), and its first question asks whether it can be connected now. The home page, the demo and the footer leave it out, so nobody is told it is open. Going live is the state set to `'live'`.
 - `BUILT_NOT_OPEN` in `lib/site-demo.ts` while built and not open.
 - The privacy policy and the deletion page (`legal-networks.test.ts`).
 - Its network page in `NETWORK_PAGES` once `live` or `review` (the test fails without it), the footer and the sitemap (from data).

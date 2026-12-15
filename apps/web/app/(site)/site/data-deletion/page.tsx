@@ -35,7 +35,7 @@ export default function DataDeletionPage() {
         <P>
           To remove one network and keep your account, sign in and open Social accounts. Press Disconnect on that network. Builtiz deletes its sign-in at
           once. Its name, handle, picture and account ID stay with your posts until you delete your account.
-          {youtube ? ' For YouTube, Builtiz also asks Google to end its access, and deletes the channel’s name, handle and picture at once.' : ''}
+          {youtube ? ' For YouTube, Builtiz also tells Google to end Builtiz’s access. It deletes the channel’s ID, name, handle and picture at once.' : ''}
         </P>
       ),
     },
@@ -67,8 +67,8 @@ export default function DataDeletionPage() {
             {discord ? <li>Discord: in Discord's settings for your server, open "Integrations", then "Webhooks", and delete the one Builtiz made.</li> : null}
             {youtube ? (
               <li>
-                YouTube: in your Google Account, open Google’s page of apps with access to your account, at{' '}
-                <A href="https://security.google.com/settings/security/permissions">security.google.com/settings/security/permissions</A>. Choose Builtiz and remove its
+                YouTube: in your Google Account, open{' '}
+                <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Choose Builtiz and remove its
                 access. Builtiz then deletes what it keeps from YouTube within 30 days.
               </li>
             ) : null}

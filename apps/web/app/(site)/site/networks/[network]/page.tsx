@@ -43,7 +43,8 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   const picture = NETWORK_PICTURES[page.capture];
   if (!picture) throw new Error(`No picture for the capture "${page.capture}": import it in pictures.ts.`);
   const size = { width: Math.round(picture.width / 2), height: Math.round(picture.height / 2) };
-  const others = networkPages().filter((other) => other.slug !== page.slug);
+  // Another network in review is left out, as on the home page and in the footer: a list of open networks never holds it.
+  const others = networkPages().filter((other) => other.slug !== page.slug && !other.inReview);
 
   return (
     <>
@@ -58,9 +59,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.line}</p>
           {/* A network in review says so first, so nobody reads the steps as open (decision 1A, 14 Dec 2026). */}
           {page.inReview ? (
-            <p className="mt-5 max-w-[36rem] rounded-lg border border-input-edge/50 bg-card px-4 py-3 text-lead font-semibold">
-              {reviewLine(page.slug)}
-            </p>
+            <p className="mt-5 max-w-[36rem] text-title leading-7 font-semibold text-foreground">{reviewLine(page.slug)}</p>
           ) : null}
           {/* Before launch, that the steps need an account no one can make yet (the 13 Dec site audit). */}
           <ClosedLine />

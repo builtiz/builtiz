@@ -397,9 +397,9 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Neither the title nor the description may hold < or >. Builtiz says so before you schedule.',
     ],
     access: [
-      "Builtiz asks Google for two things: to upload videos to your YouTube channel, and to see your YouTube account. It uploads only the videos you schedule. It reads your YouTube channel's name and picture to show it. It reads your newest YouTube uploads only to check that a video it sent arrived.",
-      "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name and picture again each time. It deletes them when you disconnect, or once 30 days pass without a new read.",
-      "YouTube's Terms of Service apply to the videos you post there, and Google's Privacy Policy to what Google keeps.",
+      "Builtiz asks Google for two things: to upload videos to your YouTube channel, and to see your YouTube account. It uploads only the videos you schedule. It reads your YouTube channel's name, handle and picture to show it. It reads your newest YouTube uploads only to check that a video it sent arrived.",
+      "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name, handle and picture again each time. It deletes them when you disconnect, or if it has not read them again for 30 days.",
+      "When you post to YouTube, you agree to YouTube's Terms of Service. Google's Privacy Policy covers what Google keeps.",
     ],
     notDone: [
       'Builtiz posts one video per post. It does not post images or words alone on YouTube.',
@@ -409,7 +409,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     disconnect: {
       builtiz:
-        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz asks Google to end its access at once, and deletes its sign-in and your channel's name and picture. Posts you scheduled for it wait, on hold, until you connect the channel again.",
+        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz tells Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. Posts you scheduled for it wait, on hold, until you connect the channel again.",
       network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
     },
     faq: [

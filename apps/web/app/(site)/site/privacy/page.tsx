@@ -151,11 +151,11 @@ export default function PrivacyPage() {
                 ) : null}
                 {youtube ? (
                   <li>
-                    YouTube: your channel's ID, name, handle and picture, and the list of its uploads. Whether the channel may upload long
+                    YouTube: your channel's ID, name, handle and picture, and the ID of its uploads list. Whether the channel may upload long
                     videos. Also the sign-in Google gives Builtiz when you allow it there. That sign-in lets Builtiz upload videos to your channel and see
-                    your YouTube account, and nothing more. Builtiz uploads only the videos you schedule, with the title, description and
-                    viewers you chose. It reads your newest uploads only to check that a video it sent arrived. It reads your channel's name
-                    and picture again each time it renews the sign-in. It deletes them once 30 days pass without a new read. The section
+                    your YouTube account, and nothing more. Builtiz uploads only the videos you schedule, with the title, the description and
+                    who can watch, as you chose. It reads your newest uploads only to check that a video it sent arrived. It reads your channel's name
+                    and picture again each time it renews the sign-in. It deletes them if it has not read them again for 30 days. The section
                     “YouTube and Google” below says more.
                   </li>
                 ) : null}
@@ -332,12 +332,13 @@ export default function PrivacyPage() {
                   Builtiz’s use of information received from Google APIs will adhere to the{' '}
                   <A href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</A>, including the
                   Limited Use requirements. Builtiz uses what it reads from YouTube only to post your videos and show your channel to you. It
-                  never sells it, never uses it for ads, and never shares it, except as the law requires. Nobody at Builtiz reads it, unless you
-                  ask for help with it. The only other times are to keep Builtiz safe, or when the law requires it.
+                  never sells it and never uses it for ads. It shares it only with the services that run Builtiz, listed below. An AI assistant
+                  you connect sees your channel's name and handle. Builtiz also shares it when the law requires. Nobody at Builtiz reads it
+                  unless you ask for help with it. Builtiz may also read it to keep Builtiz safe, or when the law requires.
                 </P>
                 <P>
-                  To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then asks Google to
-                  end its access at once. It deletes its sign-in and your channel’s name, handle and picture. You can also remove Builtiz on{' '}
+                  To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then tells Google at
+                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. You can also remove Builtiz on{' '}
                   <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Builtiz
                   then deletes what it keeps from YouTube within 30 days.
                 </P>

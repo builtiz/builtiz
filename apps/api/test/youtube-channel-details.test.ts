@@ -7,14 +7,15 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { disconnect, forgetOldProfiles, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { disconnect, forgetOldProfiles, forgottenId, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { freshDb, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
 /**
  * What Builtiz keeps of a YouTube channel, held to YouTube's Developer Policies (read 14 Dec 2026): other Authorized
  * Data "for no longer than 30 calendar days", then deleted or refreshed (III.E.4), and deleted "within 7 calendar days"
  * of a revoke in the app, or 30 of a revoke at Google (III.D.2). The channel's name, handle and picture are read again at
- * each renewal, deleted at once on Disconnect, and deleted by the worker once 30 days old. Its ID stays with its posts.
+ * each renewal, deleted at once on Disconnect, and deleted by the worker once 30 days old. Its ID is then kept only as a
+ * one-way code (`forgottenId`), so connecting the same channel again finds the posts that wait for it.
  */
 
 const returnTo = 'https://app.builtiz.test/api/social-accounts/youtube/return';
@@ -36,13 +37,13 @@ describe("a YouTube channel's name and picture", () => {
     await handle.pool.end();
   });
 
-  async function connect(accountId: string): Promise<SocialAccountRow> {
+  async function connect(accountId: string, reconnecting?: SocialAccountRow): Promise<SocialAccountRow> {
     const connector = networks.connectors.youtube;
     const verifier = 'youtube-verifier-0123456789-0123456789-0123456789';
     const page = await fetch(connector.signInAddress!({ state: 'youtube-state-0123456789', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url') }), { redirect: 'manual' });
     const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
     const connection = await connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, networks.base);
-    const saved = await saveConnection(handle.db, queue, networks, accountId, 'youtube', connection);
+    const saved = await saveConnection(handle.db, queue, networks, accountId, 'youtube', connection, reconnecting);
     if (saved.kind !== 'connected') throw new Error(`connect answered ${saved.kind}`);
     return saved.row;
   }
@@ -87,14 +88,45 @@ describe("a YouTube channel's name and picture", () => {
     expect(await forgetOldProfiles(handle.db)).toBe(0);
   });
 
-  it('are deleted at once on Disconnect; the ID stays, and connecting the same channel again reads them anew', async () => {
+  it('are kept as they were when the renewal reads another channel, or cannot read one; the renewal still counts', async () => {
+    const other = yt.addChannel('Someone else');
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    yt.nextChannels({ as: other.id });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(await row()).toMatchObject({ name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id });
+
+    channel.title = 'Builder ships daily';
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
+    yt.nextChannels('quota');
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    const kept = await row();
+    expect(kept.name).toBe('Builder ships');
+    expect(Date.now() - kept.profileReadAt.getTime()).toBeGreaterThan(25 * 86_400_000);
+    const [secrets] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    expect(Date.now() - secrets!.renewedAt.getTime()).toBeLessThan(60_000);
+  });
+
+  it('are deleted at once on Disconnect, with the sign-in and the ID; connecting the same channel again finds the same account', async () => {
     expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
     const gone = await row();
-    expect(gone).toMatchObject({ status: 'disconnected', name: '', handle: '', avatarUrl: null, networkAccountId: channel.id });
+    expect(gone).toMatchObject({ status: 'disconnected', name: '', handle: '', avatarUrl: null, networkAccountId: forgottenId(social.accountId, channel.id) });
+    expect(gone.networkAccountId).not.toContain(channel.id);
     expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
     const again = await connect(social.accountId);
     expect(again.id).toBe(social.id);
-    expect(await row()).toMatchObject({ status: 'connected', name: 'Builder ships', handle: 'builderships' });
+    expect(await row()).toMatchObject({ status: 'connected', name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id });
+  });
+
+  it('are renewed quietly once 25 days old even when the sign-in was renewed since, at most once a day', async () => {
+    // The channel read failed at the last renewals: the sign-in is fresh (2 days), the details are 26 days old.
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '2 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(Date.now() - (await row()).profileReadAt.getTime()).toBeLessThan(60_000);
+    // Renewed under a day ago: not tried again on every sweep, even while the details stay old.
+    await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0 });
   });
 
   it('are deleted by the worker once 30 days old, as after a removal at Google; never sooner, and never on another network', async () => {
@@ -109,9 +141,22 @@ describe("a YouTube channel's name and picture", () => {
 
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '30 days 1 minute'` }).where(eq(socialAccounts.id, social.id));
     expect(await forgetOldProfiles(handle.db)).toBe(1);
-    expect(await row()).toMatchObject({ name: '', handle: '', avatarUrl: null, networkAccountId: channel.id });
-    expect(await row(bluesky!.id)).toMatchObject({ name: 'Old', handle: 'old.bsky.social' });
+    // Everything Builtiz kept from YouTube goes: the details, the sign-in and its uploads list, and the ID (as a code).
+    expect(await row()).toMatchObject({ name: '', handle: '', avatarUrl: null, networkAccountId: forgottenId(social.accountId, channel.id) });
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
+    expect(await row(bluesky!.id)).toMatchObject({ name: 'Old', handle: 'old.bsky.social', networkAccountId: 'did:plc:old' });
     // Nothing left to clear: the next run changes nothing.
     expect(await forgetOldProfiles(handle.db)).toBe(0);
+    // Reconnecting it (the account's own Reconnect) finds the same account and its ID again.
+    const back = await connect(social.accountId, await row());
+    expect(back.id).toBe(social.id);
+    expect(await row()).toMatchObject({ status: 'connected', name: 'Builder ships', networkAccountId: channel.id });
+  });
+
+  it('keep the details of a connected channel when only they are old, and its sign-in, which it still posts with', async () => {
+    await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '31 days'` }).where(eq(socialAccounts.id, social.id));
+    expect(await forgetOldProfiles(handle.db)).toBe(1);
+    expect(await row()).toMatchObject({ status: 'connected', name: '', networkAccountId: channel.id });
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toHaveLength(1);
   });
 });

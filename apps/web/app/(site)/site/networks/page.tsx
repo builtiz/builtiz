@@ -53,7 +53,16 @@ export default function NetworksPage() {
                 </span>
               }
               name={page.name}
-              sub={page.inReview ? `In review. ${page.counts}` : page.counts}
+              sub={
+                page.inReview ? (
+                  <>
+                    {/* In ink and semibold, so the row never reads as open beside "Connect … in 3 steps". */}
+                    <strong className="font-semibold text-foreground">In review.</strong> {page.counts}
+                  </>
+                ) : (
+                  page.counts
+                )
+              }
               detail={page.title}
             />
           ))}

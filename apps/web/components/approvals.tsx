@@ -357,12 +357,14 @@ function ApprovalRow({
             <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
           </div>
         ))}
-        {/* YouTube's own choices: Approve all posts them too, so a title or who can watch the person never read is never approved. */}
-        {draft.youtube && (draft.youtube.videoTitle || draft.youtube.visibility) ? (
+        {/* YouTube's own choices: Approve all posts them too, so no title, viewer choice or answer the person never read is approved. */}
+        {draft.youtube && Object.keys(draft.youtube).length > 0 ? (
           <div className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
             <p className="text-xs font-semibold text-ink-secondary">On YouTube</p>
             <p className="text-body [overflow-wrap:anywhere]">Title: {draft.youtube.videoTitle?.trim() || 'not chosen yet'}</p>
             <p className="text-body">Who can watch: {WHO_CAN_WATCH.find((one) => one.value === draft.youtube?.visibility)?.label ?? 'not chosen yet'}</p>
+            <p className="text-body">Made for kids: {draft.youtube.madeForKids === undefined ? 'not answered yet' : draft.youtube.madeForKids ? 'yes' : 'no'}</p>
+            {draft.youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
           </div>
         ) : null}
         {/* Its images, in the order they post: Approve all posts them too, so they are shown, each with its description as its name. */}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
 import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
@@ -203,7 +204,12 @@ export async function saveConnection(
   if (!keys) return { kind: 'turned_off' };
   const { account, secrets, signInEndsAt } = connection;
   const textMax = connection.textMax ?? null;
-  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) {
+  // A network whose account ID Builtiz keeps only as a one-way code once it forgets the account (YouTube): connecting the
+  // same account again finds it by that code, as an account the network moved, so its waiting posts are found again.
+  const forgets = networks.connectors[network].rules.profileDays !== undefined;
+  const forgotten = forgets ? forgottenId(accountId, account.networkAccountId) : undefined;
+  const movedFrom = connection.movedFrom ?? forgotten;
+  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId && reconnecting.networkAccountId !== forgotten) {
     await keepOtherSignIn(db, networks, accountId, network, connection);
     return { kind: 'refused', problem: 'other_account' };
   }
@@ -212,15 +218,15 @@ export async function saveConnection(
   const [before] = await db
     .select({ id: socialAccounts.id })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...(connection.movedFrom ? [connection.movedFrom] : [])])));
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...(movedFrom ? [movedFrom] : [])])));
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
     // The network moved the account to a new id: the account kept here under the old one is moved with it, under its
     // row lock, so it keeps its posts and is never doubled.
-    if (connection.movedFrom) {
+    if (movedFrom) {
       const [old] = await tx
         .select({ id: socialAccounts.id })
         .from(socialAccounts)
-        .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, connection.movedFrom)))
+        .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, movedFrom)))
         .for('update');
       const [taken] = await tx
         .select({ id: socialAccounts.id })
@@ -328,7 +334,7 @@ export async function saveConnection(
     result = await write();
   } catch (error) {
     // A move raced a connect of the new id, which took it first: written again, now as the case where both are here.
-    if (!connection.movedFrom || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
+    if (!movedFrom || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
     result = await write();
   }
   if (result.kind === 'refused') {
@@ -385,10 +391,11 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
       .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
       .returning();
     if (!row) return undefined;
-    // A network that lets Builtiz keep the account's details only while it may read them (YouTube): deleted at once.
-    // The account's ID stays, so connecting the same channel again finds the posts that wait for it.
+    // A network that lets Builtiz keep the account's details only while it may read them (YouTube): deleted at once,
+    // the ID too, kept only as a one-way code, so connecting the same channel again finds the posts that wait for it.
     if (networks.connectors[row.network].rules.profileDays !== undefined) {
-      await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null }).where(eq(socialAccounts.id, id));
+      const kept = row.networkAccountId.startsWith(FORGOTTEN) ? row.networkAccountId : forgottenId(row.accountId, row.networkAccountId);
+      await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, id));
     }
     const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
     const held = await holdScheduled(tx, id, 'disconnected');
@@ -754,7 +761,8 @@ export async function endLapsedSignIns(db: Database, networks: Networks, limit =
 const RENEW_AFTER_DAYS = 25;
 
 /**
- * Renews sign-ins that were not used for 30 days, so an account a person posts to rarely never needs
+ * Renews sign-ins that were not renewed for 25 days (and, on a network whose details Builtiz keeps 30 days, any whose
+ * details are that old), so an account a person posts to rarely never needs
  * reconnecting only because time passed. A refusal for good marks the account; any other failure waits for the next run.
  */
 export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number }> {
@@ -768,7 +776,18 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         eq(socialAccounts.status, 'connected'),
         // A network whose sign-in only the person can renew (LinkedIn) is never renewed here: it ends on its date.
         inArray(socialAccounts.network, QUIET_NETWORKS),
-        sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+        or(
+          sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+          // Details the network lets Builtiz keep only so long (YouTube), not read at the last renewals (the read
+          // failed): read again from 25 days, at most once a day so a read that keeps failing never runs each sweep.
+          PROFILE_DAYS.length > 0
+            ? and(
+                inArray(socialAccounts.network, PROFILE_DAYS.map((one) => one.network)),
+                sql`${socialAccounts.profileReadAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+                sql`${socialAccountSecrets.renewedAt} < now() - interval '1 day'`,
+              )
+            : undefined,
+        ),
       ),
     )
     .orderBy(asc(socialAccountSecrets.renewedAt))
@@ -816,27 +835,45 @@ const PROFILE_DAYS = (Object.keys(RULES) as Array<keyof typeof RULES>).flatMap((
   return days === undefined ? [] : [{ network: name as Network, days }];
 });
 
+/** How a forgotten account's ID is kept: a one-way code of it, never the ID. */
+const FORGOTTEN = 'forgotten:';
+
 /**
- * Deletes the name, handle and picture of accounts on a network that limits how long they are kept (YouTube: 30 days,
- * its Developer Policies III.E.4) once they were not read again in that time: an account disconnected, one whose
- * sign-in was removed at the network (III.D.2: within 30 days), or one whose renewals keep failing. The account's ID
- * stays, so its posts still find it. Answers how many accounts it cleared.
+ * The code an account's ID is kept as once Builtiz forgets the account (YouTube, Developer Policies III.D.2 and
+ * III.E.4): a SHA-256 of the Builtiz account and the network's ID, which only connecting the same account again matches.
+ * `forgetOldProfiles` writes the same in SQL; a test connects again after each.
+ */
+export function forgottenId(accountId: string, networkAccountId: string): string {
+  return `${FORGOTTEN}${createHash('sha256').update(`${accountId}:${networkAccountId}`).digest('hex')}`;
+}
+
+/**
+ * Forgets what Builtiz keeps from a network that limits it (YouTube: 30 days, Developer Policies III.E.4) once it was
+ * not read again in that time. A connected account loses only its name, handle and picture: it still posts, and its
+ * next renewal reads them again. An account that is not connected (disconnected, or its sign-in removed at the network,
+ * III.D.2: within 30 days, found at its renewal) also loses its sign-in and its ID, kept only as a one-way code, so
+ * connecting it again still finds its posts. Answers how many accounts it changed.
  */
 export async function forgetOldProfiles(db: Database): Promise<number> {
   let cleared = 0;
   for (const { network, days } of PROFILE_DAYS) {
-    const rows = await db
-      .update(socialAccounts)
-      .set({ name: '', handle: '', avatarUrl: null })
-      .where(
-        and(
-          eq(socialAccounts.network, network),
-          sql`${socialAccounts.profileReadAt} < now() - make_interval(days => ${days})`,
-          or(ne(socialAccounts.name, ''), ne(socialAccounts.handle, ''), isNotNull(socialAccounts.avatarUrl)),
-        ),
-      )
-      .returning({ id: socialAccounts.id });
-    cleared += rows.length;
+    cleared += await inTransaction(db, async ({ db: tx }) => {
+      // The account's row, then its sign-in: the order everywhere.
+      const rows = (await tx.execute(sql`
+        update social_accounts s set name = '', handle = '', avatar_url = null,
+          network_account_id = case when s.status <> 'connected' and s.network_account_id not like ${`${FORGOTTEN}%`}
+            then ${FORGOTTEN} || encode(sha256(convert_to(s.account_id::text || ':' || s.network_account_id, 'UTF8')), 'hex')
+            else s.network_account_id end
+        where s.network = ${network}
+          and s.profile_read_at < now() - make_interval(days => ${days})
+          and (s.name <> '' or s.handle <> '' or s.avatar_url is not null
+            or (s.status <> 'connected' and (s.network_account_id not like ${`${FORGOTTEN}%`}
+              or exists (select 1 from social_account_secrets k where k.social_account_id = s.id))))
+        returning s.id, s.status`)).rows as Array<{ id: string; status: string }>;
+      const ended = rows.filter((one) => one.status !== 'connected').map((one) => one.id);
+      if (ended.length > 0) await tx.delete(socialAccountSecrets).where(inArray(socialAccountSecrets.socialAccountId, ended));
+      return rows.length;
+    });
   }
   return cleared;
 }

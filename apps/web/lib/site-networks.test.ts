@@ -54,7 +54,7 @@ describe('which network pages exist', () => {
 
   it('says in its questions that a network in review cannot be connected yet', () => {
     for (const page of networkPages().filter((one) => one.inReview)) {
-      expect(page.faq[0]!.a, page.slug).toContain(`nobody can connect ${page.name} in Builtiz`);
+      expect(page.faq[0]!.a, page.slug).toContain(`only Builtiz's test accounts can connect ${page.name}`);
     }
   });
 
