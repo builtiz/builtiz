@@ -24,6 +24,8 @@ export default function DataDeletionPage() {
   const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
   // In review (decision 1A, 14 Dec 2026), as on the privacy page.
   const youtube = HOSTED_NETWORKS.youtube !== 'hidden';
+  // In review (decision 1A): Meta's App Review reads this page, and the founder's account can connect Instagram.
+  const instagram = HOSTED_NETWORKS.instagram !== 'hidden';
   const request = `mailto:${PRIVACY_EMAIL}?subject=Delete%20my%20Builtiz%20data`;
   const mail = <A href={request}>{PRIVACY_EMAIL}</A>;
 
@@ -61,6 +63,12 @@ export default function DataDeletionPage() {
             {mastodon ? <li>Mastodon: in Mastodon's settings, look for the apps you allowed, and remove Builtiz.</li> : null}
             {x ? <li>X: in X's settings, open "Apps and sessions", choose Builtiz, and remove its access.</li> : null}
             {threads ? <li>Threads: in Threads' settings, open "Website permissions" and remove Builtiz.</li> : null}
+            {instagram ? (
+              <li>
+                Instagram: in Meta Business, open <A href="https://business.facebook.com/settings/connected-apps">your business portfolio’s connected apps</A>. Choose
+                Builtiz and remove it. Builtiz then cannot post to your Instagram account. Disconnect in Builtiz too, to delete what it keeps.
+              </li>
+            ) : null}
             {telegram ? (
               <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, send /token to @BotFather to make a new token. Builtiz then cannot post with the old one.</li>
             ) : null}
@@ -136,7 +144,7 @@ export default function DataDeletionPage() {
         ),
       }}
       // "Remove Builtiz from a network" only while a network people can use is open on the hosted copy.
-      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube)}
+      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube || instagram)}
     />
   );
 }

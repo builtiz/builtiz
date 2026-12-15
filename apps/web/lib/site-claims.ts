@@ -45,9 +45,9 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
   // go-ahead: the network page, privacy lines and /networks row are connected pieces awaiting approval.
   tiktok: 'hidden',
-  // Built behind INSTAGRAM_OFFERED (accounts: the founder's own, for the live check) while Meta's App Review is pending;
-  // its public page and /networks row say "in review" until it opens (connected pieces of the Instagram slice).
-  instagram: 'hidden',
+  // Built in #193; Meta is reviewing Builtiz's use of Instagram (App Review). Its page and the legal pages are public;
+  // only the founder's account can connect it (`INSTAGRAM_OFFERED=accounts`).
+  instagram: 'review',
 };
 
 /**
@@ -63,6 +63,7 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
   discord: 'Builtiz posts to the Discord channel you pick. It counts each emoji as 2, so a message it accepts is never too long there.',
   telegram: 'Builtiz posts to Telegram for you. It counts each emoji as 2, so a post it accepts is never too long there.',
   youtube: 'Builtiz uploads your video to your YouTube channel at your time. You choose its title and who can watch it.',
+  instagram: 'Builtiz posts photos, carousels and Reels to your Instagram professional account. It counts your tags and @names the way Instagram does.',
 };
 
 /**
@@ -78,8 +79,8 @@ export function reviewNetworks(): Network[] {
   return SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'review');
 }
 
-/** Who reviews Builtiz for a network, where it is not the network itself: Google, for YouTube. */
-const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google' };
+/** Who reviews Builtiz for a network, where it is not the network itself: Google, for YouTube; Meta, for Instagram. */
+const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google', instagram: 'Meta' };
 
 /** What a page says of a network in review, wherever it names one: never that it is open. */
 export function reviewLine(network: Network): string {

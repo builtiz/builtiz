@@ -52,6 +52,7 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
   'connect-linkedin': (page) => connectCard(page, 'LinkedIn'),
   'connect-x': (page) => connectCard(page, 'X'),
   'connect-youtube': (page) => connectCard(page, 'YouTube'),
+  'connect-instagram': (page) => connectCard(page, 'Instagram'),
   // Discord: the box Builtiz shows before Discord's page, with the steps that page asks for.
   'connect-discord': async (page) => {
     await page.goto('/social-accounts');
@@ -67,7 +68,7 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
 };
 
 /** The networks in review (`review` in apps/web/lib/site-claims.ts), by name. */
-const IN_REVIEW = ['YouTube'];
+const IN_REVIEW = ['YouTube', 'Instagram'];
 
 /** The card of networks to connect in Social accounts, with the pointer on one network's tile. */
 async function connectCard(page: Page, name: string): Promise<Locator> {
@@ -75,7 +76,7 @@ async function connectCard(page: Page, name: string): Promise<Locator> {
   const tile = page.getByRole('button', { name: `Connect ${name}`, exact: true });
   await expect(tile).toBeVisible();
   const card = page.locator('[aria-labelledby="connect-networks"]');
-  // A network in review (YouTube) shows its tile only in its own picture: a new account on the hosted copy cannot see it
+  // A network in review (YouTube, Instagram) shows its tile only in its own picture: a new account on the hosted copy cannot see it
   // yet, and every other picture says it shows what a new account sees.
   for (const hidden of IN_REVIEW.filter((one) => one !== name)) {
     await page.getByRole('button', { name: `Connect ${hidden}`, exact: true }).evaluate((element) => element.closest('li')?.remove() ?? element.remove());

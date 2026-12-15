@@ -29,6 +29,8 @@ export default function PrivacyPage() {
   const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
   // In review (decision 1A, 14 Dec 2026): Google's reviewer reads this page, and the founder's account can connect it.
   const youtube = HOSTED_NETWORKS.youtube !== 'hidden';
+  // In review (decision 1A): Meta's App Review reads this page, and the founder's account can connect Instagram.
+  const instagram = HOSTED_NETWORKS.instagram !== 'hidden';
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
@@ -93,7 +95,7 @@ export default function PrivacyPage() {
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
-          {bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube ? (
+          {bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube || instagram ? (
             <>
               <H3>The networks you connect</H3>
               <List>
@@ -131,6 +133,16 @@ export default function PrivacyPage() {
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
                     the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more.
                     Builtiz reads only your newest posts, to check that a post it sent arrived.
+                  </li>
+                ) : null}
+                {instagram ? (
+                  <li>
+                    Instagram: your Instagram username, name, picture and account ID. Also the ID of the business portfolio you picked on Meta's
+                    page. And the sign-in Meta gives Builtiz when you allow it there. That sign-in lets Builtiz read those details and your posts,
+                    and post photos, carousels and Reels as you. Builtiz reads only your newest posts, to check that a post it
+                    sent arrived. Meta fetches the pictures of a post from Builtiz by a link that works only while Builtiz sends that post. Builtiz uploads a
+                    Reel's video to Meta itself. The sign-in works until you remove Builtiz from your business portfolio. To do that, open Meta
+                    Business, then "Integrations", then "Connected apps".
                   </li>
                 ) : null}
                 {telegram ? (

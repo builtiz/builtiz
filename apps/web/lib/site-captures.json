@@ -160,6 +160,33 @@
       ]
     },
     {
+      "id": "connect-instagram",
+      "file": "apps/web/public/site/captures/connect-instagram.webp",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on Instagram, and what Instagram asks of an account.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-picture.tsx",
+        "apps/web/components/top-bar.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/components/ui/dropdown-menu.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
+      ]
+    },
+    {
       "id": "connect-discord",
       "file": "apps/web/public/site/captures/connect-discord.webp",
       "alt": "The box in Builtiz before Discord's page opens: the three steps on Discord's page, and Continue to Discord.",

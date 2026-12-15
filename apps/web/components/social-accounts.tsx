@@ -265,7 +265,11 @@ export function SocialAccountsScreen() {
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
               <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
-              {offered.includes('instagram') ? <p className="text-xs text-ink-secondary">{INSTAGRAM_NOTE}</p> : null}
+              {offered.includes('instagram') ? (
+                <p data-network-note="Instagram" className="text-xs text-ink-secondary">
+                  {INSTAGRAM_NOTE}
+                </p>
+              ) : null}
               {/* YouTube's Developer Policies, III.A.1: the terms a person agrees to, linked where they connect (14 Dec 2026). */}
               {offered.includes('youtube') ? (
                 <p data-network-note="YouTube" className="text-xs text-ink-secondary">

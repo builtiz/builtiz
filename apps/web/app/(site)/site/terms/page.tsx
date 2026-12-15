@@ -92,6 +92,13 @@ export default function TermsPage() {
               <A href="https://www.youtube.com/t/terms">YouTube Terms of Service</A>.
             </P>
           ) : null}
+          {HOSTED_NETWORKS.instagram !== 'hidden' ? (
+            <P>
+              Builtiz posts to Instagram through Meta's own tools for apps. If you connect Instagram, you agree to{' '}
+              <A href="https://help.instagram.com/581066165581870">Instagram's Terms of Use</A>, and your business portfolio follows{' '}
+              <A href="https://www.facebook.com/legal/commercial_terms">Meta's Commercial Terms</A>.
+            </P>
+          ) : null}
         </>
       ),
     },

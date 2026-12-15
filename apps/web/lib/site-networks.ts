@@ -12,7 +12,7 @@
  * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
  * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
  */
-import { RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
@@ -68,6 +68,7 @@ const x = RULES.x;
 const telegram = RULES.telegram;
 const discord = RULES.discord;
 const youtube = RULES.youtube;
+const instagram = RULES.instagram;
 
 /** YouTube's longest video, from its rules, in hours: a page never retypes it. */
 function youtubeHours(): number {
@@ -436,8 +437,62 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-14',
   },
-  // No public page until Instagram is open on the hosted copy (Meta's App Review).
-  instagram: null,
+  // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram, and it says so.
+  instagram: {
+    slug: 'instagram',
+    counts: `Photos, carousels and Reels, with a caption of ${number(instagram.text.max)} characters`,
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('Instagram'),
+      "Meta's own page opens. Sign in with the Facebook account that manages your business portfolio. Pick the portfolio, then your Instagram account, and allow Builtiz to post.",
+      'You come back to Builtiz, and your Instagram account shows in Social accounts.',
+    ],
+    capture: 'connect-instagram',
+    captureNote: "Meta's own page opens next.",
+    limits: [
+      `Instagram posts only from professional accounts, Business or Creator. Switching is free in the Instagram app, under Settings, then "Account type and tools".`,
+      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts them the way Instagram does, and Instagram shows the first 125 characters before "more".`,
+      `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
+      'Instagram takes pictures from 4:5 tall to 1.91:1 wide. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.',
+      `A Reel is an MP4 or MOV video from ${INSTAGRAM_VIDEO.minDurationMs / 1000} seconds to ${INSTAGRAM_VIDEO.maxDurationMs / 60_000} minutes long, up to ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB.`,
+      `Instagram lets an account post ${INSTAGRAM_POSTS_PER_DAY} times a day through apps. Builtiz tells you before you schedule more.`,
+    ],
+    access: [
+      "Builtiz asks Meta for two things: to see your Instagram account, and to post to it. It posts only what you schedule. It reads your Instagram account's username, name and picture to show it. It reads your newest posts only to check that a post it sent arrived.",
+      'Builtiz keeps the Meta sign-in encrypted. It works until you remove Builtiz from your business portfolio, so you do not need to connect again.',
+      "When you post to Instagram, Instagram's Terms of Use apply. Meta's Privacy Policy covers what Meta keeps.",
+    ],
+    accessLink: { href: '/privacy', label: 'How Builtiz handles Instagram data' },
+    notDone: [
+      'Builtiz posts photos, carousels and Reels. It does not post Stories, or a video inside a carousel.',
+      'It never changes or deletes a post once it is on Instagram. Do that in the Instagram app.',
+      'It adds no location, no tagged people, no collaborators and no music.',
+      'It never reads your comments, your messages, who follows you or how your posts do. It never comments or replies.',
+    ],
+    disconnect: {
+      builtiz: DISCONNECT_IN_BUILTIZ('Instagram'),
+      network: 'In Meta Business, open your business portfolio\'s settings, then "Integrations", then "Connected apps". Choose Builtiz and remove it.',
+    },
+    faq: [
+      { q: 'Can I connect Instagram in Builtiz now?', a: `Not yet. ${reviewLine('instagram')} This page says how it works once Meta approves.` },
+      {
+        q: 'Can I post to a personal Instagram account?',
+        a: 'No. Instagram lets apps post only to Business and Creator accounts. Switching is free, and you can switch back in the Instagram app.',
+      },
+      {
+        q: 'Will I have to connect Instagram again later?',
+        a: 'No. The sign-in works until you remove Builtiz from your business portfolio. You connect again only after removing Builtiz, or moving the account.',
+      },
+      {
+        q: 'What happens if Instagram does not answer when a post is due?',
+        a: 'Builtiz asks Instagram about the same post before it tries again, so it never posts twice. If it cannot tell, it asks you to look at your account.',
+      },
+      {
+        q: 'Why does my picture have white bars?',
+        a: 'Instagram takes pictures only from 4:5 tall to 1.91:1 wide. Builtiz fits a taller or wider picture inside white bars, never cutting it. The preview shows the bars first.',
+      },
+    ],
+    checkedOn: '2026-12-14',
+  },
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */
