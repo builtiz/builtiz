@@ -4,7 +4,7 @@
  * the screen shows as going is what Schedule accepts. This file adds the words and the fixes.
  *
  * The rules:
- * - A network gets the first images it can take, or the ones ticked for it, or none ("Post on YouTube without images").
+ * - A network gets the first images it can take, or the ones ticked for it, or none ("Post on X without images").
  * - Too many images is never a reason to leave a network out: the first ones post.
  * - A network whose image posting is not built yet is left out of a post with images, never posted with the images
  *   quietly dropped. Its fix posts the words alone there.
