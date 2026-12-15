@@ -67,8 +67,8 @@ export default function PrivacyPage() {
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
           <P>
-            The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It sends an
-            image only to the networks you post it on.
+            The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It keeps
+            only that copy, and deletes the file you sent once it is checked. It sends an image only to the networks you post it on.
           </P>
           {bluesky || mastodon ? (
             <P>
@@ -89,6 +89,7 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
+          <P>An assistant reads how many images a draft or a post has, and each one's description. It never gets the image itself.</P>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
@@ -106,7 +107,7 @@ export default function PrivacyPage() {
                 {linkedin ? (
                   <li>
                     LinkedIn: your name, picture and member ID, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
-                    Builtiz read those details and post on your personal profile, and nothing more.
+                    Builtiz read those details and post on your personal profile, and nothing more. A post takes the images you add.
                   </li>
                 ) : null}
                 {mastodon ? (
@@ -129,7 +130,7 @@ export default function PrivacyPage() {
                 {threads ? (
                   <li>
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
-                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more.
+                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more. A post takes the images you add.
                     Builtiz reads only your newest posts, to check that a post it sent arrived.
                   </li>
                 ) : null}
@@ -333,7 +334,7 @@ export default function PrivacyPage() {
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
           <P>
-            Your account and your work are stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            Your account and your work are stored in the United States. Your images are stored in Western North America. Builtiz uses each service under its data terms. These include the standard contractual clauses of
             the EU and the UK for data sent there.
           </P>
         </>
@@ -346,7 +347,7 @@ export default function PrivacyPage() {
         <List>
           <li>Your account and your work: until you delete your account.</li>
           <li>
-            An image you add: while a draft or a waiting post uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
+            An image you add: while a draft, a waiting post or a post that didn't post uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
             finished: 1 day.
           </li>
           <li>
@@ -384,7 +385,7 @@ export default function PrivacyPage() {
             Write to {mail} from the address you sign in with. The steps, the times and what stays are on <A href="/data-deletion">Delete your Builtiz data</A>.
           </P>
           <P>
-            Deleting removes your account, your work, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
+            Deleting removes your account, your work, your images, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
             the network.
           </P>
         </>
