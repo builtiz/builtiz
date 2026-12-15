@@ -172,16 +172,28 @@ describe('a draft dropped on the Calendar', () => {
     expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });
   });
 
-  it('refuses a draft TikTok cannot take yet with TikTok\'s own reason, never "Write something first."', async () => {
+  it('a TikTok draft dropped on the Calendar says TikTok is scheduled only from the post itself, as the API does', async () => {
     const flush = async () => undefined;
     const TT = { id: 'sa-9', network: 'tiktok' as const, handle: 'me', name: '', state: 'connected' as const };
     const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
-    const withPhoto = draft({ media: [photo], networkDetails: {} } as Partial<Draft>);
-    expect(await readDroppedDraft(async () => withPhoto, flush, 'd2', () => ({ chosen: [TT], connected: 1 }))).toEqual({ ok: false, message: 'Choose who can see it on TikTok. Nothing was scheduled.' });
-    const noImage = draft({ media: [], networkDetails: {} } as Partial<Draft>);
-    const refused = await readDroppedDraft(async () => noImage, flush, 'd2', () => ({ chosen: [TT], connected: 1 }));
-    expect(refused.ok).toBe(false);
-    expect(refused.ok ? '' : refused.message).not.toContain('Write something first.');
+    const sentence = "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown. Nothing was scheduled. Open the post in Builtiz and schedule it there.";
+    // With or without its choices made: the Calendar never shows TikTok's declaration, so the API refuses it.
+    for (const tiktok of [undefined, { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['sa-9'] }]) {
+      const ready = draft({ media: [photo], networkDetails: tiktok ? { tiktok } : {} } as Partial<Draft>);
+      expect(await readDroppedDraft(async () => ready, flush, 'd2', () => ({ chosen: [TT], connected: 1 }))).toEqual({ ok: false, message: sentence });
+    }
+    // Beside another network: the other goes, and TikTok is left out in the same words.
+    const both = await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [SKY, TT], connected: 2 }));
+    expect(both.ok).toBe(true);
+    if (!both.ok) return;
+    expect(droppedPlan(both.value)).toEqual({ targets: [SKY], left: [{ account: TT, reason: "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown." }], testNetwork: false, blocked: false });
+  });
+
+  it("a YouTube draft dropped without its title says YouTube's own reason, never \"Write something first.\"", async () => {
+    const YT = { id: 'sa-8', network: 'youtube' as const, handle: 'me', name: '', state: 'connected' as const };
+    const video = { id: 'v1', kind: 'video' as const, url: '/api/media/v1/file', description: '', contentType: 'video/mp4', width: 1080, height: 1920, bytes: 2_000_000, durationMs: 20_000 };
+    const result = await readDroppedDraft(async () => draft({ media: [video], networkDetails: {} } as Partial<Draft>), async () => undefined, 'd2', () => ({ chosen: [YT], connected: 1 }));
+    expect(result).toEqual({ ok: false, message: 'YouTube needs a title for the video. Nothing was scheduled.' });
   });
 
   it('offers a draft that fits some of its networks, and names what is left out', async () => {

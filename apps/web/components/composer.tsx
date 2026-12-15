@@ -88,7 +88,7 @@ import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-
 import { keepCheckAnswers, leftOutByPlan, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
-import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
+import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, whatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
 import { clearTimedMessages, say } from '../lib/toasts';
@@ -514,8 +514,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (panel) return;
     document.title = `${shownTitle}, Builtiz`;
   }, [panel, shownTitle]);
-  /** The check before Schedule and Post now: open while it holds the time asked for. */
-  const [check, setCheck] = useState<{ at: number | 'now' } | null>(null);
+  /**
+   * The check before Schedule and Post now: open while it holds the time asked for. `only`: one TikTok account from
+   * "Add to this post" or "Try again", which goes only after its declaration is shown here.
+   */
+  const [check, setCheck] = useState<{ at: number | 'now'; only?: TargetAccount } | null>(null);
+  /** What the check shows going, and what its press then sends (and agrees to): every press sends only these. */
+  const checkGoes = check?.only ? whatFits([check.only], words, posts).targets : plan.targets;
   /** What had the keyboard when the check opened, so "Keep editing" returns there. */
   const checkOpener = useRef<HTMLElement | null>(null);
   /** What the bar at the foot says now, or null when it shows the date, the time and the buttons. */
@@ -617,7 +622,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const changeTikTok = useCallback((next: NonNullable<NetworkDetails['tiktok']>) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, tiktok: next } }), [saver]);
 
   const press = useCallback(
-    async (at: number | 'now', only: TargetAccount | null = null): Promise<string | null> => {
+    async (at: number | 'now', only: TargetAccount | null = null, checked?: readonly TargetAccount[]): Promise<string | null> => {
       const now = at === 'now';
       let accountZone: string;
       try {
@@ -636,10 +641,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      // TikTok's declaration is said in the check before Schedule: only that press agrees to it for TikTok.
-      const tiktok = current.some((account) => account.network === 'tiktok');
-      if (tiktok && only) return TIKTOK_FROM_CHECK;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, ...(tiktok ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
+      // TikTok's declaration is said in the check before Schedule: only that press agrees to it, and only when the
+      // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits).
+      if (only && !checked && current.some((account) => account.network === 'tiktok')) return TIKTOK_FROM_CHECK;
+      const agreed = checked?.some((account) => account.network === 'tiktok') === true;
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -668,11 +674,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** The orange button (or Post now): Schedule on what fits, at the time the fields show. */
   const scheduleAt = useCallback(
-    async (at: number | 'now') => {
+    async (at: number | 'now', checked?: readonly TargetAccount[], only: TargetAccount | null = null) => {
       if (scheduling) return;
       setActionProblem(null);
       setScheduling(true);
-      const problem = await press(at);
+      const problem = await press(at, only, checked);
       setScheduling(false);
       setCheck(null);
       if (problem) setActionProblem(problem);
@@ -704,13 +710,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const onOne = useCallback(
     async (account: TargetAccount, at: number | 'now') => {
       if (addingTo) return;
+      // TikTok goes only from a check that shows its declaration: the same check, for this one account.
+      if (account.network === 'tiktok') {
+        setActionProblem(null);
+        // Its choices not made yet: said here, with nothing to agree to.
+        const fit = whatFits([account], words, posts);
+        if (fit.targets.length === 0) return void setActionProblem(fit.left[0] ? `${fit.left[0].reason} ${at === 'now' ? 'Nothing was posted.' : 'Nothing was scheduled.'}` : null);
+        checkOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+        setCheck({ at, only: account });
+        return;
+      }
       setActionProblem(null);
       setAddingTo(account.id);
       const problem = await press(at, account);
       setAddingTo(null);
       if (problem) setActionProblem(problem);
     },
-    [addingTo, press],
+    [addingTo, posts, press, words],
   );
 
   /**
@@ -2068,12 +2084,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       ) : null}
       <CheckDialog
         open={check !== null}
-        plan={checkPlan(plan.targets, rail)}
+        plan={checkPlan(checkGoes, check?.only ? rail.filter((one) => one.network === check.only!.network) : rail)}
         tiktok={tiktokIds.length > 0 ? checkLine(networkDetails.tiktok ?? {}) : null}
         at={check?.at ?? 'now'}
         zone={zone.shown}
         busy={scheduling}
-        onConfirm={() => check && void scheduleAt(check.at)}
+        onConfirm={() => check && void scheduleAt(check.at, checkGoes, check.only ?? null)}
         onClose={() => {
           setCheck(null);
           const back = checkOpener.current;

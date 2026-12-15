@@ -473,6 +473,20 @@ export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; lef
 
 type SaverWithPosts = SaverView & Pick<DraftSaver, 'setPosts'>;
 
+export const WHERE_CHANGED = 'Where this post goes changed while it saved. Nothing was scheduled. Check where it goes, then try again.';
+export const WHERE_CHANGED_NOW = 'Where this post goes changed while it saved. Nothing was posted. Check where it goes, then try again.';
+
+/** The networks whose own choices (TikTok's who can see it, YouTube's title) decide whether they go. */
+const OWN_CHOICES: readonly SocialNetwork[] = ['tiktok', 'youtube'];
+
+/** The same TikTok and YouTube accounts, in any order. */
+function sameChoiceAccounts(one: readonly Pick<TargetAccount, 'id' | 'network'>[], other: readonly Pick<TargetAccount, 'id' | 'network'>[]): boolean {
+  const ids = (list: readonly Pick<TargetAccount, 'id' | 'network'>[]) => new Set(list.filter((account) => OWN_CHOICES.includes(account.network)).map((account) => account.id));
+  const a = ids(one);
+  const b = ids(other);
+  return a.size === b.size && [...a].every((id) => b.has(id));
+}
+
 /**
  * Schedule (at `at`) or Post now (`'now'`) on the chosen accounts whose network's words fit. Asked before the save
  * and again from the words then saved; only those accounts are sent, so the API never refuses the press for one
@@ -489,6 +503,13 @@ export async function scheduleWhatFits(
     zone?: string;
     /** The networks whose declaration the press was made under (TikTok's, said in the check before Schedule). */
     consent?: SocialNetwork[];
+    /**
+     * The accounts the check before Schedule showed going. When the words saved at the press send TikTok or YouTube
+     * where the check did not, or leave out one it showed (their own choices changed while it saved), nothing is sent:
+     * the press agreed to what the check showed, TikTok's declaration included. Other accounts may still differ: a
+     * day the checks found full is asked again at Post now, and the API leaves a late one out in words.
+     */
+    shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
   },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
@@ -529,10 +550,13 @@ export async function scheduleWhatFits(
     if (time) return { ok: false, message: time };
   }
   const plan = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
+  if (input.shown && !sameChoiceAccounts(input.shown, plan.targets)) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
+  // A declaration is agreed to only for a network the press sends to.
+  const consent = input.consent?.filter((network) => plan.targets.some((account) => account.network === network));
   const when = now ? { now: true as const } : { publishAt: new Date(at).toISOString() };
   const where = onTest ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
   try {
-    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where, ...(input.consent ? { consent: input.consent } : {}) });
+    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where, ...(consent && consent.length > 0 ? { consent } : {}) });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
     return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {
