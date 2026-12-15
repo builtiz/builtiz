@@ -242,7 +242,8 @@ export async function saveConnection(
         .for('update');
       if (old && !taken) {
         await tx.update(socialAccounts).set({ networkAccountId: account.networkAccountId }).where(eq(socialAccounts.id, old.id));
-        renamed = { id: old.id, from: movedFrom };
+        // Only a forgotten account's code goes back on a refusal; a move the network reported (Telegram) stays.
+        if (!connection.movedFrom) renamed = { id: old.id, from: movedFrom };
       }
       if (old && taken) {
         // The new id is already another account here (connected on its own): the two are one. The old one's posts that
@@ -256,7 +257,8 @@ export async function saveConnection(
           where posts.social_account_id = ${old.id}
             and (posts.status in ('publishing', 'unconfirmed') or (posts.status = 'on_hold' and posts.problem is distinct from 'needs_plan'))
             and not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${taken.id} and other.status <> 'canceled')`);
-        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()` }).where(eq(socialAccounts.id, old.id));
+        // A forgotten account's code is freed for the account that stays, so its own Disconnect keeps the real code.
+        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()`, ...(forgotten ? { networkAccountId: `${FORGOTTEN}${randomUUID()}` } : {}) }).where(eq(socialAccounts.id, old.id));
         await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, old.id));
       }
     }
