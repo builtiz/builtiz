@@ -12,7 +12,7 @@
  * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
  * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
  */
-import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
@@ -68,6 +68,19 @@ const IMAGES_NOT_CHECKED = (name: string) => `Builtiz has not yet posted an imag
 const number = (value: number) => value.toLocaleString('en-US');
 
 /** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
+function instagramFold(): number {
+  const fold = RULES.instagram.preview?.fold;
+  if (!fold) throw new Error('Instagram has no fold in its rules: its page says where a caption folds.');
+  return fold;
+}
+
+/** Instagram's shapes in words, from the registry: "4:5 tall to 1.91:1 wide". A changed tallest shape fails the build here. */
+function instagramShapes(): string {
+  if (INSTAGRAM_RATIO.min !== 4 / 5) throw new Error('Instagram\'s tallest shape changed: say it in words on its page.');
+  return `4:5 tall to ${INSTAGRAM_RATIO.max}:1 wide`;
+}
+const INSTAGRAM_SHAPES = instagramShapes();
+
 function linkedinFold(): number {
   const fold = RULES.linkedin.preview?.fold;
   if (!fold) throw new Error('LinkedIn has no fold in its rules: its page says where a post folds.');
@@ -462,25 +475,25 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     counts: `Photos, carousels and Reels, with a caption of ${number(instagram.text.max)} characters`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('Instagram'),
-      "Meta's own page opens. Sign in with the Facebook account that manages your business portfolio. Pick the portfolio, then your Instagram account, and allow Builtiz to post.",
+      "Meta's own page opens. Sign in if it asks. Pick the portfolio, then your Instagram account, and allow Builtiz to post.",
       'You come back to Builtiz, and your Instagram account shows in Social accounts.',
     ],
     capture: 'connect-instagram',
     captureNote: "Meta's own page opens next.",
     limits: [
-      `Instagram posts only from professional accounts, Business or Creator. Switching is free in the Instagram app, under Settings, then "Account type and tools".`,
-      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts them the way Instagram does, and Instagram shows the first 125 characters before "more".`,
+      `Instagram lets apps post only to professional accounts, Business or Creator. Switching is free in the Instagram app, under Settings, then "Account type and tools".`,
+      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts so that a caption it accepts is never too long there. Instagram shows about the first ${number(instagramFold())} characters before "more".`,
       `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
-      'Instagram takes pictures from 4:5 tall to 1.91:1 wide. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.',
+      `Instagram takes pictures from ${INSTAGRAM_SHAPES}. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.`,
       `A Reel is an MP4 or MOV video from ${INSTAGRAM_VIDEO.minDurationMs / 1000} seconds to ${INSTAGRAM_VIDEO.maxDurationMs / 60_000} minutes long, up to ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB.`,
-      `Instagram lets an account post ${INSTAGRAM_POSTS_PER_DAY} times a day through apps. Builtiz tells you before you schedule more.`,
+      `Builtiz posts up to ${INSTAGRAM_POSTS_PER_DAY} times a day to one Instagram account, the lower of the limits Meta gives. It tells you before you schedule more.`,
     ],
     access: [
       "Builtiz asks Meta for two things: to see your Instagram account, and to post to it. It posts only what you schedule. It reads your Instagram account's username, name and picture to show it. It reads your newest posts only to check that a post it sent arrived.",
-      'Builtiz keeps the Meta sign-in encrypted. It works until you remove Builtiz from your business portfolio, so you do not need to connect again.',
+      'Builtiz keeps the Meta sign-in encrypted. It does not end on a date, so Builtiz never asks you to connect again on a schedule.',
       "When you post to Instagram, Instagram's Terms of Use apply. Meta's Privacy Policy covers what Meta keeps.",
     ],
-    accessLink: { href: '/privacy', label: 'How Builtiz handles Instagram data' },
+    accessLink: { href: '/privacy#instagram', label: 'How Builtiz handles Instagram data' },
     notDone: [
       'Builtiz posts photos, carousels and Reels. It does not post Stories, or a video inside a carousel.',
       'It never changes or deletes a post once it is on Instagram. Do that in the Instagram app.',
@@ -499,7 +512,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'Will I have to connect Instagram again later?',
-        a: 'No. The sign-in works until you remove Builtiz from your business portfolio. You connect again only after removing Builtiz, or moving the account.',
+        a: 'No, not on a schedule. You connect again if you remove Builtiz or move the account. Also if you switch it back to personal, or Meta ends the sign-in.',
       },
       {
         q: 'What happens if Instagram does not answer when a post is due?',
@@ -507,7 +520,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'Why does my picture have white bars?',
-        a: 'Instagram takes pictures only from 4:5 tall to 1.91:1 wide. Builtiz fits a taller or wider picture inside white bars, never cutting it. The preview shows the bars first.',
+        a: `Instagram takes pictures only from ${INSTAGRAM_SHAPES}. Builtiz fits a taller or wider picture inside white bars, never cutting it. The preview shows the bars first.`,
       },
     ],
     checkedOn: '2026-12-14',

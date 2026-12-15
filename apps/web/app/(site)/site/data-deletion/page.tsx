@@ -65,8 +65,8 @@ export default function DataDeletionPage() {
             {threads ? <li>Threads: in Threads' settings, open "Website permissions" and remove Builtiz.</li> : null}
             {instagram ? (
               <li>
-                Instagram: in Meta Business, open <A href="https://business.facebook.com/settings/connected-apps">your business portfolio’s connected apps</A>. Choose
-                Builtiz and remove it. Builtiz then cannot post to your Instagram account. Disconnect in Builtiz too, to delete what it keeps.
+                Instagram: in Meta Business, open your business portfolio’s settings, then "Integrations", then{' '}
+                <A href="https://business.facebook.com/settings/connected-apps">"Connected apps"</A>. Choose Builtiz and remove it. Builtiz then cannot post to your Instagram account. Disconnect in Builtiz too, to delete what it keeps.
               </li>
             ) : null}
             {telegram ? (

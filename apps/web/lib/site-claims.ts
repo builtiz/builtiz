@@ -63,7 +63,7 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
   discord: 'Builtiz posts to the Discord channel you pick. It counts each emoji as 2, so a message it accepts is never too long there.',
   telegram: 'Builtiz posts to Telegram for you. It counts each emoji as 2, so a post it accepts is never too long there.',
   youtube: 'Builtiz uploads your video to your YouTube channel at your time. You choose its title and who can watch it.',
-  instagram: 'Builtiz posts photos, carousels and Reels to your Instagram professional account. It counts your tags and @names the way Instagram does.',
+  instagram: 'Builtiz posts photos, carousels and Reels to your Instagram professional account. It counts your caption, tags and @names so a post it accepts is never too long there.',
 };
 
 /**
