@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, cappedRange, RANGE_MAX_BYTES, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -55,9 +55,34 @@ describe('what the proxy passes on', () => {
     expect(forwarded('DELETE', `media/${ID}`, { fetchSite: 'cross-site' })).toBe('refused 403');
   });
 
+  it('cuts a player\'s open or large range to a part that passes in time, and passes no other kind', () => {
+    const last = RANGE_MAX_BYTES - 1;
+    expect(cappedRange('bytes=0-')).toBe(`bytes=0-${last}`);
+    expect(cappedRange('bytes=100-')).toBe(`bytes=100-${100 + last}`);
+    expect(cappedRange('bytes=0-1')).toBe('bytes=0-1');
+    expect(cappedRange(`bytes=5-${RANGE_MAX_BYTES * 3}`)).toBe(`bytes=5-${5 + last}`);
+    expect([null, '', 'bytes=-500', 'bytes=9-3', 'bytes=0-1,5-9', 'items=0-1'].map(cappedRange)).toEqual([null, null, null, null, null, null]);
+  });
+
+  it("passes on a post's image to a network that fetches it, with no sign-in and no page header, and nothing near it", () => {
+    const mark = 'A'.repeat(42) + 'b';
+    const path = `post-images/${ID}/${ID}/${mark}`;
+    // A network's fetcher: no cookie, no origin, no page header, no `sec-fetch-site`.
+    const fetcher = { origin: null, clientHeader: null, fetchSite: null };
+    expect(planCall(call('GET', path, fetcher))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: false, search: 'none', answers: 'post-image' });
+    expect(forwarded('HEAD', path, fetcher)).toBe(`/api/${path}`);
+    expect(forwarded('GET', `post-images/${ID.toUpperCase()}/${ID}/${mark}`, fetcher)).toBe(`/api/${path}`);
+    for (const wrong of [`post-images/${ID}/${ID}`, `post-images/${ID}/${ID}/${mark}/more`, `post-images/${ID}/x/${mark}`, `post-images/${ID}/${ID}/short`, `post-images/${ID}/${ID}/${mark.slice(0, 42)}!`]) {
+      expect(forwarded('GET', wrong, fetcher)).toBe('refused 404');
+    }
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(forwarded(method, path)).toBe('refused 404');
+    // Another site's page may not use it from a browser, like any call.
+    expect(forwarded('GET', path, { origin: 'https://elsewhere.test', host: 'app.builtiz.test' })).toBe('refused 403');
+  });
+
   it('passes back as an image only what is one Builtiz stores', () => {
-    expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG'].map(isStoredImage)).toEqual([true, true, true, true]);
-    expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', null].map(isStoredImage)).toEqual([false, false, false, false, false]);
+    expect(['image/jpeg', 'image/png', 'image/gif', 'IMAGE/JPEG', 'video/mp4'].map(isStoredImage)).toEqual([true, true, true, true, true]);
+    expect(['image/svg+xml', 'text/html', 'application/json', 'image/jpeg; charset=x', 'video/webm', 'video/quicktime', null].map(isStoredImage)).toEqual([false, false, false, false, false, false, false]);
   });
 
   it("passes on a whole post's calls: where it posts, Move to drafts and Update post, with their bodies", () => {
@@ -576,5 +601,21 @@ describe('what a proxy says when the API did not answer', () => {
     expect(notReachedLine(new DOMException('The operation timed out.', 'TimeoutError'))).toBe('Builtiz did not answer in time. Try again in 1 minute.');
     expect(notReachedLine(new TypeError('fetch failed'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
     expect(notReachedLine(new DOMException('aborted', 'AbortError'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
+  });
+});
+
+describe('Names and tags for the editor', () => {
+  it('passes on the name search and the tag list, each by its one method', () => {
+    expect(planCall(call('POST', 'name-suggestions'))).toEqual({ kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' });
+    expect(planCall(call('GET', 'tags'))).toEqual({ kind: 'forward', path: '/api/tags', hasBody: false, search: 'none' });
+    expect(forwarded('GET', 'name-suggestions')).toBe('refused 404');
+    expect(forwarded('POST', 'tags')).toBe('refused 404');
+    expect(forwarded('GET', 'tags/more')).toBe('refused 404');
+    expect(forwarded('POST', 'name-suggestions/more')).toBe('refused 404');
+  });
+
+  it('checks the name search like every call that sends a body', () => {
+    expect(forwarded('POST', 'name-suggestions', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'name-suggestions', { origin: 'https://evil.example' })).toBe('refused 403');
   });
 });

@@ -94,8 +94,9 @@ describe('which assistants are shown', () => {
     expect(shownAssistants(day('2027-03-10')).map((one) => one.id)).toEqual(['claude', 'claude-code', 'codex']);
     expect(shownAssistants(day('2027-03-11')).map((one) => one.id)).toEqual(['claude', 'claude-code']);
     expect(shownAssistants(day('2027-03-12'))).toEqual([]);
-    // The six not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed.
-    expect(ASSISTANTS.filter((one) => one.lastTested === null).map((one) => one.id)).toEqual(['grok-build', 'vs-code', 'antigravity', 'devin-desktop', 'gemini-cli', 'zed']);
+    // The nine not yet tested stay hidden: Grok Build, VS Code, Antigravity, Devin Desktop, Gemini CLI and Zed, and the
+    // three added on 14 Dec, Muse Code, Grok Bot and Grok, each until its walk.
+    expect(ASSISTANTS.filter((one) => one.lastTested === null).map((one) => one.id)).toEqual(['grok-build', 'vs-code', 'antigravity', 'devin-desktop', 'gemini-cli', 'zed', 'muse-code', 'grok-bot', 'grok']);
   });
 
   it('draws the list and the page of a shown assistant, and nothing for one that is not', () => {
@@ -239,8 +240,8 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
 });
 
 describe('what every assistant needs before it can be shown', () => {
-  it('lists the first six decided on 2 Dec 2026 and the four added on 8 Dec, each at its own address, none shared with the app', () => {
-    expect(ASSISTANTS.map((assistant) => assistant.id)).toEqual(['claude', 'claude-code', 'codex', 'grok-build', 'vs-code', 'antigravity', 'chatgpt', 'devin-desktop', 'gemini-cli', 'zed']);
+  it('lists the first six decided on 2 Dec 2026, the four added on 8 Dec and the three on 14 Dec, each at its own address, none shared with the app', () => {
+    expect(ASSISTANTS.map((assistant) => assistant.id)).toEqual(['claude', 'claude-code', 'codex', 'grok-build', 'vs-code', 'antigravity', 'chatgpt', 'devin-desktop', 'gemini-cli', 'zed', 'muse-code', 'grok-bot', 'grok']);
     for (const assistant of ASSISTANTS) {
       expect(assistant.id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
       expect(SHARED_ROUTES.assistants).not.toContain(assistant.id);
@@ -788,7 +789,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
     for (const assistant of ASSISTANTS) {
       for (const sentence of sentences(assistant.id)) {
         for (const code of sentence.match(/`[^`]*`/g) ?? []) {
-          expect(code.slice(1, -1), `${assistant.id}: ${sentence}`).toMatch(/^((claude|codex)( .+)?|\/mcp|~\/\S+|\[mcp_servers\.\w+\]|url = ".*")$/);
+          expect(code.slice(1, -1), `${assistant.id}: ${sentence}`).toMatch(/^((claude|codex|muse)( .+)?|\/mcp|~\/\S+|\[mcp_servers\.\w+\]|url = ".*")$/);
         }
       }
     }

@@ -28,6 +28,11 @@ RUN corepack enable \
       /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+# FFmpeg, Debian's package, for videos (Register 14 Dec): run as a program of its own by the video worker, never
+# loaded into Node. About 400 MB of the image.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/packages/analytics/dist packages/analytics/dist
 COPY --from=build /app/packages/connectors/dist packages/connectors/dist
 COPY --from=build /app/packages/contracts/dist packages/contracts/dist

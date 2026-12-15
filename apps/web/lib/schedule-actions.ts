@@ -16,7 +16,7 @@ import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './dr
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
-import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, wordsFor } from './network-words';
+import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, formattedFor, wordsFor } from './network-words';
 import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
 import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, planEnd, POSTS_IF_COVERED, TEST_NETWORK_LINE } from './social-accounts';
@@ -70,12 +70,12 @@ const NOTHING_CHANGED = 'Nothing was changed.';
  * post goes to (`@builtiz/connectors/rules`), which the API reads too; the test network when none is named.
  * `images`: how many images the post goes out with there.
  */
-export function refuseText(text: string, network: PostNetwork = 'test', images = 0): string | null {
+export function refuseText(text: string, network: PostNetwork = 'test', images = 0, formatted = false): string | null {
   // Images and no words is a post.
   if (text.trim() === '') return images > 0 ? null : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
-  const over = overLimit(network, text);
+  const over = overLimit(network, text, undefined, formatted);
   if (over <= 0) return null;
   // On a social account the sentence names the network, as the API's does.
   if (network !== 'test') return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;
@@ -303,7 +303,8 @@ export interface LeftOut {
 }
 
 /** What the rules read of a draft: its words, each network's own, and its images with each network's choice. */
-export type FitDraft = { text: string; versions: Snapshot['versions'] } & Pictured;
+/** `formattedWords`: the words the person used Bold or Italic in, counted without their marks where the network takes them. */
+export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string> } & Pictured;
 
 /** A post that has started or waits for its time: Schedule leaves its account as it is. A failed post or one on hold is set aside and replaced. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
@@ -326,7 +327,7 @@ function leftReason(account: TargetAccount, draft: FitDraft, named = false): str
     const most = RULES[account.network].links!.max;
     return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links, and this has ${most + extra}, so this will not post there.`;
   }
-  const over = overLimit(account.network, words, account.textMax);
+  const over = overLimit(account.network, words, account.textMax, formattedFor(account.network, draft));
   // The words fit: the images are asked next, by the rules the API reads.
   if (over <= 0 && image) return { reason: imageLeftSentence(account.network, image), image };
   if (over <= 0) return account.leftOut ?? null;
@@ -460,7 +461,7 @@ export async function scheduleWhatFits(
     if (plan.targets.length > 0) return null;
     if (plan.left.length === 0) return ALREADY_ON_EVERY_ACCOUNT;
     const first = plan.left[0]?.account ?? input.chosen[0]!;
-    return `${refuseText(wordsFor(first.network, draft), first.network, imagesOn(first.network, draft).length) ?? plan.left[0]?.reason ?? 'Write something first.'} ${nothing}`;
+    return `${refuseText(wordsFor(first.network, draft), first.network, imagesOn(first.network, draft).length, formattedFor(first.network, draft)) ?? plan.left[0]?.reason ?? 'Write something first.'} ${nothing}`;
   };
   const before = saver.snapshot();
   const early = refusal(before, before.posts);

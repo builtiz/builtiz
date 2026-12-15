@@ -18,7 +18,7 @@
 import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { overLimit, RULES, type ImageProblem } from '@builtiz/connectors/rules';
 import { imageFixesFor, imageFixWords, imageTag, type ImageFix } from './draft-images';
-import { article, counters, limitsOf, wordsFor } from './network-words';
+import { article, counters, formattedFor, limitsOf, wordsFor } from './network-words';
 import type { ChipState } from './post-targets';
 import { whatFits, WRITE_FIRST, type FitDraft, type TargetAccount } from './schedule-actions';
 import { shownName } from './shown-name';
@@ -94,7 +94,7 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
     const accounts = left.map((row) => row.account.id);
     const own = typeof draft.versions[network] === 'string';
     // The tag is of the first account left out, the same one the first sentence is about.
-    const by = overLimit(network, wordsFor(network, draft), first.account.textMax);
+    const by = overLimit(network, wordsFor(network, draft), first.account.textMax, formattedFor(network, draft));
     // Each account left out for a reason of its own says it: one sentence per reason.
     const sentence = [...new Set(left.map((row) => row.reason))].join(' ');
     // The words fit and the images do not: the fixes are about the images.
@@ -207,7 +207,7 @@ export function fixWords(fix: Fix, network: SocialNetwork): string {
   const name = RULES[network].name;
   if (fix === 'write') return `Write ${article(name)} ${name} version`;
   if (fix === 'edit') return `Edit the ${name} version`;
-  if (fix === 'no_images' || fix === 'shorten' || fix === 'choose') return imageFixWords(fix, network);
+  if (fix === 'no_images' || fix === 'no_video' || fix === 'shorten' || fix === 'choose') return imageFixWords(fix, network);
   return 'Use the shared words again';
 }
 

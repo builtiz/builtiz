@@ -4,7 +4,7 @@ Builtiz helps solo builders market what they ship: a post is written once, shape
 
 ## Every session
 
-1. **Start:** fetch `dev` and list the open pull requests (`gh pr list`). Read "Now" and "Next" in `docs/PROGRESS.md`, and the sections of `docs/architecture.md` for the area you touch (its contents list says where).
+1. **Start:** run the `builtiz-start` skill. It fetches `dev`, lists the open pull requests through `gh api`, and reads "Now" and "Next" in `docs/PROGRESS.md` and the Register's newest rows. Then read the sections of `docs/architecture.md` for the area you touch (its contents list says where).
 2. **Decisions:** the Decision Register (private) is the authority and wins every conflict. Entry point: the Hub (private). If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
 3. **End:** update `docs/PROGRESS.md` with what changed and what comes next. When code changes something `docs/architecture.md` states, fix it in the same commit.
 4. **One session per phase:** a slice runs as four sessions (research, build, reviews, wrap-up), each handed over through a note. How, in `docs/slice-recipe.md`.
@@ -21,7 +21,7 @@ These files hold the rules for one kind of work. Read the one that fits before y
 
 | Before you… | Read |
 |---|---|
-| Research before a slice or a decision | `docs/research-recipe.md` |
+| Research before a slice or a decision | `docs/research-recipe.md`, run through the `builtiz-research` skill |
 | Start a slice (a feature, end to end) | `docs/slice-recipe.md`: the order, with the data names and the decisions settled before any code |
 | Work while another session has a pull request open | `docs/parallel-sessions.md` |
 | Build or change a screen | `apps/web/CLAUDE.md` and `docs/design-system.md`; for a public page also `apps/web/PRODUCT.md`, `apps/web/DESIGN.md` and `docs/site-guide.md` |
@@ -61,11 +61,11 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **`dev`** is the default branch. Every pull request targets `dev` and is squash-merged, so `dev` gets one commit per pull request, titled by it.
 - **`dev` is live.** A merge into `dev` deploys within minutes to app.builtiz.com (the app; sign-ups off) and builtiz.com (the public pages; open to everyone). Before merging anything that shows on a public page or collects a person's data, check it against what is live: the pages that exist, the networks that are open, and whether a privacy page covers the data.
 - **`main`** holds the skeleton until v1 is ready. At launch, a release pull request from `dev` into `main` is merged with a merge commit (never squash or rebase, so the two keep one history), and Render and Vercel move to `main`. Every later release is the same kind of pull request.
-- Nobody pushes to `dev` or `main` directly. Both need green CI. GitHub enforces this from launch (its free plan protects public repos only); until then it is a rule.
+- Nobody pushes to `dev` or `main` directly. Both need green CI. GitHub's branch protection enforces this on `dev` since 14 Dec 2026, now that the repo is public.
 
 ## Public on GitHub
 
-At launch a fresh public repo opens with this repo's commit history, rewritten once to take the founder's name and the private links out (decided 13 Dec 2026); after that everything written here is public at once. The full rules are in `docs/public-repo.md`; these three hold for every commit:
+This repo is public since 14 Dec 2026 (the founder's call; whether to rewrite its history before launch is open), so everything written here is public at once. The full rules are in `docs/public-repo.md`; these three hold for every commit:
 
 - **Never on GitHub:** secrets or keys; account, billing or vendor details; legal notes; personal details about the founder; user data; links to private documents.
 - **Commits carry GitHub's noreply address,** never a personal one. A machine's git setting may hold a personal address, so pass the noreply one on each commit and check `git log --format='%ae %ce' origin/dev..HEAD` before every push.
@@ -74,21 +74,21 @@ At launch a fresh public repo opens with this repo's commit history, rewritten o
 ## Standing rules
 
 - **Secrets** live in 1Password. Refer to them by item name. Never commit a key; `.env` is ignored.
-- **The founder's hands:** passwords, cards, sign-ups, legal attestations and permission grants. Everything else is yours.
-- **Public posts** each wait for the founder's approval of that post.
+- **The founder's hands:** passwords, cards, sign-ups, legal attestations, permission grants, and his approval of each public post. Everything else is yours: ask him only for the smallest step that unblocks you, and take it from there.
 - **Decisions and questions for the founder** are asked once, in one numbered batch of up to five after the day's research, each recorded as its own Register row before anything is built on it. Each gives: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
-- **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`.
+- **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`; the `plan-reviewer`, `code-reviewer` and `site-auditor` agents in `.claude/agents/` are set to it.
 - **Names are yours:** pick table, column and route names from the naming rules and record them in the brief; do not ask the founder to approve them.
 - **Blocked by a rule:** do not work around it and do not quietly settle for less. Write an exception request (what is blocked, by which rule, what you would do instead, what it gains, what it risks) and carry on with other work.
 
+## What runs without asking
+
+- **`.claude/settings.json` holds the rules** (the founder, 13 Dec): reading, the build loop, git and draft pull requests on the session's own branch, read-only MCP tools, and browsing in Claude in Chrome and the browser pane run without a prompt. Deletes that cannot be undone (recursive `rm`, branch, tag, stash and database drops, force pushes, hard resets), merges and production commands ask the founder each time, and a step no rule names goes to the app's own check; `.env` files, `op read` (use `op run`, which keeps a key off the screen) and pushes to `dev` or `main` are refused. A rule the work needs beyond these is an exception request (above).
+- **Browsing keeps its guard rails:** never type a secret (place the cursor; he pastes); take no screenshot and read no page text while a field shows a secret; get his "yes" before any final Save, Create, Merge, Publish, purchase, send or delete on a site.
+
 ## How to talk to the founder
 
-- Start every reply with a TLDR of one to three short lines.
+- Start every reply with a TLDR of one to three short lines; keep the rest short and precise, in plain words with no jargon; code, commands and numbers stay exact.
 - **When a long piece of work ends, or when the founder asks,** close with a summary of three parts, each in at most three short lines: the goal (what he asked for), the outcome (what is done and proven, what is fixed, what is left), and what needs his hands.
-- Keep the rest short and precise. Plain words, no jargon.
-- Do everything you can yourself. Ask the founder only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
-- Work outside the repo (hosting, DNS, sign-in apps, email, merges) takes the hybrid route (Register, 9 Dec): the coordinator changes settings through each provider's API, from the founder's Mac, with keys read by the 1Password CLI and never printed. Clicks, sign-ups, passwords and approvals stay with the founder, by hand or through Claude in Chrome, with one complete prompt that stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the guard rails: Claude in Chrome never types a secret (it places the cursor and he pastes), takes no screenshot and reads no page text while a field shows a secret, and it asks for his "yes" before any final Save, Create, Merge or Publish. Save the prompt in the session's notes folder too.
-- For every change, say in one line what it means for a user.
+- Work outside the repo (hosting, DNS, sign-in apps, email, merges) takes the hybrid route (Register, 9 Dec): the coordinator changes settings through each provider's API, from the founder's Mac, with keys read by the 1Password CLI and never printed. Clicks, sign-ups, passwords and approvals stay with the founder, by hand or through Claude in Chrome, with one complete prompt that stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the browser's guard rails ("What runs without asking"). Save the prompt in the session's notes folder too.
+- For every change, say in one line what it means for a user, and never drop a risk or cost that bears on a decision.
 - When a change can be seen, leave it running and give the links: the web app, the API, and the database viewer (`pnpm db:studio`). Use a demo database of its own, never the one tests run on.
-- Never drop a risk or cost that bears on a decision; say it in one line.
-- Code, commands and numbers stay exact.

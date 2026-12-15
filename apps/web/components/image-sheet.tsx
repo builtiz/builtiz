@@ -74,7 +74,7 @@ export function ImageSheet({
     <Sheet open={image !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       <SheetContent
         side={phone ? 'bottom' : 'right'}
-        title={shown ? sheetTitle(shown.index + 1, shown.total) : 'Image'}
+        title={shown ? sheetTitle(shown.index + 1, shown.total, shown.image.kind) : 'Image'}
         data-place
         className={phone ? 'h-[calc(100dvh-2.75rem)]' : 'sm:max-w-[520px]'}
         onOpenAutoFocus={(event) => {
@@ -111,7 +111,11 @@ export function ImageSheet({
               ) : null}
             </div>
             <div className="flex max-h-[45dvh] min-h-32 items-center justify-center overflow-hidden rounded-[10px] border bg-muted">
-              <img src={shown.image.url} alt={shown.image.description} className="max-h-[45dvh] max-w-full object-contain" />
+              {shown.image.kind === 'video' ? (
+                <video key={shown.image.id} src={shown.image.url} controls playsInline preload="metadata" aria-label={sheetTitle(shown.index + 1, shown.total, 'video')} className="max-h-[45dvh] max-w-full object-contain" />
+              ) : (
+                <img src={shown.image.url} alt={shown.image.description} className="max-h-[45dvh] max-w-full object-contain" />
+              )}
             </div>
             <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between gap-3">
@@ -133,7 +137,7 @@ export function ImageSheet({
                     maxLength={MEDIA_DESCRIPTION_MAX}
                     value={shown.image.description}
                     aria-describedby={countId}
-                    placeholder="Say what the image shows, for people who can't see it."
+                    placeholder={`Say what the ${shown.image.kind === 'video' ? 'video' : 'image'} shows, for people who can't see it.`}
                     onChange={(event) => onDescribe(shown.image.id, event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -143,7 +147,7 @@ export function ImageSheet({
                     }}
                     className="min-h-24 resize-y rounded-lg border border-input-edge bg-card px-3 py-2 text-body outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   />
-                  <p className="text-xs text-muted-foreground">{lastOne ? 'Enter closes this. Shift with Enter makes a new line.' : 'Enter goes to the next image. Shift with Enter makes a new line.'}</p>
+                  <p className="text-xs text-muted-foreground">{lastOne ? 'Enter closes this. Shift with Enter makes a new line.' : `Enter goes to the next ${media[shown.index + 1]?.kind === 'video' ? 'video' : 'image'}. Shift with Enter makes a new line.`}</p>
                 </>
               ) : (
                 <p className="whitespace-pre-wrap text-body [overflow-wrap:anywhere]">{shown.image.description.trim() === '' ? <span className="text-muted-foreground">No description.</span> : shown.image.description}</p>
@@ -152,7 +156,7 @@ export function ImageSheet({
             {editable ? (
               <div className="flex justify-end">
                 <Button variant="secondary" className="pointer-coarse:h-11" onClick={() => (lastOne ? onClose() : go(shown.index + 1))}>
-                  {lastOne ? 'Done' : 'Next image'}
+                  {lastOne ? 'Done' : media[shown.index + 1]?.kind === 'video' ? 'Next video' : 'Next image'}
                 </Button>
               </div>
             ) : null}

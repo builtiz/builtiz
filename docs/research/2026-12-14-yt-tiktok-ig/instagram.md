@@ -6,13 +6,13 @@ As of 14 Dec 2026. Research and brief only. Photos and carousels can be built on
 
 Connect their Instagram professional account (Business or Creator), add images to a draft, choose Instagram, crop to one shape for the whole post (the editor design's "Crop for Instagram": 1:1, 4:5 or 1.91:1), and schedule. At the time, Builtiz posts the photo or carousel once, with the caption and each image's description (alt text), or fails and says why. With the video base: a Reel from one video. A personal account cannot connect, and Builtiz says how to switch before and after the press.
 
-## 2. Which Instagram sign-in: Meta's pages disagree (a founder question)
+## 2. Which Instagram sign-in: Meta's pages disagree (settled 14 Dec: Unified Login)
 
 Meta documents three setups (Overview; Closed 14 Dec, 0 and 2). **Re-read by this session on 14 Dec, raw:**
 - The Instagram Login migration guide: "**New apps.** Newly created apps can't set up the Instagram API with Instagram Login." (https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/migration-guide)
 - Create an Instagram app, step 6: "**API setup with Instagram login** is automatically added to your app." (https://developers.facebook.com/documentation/instagram-platform/create-an-instagram-app)
 
-The two pages describe different ways of making an app ("Other" use case and a Business app, against the use-case flow), and Meta's changelog has no entry for either. Only a new app's dashboard can settle it, which needs the founder's hands (read-only for this research).
+The two pages describe different ways of making an app ("Other" use case and a Business app, against the use-case flow), and Meta's changelog has no entry for either. Only a new app's dashboard can settle it, which needs the founder's hands (read-only for this research). **Settled 14 Dec:** the new app's Instagram use case reads "API setup with Instagram login is not available for newer apps. Your app uses API setup with Unified login instead." It offers "API setup with Unified login" and "API setup with Facebook login".
 
 | | Instagram Login | Unified Login | Facebook Login |
 |---|---|---|---|
@@ -26,7 +26,7 @@ The two pages describe different ways of making an app ("Other" use case and a B
 
 Whether an unverified business portfolio can own the app is **inference**: the app-creation flow offers "An unverified business portfolio", and the Business Verification page lets an app connect to a business "regardless of whether or not the Business has been verified"; verification is tied to Advanced Access, not to Standard Access. Postiz offers two Instagram connections side by side (Facebook Page and "Standalone", Instagram Login with `enable_fb_login=0`); Later and Metricool publish without a Page (claims).
 
-**The build plan, either way:** the connector speaks one host and one token kind per setup; the publish calls are the same Graph calls on both hosts. The brief below names Instagram Login first and says where Unified Login differs. Question 2 in `questions.md` asks the founder which way if the new app cannot use Instagram Login.
+**The build plan, either way:** the connector speaks one host and one token kind per setup; the publish calls are the same Graph calls on both hosts. The brief below names Instagram Login first and says where Unified Login differs. The founder chose Unified Login, on a new app owned by a business portfolio (Register 14 Dec, networks 1; question 2 in `questions.md`).
 
 ## 3. Standard Access for the founder's account
 
@@ -104,7 +104,7 @@ Routes: none new for the person. The temporary-address route from slice 2, sessi
 2. **`site-networks.ts` and `/networks`:** "built and opens soon", saying only Business and Creator accounts connect; live after Meta's review. `site-claims.ts`, `README.md`, `PRODUCT.md` once live.
 3. **MCP tools:** `preview_post` counts Instagram's caption, hashtags and @names; `create_draft` may set `post_kind`.
 4. **Self-host guide, `.env.example`, `render.yaml`:** `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` (or the Meta app's values for Unified Login and its `config_id`), `INSTAGRAM_OFFERED`, `INSTAGRAM_ACCOUNTS`.
-5. **Platform steps for the founder** (prompts in the session notes): a new Meta app; look at which Instagram setups it offers and report (this settles section 2); add the brand Instagram account (public) under Standard Access; the return address; later Business Verification and App Review (question 1, already open, private).
+5. **Platform steps for the founder** (prompts in the session notes): a new Meta app; look at which Instagram setups it offers and report (this settles section 2); add the brand Instagram account (public) under Standard Access; the return address; later Business Verification and App Review (question 1, answered 14 Dec, in stages).
 
 ## 10. Live checks
 

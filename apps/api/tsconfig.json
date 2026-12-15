@@ -16,5 +16,5 @@
       "@builtiz/queue": ["../../packages/queue/src/index.ts"]
     }
   },
-  "include": ["src", "test", "vitest.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "vitest.shard.ts"]
 }

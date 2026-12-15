@@ -1,6 +1,6 @@
 'use client';
 
-import { ImagePlus, Smile } from 'lucide-react';
+import { Bold, ImagePlus, Italic, Smile } from 'lucide-react';
 import { lazy, Suspense, useCallback, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -17,23 +17,32 @@ export function ToolsLine({
   phone,
   owner,
   canAdd,
+  videos = false,
   full,
   onAdd,
   onEmoji,
   onEmojiClosed,
+  marks = null,
+  onMark,
 }: {
   phone: boolean;
   /** The account the skin tone is remembered for. */
   owner: string | null;
   /** False where this copy of Builtiz stores no images: the button is not shown. */
   canAdd: boolean;
+  /** This copy of Builtiz takes videos too: the button says so. */
+  videos?: boolean;
   /** Said in place of nothing when the post holds no more: "10 of 10 images". */
   full: string | null;
   onAdd: () => void;
   onEmoji: (emoji: string) => void;
   /** The picker closed: the keyboard goes back to the words. */
   onEmojiClosed: () => void;
+  /** Where every network these words go to shows bold and italic: whether the cursor is in each. Null: not offered. */
+  marks?: { bold: boolean; italic: boolean } | null;
+  onMark?: (kind: 'bold' | 'italic') => void;
 }) {
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const [open, setOpen] = useState(false);
   const [tone, setTone] = useState<SkinTone>('none');
   const remember = useCallback(
@@ -52,7 +61,7 @@ export function ToolsLine({
       {canAdd ? (
         <Button variant="ghost" size="sm" aria-disabled={full !== null} title={full ?? undefined} className="text-body text-ink-secondary pointer-coarse:h-11 aria-disabled:opacity-50" onClick={() => (full === null ? onAdd() : undefined)}>
           <ImagePlus aria-hidden="true" />
-          <span className={phone ? 'sr-only' : ''}>Add image</span>
+          <span className={phone ? 'sr-only' : ''}>{videos ? 'Add image or video' : 'Add image'}</span>
         </Button>
       ) : null}
       <Popover
@@ -93,6 +102,37 @@ export function ToolsLine({
           </Suspense>
         </PopoverContent>
       </Popover>
+      {marks && onMark ? (
+        <>
+          {/* Pressed while the cursor is in marked words; pressing again takes the marks away. The words keep the keyboard. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-body text-ink-secondary pointer-coarse:h-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            aria-label="Bold"
+            aria-pressed={marks.bold}
+            aria-keyshortcuts="Control+B Meta+B"
+            title={mac ? 'Bold (⌘B)' : 'Bold (Ctrl B)'}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onMark('bold')}
+          >
+            <Bold aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-body text-ink-secondary pointer-coarse:h-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            aria-label="Italic"
+            aria-pressed={marks.italic}
+            aria-keyshortcuts="Control+I Meta+I"
+            title={mac ? 'Italic (⌘I)' : 'Italic (Ctrl I)'}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onMark('italic')}
+          >
+            <Italic aria-hidden="true" />
+          </Button>
+        </>
+      ) : null}
       {full ? <span className="ml-1 text-xs text-muted-foreground">{full}</span> : null}
     </div>
   );

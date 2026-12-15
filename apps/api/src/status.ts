@@ -88,7 +88,7 @@ export function judge(s: Snapshot): Status {
   for (const { network, waiting } of s.held) {
     const name = isNetwork(network) ? RULES[network].name : network;
     const posts = waiting === 1 ? '1 post waits' : `${waiting} posts wait`;
-    problems.push(`Builtiz's own ${name} account cannot post right now, so posts to ${name} wait (${posts}). Check its credit and limits at ${name}.`);
+    problems.push(`Builtiz's own ${name} account or app cannot post right now, so posts to ${name} wait (${posts}). Check its credit, limits and settings at ${name}.`);
   }
   return {
     status: problems.length ? 'failing' : 'ok',

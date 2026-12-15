@@ -10,12 +10,31 @@
  */
 
 import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
-import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { countText, overLimit, readMarks, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { imagesOn, type Pictured } from './draft-images';
 import { fittingLength, textCount } from './social-accounts';
 import { shownName } from './shown-name';
 
-type Words = { text: string; versions: DraftVersions };
+/** `formattedWords`: the words the person used Bold or Italic in (`lib/draft-saver.ts`), counted as their networks count them. */
+type Words = { text: string; versions: DraftVersions; formattedWords?: ReadonlyArray<string> };
+
+/** Whether the words a network posts are formatted: its own words' flag, else the shared words'. */
+export function formattedFor(network: PostNetwork, draft: Words): boolean {
+  const key = isSocial(network) && typeof draft.versions[network] === 'string' ? network : 'shared';
+  return draft.formattedWords?.includes(key) ?? false;
+}
+
+/** The place in the words as typed where `place` characters of the words without marks end (Telegram's limit). */
+function placeWithMarks(raw: string, place: number): number {
+  const marks = readMarks(raw).marks;
+  let seen = 0;
+  for (let at = 0; at < raw.length; at += 1) {
+    if (marks.some((mark) => at >= mark.start && at < mark.end)) continue;
+    if (seen === place) return at;
+    seen += 1;
+  }
+  return raw.length + 1;
+}
 
 const isSocial = (network: PostNetwork): network is SocialNetwork => network !== 'test';
 
@@ -98,7 +117,8 @@ export function counters(networks: readonly PostNetwork[], draft: Words, limits:
     const words = wordsFor(network, draft);
     const limit = limits[network] ?? RULES[network].text.max;
     const note = countNoteOf(network, words);
-    return { network, used: countText(network, words), limit, over: overLimit(network, words, limit), own: isSocial(network) && typeof draft.versions[network] === 'string', ...(note ? { note } : {}) };
+    const formatted = formattedFor(network, draft);
+    return { network, used: countText(network, words, formatted), limit, over: overLimit(network, words, limit, formatted), own: isSocial(network) && typeof draft.versions[network] === 'string', ...(note ? { note } : {}) };
   });
 }
 
@@ -223,10 +243,15 @@ export type WordsTab = 'shared' | SocialNetwork;
  * chosen). Words no chosen network posts are not marked. `limits`: the chosen accounts' own limits (`limitsOf`).
  */
 export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): number {
-  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft), limits[tab]).markFrom;
+  // Formatted words sent without their marks (Telegram) are marked from where the words without marks pass the limit.
+  const from = (network: PostNetwork, words: string) => {
+    const mark = textCount(network, words, limits[network]).markFrom;
+    return formattedFor(network, draft) && RULES[network].marks === 'entities' ? placeWithMarks(words, mark) : mark;
+  };
+  if (tab !== 'shared') return from(tab, wordsFor(tab, draft));
   const sharing = networks.length === 0 ? (['test'] as PostNetwork[]) : networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
   if (sharing.length === 0) return Number.MAX_SAFE_INTEGER;
-  return Math.min(...sharing.map((network) => textCount(network, draft.text, limits[network]).markFrom));
+  return Math.min(...sharing.map((network) => from(network, draft.text)));
 }
 
 /** The tabs over the words: "Shared words", then each chosen network that has words of its own. */

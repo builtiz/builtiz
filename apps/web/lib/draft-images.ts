@@ -4,7 +4,7 @@
  * the screen shows as going is what Schedule accepts. This file adds the words and the fixes.
  *
  * The rules:
- * - A network gets the first images it can take, or the ones ticked for it, or none ("Post on Threads without images").
+ * - A network gets the first images it can take, or the ones ticked for it, or none ("Post on YouTube without images").
  * - Too many images is never a reason to leave a network out: the first ones post.
  * - A network whose image posting is not built yet is left out of a post with images, never posted with the images
  *   quietly dropped. Its fix posts the words alone there.
@@ -12,7 +12,7 @@
  */
 
 import { countSeen, imageProblems, imagesByChoice, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
-import type { AttachedMedia, MediaChoices, SocialNetwork } from '@builtiz/contracts';
+import { DETAILED_NETWORKS, type AttachedMedia, type MediaChoices, type MediaKind, type SocialNetwork } from '@builtiz/contracts';
 
 /** The part of a draft the image rules read. Missing fields read as no images and no choices. */
 export interface Pictured {
@@ -32,12 +32,24 @@ export function imageProblemOn(network: PostNetwork, draft: Pictured, text: stri
   return imageProblems(network, imagesOn(network, draft), text)[0] ?? null;
 }
 
+/** A length of time in words: "12 hours", "1 second". */
+function spanWords(ms: number): string {
+  const [count, unit] = ms % 3_600_000 === 0 ? [ms / 3_600_000, 'hour'] : ms % 60_000 === 0 ? [ms / 60_000, 'minute'] : [Math.round(ms / 1000), 'second'];
+  return `${number(count)} ${unit}${count === 1 ? '' : 's'}`;
+}
+
 /** A network's image problem as the left-out list says it. */
 export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): string {
   const name = RULES[network].name;
   switch (problem.kind) {
     case 'not_taken':
       return `Builtiz can't post images on ${name} yet.`;
+    case 'video_not_taken':
+      return `Builtiz can't post videos on ${name} yet.`;
+    case 'media_needed':
+      return `${name} needs a video or images.`;
+    case 'images_and_video':
+      return `${name} takes one video, or only images, in a post.`;
     case 'description_too_long':
       return `Image ${problem.position}'s description is ${number(problem.length - problem.max)} over for ${name}.`;
     case 'gif_not_taken':
@@ -48,6 +60,14 @@ export function imageLeftSentence(network: PostNetwork, problem: ImageProblem): 
       return `Image ${problem.position} is too long and narrow for ${name}.`;
     case 'too_many':
       return `${name} takes up to ${number(problem.max)} images in a post.`;
+    case 'video_needed':
+      return `${name} needs a video.`;
+    case 'too_many_videos':
+      return `${name} takes one video in a post.`;
+    case 'video_too_long':
+      return `${name} takes videos up to ${spanWords(problem.maxMs)} long.`;
+    case 'video_too_short':
+      return `${name} takes videos at least ${spanWords(problem.minMs)} long.`;
     case 'text_too_long': {
       const over = problem.length - problem.max;
       return `${name} is ${number(over)} ${over === 1 ? 'character' : 'characters'} over with images, so this will not post there.`;
@@ -60,6 +80,16 @@ export function imageTag(problem: ImageProblem): string {
   switch (problem.kind) {
     case 'not_taken':
       return 'Images';
+    case 'video_not_taken':
+      return 'Video';
+    case 'media_needed':
+      return 'No video or images';
+    case 'video_needed':
+      return 'No video';
+    case 'video_too_long':
+      return 'Too long';
+    case 'video_too_short':
+      return 'Too short';
     case 'description_too_long':
       return 'Too long';
     case 'text_too_long':
@@ -70,12 +100,19 @@ export function imageTag(problem: ImageProblem): string {
 }
 
 /** One press that fixes an image problem. */
-export type ImageFix = 'no_images' | 'shorten' | 'choose';
+export type ImageFix = 'no_images' | 'no_video' | 'shorten' | 'choose';
 
 export function imageFixesFor(problem: ImageProblem): ImageFix[] {
   switch (problem.kind) {
     case 'not_taken':
       return ['no_images'];
+    case 'video_not_taken':
+      return ['no_video'];
+    // Fixed by adding one with the tools line's "Add image or video", which is always in view.
+    case 'media_needed':
+    // No video on the draft: nothing to choose here. Adding one is above, and leaving YouTube out is the chip's.
+    case 'video_needed':
+      return [];
     case 'description_too_long':
       return ['shorten'];
     case 'text_too_long':
@@ -88,6 +125,7 @@ export function imageFixesFor(problem: ImageProblem): ImageFix[] {
 export function imageFixWords(fix: ImageFix, network: SocialNetwork): string {
   const name = RULES[network].name;
   if (fix === 'no_images') return `Post on ${name} without images`;
+  if (fix === 'no_video') return `Post on ${name} without the video`;
   if (fix === 'shorten') return 'Shorten';
   return `Choose for ${name}`;
 }
@@ -95,6 +133,12 @@ export function imageFixWords(fix: ImageFix, network: SocialNetwork): string {
 /** The choices with one network set to post the words alone. */
 export function withoutImages(choices: MediaChoices, network: SocialNetwork): MediaChoices {
   return { ...choices, [network]: { mode: 'none' } };
+}
+
+/** The choices with one network posting what it posts now, less the videos: its images stay, or the words alone. */
+export function withoutVideos(draft: Pictured, network: SocialNetwork): MediaChoices {
+  const kept = imagesOn(network, draft).filter((one) => one.kind !== 'video').map((one) => one.id);
+  return { ...(draft.mediaChoices ?? {}), [network]: kept.length === 0 ? { mode: 'none' } : { mode: 'chosen', mediaIds: kept } };
 }
 
 /** The choices with one network back to the first images it can take. */
@@ -175,7 +219,8 @@ export const NO_LINK_PREVIEW = 'With images, networks show no link preview.';
  */
 export function tabsWithImages<T extends string>(tabs: readonly T[], networks: readonly SocialNetwork[], draft: Pictured): Array<T | SocialNetwork> {
   const [first, ...own] = tabs;
-  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft));
+  // A network with fields of its own (YouTube's title and the rest) always has its tab, where those fields are.
+  const named = networks.filter((network) => (own as readonly string[]).includes(network) || needsImageTab(network, draft) || (DETAILED_NETWORKS as readonly string[]).includes(network));
   return first === undefined ? named : [first, ...named];
 }
 
@@ -205,21 +250,25 @@ export function withImageAt<T extends { id: string }>(media: readonly T[], image
 }
 
 /** A tile's name for screen readers: "Image 2 of 4, no description". */
-export function tileName(place: number, total: number, description: string): string {
-  return `Image ${number(place)} of ${number(total)}, ${description.trim() === '' ? 'no description' : `described: ${description.trim()}`}`;
+/** "Image" or "Video": what a tile holds, as its words say it. */
+const Noun = (kind: MediaKind) => (kind === 'video' ? 'Video' : 'Image');
+
+export function tileName(place: number, total: number, description: string, kind: MediaKind = 'image'): string {
+  return `${Noun(kind)} ${number(place)} of ${number(total)}, ${description.trim() === '' ? 'no description' : `described: ${description.trim()}`}`;
 }
 
 /** A tick's name in a network's tab: "Image 2, goes to Bluesky". */
-export const tickName = (place: number, network: SocialNetwork) => `Image ${number(place)}, goes to ${RULES[network].name}`;
+export const tickName = (place: number, network: SocialNetwork, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)}, goes to ${RULES[network].name}`;
 export const notOn = (network: SocialNetwork) => `Not on ${RULES[network].name}`;
 
 /** For screen readers, one line per change of the strip. */
-export const addedSaid = (name: string, place: number, total: number) => `${name} added, image ${number(place)} of ${number(total)}`;
-export const movedSaid = (from: number, to: number, total: number) => `Image ${number(from)} moved to place ${number(to)} of ${number(total)}`;
-export const pickedUpSaid = (place: number) => `Image ${number(place)} picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back.`;
-export const putBackSaid = (place: number) => `Image ${number(place)} is back in place ${number(place)}.`;
-export const removedWords = (place: number) => `Image ${number(place)} removed.`;
-export const sheetTitle = (place: number, total: number) => `Image ${number(place)} of ${number(total)}`;
-export const dropWords = (count: number) => (count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images');
+export const addedSaid = (name: string, place: number, total: number, kind: MediaKind = 'image') => `${name} added, ${Noun(kind).toLowerCase()} ${number(place)} of ${number(total)}`;
+export const movedSaid = (from: number, to: number, total: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(from)} moved to place ${number(to)} of ${number(total)}`;
+export const pickedUpSaid = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} picked up. Use the arrow keys to move it, Space to put it down, Escape to put it back.`;
+export const putBackSaid = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} is back in place ${number(place)}.`;
+export const removedWords = (place: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} removed.`;
+export const sheetTitle = (place: number, total: number, kind: MediaKind = 'image') => `${Noun(kind)} ${number(place)} of ${number(total)}`;
+export const dropWords = (count: number, videos = false) =>
+  videos ? (count === 1 ? 'Drop to add 1 file' : count > 1 ? `Drop to add ${number(count)} files` : 'Drop to add files') : count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images';
 /** The count of the strip once it is full: "10 of 10 images". */
 export const fullWords = (total: number, max: number) => (total >= max ? `${number(total)} of ${number(max)} images` : null);

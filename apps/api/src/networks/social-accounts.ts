@@ -3,6 +3,7 @@ import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
+  NETWORKS,
   RenewalDeferred,
   renewalOf,
   RULES,
@@ -18,7 +19,7 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
@@ -36,6 +37,13 @@ export interface Networks {
   offered: Network[];
   /** Networks not offered whose accounts already here can still be reconnected (their app values are set). */
   reconnectable?: Network[];
+  /**
+   * Networks offered only to the accounts listed, by account id, while the network's own review runs
+   * (`<NETWORK>_OFFERED=accounts`, `networks.ts`). Read with `offeredTo`, never alone.
+   */
+  offeredOnlyTo?: Partial<Record<Network, string[]>>;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok). */
+  privateOnly?: Network[];
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
@@ -47,6 +55,8 @@ export interface Networks {
    * again at the next hold. Never throws.
    */
   onHeld?: (network: Network, detail: string) => Promise<boolean>;
+  /** Where the editor's people search asks Bluesky: its public search, or the stand-in when BLUESKY_DEV_URL is set. */
+  blueskySearchUrl?: string;
   /** Tests and local demos (a `*_DEV_URL` is set): a network's server may be a stand-in on this machine, over http. */
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
@@ -57,6 +67,28 @@ export interface Networks {
   billing?: Billing | undefined;
   /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */
   storage?: Storage | null | undefined;
+  /** VIDEO_OFFERED "on": people can add videos (with storage set up). Off: uploads take images only; a video already kept stays. */
+  video?: boolean;
+  /**
+   * The address a network that fetches images (`ImageRules.byAddress`, Threads) is given for one image of a post
+   * (media/post-images.ts). The worker sets it from APP_URL and TOKEN_KEYS; without it such a post is not sent.
+   */
+  imageAddress?: ((postId: string, mediaId: string) => string) | undefined;
+  /**
+   * The media address (media/media-host.ts) for a network that fetches the files after taking the post
+   * (`ImageRules.fetchedAfterTake`, TikTok). The worker sets it from MEDIA_HOST and TOKEN_KEYS; without it such a post
+   * is not sent.
+   */
+  mediaAddress?: ((postId: string, fileId: string, expiresAt: Date) => string) | undefined;
+}
+
+/**
+ * The networks this account may connect: those offered to everyone, and each network offered only to listed accounts
+ * whose list holds it. Every place that offers Connect reads this, never `offered` alone.
+ */
+export function offeredTo(networks: Pick<Networks, 'offered' | 'offeredOnlyTo'>, accountId: string): Network[] {
+  const id = accountId.toLowerCase();
+  return NETWORKS.filter((network) => networks.offered.includes(network) || (networks.offeredOnlyTo?.[network]?.includes(id) ?? false));
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -283,8 +315,10 @@ export async function saveConnection(
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
-      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`));
+      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so. Nor one the
+      // network holds until the person changes the post (TikTok's choices, a video too long, a public account): a new
+      // time alone does not send it, and the web app's new times leave it out too (`fixFirst`).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`, or(isNull(posts.problem), notInArray(posts.problem, [...FIX_FIRST_PROBLEMS]))));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, replaced: replaced?.secrets };
   });
@@ -383,6 +417,9 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
 
 /** Not a post held for a plan: a reconnect never releases those. */
 const notPlanHold = or(isNull(posts.problem), ne(posts.problem, 'needs_plan'));
+
+/** Holds the person must fix in the post before a new time sends it (the web app's `fixFirst`). */
+const FIX_FIRST_PROBLEMS = ['network_choice_changed', 'video_too_long', 'account_not_private'] as const;
 
 /**
  * Whether the person's plan refuses connecting this network account (billing on): X on a plan with no X

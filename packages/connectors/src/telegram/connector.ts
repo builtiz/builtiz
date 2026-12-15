@@ -13,7 +13,7 @@ import {
   type Secrets,
 } from '../contract.js';
 import { imageFilename, multipart } from '../multipart.js';
-import { overLimit } from '../rules.js';
+import { overLimit, telegramEntities, type MarkEntity } from '../rules.js';
 import { BOT_TOKEN as TOKEN, isChannelOrSupergroupId, readChat, USERNAME } from './chat.js';
 import { TELEGRAM_CAPTION_MAX, TELEGRAM_PHOTO_MAX_RATIO, TELEGRAM_RULES, telegramCount } from './rules.js';
 
@@ -173,16 +173,19 @@ export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAc
  * animation; one photo a photo; 2 to 10 photos an album (`sendMediaGroup`), each item's file a part named in its
  * `media` as `attach://<name>`, with the words as the first item's caption. A post without words has no caption.
  */
-export async function imageSend(chatId: string, text: string, images: readonly TelegramImage[]): Promise<{ method: string; bytes: Uint8Array; contentType: string }> {
+export async function imageSend(chatId: string, text: string, images: readonly TelegramImage[], entities: readonly MarkEntity[] = []): Promise<{ method: string; bytes: Uint8Array; contentType: string }> {
   const caption: Record<string, string> = text === '' ? {} : { caption: text };
+  // Bold and italic of a caption: a JSON field beside a single file, a list inside an album's first item.
+  const marks = text === '' || entities.length === 0 ? {} : { caption_entities: entities };
   const name = (at: number) => `image${at}`;
   const files = images.map((image, at) => ({ name: name(at), filename: imageFilename(at, image.contentType), contentType: image.contentType, bytes: image.bytes }));
   if (images.length === 1) {
     const method = images[0]!.contentType === 'image/gif' ? 'sendAnimation' : 'sendPhoto';
     const field = method === 'sendAnimation' ? 'animation' : 'photo';
-    return { method, ...(await multipart({ chat_id: chatId, [field]: `attach://${name(0)}`, ...caption }, files)) };
+    const fields = { chat_id: chatId, [field]: `attach://${name(0)}`, ...caption, ...('caption_entities' in marks ? { caption_entities: JSON.stringify(marks.caption_entities) } : {}) };
+    return { method, ...(await multipart(fields, files)) };
   }
-  const media = images.map((_, at) => ({ type: 'photo', media: `attach://${name(at)}`, ...(at === 0 ? caption : {}) }));
+  const media = images.map((_, at) => ({ type: 'photo', media: `attach://${name(at)}`, ...(at === 0 ? { ...caption, ...marks } : {}) }));
   return { method: 'sendMediaGroup', ...(await multipart({ chat_id: chatId, media: JSON.stringify(media) }, files)) };
 }
 
@@ -412,16 +415,19 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
     /**
      * The words, and the images as the engine read and fitted them. Telegram takes the files inside the send, so
      * nothing is uploaded here: every check Telegram would make after the arm that Builtiz can make is made now.
+     * Formatted words go without their marks, with bold and italic as entities; any other words exactly as typed.
      */
     async prepare(ctx, content) {
+      const formatted = content.formatted === true;
       const media = content.media ?? [];
+      const { text, entities } = telegramEntities(content.text, formatted);
       if (media.length === 0) {
-        if (overLimit('telegram', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Telegram takes' };
+        if (overLimit('telegram', content.text, null, formatted) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Telegram takes' };
         if (content.text.trim() === '') return { kind: 'rejected', problem: 'refused', detail: 'no words' };
-        return { prepared: { text: content.text } };
+        return { prepared: entities.length > 0 ? { text, entities } : { text } };
       }
       // With images the words are a caption, which Telegram takes up to 1,024 long; a post of images alone has none.
-      if (telegramCount(content.text) > TELEGRAM_CAPTION_MAX) return { kind: 'rejected', problem: 'too_long', detail: 'over the length of a Telegram caption' };
+      if (telegramCount(text) > TELEGRAM_CAPTION_MAX) return { kind: 'rejected', problem: 'too_long', detail: 'over the length of a Telegram caption' };
       if (media.length > 1 && media.some((image) => image.contentType === 'image/gif')) return { kind: 'rejected', problem: 'image_refused', detail: 'a GIF goes alone on Telegram' };
       const images: TelegramImage[] = [];
       for (const [at, image] of media.entries()) {
@@ -432,8 +438,8 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
         images.push({ bytes: image.bytes, contentType: image.contentType });
       }
       // The one body the send carries, built now, before the arm: the images themselves are not kept beside it.
-      const send = await imageSend(ctx.account.networkAccountId, content.text, images);
-      return { prepared: { text: content.text, send } };
+      const send = await imageSend(ctx.account.networkAccountId, text, images, entities);
+      return { prepared: { text, send } };
     },
 
     async publish(ctx: CallContext, prepared, _postKey, signal): Promise<Outcome> {
@@ -445,8 +451,10 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
           // An album's answer holds every message it sent: more to read than a text's.
           answer = await call(ctx, ctx.secrets.botToken ?? '', send.method, undefined, timeoutMs, signal, 1_000_000, send);
         } else {
-          // Plain text: no `parse_mode`, so nothing needs escaping, and Telegram makes links and the preview itself.
-          answer = await call(ctx, ctx.secrets.botToken ?? '', 'sendMessage', { chat_id: ctx.account.networkAccountId, text: prepared.text }, SEND_TIMEOUT_MS, signal);
+          // Plain text: never `parse_mode`, so nothing needs escaping, and Telegram makes links and the preview itself.
+          // Bold and italic, where the person used them, go as `entities` beside the words.
+          const entities = Array.isArray(prepared.entities) && prepared.entities.length > 0 ? { entities: prepared.entities } : {};
+          answer = await call(ctx, ctx.secrets.botToken ?? '', 'sendMessage', { chat_id: ctx.account.networkAccountId, text: prepared.text, ...entities }, SEND_TIMEOUT_MS, signal);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

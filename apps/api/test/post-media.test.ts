@@ -94,15 +94,16 @@ describe('Schedule copies the images onto the post', () => {
 
     const x = await account('x');
     const threads = await account('threads');
-    // X posts the words alone; Threads' images are not built, and it has no choice: the press is refused whole.
+    // X's images are not built, and with no choice for it the press is refused whole.
+    const refused = await scheduleOn(await draftWith(all), [x, threads]).expect(400);
+    expect(refused.body.message).toBe("Builtiz can't post images on X yet. Nothing was scheduled. Post the words alone on X, or leave it out.");
+    // X posts the words alone; Threads takes all six.
     const draft = await draftWith(all, { mediaChoices: { x: { mode: 'none' } } });
-    const refused = await scheduleOn(draft, [x, threads]).expect(400);
-    expect(refused.body.message).toBe("Builtiz can't post images on Threads yet. Nothing was scheduled. Post the words alone on Threads, or leave it out.");
-    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
-    const [post] = (await scheduleOn(draft, [x]).expect(201)).body.posts as contracts.Post[];
-    expect(post!.network).toBe('x');
-    expect(post!.media).toEqual([]);
-    expect(post!.changed).toBe(false);
+    const made = (await scheduleOn(draft, [x, threads]).expect(201)).body.posts as contracts.Post[];
+    const onX = made.find((one) => one.network === 'x')!;
+    expect(onX.media).toEqual([]);
+    expect(onX.changed).toBe(false);
+    expect(idsOf(made.find((one) => one.network === 'threads')!)).toEqual(all);
   });
 
   it('refuses in words what the network\'s image rules refuse: a description too long, too many words with images, a GIF beside photos', async () => {

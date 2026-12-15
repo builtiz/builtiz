@@ -19,6 +19,7 @@ import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
+import { YoutubeFields } from './youtube-fields';
 import { useComposerImages } from '../lib/use-composer-images';
 import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
 import { isImageFile } from '../lib/image-uploads';
@@ -29,7 +30,9 @@ import { ImageSheet } from './image-sheet';
 import { PreviewImages } from './previews/preview-images';
 import { MediaStrip } from './media-strip';
 import { ToolsLine } from './tools-line';
-import type { EditorHandle } from './post-editor';
+import type { EditorHandle, EditorMarks, EditorSuggestions } from './post-editor';
+import { marksOffered, marksShown, mentionNetworks, nameAccounts, strayMarks, strayMarksWords, withoutMarks, withoutMarksLabel } from '../lib/rich-words';
+import { readTags, searchNames } from '../lib/suggestions-api';
 import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf } from '../lib/calendar-dates';
 import { markedParts } from '../lib/posted-text';
@@ -170,7 +173,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const textId = useId();
   const countId = useId();
   const wordsPaneId = useId();
-  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices } = draft;
+  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices, networkDetails, formattedWords } = draft;
   // Everything this pane schedules belongs to the account that opened it, as its saver does.
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
@@ -216,7 +219,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
-  const words = useMemo(() => ({ text, versions, media, mediaChoices }), [text, versions, media, mediaChoices]);
+  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords }), [text, versions, media, mediaChoices, formattedWords]);
   const networks = chosenNetworks(pressed);
   /**
    * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
@@ -252,12 +255,29 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const tabs = tabsWithImages(wordsTabs(networks, words), networks, words) as WordsTab[];
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
+  // The tab line scrolls sideways on a phone: the chosen tab is brought into view, never left cut at the edge.
+  const tabLineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const line = tabLineRef.current;
+    const chosen = line?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!line || !chosen) return;
+    // Only the line moves, never the page: the tab's edges are kept inside the line's own width.
+    const box = line.getBoundingClientRect();
+    const edges = chosen.getBoundingClientRect();
+    if (edges.left < box.left) line.scrollLeft -= box.left - edges.left;
+    else if (edges.right > box.right) line.scrollLeft += edges.right - box.right;
+  }, [activeTab]);
   /** The open tab is a network's that posts the shared words: they are shown there, and changed in "Shared words". */
   const sharedInTab = activeTab !== 'shared' && typeof versions[activeTab] !== 'string';
   // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
   const alone: SocialNetwork | null = activeTab !== 'shared' ? activeTab : networks.length === 1 ? networks[0]! : null;
   const aloneCount = alone ? RULES[alone].text.count : null;
   const linksOfWords = typeof aloneCount === 'function' ? aloneCount.links : undefined;
+  // Bold and Italic where every network these words go to shows them; the marks shown where they are read (lib/rich-words.ts).
+  const offersMarks = !sharedInTab && marksOffered(activeTab, networks, versions);
+  const showsMarks = marksShown(activeTab, networks, versions, formattedWords);
+  const [cursorMarks, setCursorMarks] = useState({ bold: false, italic: false });
+  const strays = activeTab === 'shared' ? strayMarks(networks, { text, versions, formattedWords }) : [];
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
@@ -505,7 +525,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
-  const images = useComposerImages(saver, owner, online);
+  const images = useComposerImages(saver, owner, online, social.videos);
   /** True where this copy of Builtiz stores images; without storage the composer is text only, and nothing says so. */
   const imagesOnHere = social.images;
   const [openImage, setOpenImage] = useState<string | null>(null);
@@ -807,8 +827,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (copying) return;
     setActionProblem(null);
     setCopying(true);
-    const { title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices } = saver.snapshot();
-    const id = await copyToNewDraft({ title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices }, owner);
+    const { title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices, networkDetails: details } = saver.snapshot();
+    const id = await copyToNewDraft({ title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices, networkDetails: details }, owner);
     setCopying(false);
     if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
     // Over the Calendar the copy opens in the same panel.
@@ -826,11 +846,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [activeTab, saver],
   );
 
+  /** Bold or Italic was used in the open words: they are formatted from now on (its first press sets it). */
+  const onUseMarks = useCallback(() => {
+    const snap = saver.snapshot();
+    if (!snap.formattedWords.includes(activeTab)) saver.change({ formattedWords: [...snap.formattedWords, activeTab] });
+  }, [activeTab, saver]);
+  const editorMarks = useMemo<EditorMarks>(() => ({ offered: offersMarks, shown: showsMarks, onUse: onUseMarks, onCursor: setCursorMarks }), [offersMarks, showsMarks, onUseMarks]);
+  const onMark = useCallback(
+    (kind: 'bold' | 'italic') => {
+      if (!editorHandle.current) return;
+      onUseMarks();
+      editorHandle.current.toggle(kind);
+    },
+    [onUseMarks],
+  );
+  const chosenToSearch = useMemo(() => nameAccounts(activeTab, pressed, versions), [activeTab, pressed, versions]);
+  const editorSuggestions = useMemo<EditorSuggestions>(() => ({ nameAccounts: chosenToSearch, searchNames, readTags }), [chosenToSearch]);
+  const markedFor = useMemo(() => mentionNetworks(activeTab, networks, versions), [activeTab, networks, versions]);
+
   /** "Write a Bluesky version": a copy of the shared words, the network's own from now on, opened in its tab. */
   const onWriteVersion = useCallback(
     (network: SocialNetwork) => {
       const snap = saver.snapshot();
-      saver.change({ versions: writeVersion(network, snap) });
+      // Formatted shared words stay formatted in the copy: its marks mean the same there.
+      saver.change({ versions: writeVersion(network, snap), ...(snap.formattedWords.includes('shared') ? { formattedWords: [...snap.formattedWords, network] } : {}) });
       focusWords.current = true;
       setTab(network);
     },
@@ -842,6 +881,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (network: SocialNetwork) => {
       const { versions: rest, removed } = withoutVersion(network, saver.snapshot().versions);
       if (removed === null) return;
+      // Undo puts the words back as they were, Bold and Italic included.
+      const wasFormatted = (saver.snapshot().formattedWords ?? []).includes(network);
       saver.change({ versions: rest });
       focusWords.current = true;
       setTab('shared');
@@ -851,7 +892,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         id: sharedAgainToast,
         duration: UNDO_SECONDS * 1000,
         undo: () => {
-          saver.change({ versions: withVersion(network, saver.snapshot().versions, removed) });
+          const now = saver.snapshot();
+          saver.change({ versions: withVersion(network, now.versions, removed), ...(wasFormatted ? { formattedWords: [...(now.formattedWords ?? []), network] } : {}) });
           focusWords.current = true;
           setTab(network);
         },
@@ -877,6 +919,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (fix === 'write') return onWriteVersion(network);
       if (fix === 'shared') return onUseShared(network);
       if (fix === 'no_images') return images.withoutImages(network);
+      if (fix === 'no_video') return images.withoutVideos(network);
       if (fix === 'shorten') {
         // The image whose description is too long for this network, else its first.
         const going = imagesOn(network, saver.snapshot());
@@ -1093,7 +1136,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The previews: each pressed account, with the words its network posts (once posted, the words that went).
   const previews: PreviewItem[] = pressed.map((account) => {
     const own = posts.find((post) => post.socialAccount?.id === account.id);
-    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words) };
+    const formatted = !pane.editable && own ? own.formatted === true : formattedWords.includes(typeof versions[account.network] === 'string' ? account.network : 'shared');
+    const videoTitle = account.network === 'youtube' ? networkDetails.youtube?.videoTitle : undefined;
+    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words), formatted, ...(videoTitle ? { videoTitle } : {}) };
   });
   /** The images each previewed network posts (once posted, the ones that went). With images a network shows no link card. */
   const previewImages = (network: PostNetwork) => {
@@ -1184,6 +1229,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         going={stripNetwork ? new Set(imagesOn(stripNetwork, words).map((image) => image.id)) : undefined}
         canTick={stripNetwork ? canTickMore(stripNetwork, words) : false}
         room={images.room}
+        videos={social.videos}
         onAdd={pickFiles}
         onOpen={setOpenImage}
         onRemove={images.remove}
@@ -1217,10 +1263,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         phone={phone}
         owner={owner}
         canAdd={imagesOnHere && activeTab === 'shared'}
+        videos={social.videos}
         full={imagesOnHere && activeTab === 'shared' ? fullWords(media.length, DRAFT_IMAGES_MAX) : null}
         onAdd={pickFiles}
         onEmoji={onEmoji}
         onEmojiClosed={() => editorHandle.current?.focus()}
+        marks={offersMarks ? cursorMarks : null}
+        onMark={onMark}
       />
     ) : null;
 
@@ -1271,6 +1320,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
             linksOf={linksOfWords}
             handle={editorHandle}
+            mentionNetworks={markedFor}
+            marks={editorMarks}
+            suggestions={editorSuggestions}
           />
           </div>
         </Suspense>
@@ -1327,6 +1379,22 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {spends}
         </p>
       ) : null}
+      {/* Formatted shared words going to a network that shows the marks as typed: said per network, with its fix. */}
+      {strays.map((network) => (
+        <p key={network} className="text-muted-foreground">
+          {strayMarksWords(network)}
+          {' · '}
+          <QuietLink
+            onClick={() => {
+              saver.change({ versions: { ...saver.snapshot().versions, [network]: withoutMarks(text) } });
+              focusWords.current = true;
+              setTab(network);
+            }}
+          >
+            {withoutMarksLabel(network)}
+          </QuietLink>
+        </p>
+      ))}
       {/* A network that takes fewer images posts the first ones: said once, with the way to choose others. */}
       {activeTab === 'shared'
         ? postsFirst(networks, words).map((one) => (
@@ -1344,7 +1412,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
     <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
-      <TabsList aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
@@ -1638,7 +1706,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             if (takesFiles) images.add(Array.from(event.dataTransfer.files));
           }}
           onPasteCapture={(event) => {
-            const files = Array.from(event.clipboardData.files).filter(isImageFile);
+            const files = Array.from(event.clipboardData.files).filter((file) => isImageFile(file, social.videos));
             if (!takesFiles || files.length === 0) return;
             event.preventDefault();
             event.stopPropagation();
@@ -1647,7 +1715,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         >
           {dropping !== null ? (
             <p aria-hidden="true" className="pointer-events-none sticky top-2 z-10 mx-auto -mb-7 w-fit rounded-full bg-foreground px-3 py-1 text-xs font-medium text-card">
-              {dropWords(dropping)}
+              {dropWords(dropping, social.videos)}
             </p>
           ) : null}
           {/* One comfortable column of writing (680 px, decided 25 Nov), whatever the window: lines stay readable
@@ -1797,6 +1865,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 {wordsField}
                 {strip}
                 {stripNote}
+                {activeTab === 'youtube' ? (
+                  <YoutubeFields
+                    details={networkDetails.youtube ?? {}}
+                    video={imagesOn('youtube', { media, mediaChoices }).find((one) => one.kind === 'video')}
+                    onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
+                  />
+                ) : null}
               </TabsContent>
             </Tabs>
           ) : (
@@ -1815,7 +1890,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             <input
               ref={fileInput}
               type="file"
-              accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,.avif"
+              accept={`image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,.avif${social.videos ? ',video/mp4,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm' : ''}`}
               multiple
               hidden
               tabIndex={-1}

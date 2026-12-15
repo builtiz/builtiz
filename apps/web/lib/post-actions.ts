@@ -1,7 +1,7 @@
 'use client';
 
 import { RULES } from '@builtiz/connectors/rules';
-import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type Post, type PostSummary } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
@@ -460,10 +460,10 @@ export async function takeAccountOff(
  * Copy to a new draft: words the post did not take become a draft of their own, so they can still be posted.
  * Bound to the account the open draft belongs to. Answers the new draft's id, or null when it was not made.
  */
-export async function copyToNewDraft(words: { title: string; text: string; versions?: DraftVersions; media?: readonly AttachedMedia[]; mediaChoices?: MediaChoices }, owner: string | null): Promise<string | null> {
+export async function copyToNewDraft(words: { title: string; text: string; versions?: DraftVersions; media?: readonly AttachedMedia[]; mediaChoices?: MediaChoices; networkDetails?: NetworkDetails }, owner: string | null): Promise<string | null> {
   const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
-    save: (id: string, change: { title: string; text: string; versions?: DraftVersions; media?: MediaSave; mediaChoices?: MediaChoices; revision: number }) => saveDraft(id, change, owner),
+    save: (id: string, change: { title: string; text: string; versions?: DraftVersions; media?: MediaSave; mediaChoices?: MediaChoices; networkDetails?: NetworkDetails; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) => saveDraft(id, change, owner),
   });
   try {
     const { draft, existed } = await api.create({ id: newId(), title: words.title, text: words.text });
@@ -472,8 +472,10 @@ export async function copyToNewDraft(words: { title: string; text: string; versi
     // So are its images, with their descriptions and what each network takes.
     const media = words.media && words.media.length > 0 ? words.media.map(({ id, description }) => ({ id, description })) : null;
     const choices = media && words.mediaChoices && Object.keys(words.mediaChoices).length > 0 ? words.mediaChoices : null;
-    if (!existed && (versions || media)) {
-      await api.save(draft.id, { title: draft.title, text: draft.text, ...(versions ? { versions } : {}), ...(media ? { media } : {}), ...(choices ? { mediaChoices: choices } : {}), revision: draft.revision });
+    // And a network's details (YouTube's title and the rest).
+    const details = words.networkDetails && Object.keys(words.networkDetails).length > 0 ? words.networkDetails : null;
+    if (!existed && (versions || media || details)) {
+      await api.save(draft.id, { title: draft.title, text: draft.text, ...(versions ? { versions } : {}), ...(media ? { media } : {}), ...(choices ? { mediaChoices: choices } : {}), ...(details ? { networkDetails: details } : {}), revision: draft.revision });
     }
     if (existed) loadDrafts(true);
     else draftCreated();

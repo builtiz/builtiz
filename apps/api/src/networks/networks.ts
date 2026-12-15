@@ -5,6 +5,9 @@ import { readBilling } from '../billing/plans.js';
 import { readTokenKeys } from './secrets.js';
 import type { Networks } from './social-accounts.js';
 
+/** Bluesky's public people search, for the editor's list after @: no sign-in, the same answer for everyone. */
+export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.actor.searchActorsTypeahead';
+
 /**
  * Builds what the API and the worker need to reach the networks, from the environment.
  *
@@ -26,7 +29,19 @@ import type { Networks } from './social-accounts.js';
  * TELEGRAM_OFFERED: "on" offers Telegram (each person brings their own bot, so it needs no app values of ours). Off
  * by default in code (decided 8 Dec 2026; the hosted copy has it on since its live check passed): off, Connect is not offered, while a Telegram account
  * already connected keeps posting and can still be reconnected.
- * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
+ * TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET: Builtiz's TikTok app (Login Kit and the Content Posting API). With both set,
+ * TIKTOK_OFFERED and TIKTOK_ACCOUNTS gate it as below (unset is off: TikTok's app review is pending); a TikTok account
+ * already connected keeps posting and can be reconnected (`reconnectable`). TIKTOK_AUDITED "on" once TikTok's audit
+ * passes: the account's own choices of who can see a post are offered; until then only "Only you", and only from a
+ * private account.
+ * THREADS_OFFERED, THREADS_ACCOUNTS (and YOUTUBE_*, TIKTOK_*): a gate per account for a network whose own review is still running (decided 14 Dec
+ * 2026; Instagram joins `GATED_NETWORKS` when built). `on`: offered to every account.
+ * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). `off`: not
+ * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for YouTube and every network added later unset is off.
+ * Only connecting is gated: an account already connected keeps posting and can be reconnected, listed or not.
+ * VIDEO_OFFERED: "on" lets people add videos, on every network that takes them (the video base, 14 Dec 2026). Off by
+ * default in code: uploads take images only, and a video already kept stays where it is.
+ * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL, YOUTUBE_DEV_URL, TIKTOK_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
  * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
  * so the connect by address can be tried by hand before Mastodon is built (`pnpm --filter @builtiz/api run
@@ -42,7 +57,31 @@ export function onThisMachine(url: string): boolean {
   }
 }
 
-const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
+/** Networks that can be offered to listed accounts only while their own review runs (`<NETWORK>_OFFERED=accounts`). */
+export const GATED_NETWORKS = ['threads', 'youtube', 'tiktok'] as const satisfies readonly Network[];
+type GatedNetwork = (typeof GATED_NETWORKS)[number];
+/** What `<NETWORK>_OFFERED` means when unset: Threads was offered to all before the gate, so it stays so; a network added later is off. */
+const UNSET_MEANS: Record<GatedNetwork, 'on' | 'off'> = { threads: 'on', youtube: 'off', tiktok: 'off' };
+
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A gated network's switch: offered to all, to the listed accounts, or to none. Throws a sentence for a list that
+ * names no account or holds something that is not an account id, so a mistyped value stops the start.
+ */
+export function readGate(env: Record<string, string | undefined>, network: GatedNetwork): 'on' | 'off' | string[] {
+  const name = network.toUpperCase();
+  const switched = env[`${name}_OFFERED`]?.trim().toLowerCase() || UNSET_MEANS[network];
+  if (switched === 'on' || switched === 'off') return switched;
+  // A mistyped switch would quietly take the network away from everyone: it stops the start instead.
+  if (switched !== 'accounts') throw new Error(`${name}_OFFERED is on, off or accounts. "${switched}" is none of them.`);
+  const ids = (env[`${name}_ACCOUNTS`] ?? '').split(',').map((part) => part.trim().toLowerCase()).filter(Boolean);
+  if (ids.length === 0) throw new Error(`${name}_ACCOUNTS is empty. List the account ids it is offered to, separated by commas, or set ${name}_OFFERED to on or off.`);
+  for (const id of ids) if (!ACCOUNT_ID.test(id)) throw new Error(`${name}_ACCOUNTS holds account ids, separated by commas. "${id}" is not one.`);
+  return ids;
+}
+
+const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'YOUTUBE_DEV_URL', 'TELEGRAM_DEV_URL', 'TIKTOK_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
 
 /**
  * `createNetworks` for the API and the worker. The made-up address network lives with the test stand-ins, so it is
@@ -69,6 +108,8 @@ export function createNetworks(env: Record<string, string | undefined> = process
   const x = { clientId: value('X_POSTING_CLIENT_ID'), clientSecret: value('X_POSTING_CLIENT_SECRET') };
   const threads = { appId: value('THREADS_APP_ID'), appSecret: value('THREADS_APP_SECRET') };
   const discord = { clientId: value('DISCORD_POSTING_CLIENT_ID'), clientSecret: value('DISCORD_POSTING_CLIENT_SECRET') };
+  const youtube = { clientId: value('YOUTUBE_CLIENT_ID'), clientSecret: value('YOUTUBE_CLIENT_SECRET') };
+  const tiktok = { clientKey: value('TIKTOK_CLIENT_KEY'), clientSecret: value('TIKTOK_CLIENT_SECRET'), audited: value('TIKTOK_AUDITED') === 'on' };
   const all = connectors({
     ...(dev.BLUESKY_DEV_URL ? { bluesky: { handleLookupUrl: dev.BLUESKY_DEV_URL, plcUrl: `${dev.BLUESKY_DEV_URL}/plc` } } : {}),
     linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
@@ -82,6 +123,8 @@ export function createNetworks(env: Record<string, string | undefined> = process
     // Each person brings their own bot, so Telegram needs no app values of Builtiz's.
     telegram: dev.TELEGRAM_DEV_URL ? { apiUrl: dev.TELEGRAM_DEV_URL } : {},
     discord: { ...discord, ...(dev.DISCORD_DEV_URL ? { authUrl: dev.DISCORD_DEV_URL, apiUrl: dev.DISCORD_DEV_URL } : {}) },
+    youtube: { ...youtube, ...(dev.YOUTUBE_DEV_URL ? { authUrl: dev.YOUTUBE_DEV_URL, tokenUrl: dev.YOUTUBE_DEV_URL, apiUrl: dev.YOUTUBE_DEV_URL } : {}) },
+    tiktok: { ...tiktok, ...(dev.TIKTOK_DEV_URL ? { authUrl: dev.TIKTOK_DEV_URL, apiUrl: dev.TIKTOK_DEV_URL } : {}) },
   });
   if (dev.ADDRESS_NETWORK_DEMO_URL) {
     if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
@@ -96,18 +139,42 @@ export function createNetworks(env: Record<string, string | undefined> = process
     threads: Boolean(threads.appId && threads.appSecret),
     telegram: value('TELEGRAM_OFFERED') === 'on',
     discord: Boolean(discord.clientId && discord.clientSecret) && value('DISCORD_OFFERED') === 'on',
+    // Gated (YOUTUBE_OFFERED, off when unset): off until the founder's Google steps and live check, then his own accounts.
+    youtube: Boolean(youtube.clientId && youtube.clientSecret),
+    // Its gate (TIKTOK_OFFERED, TIKTOK_ACCOUNTS) decides who may connect it.
+    tiktok: Boolean(tiktok.clientKey && tiktok.clientSecret),
   };
+  // A gated network with its app values: offered to all, to the listed accounts only, or to none.
+  const gates = Object.fromEntries(GATED_NETWORKS.map((network) => [network, readGate(env, network)])) as Record<GatedNetwork, 'on' | 'off' | string[]>;
+  const gateOf = (network: Network) => ((GATED_NETWORKS as readonly Network[]).includes(network) ? gates[network as GatedNetwork] : 'on');
   // A network whose connector is not built yet is never offered, whatever the environment holds.
-  const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);
-  // Not offered, but with its app values: an account already here can still be reconnected (Discord before its live check).
-  const reconnectable = NETWORKS.filter((network) => network === 'discord' && !offered.includes(network) && Boolean(discord.clientId && discord.clientSecret) && !all[network].notBuilt);
+  const usable = (network: Network) => configured[network] && !all[network].notBuilt;
+  const offered = NETWORKS.filter((network) => usable(network) && gateOf(network) === 'on');
+  const offeredOnlyTo: Partial<Record<Network, string[]>> = {};
+  for (const network of NETWORKS) {
+    const gate = gateOf(network);
+    if (usable(network) && Array.isArray(gate)) offeredOnlyTo[network] = gate;
+  }
+  // Not offered to everyone, but with its app values: an account already here can still be reconnected (Discord before
+  // its live check; a gated network, by any account, listed or not).
+  const reconnectable = NETWORKS.filter(
+    (network) =>
+      !offered.includes(network) &&
+      !all[network].notBuilt &&
+      (network === 'discord' ? Boolean(discord.clientId && discord.clientSecret) : (GATED_NETWORKS as readonly Network[]).includes(network) && configured[network]),
+  );
   return {
     billing: readBilling(env),
     keys: readTokenKeys(env.TOKEN_KEYS),
     offered,
+    offeredOnlyTo,
     reconnectable,
+    // Until TikTok approves Builtiz (TIKTOK_AUDITED), it posts only from a private account and only for the person.
+    privateOnly: configured.tiktok && !tiktok.audited && !all.tiktok.notBuilt ? ['tiktok'] : [],
     connectors: all,
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
     localServers: anyDev,
+    video: value('VIDEO_OFFERED') === 'on',
+    blueskySearchUrl: dev.BLUESKY_DEV_URL ? `${dev.BLUESKY_DEV_URL}/xrpc/app.bsky.actor.searchActorsTypeahead` : BLUESKY_SEARCH_URL,
   };
 }

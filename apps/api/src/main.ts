@@ -1,6 +1,7 @@
 import { analyticsFromEnv, analyticsOn, deleterFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
+import { mediaHostFromEnv } from './media/media-host.js';
 import { createApp } from './app.module.js';
 import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
@@ -45,8 +46,10 @@ async function main(): Promise<void> {
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.
   const deleter = deleterFromEnv(process.env);
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
+  // The media address's host (media/media-host.ts): set only where a network fetches files from this API.
+  const mediaHost = mediaHostFromEnv(process.env.MEDIA_HOST);
   const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
-  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(storage ? { storage } : {}) });
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

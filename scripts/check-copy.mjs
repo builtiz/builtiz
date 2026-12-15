@@ -118,7 +118,12 @@ const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
  * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only
  * sign-in (11 Dec 2026). A printed line (`prints`) is read as quoted, as the page draws it as the terminal's words.
  */
-const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope'];
+const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope', 'Submit'];
+/**
+ * Assistants' names that hold a word the list bars ("Bot", kept for Telegram), read as a name on the assistant pages and
+ * in Settings' steps (14 Dec 2026): xAI's agent is called "Grok Bot". The word alone is still barred there.
+ */
+const ASSISTANT_NAMES = ['Grok Bot'];
 /**
  * A network's own words for its places, allowed only in a sentence that names the network (decided 8 Dec 2026,
  * "Allow, scoped"): a Discord channel and its server, and a Mastodon server (Mastodon's own word, and the free tool's
@@ -149,7 +154,7 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = ['Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.'];
+const SETTINGS_STEP_LABELS = ['Add custom connector', 'Add a custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Submit', 'grok.com/connectors', 'New Connector'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
@@ -169,7 +174,8 @@ function checkText(at, key, raw) {
   // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
   const labels = key === 'settings.assistants.steps' ? SETTINGS_STEP_LABELS : key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
   const quoted = (left, list) => list.reduce((rest, label) => rest.split(`"${label}"`).join('""'), left);
-  const pages = quoted(text, labels);
+  const named = key === 'settings.assistants.steps' || key.startsWith('site.assistants.') ? ASSISTANT_NAMES.reduce((rest, name) => rest.split(name).join('Name'), text) : text;
+  const pages = quoted(named, labels);
   // In a sentence that names a network with words of its own for its places, those words and its quoted labels are its own.
   const ours = pages
     .split(/(?<=[.?!])\s+/)

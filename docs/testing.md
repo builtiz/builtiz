@@ -1,6 +1,6 @@
 # Testing and regressions
 
-As of 13 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
+As of 14 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
 
 `dev` is live: a merge deploys to app.builtiz.com and builtiz.com within minutes. So a regression found after a merge is already in front of people. The layers below catch it at the cheapest point.
 
@@ -9,7 +9,7 @@ As of 13 Dec 2026. How Builtiz keeps what works working while many sessions merg
 | Layer | When | What it catches | Where |
 |---|---|---|---|
 | Checks before push | Every push, in the session | Type errors, build breaks, a failing test, words that break `docs/ui-copy.md`, a public-page picture older than its sources | `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures` |
-| CI on the pull request | Every push to a pull request | The same, on a clean machine with real Postgres; browser tests on a production build; the founder's name; secrets in history; the Docker image | `.github/workflows/ci.yml`: jobs `check`, `e2e`, `names`, `secrets`, `image` |
+| CI on the pull request | Every push to a pull request | The same, on a clean machine with real Postgres; browser tests on a production build; the founder's name; secrets in history; the Docker image | `.github/workflows/ci.yml`: jobs `check`, `api-tests` (the API's tests in four parts at once, each on its own machine and database, split by each file's measured time in `apps/api/test/durations.json`; when one part runs much longer than the others, run `node scripts/api-test-durations.mjs <run id>` and commit the file), `e2e`, `names`, `secrets`, `image`. A pull request that changes only `.md` files skips `api-tests`, `e2e` and `image` (`changes` decides from the pull request's file list, old names of renamed files included; a push to `dev`, or any failure in `changes`, runs everything) |
 | Independent review | Once per pull request, before the founder is asked to merge | What the author's own checks missed | A fresh Fable reviewer that has not seen the author's reasoning; findings judged, not just applied (`docs/slice-recipe.md`, step 8) |
 | One merge at a time | Each merge | Two pull requests green alone, broken together | Rule 1 below |
 | After-deploy check | Each push to `dev` | A deploy that failed, did not happen, or runs the wrong commit; posting stopped after a deploy | Rule 2 below |
@@ -64,9 +64,11 @@ A test that fails now and then because of time or order is fixed, never retried.
 | Test | Where | Owner |
 |---|---|---|
 | "the one-off fill meets a post's row held for a moment: its settle is tried again at once, never left for a second run that would skip it" | `apps/api/test/billing-webhook.test.ts` | The billing session |
+| "when the search fails, no list shows and the keys stay the words'" (failed once on 14 Dec in CI run 49283314446, attempt 1: its wait for the search's answer ran past 60 s; the rerun passed) | `apps/e2e/tests/rich-words.spec.ts` | The composer session (names, tags, bold and italic, #167) |
 
-Fixed (13 Dec 2026), and what each taught:
+Fixed (13 and 14 Dec 2026), and what each taught:
 
+- "a post with two images goes out once; Threads fetched each…" (`apps/api/test/threads-images.test.ts`, 2 of 3 CI runs on 14 Dec): the connector makes a carousel's items at once, so the stand-in's fetches arrive in either order, and the test read the first as image 1. A test finds each of several things done at once by its name, never by its place in a list.
 - "answers the listed servers that have a limit…" (`apps/api/test/tools.test.ts`): the background read the call starts could save before the answer was read. A test that checks the state before a background step holds that step until it has looked.
 - "a send still at the network when the check held the post…" (`apps/api/test/restore-settle.test.ts`, 2 of 50 runs): a post made due at the database's "now" read as not yet due to the claim a moment later: `publish_at` keeps milliseconds and Postgres rounds, so half of all "now"s are stored up to half a millisecond ahead. A post a test claims at once is due a second ago.
 
