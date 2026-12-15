@@ -38,6 +38,8 @@ export interface NetworkProblem {
   by: number;
   /** For `counted`: the posts with links are used up, not the day's posts, so words without the link would go. */
   links?: boolean;
+  /** For `counted`: the posts with links are used up and this one has images, which count as a link: it goes without them (and without its link, with `links`). */
+  withImages?: boolean;
   /** `counted` by the person's plan, not by the account's own count: said in the plan's words. */
   plan?: boolean;
   /** True when the post will not go there (the count leaves it out). */
@@ -98,7 +100,7 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
     // The words fit and the images do not: the fixes are about the images.
     if (first.image) return { kind: 'images', image: first.image, by: first.image.kind === 'text_too_long' ? first.image.length - first.image.max : 0, leftOut: true, sentence, accounts };
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
+    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutImages ? { withImages: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -112,7 +114,7 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
   // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
-  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links ? 'No posts with links left' : 'No posts left'),
+  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'No posts with links left' : 'No posts left'),
   images: (problem) => imageTag(problem.image!),
 };
 
@@ -147,7 +149,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
   if (problem?.kind === 'images') return imageTag(problem.image!).toLowerCase();
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links || problem.withImages ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 
@@ -185,7 +187,11 @@ export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetwo
   if (!one.problem?.leftOut) return [];
   // A full day is fixed by another time, said in the sentence. Used-up link posts are fixed by words without the
   // link: with another network chosen, an X version drops it there alone.
-  if (one.problem.kind === 'counted') return one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
+  // Images count as a link on X: going without them fixes it, with the link gone too when it has one.
+  if (one.problem.kind === 'counted') {
+    const words: Fix[] = one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
+    return one.problem.withImages ? ['no_images', ...words] : words;
+  }
   if (one.problem.kind === 'images') {
     const fixes: Fix[] = imageFixesFor(one.problem.image!);
     // Words too long only with images (Telegram's caption): its own shorter words fix it too.

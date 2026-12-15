@@ -82,8 +82,12 @@ export type ImageHarness = {
       inCreate?: false;
       /** The next upload fails, and the network keeps nothing of it. */
       failNextUpload(): void;
-      /** The next create is refused because the network no longer has an upload it was given; it writes nothing. */
-      forgetUploads(): void;
+      /**
+       * The next create is refused because the network no longer has an upload it was given; it writes nothing. Left
+       * out where the network's answer for a gone upload is the same as for a file it refuses (X: "Your media IDs are
+       * invalid."): there the post fails rather than upload again every try, tested in the network's own file.
+       */
+      forgetUploads?(): void;
     }
   | {
       inCreate: true;
@@ -759,10 +763,13 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
 
     it('images: a create refused for an upload the network no longer has sends nothing; the next try uploads again and posts once', async (test) => {
       const account = await start();
-      // Files inside the create, or fetched by the network: no upload is kept, so none can be forgotten.
+      // Files inside the create, or fetched by the network: no upload is kept, so none can be forgotten. A network
+      // that cannot say an upload is gone (X) has no such case.
       if (inCreate() || byAddress()) return test.skip();
+      const forget = uploadsFirst().forgetUploads;
+      if (!forget) return test.skip();
       const post = await newImagePost(account, 2);
-      uploadsFirst().forgetUploads();
+      forget();
       expect(await publishPost(deps, post.id)).toBe('not_sent');
       expect(await row(post.id)).toMatchObject({ status: 'scheduled' });
       expect(harness.records(await row(post.id))).toBe(0);

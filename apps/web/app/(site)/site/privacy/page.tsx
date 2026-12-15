@@ -113,7 +113,7 @@ export default function PrivacyPage() {
                   <li>
                     Mastodon: your Mastodon address, display name, picture and account ID. Also the sign-in Mastodon gives Builtiz when you allow it
                     there. That sign-in lets Builtiz read those details and your posts, post as you and upload images. Builtiz reads only your
-                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. To let you connect, Builtiz
+                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post, with their descriptions. To let you connect, Builtiz
                     registers itself as an app on Mastodon. It does so once for each part after the last @, such as mastodon.social. It does so
                     again when it needs a new permission. It keeps that app's details, which name Builtiz, not you.
                   </li>
@@ -121,9 +121,9 @@ export default function PrivacyPage() {
                 {x ? (
                   <li>
                     X: your username, display name, picture and account ID. Also the sign-in X gives Builtiz when you allow it there.
-                    Builtiz uses that sign-in only to read those details, read your newest posts and post as you. It reads your newest posts
-                    only to check that a post it sent arrived. Builtiz renews the sign-in itself, so you stay connected. X's page also lists
-                    uploading media. Builtiz uploads none yet, and asks for this now so that adding images later needs no new sign-in.
+                    Builtiz uses that sign-in only to read those details, read your newest posts, post as you and upload images. It reads your
+                    newest posts only to check that a post it sent arrived. It uploads only the images you add to a post, with their
+                    descriptions. Builtiz renews the sign-in itself, so you stay connected.
                   </li>
                 ) : null}
                 {threads ? (

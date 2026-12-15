@@ -1,6 +1,6 @@
 import { PLANS } from '@builtiz/contracts';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, inTransaction, media, postMedia, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -159,10 +159,11 @@ describe('plans through the API and the worker', () => {
   }
 
   /** `n` posts of the person on a social account, each its own draft, at `at` (or spread back from it by `stepMs`). */
-  async function seed(person: TestPerson, socialAccountId: string, network: string, n: number, at: Date, values: { status?: 'scheduled' | 'posted' | 'on_hold' | 'failed' | 'canceled'; text?: (i: number) => string; stepMs?: number; problem?: string } = {}) {
+  async function seed(person: TestPerson, socialAccountId: string, network: string, n: number, at: Date, values: { status?: 'scheduled' | 'posted' | 'on_hold' | 'failed' | 'canceled'; text?: (i: number) => string; stepMs?: number; problem?: string; images?: number } = {}) {
+    const file = values.images ? await picture(person) : undefined;
     for (let i = 0; i < n; i += 1) {
       const [other] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
-      await handle.db.insert(posts).values({
+      const [made] = await handle.db.insert(posts).values({
         accountId: person.accountId,
         draftId: other!.id,
         text: values.text ? values.text(i) : `seeded ${i}`,
@@ -171,8 +172,15 @@ describe('plans through the API and the worker', () => {
         network,
         status: values.status ?? 'posted',
         ...(values.problem ? { problem: values.problem } : {}),
-      });
+      }).returning();
+      for (let position = 0; position < (values.images ?? 0); position += 1) await handle.db.insert(postMedia).values({ postId: made!.id, mediaId: file!, position });
     }
+  }
+
+  /** A stored image of the person, for posts that go with one (no bytes: the counts read only that it is there). */
+  async function picture(person: TestPerson) {
+    const [row] = await handle.db.insert(media).values({ accountId: person.accountId, contentType: 'image/png', bytes: 100, width: 10, height: 10, etag: 'e', storageKey: `images/${crypto.randomUUID()}`, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
+    return row!.id;
   }
 
   async function draft(person: TestPerson, text: string) {
@@ -447,6 +455,37 @@ describe('plans through the API and the worker', () => {
     expect(await publishPost(deps, link.id)).toBe('on_hold');
     expect(await publishPost(deps, plain.id)).toBe('posted');
     expect(stand.creates).toBe(1);
+  });
+
+  // Until X's price for a post with images is read, it counts as a post with a link (coordinator's call, 14 Dec).
+  it('at publish, X posts with images count among the plan\'s posts with links: a link post or an image post past them waits; words alone go', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, 'builder']]);
+    const x = await connectedX(maya);
+    const link = await dueOnX(maya, x.id, 'read https://builtiz.com');
+    const plain = await dueOnX(maya, x.id, 'no link here');
+    // 25 posts with an image and no link went this month: Builder's 25 posts with links.
+    await seed(maya, x.id, 'x', 25, link.publishAt, { images: 1 });
+    expect(await publishPost(deps, link.id)).toBe('on_hold');
+    expect(await publishPost(deps, plain.id)).toBe('posted');
+    // A post with an image and no link is held the same way: the claim counts its own image too.
+    const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();
+    const [pictured] = await handle.db.insert(posts).values({ accountId: maya.accountId, draftId: d!.id, text: 'a photo', publishAt: sql`now() - interval '5 seconds'`, socialAccountId: x.id, network: 'x', status: 'scheduled' }).returning();
+    const held = () => handle.db.transaction((tx) => deps.holdFor!(tx as never, pictured!));
+    expect(await held()).toBeUndefined();
+    await handle.db.insert(postMedia).values({ postId: pictured!.id, mediaId: await picture(maya), position: 0 });
+    expect(await held()).toBe('needs_plan');
+    expect(stand.creates).toBe(1);
+  });
+
+  it('after a plan change, the settle counts X posts with images among the posts with links: the link post past them waits', async () => {
+    const maya = await api.person();
+    await onPlans([[maya, 'builder']]);
+    const x = await account(maya, 'x', 'maya');
+    await seed(maya, x, 'x', 25, ahead(1, 9), { status: 'scheduled', images: 1, stepMs: 60_000 });
+    await seed(maya, x, 'x', 1, ahead(1, 10), { status: 'scheduled', text: () => 'later https://builtiz.com' });
+    expect(await settleAs(maya)).toEqual({ released: 0, held: 1 });
+    expect((await heldForPlan(maya)).length).toBe(1);
   });
 
   // Decided 11 Dec: the claim is the backstop for Free's 15 off X too, so no path (a reconnect sending posts held for

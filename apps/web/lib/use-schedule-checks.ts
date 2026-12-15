@@ -15,7 +15,7 @@ const ASK_AFTER_MS = 700;
  * account out; while only the words change it keeps the last answer, so the rail does not flicker as one types. A failed ask answers nothing: Schedule asks again itself, and says so if one is past
  * its limit.
  */
-export function useScheduleChecks(input: { draftId: string | null; places: ReadonlyArray<{ socialAccountId: string; text: string }>; publishAt: number; owner: string | null }): { answers: ReadonlyMap<string, PlaceCheck>; exactAt: number | null } {
+export function useScheduleChecks(input: { draftId: string | null; places: ReadonlyArray<{ socialAccountId: string; text: string; imageCount?: number }>; publishAt: number; owner: string | null }): { answers: ReadonlyMap<string, PlaceCheck>; exactAt: number | null } {
   const [heard, setHeard] = useState<{ scope: string; key: string; at: number; answers: ReadonlyMap<string, PlaceCheck> } | null>(null);
   const key = checkKey(input.draftId, input.places, input.publishAt);
   const scope = checkKey(input.draftId, input.places.map((place) => ({ socialAccountId: place.socialAccountId, text: '' })), input.publishAt);
