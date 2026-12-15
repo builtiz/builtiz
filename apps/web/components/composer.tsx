@@ -1207,7 +1207,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       solo={solo}
       extra={(network) =>
         previewImages(network).length > 0 ? (
-          <PreviewImages images={previewImages(network)} />
+          <PreviewImages images={previewImages(network)} fit={RULES[network].images?.fit?.ratio} />
         ) : (
           <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />
         )

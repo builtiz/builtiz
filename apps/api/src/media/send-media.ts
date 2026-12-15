@@ -1,4 +1,4 @@
-import type { ContentMedia, ContentVideo, ImageRules } from '@builtiz/connectors';
+import { barsFor, type ContentMedia, type ContentVideo, type ImageRules } from '@builtiz/connectors';
 import { media, postMedia, type Database } from '@builtiz/db';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
@@ -150,9 +150,7 @@ async function shrink(image: FittedImage, maxBytes: number, maxSide?: number, ra
       const { width, height } = sized.info;
       pipeline = sharp(sized.data, { raw: sized.info });
       if (outsideRatio(width, height, ratio)) {
-        const wide = width / height > ratio.max;
-        const across = wide ? 0 : Math.max(0, Math.ceil(height * ratio.min) - width);
-        const down = wide ? Math.max(0, Math.ceil(width / ratio.max) - height) : 0;
+        const { across, down } = barsFor(width, height, ratio);
         pipeline = pipeline.extend({ left: Math.floor(across / 2), right: Math.ceil(across / 2), top: Math.floor(down / 2), bottom: Math.ceil(down / 2), background: '#ffffff' });
       }
     }

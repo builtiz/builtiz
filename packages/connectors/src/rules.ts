@@ -64,6 +64,18 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
   },
 };
 
+/**
+ * The white bars, in pixels, that bring a picture into the shapes a network takes (`fit.ratio`, Instagram's 4:5 to
+ * 1.91:1): on the shorter sides only, so the longest side never grows, and rounded up so the result never lands past
+ * the edge. None when the picture is inside them. The send pads by it, and the composer's preview shows the same.
+ */
+export function barsFor(width: number, height: number, ratio: { min: number; max: number } | undefined): { across: number; down: number } {
+  if (!ratio || width <= 0 || height <= 0) return { across: 0, down: 0 };
+  if (width / height > ratio.max) return { across: 0, down: Math.max(0, Math.ceil(width / ratio.max) - height) };
+  if (width / height < ratio.min) return { across: Math.max(0, Math.ceil(height * ratio.min) - width), down: 0 };
+  return { across: 0, down: 0 };
+}
+
 export function isNetwork(value: unknown): value is Network {
   return typeof value === 'string' && (NETWORKS as readonly string[]).includes(value);
 }

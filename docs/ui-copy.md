@@ -442,6 +442,7 @@ Under the networks to connect, while TikTok has not approved Builtiz (the API's 
 | Back from Meta's page, no professional account shared (`no_professional_account`) | Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In Instagram's settings, choose "Account type and tools" to switch, then try again. |
 | Back from Meta's page, more than one account shared (`several_accounts`) | You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own. |
 | Back from Meta's page, every account shared is connected already (`already_connected`) | The Instagram account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page. |
+| Under the Instagram preview, when a picture gets white bars | Instagram takes pictures from 4:5 tall to 1.91:1 wide, so white bars fill the rest. |
 | Over 30 tags or 20 @names, before Schedule | Remove 1 tag to post this on Instagram. · Remove {3} tags to post this on Instagram. · Remove 1 @name to post this on Instagram. · Remove {2} @names to post this on Instagram. |
 | The same, on a social account left out | Instagram takes at most 30 tags, and this has {31}, so this will not post there. · Instagram takes at most 20 @names, and this has {21}, so this will not post there. |
 

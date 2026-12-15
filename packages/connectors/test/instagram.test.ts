@@ -8,6 +8,8 @@ import {
   HttpFailure,
   imageProblems,
   instagramConnector,
+  barsFor,
+  INSTAGRAM_RATIO,
   instagramTags,
   instagramNames,
   instagramScheduleCheck,
@@ -39,6 +41,19 @@ describe('Instagram rules', () => {
     expect(overLimit('instagram', 'a'.repeat(2200))).toBe(0);
     expect(overLimit('instagram', 'a'.repeat(2201))).toBe(1);
     expect(countText('instagram', 'café')).toBe(4);
+  });
+
+  it('white bars to the nearest shape Instagram takes, on the shorter sides only; none inside 4:5 to 1.91:1', () => {
+    expect(barsFor(1000, 1000, INSTAGRAM_RATIO)).toEqual({ across: 0, down: 0 });
+    expect(barsFor(1080, 1350, INSTAGRAM_RATIO)).toEqual({ across: 0, down: 0 });
+    // A tall phone screenshot: bars left and right, to 4:5.
+    expect(barsFor(1000, 2000, INSTAGRAM_RATIO)).toEqual({ across: 600, down: 0 });
+    // A wide banner: bars above and below, to 1.91:1, rounded up so it never lands past the edge.
+    expect(barsFor(3000, 1000, INSTAGRAM_RATIO)).toEqual({ across: 0, down: 571 });
+    expect(3000 / (1000 + 571)).toBeLessThanOrEqual(1.91);
+    // No shape rule, or no size known: no bars.
+    expect(barsFor(1000, 2000, undefined)).toEqual({ across: 0, down: 0 });
+    expect(barsFor(0, 0, INSTAGRAM_RATIO)).toEqual({ across: 0, down: 0 });
   });
 
   it('counts hashtags and @mentions as Instagram does: the same one twice is twice, an email is no mention', () => {
