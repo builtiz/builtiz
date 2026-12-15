@@ -65,13 +65,17 @@ test.describe("TikTok's tab and its declaration", () => {
     await expect(fields.getByText('Choose who can see it on TikTok.')).toBeVisible();
     writeFileSync(info.outputPath('tiktok-tab-words.txt'), (await fields.innerText()).trim());
 
-    await fields.getByLabel('Only you').check();
-    await expect(tab).not.toContainText("TikTok's choices need a look");
-    // Branded content can't be seen by you alone: with Only you it is greyed, and says why.
+    // Branded content can't be seen by you alone, and before the audit Only you is all there is: it is greyed from
+    // the start, with the reason, so it can never grey out the one choice of who can see it (review, 15 Dec).
     await fields.getByLabel(/Disclose this post/).check();
     await expect(fields.getByLabel(/Branded content/)).toBeDisabled();
+    await expect(fields.getByText("TikTok doesn't allow branded content that only you can see. Until TikTok approves Builtiz, only you can see its posts.")).toBeVisible();
+    await expect(fields.getByLabel('Only you')).toBeEnabled();
+    await fields.getByLabel('Only you').check();
+    await expect(tab).toContainText("TikTok's choices need a look");
     await expect(fields.getByText('Tick Your brand or Branded content to disclose this post.')).toBeVisible();
     await fields.getByLabel(/Your brand/).check();
+    await expect(tab).not.toContainText("TikTok's choices need a look");
     await fields.getByLabel(/Made with AI/).check();
     await page.screenshot({ path: info.outputPath('tiktok-tab-wide.png'), fullPage: true });
     await expect.poll(() => sql(`select details->>'visibility' from draft_network_details where draft_id = '${draft}' and network = 'tiktok'`), { timeout: 15_000 }).toBe('SELF_ONLY');

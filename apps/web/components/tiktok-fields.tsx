@@ -5,7 +5,7 @@ import { TIKTOK_PHOTO_TITLE_MAX, TIKTOK_VISIBILITIES, tiktokDetailsProblem, tikt
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { readAccountChoices, SocialAccountsProblem } from '../lib/social-accounts-api';
-import { joinChoices, sameTikTok, tiktokWhoLabel, withChoices } from '../lib/tiktok-tab';
+import { brandedLines, joinChoices, sameTikTok, tiktokWhoLabel, withChoices } from '../lib/tiktok-tab';
 import { privateOnlyNote } from '../lib/network-sign-in';
 import { QuietLink } from './network-rail-panels';
 
@@ -93,6 +93,7 @@ export function TikTokFields({
   if (!joined) return null;
 
   const offered = TIKTOK_VISIBILITIES.filter((one) => joined.visibilities.includes(one));
+  const branded = brandedLines(details, offered);
   const row = 'flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring rounded-md has-[:disabled]:cursor-not-allowed has-[:disabled]:text-muted-foreground';
   return (
     <div className="mt-5 flex flex-col gap-4 border-t pt-4" aria-label="TikTok details" role="group">
@@ -136,6 +137,7 @@ export function TikTokFields({
                 {tiktokWhoLabel(one)}
               </label>
             ))}
+            {branded.onlyYouNote ? <p className="text-xs text-muted-foreground">{branded.onlyYouNote}</p> : null}
           </div>
         )}
       </fieldset>
@@ -182,14 +184,15 @@ export function TikTokFields({
                 type="checkbox"
                 className="size-4 accent-foreground outline-none"
                 checked={details.discloseBranded === true}
-                disabled={details.visibility === 'SELF_ONLY'}
+                // Greyed only to tick: one ticked earlier can always be unticked.
+                disabled={branded.brandedOff && details.discloseBranded !== true}
                 onChange={(event) => set({ discloseBranded: event.target.checked })}
               />
               <span>
                 Branded content <span className="text-xs text-muted-foreground">· TikTok labels it Paid partnership</span>
               </span>
             </label>
-            {details.visibility === 'SELF_ONLY' ? <p className="text-xs text-muted-foreground">{"TikTok doesn't allow branded content that only you can see."}</p> : null}
+            {branded.brandedNote ? <p className="text-xs text-muted-foreground">{branded.brandedNote}</p> : null}
           </div>
         ) : null}
       </fieldset>

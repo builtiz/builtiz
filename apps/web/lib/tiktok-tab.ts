@@ -83,3 +83,16 @@ export function withoutTikTok(details: NetworkDetails): NetworkDetails {
   const { tiktok: _left, ...rest } = details;
   return rest;
 }
+
+/**
+ * Branded content and Only you can't go together on TikTok. Whichever is greyed says why, and how to undo it: before
+ * TikTok's audit only Only you is offered, so Branded content is greyed from the start, never left to block the one
+ * choice of who can see it.
+ */
+export function brandedLines(details: TikTokDraft, offered: readonly TikTokVisibility[]): { brandedOff: boolean; brandedNote: string | null; onlyYouNote: string | null } {
+  const onlyYouOffered = offered.length > 0 && offered.every((one) => one === 'SELF_ONLY');
+  const onlyYouNote = details.discloseBranded === true && offered.includes('SELF_ONLY') ? 'Untick Branded content to choose Only you.' : null;
+  if (onlyYouOffered) return { brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see. Until TikTok approves Builtiz, only you can see its posts.", onlyYouNote };
+  if (details.visibility === 'SELF_ONLY') return { brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see.", onlyYouNote };
+  return { brandedOff: false, brandedNote: null, onlyYouNote };
+}

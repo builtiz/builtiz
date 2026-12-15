@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountChoices } from '@builtiz/contracts';
-import { checkLine, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
+import { brandedLines, checkLine, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
 
 const account = (over: Partial<AccountChoices> = {}): AccountChoices => ({ nickname: 'Maya', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false, ...over });
 
@@ -54,5 +54,17 @@ describe("TikTok's tab", () => {
   it('leaves TikTok\'s choices out of a copy: they are made again for the post', () => {
     expect(withoutTikTok({ youtube: { videoTitle: 'A' }, tiktok: { visibility: 'SELF_ONLY' } })).toEqual({ youtube: { videoTitle: 'A' } });
     expect(withoutTikTok({ tiktok: { visibility: 'SELF_ONLY' } })).toEqual({});
+  });
+
+  it('never leaves Branded content and Only you blocking each other without a sentence (review, 15 Dec)', () => {
+    // Before the audit only Only you is offered: Branded content can never be posted, so it is greyed with the reason.
+    expect(brandedLines({}, ['SELF_ONLY'])).toEqual({ brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see. Until TikTok approves Builtiz, only you can see its posts.", onlyYouNote: null });
+    expect(brandedLines({ visibility: 'SELF_ONLY' }, ['SELF_ONLY']).brandedOff).toBe(true);
+    // A Branded content ticked earlier still says how to choose Only you.
+    expect(brandedLines({ discloseBranded: true }, ['SELF_ONLY']).onlyYouNote).toBe('Untick Branded content to choose Only you.');
+    // After the audit: Only you chosen greys Branded content with the reason; Branded content ticked says why Only you is greyed.
+    expect(brandedLines({ visibility: 'SELF_ONLY' }, ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'])).toEqual({ brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see.", onlyYouNote: null });
+    expect(brandedLines({ visibility: 'PUBLIC_TO_EVERYONE', discloseBranded: true }, ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'])).toEqual({ brandedOff: false, brandedNote: null, onlyYouNote: 'Untick Branded content to choose Only you.' });
+    expect(brandedLines({ visibility: 'PUBLIC_TO_EVERYONE' }, ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'])).toEqual({ brandedOff: false, brandedNote: null, onlyYouNote: null });
   });
 });

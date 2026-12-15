@@ -5,8 +5,9 @@ import { contextFor } from './server-apps.js';
 import { asNetworkAccount, freshSecrets, type Networks } from './social-accounts.js';
 
 /**
- * What one of the account's social accounts may choose for a post now, read from its network (TikTok's tab, and its
- * Schedule dialog again before the press). The sign-in is renewed only through `freshSecrets`, under the account's
+ * What one of the account's social accounts may choose for a post now, read from its network each time TikTok's tab
+ * opens. The Schedule dialog does not read it again: the connector checks the choices against TikTok's creator_info
+ * once more at posting (`tiktokChoiceProblem`), and holds the post if the account no longer allows them. The sign-in is renewed only through `freshSecrets`, under the account's
  * lock, as the publisher does: TikTok replaces its refresh token at each renewal. `not_found`: not this account's, or
  * a network with no choices of its own; `ended`: the network ended the sign-in; `unreachable`: anything else.
  */

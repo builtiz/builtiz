@@ -395,6 +395,19 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     expect(stand.creates).toHaveLength(0);
   });
 
+  it('before the audit, a stored visibility other than Only you sends nothing and holds the post, on a private account too (review, 15 Dec)', async () => {
+    const connection = await connect();
+    // A private account offers Followers and Friends in creator_info; before the audit Builtiz offers only Only you.
+    for (const visibility of ['FOLLOWER_OF_CREATOR', 'MUTUAL_FOLLOW_FRIENDS', 'PUBLIC_TO_EVERYONE']) {
+      expect(await send(connection, [photo(1)], { ...chosen, visibility })).toMatchObject({ kind: 'held', problem: 'network_choice_changed' });
+    }
+    expect(stand.creates).toHaveLength(0);
+    // The same post as Only you goes, once.
+    expect(await send(connection, [photo(1)], { ...chosen, visibility: 'SELF_ONLY' })).not.toMatchObject({ kind: 'held' });
+    expect(stand.creates).toHaveLength(1);
+    expect(stand.creates[0]!.body).toMatchObject({ post_info: { privacy_level: 'SELF_ONLY' } });
+  });
+
   it('sends nothing for words alone, a video with photos, or a file with no address', async () => {
     const connection = await connect();
     expect(await send(connection, [])).toMatchObject({ kind: 'rejected', problem: 'images_not_taken' });
