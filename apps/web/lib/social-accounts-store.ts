@@ -4,7 +4,8 @@ import type { PostSummary, SocialAccount, SocialNetwork } from '@builtiz/contrac
 import { useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
 import { whenPostsSeen } from './posts-seen';
-import { listSocialAccounts } from './social-accounts-api';
+import { usablePicture, whenPictureFails } from './account-picture';
+import { listSocialAccounts, readPictureAgain } from './social-accounts-api';
 
 /**
  * The one list of social accounts in the browser, for the Builtiz account signed in: the Social accounts
@@ -88,6 +89,7 @@ export function loadSocialAccounts(quiet = false): void {
       // An answer for an account that is no longer the one signed in here is not theirs to see.
       if (mine !== asked || currentAccount() !== owner) return;
       set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, images: answer.images === true, videos: answer.videos === true, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted, privateOnly: answer.privateOnly ?? [] });
+      askAboutPictures();
     },
     () => {
       if (mine !== asked || currentAccount() !== owner) return;
@@ -150,6 +152,7 @@ export function testNetworkPostsMoved(): void {
 export function resetSocialAccountsStore(): void {
   asked += 1;
   askedAbout.clear();
+  picturesWaiting.clear();
   state = start();
   for (const listener of listeners) listener();
 }
@@ -158,6 +161,38 @@ export function resetSocialAccountsStore(): void {
 whenPostsSeen((posts) => {
   if (state.status !== 'ready' || state.owner !== currentAccount()) return;
   if (needsReading(state.accounts, posts, askedAbout)) loadSocialAccounts(true);
+});
+
+/**
+ * Pictures that did not load here, as shown (`usablePicture`), not yet matched to an account of this list: one that
+ * failed before the list was read is asked about once it is.
+ */
+const picturesWaiting = new Set<string>();
+
+/**
+ * A social account's picture did not load here: its network is asked for the one it shows now, and the row shows that
+ * at once. Only an address one of this list's accounts has is asked about (never a page's sample picture), and it is
+ * sent as saved, since the picture shown is that address read as a URL.
+ */
+function askAboutPictures(): void {
+  if (state.status !== 'ready' || state.owner !== currentAccount()) return;
+  for (const address of picturesWaiting) {
+    const account = state.accounts.find((one) => one.avatarUrl !== null && usablePicture(one.avatarUrl) === address);
+    if (!account?.avatarUrl) continue;
+    picturesWaiting.delete(address);
+    const saved = account.avatarUrl;
+    readPictureAgain(saved).then(
+      ({ socialAccount: read }) => {
+        if (read && read.avatarUrl !== saved) changedHere((now) => ({ ...now, accounts: now.accounts.map((one) => (one.id === read.id ? { ...one, avatarUrl: read.avatarUrl } : one)) }));
+      },
+      // Nothing to tell: the network's mark stays, as it was.
+      () => undefined,
+    );
+  }
+}
+whenPictureFails((address) => {
+  picturesWaiting.add(address);
+  askAboutPictures();
 });
 
 function subscribe(listener: () => void): () => void {

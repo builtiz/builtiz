@@ -15,6 +15,7 @@ import {
   type Renewal,
   type Secrets,
 } from '../contract.js';
+import { pictureOf } from '../picture.js';
 import { overLimit } from '../rules.js';
 import { THREADS_LINK_MAX, THREADS_RULES, threadsLinks } from './rules.js';
 
@@ -335,7 +336,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (!isThreadsId(person.id)) throw new ConnectRefused('network_unreachable', 'the profile named no person');
       const username = typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username) ? person.username : '';
       const name = typeof person.name === 'string' ? Array.from(person.name.trim()).slice(0, 100).join('') : '';
-      const picture = typeof person.threads_profile_picture_url === 'string' && person.threads_profile_picture_url.startsWith('https://') && person.threads_profile_picture_url.length <= 2_000 ? person.threads_profile_picture_url : null;
+      const picture = pictureOf(person.threads_profile_picture_url);
       const now = ctx.now().getTime();
       return {
         account: { networkAccountId: person.id, handle: username, name, serverUrl: '', avatarUrl: picture },
@@ -411,6 +412,17 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const limited = answer.status === 429 || code === 4 || code === 17 || code === 32 || code === 613;
       if (limited || answer.status >= 500 || code === 1 || code === 2) throw new RenewalDeferred(`renewal ${detail(answer)}`);
       throw new Error(`renewal ${detail(answer)}`);
+    },
+
+    async readPicture(ctx) {
+      const who = await ctx.http.request({
+        method: 'GET',
+        url: api('/v1.0/me', { fields: 'id,threads_profile_picture_url', access_token: ctx.secrets.accessToken ?? '' }),
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 100_000,
+      });
+      if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
+      return pictureOf(json(who).threads_profile_picture_url);
     },
 
     // Threads documents no call to end a sign-in. Disconnect deletes Builtiz's copy; the person can remove Builtiz on

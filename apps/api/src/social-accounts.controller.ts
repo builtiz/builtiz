@@ -1,6 +1,6 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
@@ -10,6 +10,7 @@ import { currentAccount } from './account.js';
 import { outageOver, reportOutage } from './error-reports.js';
 import { callLimitsOf } from './call-limit.js';
 import { readAccountChoices } from './networks/account-choices.js';
+import { readPictureAgain } from './networks/account-pictures.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
@@ -178,6 +179,20 @@ export class SocialAccountsController {
       if (error instanceof ConnectorRefused) throw new BadRequestException(refusedAnswer(error.problem, 'telegram', error.retryAfterSeconds));
       throw error;
     }
+  }
+
+  /**
+   * A social account's picture at `avatarUrl` did not load in the person's browser: read it again from the network
+   * (lib/account-picture.ts sends this once per address). Safe twice: an address no longer saved reads nothing.
+   */
+  @Post('picture')
+  @HttpCode(200)
+  async pictureFailed(@Req() request: object, @Body() body: unknown): Promise<PictureRead> {
+    const raw = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).avatarUrl : undefined;
+    if (typeof raw !== 'string' || raw === '' || raw.length > 2048 || raw.includes('\u0000')) {
+      throw new BadRequestException({ message: "That isn't a picture's address. Nothing was changed. Send `avatarUrl` as the address of the picture that did not load." });
+    }
+    return { socialAccount: await readPictureAgain(this.db, this.networks, currentAccount(request), raw) };
   }
 
   /**

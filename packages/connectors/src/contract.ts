@@ -686,6 +686,13 @@ export interface Connector {
    * Answers the new secrets, or a `Renewal` when the renewal also tells when the sign-in now ends.
    */
   refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets | Renewal>;
+  /**
+   * The picture the account shows on the network now, read with its sign-in: an https address, or null when it shows
+   * none. Read again when the saved address stopped loading in a person's browser: Meta's and TikTok's addresses are
+   * signed and stop working within days, LinkedIn's within weeks, and Bluesky's and Mastodon's change when the person
+   * changes their picture. Reads only. Throws when the network could not be asked or refused: the saved one then stays.
+   */
+  readPicture?(ctx: CallContext): Promise<string | null>;
   /** Ends the sign-in at the network, where the network allows. */
   signOut(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<void>;
   /**

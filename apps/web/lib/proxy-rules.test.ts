@@ -131,6 +131,8 @@ describe('what the proxy passes on', () => {
     expect(planCall(call('POST', 'social-accounts/telegram'))).toEqual({ kind: 'forward', path: '/api/social-accounts/telegram', hasBody: true, search: 'none' });
     // Telegram's form lists the chats its bot was added to; no other network has this address.
     expect(planCall(call('POST', 'social-accounts/telegram/chats'))).toEqual({ kind: 'forward', path: '/api/social-accounts/telegram/chats', hasBody: true, search: 'none' });
+    // A picture that did not load: read again from its network.
+    expect(planCall(call('POST', 'social-accounts/picture'))).toEqual({ kind: 'forward', path: '/api/social-accounts/picture', hasBody: true, search: 'none' });
     expect(planCall(call('DELETE', `social-accounts/${ID}`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}`, hasBody: false, search: 'none' });
     expect(planCall(call('POST', `social-accounts/${ID}/test-network-posts`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}/test-network-posts`, hasBody: true, search: 'none' });
     // TikTok's tab reads the account's choices; nothing else goes there.
@@ -143,6 +145,8 @@ describe('what the proxy passes on', () => {
       ['DELETE', 'social-accounts/bluesky'],
       ['POST', 'social-accounts/bluesky/more'],
       ['GET', 'social-accounts/telegram/chats'],
+      ['GET', 'social-accounts/picture'],
+      ['POST', 'social-accounts/picture/again'],
       ['POST', 'social-accounts/bluesky/chats'],
       ['POST', 'social-accounts/telegram/more'],
       ['POST', 'social-accounts/x'],

@@ -11,6 +11,7 @@ import {
 } from '../contract.js';
 import { findMarks } from '../bluesky/text.js';
 import { buildLinkPreview } from '../link-preview.js';
+import { pictureOf } from '../picture.js';
 import { overLimit, RULES } from '../rules.js';
 import { toLittleText } from './text.js';
 
@@ -157,7 +158,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
       const id = person.sub;
       if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw new ConnectRefused('network_unreachable', 'userinfo named no person');
       const name = typeof person.name === 'string' ? Array.from(person.name.trim()).slice(0, 100).join('') : '';
-      const picture = typeof person.picture === 'string' && person.picture.startsWith('https://') && person.picture.length <= 2_000 ? person.picture : null;
+      const picture = pictureOf(person.picture);
       return {
         // LinkedIn gives a self-serve app no @name for a person: their name stands for them.
         account: { networkAccountId: id, handle: '', name, serverUrl: '', avatarUrl: picture },
@@ -171,6 +172,12 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
 
     async refresh() {
       throw new SignInEnded('needs_reconnecting', 'LinkedIn gives no way to renew a sign-in: the person signs in again');
+    },
+
+    async readPicture(ctx) {
+      const who = await ctx.http.request({ method: 'GET', url: api('/v2/userinfo'), headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ''}` }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+      if (who.status !== 200) throw new Error(`userinfo ${detail(who)}`);
+      return pictureOf(body(who).picture);
     },
 
     // LinkedIn offers a self-serve app no call to end a person's sign-in. Disconnect deletes Builtiz's copy;

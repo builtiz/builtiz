@@ -17,6 +17,7 @@ import {
   type ScheduleInput,
   type Secrets,
 } from '../contract.js';
+import { pictureOf } from '../picture.js';
 import { overLimit, tagsOver } from '../rules.js';
 import { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RULES, INSTAGRAM_VIDEO } from './rules.js';
 
@@ -380,7 +381,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
       const person = json(who);
       const username = typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username) ? person.username : typeof pick.username === 'string' ? (pick.username as string) : '';
       const name = typeof person.name === 'string' ? Array.from(person.name.trim()).slice(0, 100).join('') : '';
-      const picture = typeof person.profile_picture_url === 'string' && person.profile_picture_url.startsWith('https://') && person.profile_picture_url.length <= 2_000 ? person.profile_picture_url : null;
+      const picture = pictureOf(person.profile_picture_url);
       const now = ctx.now().getTime();
       return {
         account: { networkAccountId: igId, handle: username, name, serverUrl: '', avatarUrl: picture },
@@ -396,6 +397,12 @@ export function instagramConnector(config: InstagramConfig): Connector {
       const expiresAt = Number(secrets.expiresAt);
       if (Number.isFinite(expiresAt) && expiresAt <= ctx.now().getTime()) throw new SignInEnded('needs_reconnecting', 'the Instagram sign-in reached its end');
       return secrets;
+    },
+
+    async readPicture(ctx) {
+      const who = await ctx.http.request({ method: 'GET', url: api(`/${userOf(ctx)}`, { fields: 'id,profile_picture_url', access_token: tokenOf(ctx) }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+      if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
+      return pictureOf(json(who).profile_picture_url);
     },
 
     // Meta documents no call that ends this sign-in for the app. Disconnect deletes Builtiz's copy; the person removes

@@ -215,6 +215,8 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     }
     // The list: one read, with no part of the address passed on.
     if (first === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    // A picture that did not load here: read again from its network.
+    if (first === 'picture') return method === 'POST' && action === undefined ? { kind: 'forward', path: '/api/social-accounts/picture', hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     // A network's own sign-in page: Connect starts there (a call of this app's pages), and the network sends the
     // browser back to the return, a page load from that network's site. The return changes nothing without the
     // one-time start this person made, so it is passed on as a load from another site, like the sign-in's own.
