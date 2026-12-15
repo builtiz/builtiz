@@ -4,7 +4,7 @@ As of 13 Dec 2026. Five questions, asked once. Already decided and not asked aga
 
 ## 1. A verified business for Meta
 
-**Open:** not needed until Instagram and Threads open to others (13 Dec).
+**Answered 14 Dec** (Register 14 Dec, networks 6).
 
 **Why it needs you:** only you can decide on a business and verify it with Meta.
 
