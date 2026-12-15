@@ -145,7 +145,7 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
     if (plan.disabled) {
       if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
       const first = chosen[0]!;
-      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? 'Write something first.'} ${NOTHING_SCHEDULED}` };
+      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.description ?? 'Write something first.'} ${NOTHING_SCHEDULED}` };
     }
     if (plan.testNetwork) {
       const words = refuseText(draft.text, 'test');

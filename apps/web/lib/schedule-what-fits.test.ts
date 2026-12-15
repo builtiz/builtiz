@@ -206,6 +206,16 @@ describe('Schedule sends only what fits', () => {
     expect(calls.map((call) => (call as { consent?: unknown }).consent)).toEqual([['tiktok'], undefined]);
   });
 
+  it("leaves TikTok out until who can see it is chosen: the others go, and TikTok alone answers TikTok's reason", async () => {
+    const TT: TargetAccount = { id: 'tt', network: 'tiktok', handle: 'me', name: 'Me', state: 'connected' };
+    const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
+    const { deps, calls } = setUp();
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved', media: [photo], networkDetails: {} }, { saveState: 'saved', revision: 8 }), LATER, { chosen: [SKY, TT], connected: 2, consent: ['tiktok'] });
+    expect(calls).toEqual([{ draftId: 'd1', revision: 8, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky'], consent: ['tiktok'] }]);
+    expect(await scheduleWhatFits(deps, saver({ media: [photo], networkDetails: {} }), LATER, { chosen: [TT], connected: 1 })).toEqual({ ok: false, message: 'Choose who can see it on TikTok. Nothing was scheduled.' });
+    expect(calls).toHaveLength(1);
+  });
+
   it('sends nothing when nothing fits, in the API’s words', async () => {
     const { deps, calls } = setUp();
     expect(await scheduleWhatFits(deps, saver({ text: 'x'.repeat(320) }), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'Cut 20 characters to post this on Bluesky. Nothing was scheduled.' });

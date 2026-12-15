@@ -172,6 +172,18 @@ describe('a draft dropped on the Calendar', () => {
     expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });
   });
 
+  it('refuses a draft TikTok cannot take yet with TikTok\'s own reason, never "Write something first."', async () => {
+    const flush = async () => undefined;
+    const TT = { id: 'sa-9', network: 'tiktok' as const, handle: 'me', name: '', state: 'connected' as const };
+    const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
+    const withPhoto = draft({ media: [photo], networkDetails: {} } as Partial<Draft>);
+    expect(await readDroppedDraft(async () => withPhoto, flush, 'd2', () => ({ chosen: [TT], connected: 1 }))).toEqual({ ok: false, message: 'Choose who can see it on TikTok. Nothing was scheduled.' });
+    const noImage = draft({ media: [], networkDetails: {} } as Partial<Draft>);
+    const refused = await readDroppedDraft(async () => noImage, flush, 'd2', () => ({ chosen: [TT], connected: 1 }));
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? '' : refused.message).not.toContain('Write something first.');
+  });
+
   it('offers a draft that fits some of its networks, and names what is left out', async () => {
     const result = await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), async () => undefined, 'd2', () => ({ chosen: [SKY, LINKED], connected: 2 }));
     expect(result.ok).toBe(true);
