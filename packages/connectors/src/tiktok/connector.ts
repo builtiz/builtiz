@@ -17,6 +17,7 @@ import {
   type Renewal,
   type Secrets,
 } from '../contract.js';
+import { pictureOf } from '../picture.js';
 import { overLimit } from '../rules.js';
 import { isPublicAccount, readTikTokDetails, tiktokChoiceProblem, visibilitiesOffered, TIKTOK_VISIBILITIES, type TikTokCreator, type TikTokVisibility } from './details.js';
 import { TIKTOK_PHOTOS_MAX, TIKTOK_RULES, TIKTOK_VIDEO } from './rules.js';
@@ -161,7 +162,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     const data = object(json(answer).data);
     if (answer.status !== 200 || (codeOf(answer) !== 'ok' && codeOf(answer) !== '')) return { answer };
     const visibilities = (Array.isArray(data.privacy_level_options) ? data.privacy_level_options : []).filter((one): one is TikTokVisibility => (TIKTOK_VISIBILITIES as readonly unknown[]).includes(one));
-    const avatar = typeof data.creator_avatar_url === 'string' && data.creator_avatar_url.startsWith('https://') && data.creator_avatar_url.length <= 2_000 ? data.creator_avatar_url : null;
+    const avatar = pictureOf(data.creator_avatar_url);
     // Not said: the most any account may post, never 0 (which would hold every video).
     const seconds = typeof data.max_video_post_duration_sec === 'number' && data.max_video_post_duration_sec > 0 ? data.max_video_post_duration_sec : TIKTOK_VIDEO.maxDurationMs / 1000;
     return {
@@ -338,6 +339,12 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       const expiresAt = Number(secrets.expiresAt);
       if ((answer.status === 429 || answer.status >= 500) && Number.isFinite(expiresAt) && expiresAt > now) throw new RenewalDeferred(`renewal ${detail(answer)}`);
       throw new Error(`renewal ${detail(answer)}`);
+    },
+
+    async readPicture(ctx) {
+      const read = await creatorInfo(ctx, ctx.secrets);
+      if ('answer' in read) throw new Error(`creator info ${detail(read.answer)}`);
+      return read.creator.avatarUrl;
     },
 
     async signOut(_account, secrets, ctx) {

@@ -195,6 +195,14 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       return { accessJwt: session.accessJwt, refreshJwt: session.refreshJwt };
     },
 
+    async readPicture(ctx) {
+      const url = new URL(xrpc(ctx.account, 'app.bsky.actor.getProfile'));
+      url.searchParams.set('actor', ctx.account.networkAccountId);
+      const profile = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx.secrets.accessJwt), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+      if (profile.status !== 200) throw new Error(`profile ${detail(profile)}`);
+      return pictureAddress(body(profile).avatar) ?? null;
+    },
+
     async signOut(account, secrets, ctx) {
       try {
         await ctx.http.request({ method: 'POST', url: xrpc(account, 'com.atproto.server.deleteSession'), headers: bearer(secrets.refreshJwt), timeoutMs: 5_000, maxBytes: 10_000 });

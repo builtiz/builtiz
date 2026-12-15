@@ -4,7 +4,8 @@ import type { PostSummary, SocialAccount, SocialNetwork } from '@builtiz/contrac
 import { useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
 import { whenPostsSeen } from './posts-seen';
-import { listSocialAccounts } from './social-accounts-api';
+import { whenPictureFails } from './account-picture';
+import { listSocialAccounts, readPictureAgain } from './social-accounts-api';
 
 /**
  * The one list of social accounts in the browser, for the Builtiz account signed in: the Social accounts
@@ -158,6 +159,19 @@ export function resetSocialAccountsStore(): void {
 whenPostsSeen((posts) => {
   if (state.status !== 'ready' || state.owner !== currentAccount()) return;
   if (needsReading(state.accounts, posts, askedAbout)) loadSocialAccounts(true);
+});
+
+// A social account's picture did not load here: its network is asked for the one it shows now, and the row shows that
+// at once. Only an address that is one of this list's accounts' is asked about (never a page's sample picture).
+whenPictureFails((address) => {
+  if (state.owner !== currentAccount() || !state.accounts.some((account) => account.avatarUrl === address)) return;
+  readPictureAgain(address).then(
+    ({ socialAccount: read }) => {
+      if (read && read.avatarUrl !== address) changedHere((now) => ({ ...now, accounts: now.accounts.map((account) => (account.id === read.id ? { ...account, avatarUrl: read.avatarUrl } : account)) }));
+    },
+    // Nothing to tell: the network's mark stays, as it was.
+    () => undefined,
+  );
 });
 
 function subscribe(listener: () => void): () => void {

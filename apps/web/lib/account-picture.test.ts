@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { forgetFailedPictures, pictureFailed, pictureKnownToFail, usableLink, usablePicture } from './account-picture';
+import { forgetFailedPictures, pictureFailed, pictureKnownToFail, usableLink, usablePicture, whenPictureFails } from './account-picture';
 
 afterEach(() => forgetFailedPictures());
 
@@ -64,5 +64,18 @@ describe('a picture that did not load', () => {
     pictureFailed('https://cdn.example.test/a.png');
     expect(pictureKnownToFail('https://cdn.example.test/a.png')).toBe(true);
     expect(pictureKnownToFail('https://cdn.example.test/b.png')).toBe(false);
+  });
+});
+
+describe('who hears that a picture did not load', () => {
+  it('is told once per address, so the network is asked to read it again once', () => {
+    const heard: string[] = [];
+    const stop = whenPictureFails((address) => heard.push(address));
+    pictureFailed('https://cdn.example.test/a.png');
+    pictureFailed('https://cdn.example.test/a.png');
+    pictureFailed('https://cdn.example.test/b.png');
+    stop();
+    pictureFailed('https://cdn.example.test/c.png');
+    expect(heard).toEqual(['https://cdn.example.test/a.png', 'https://cdn.example.test/b.png']);
   });
 });

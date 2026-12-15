@@ -435,6 +435,20 @@ export function isAccountName(value: unknown): value is AccountName {
   return isRecord(value) && isText(value.id) && isText(value.name);
 }
 
+/**
+ * What reading a social account's picture again changed (`POST /social-accounts/picture`): the account and its picture
+ * now (null: it shows none), or null when nothing was read.
+ */
+export interface PictureRead {
+  socialAccount: { id: string; avatarUrl: string | null } | null;
+}
+
+export function isPictureRead(value: unknown): value is PictureRead {
+  if (!isRecord(value)) return false;
+  const account = value.socialAccount;
+  return account === null || (isRecord(account) && isText(account.id) && (account.avatarUrl === null || isText(account.avatarUrl)));
+}
+
 export interface SocialAccounts {
   accounts: SocialAccount[];
   /** False on a copy of Builtiz that is not set up to keep sign-ins: nothing can be connected there. */

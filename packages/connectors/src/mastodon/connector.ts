@@ -384,6 +384,12 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       return { ...secrets, checkedAt: ctx.now().toISOString() };
     },
 
+    async readPicture(ctx) {
+      const me = await whoAmI(ctx, ctx.account.serverUrl, ctx.secrets.token ?? '');
+      if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
+      return usableAvatar(body(me).avatar);
+    },
+
     async signOut(account, secrets, ctx) {
       if (!secrets.token || !ctx.app) return;
       try {
