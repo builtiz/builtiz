@@ -101,13 +101,13 @@ export default function PrivacyPage() {
                 {bluesky ? (
                   <li>
                     Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
-                    not keep the app password itself. You can delete the app password on Bluesky at any time. A post takes the images you add.
+                    not keep the app password itself. You can delete the app password on Bluesky at any time. Builtiz sends Bluesky only the images you add to a post, with their descriptions.
                   </li>
                 ) : null}
                 {linkedin ? (
                   <li>
                     LinkedIn: your name, picture and member ID, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
-                    Builtiz read those details and post on your personal profile, and nothing more. A post takes the images you add.
+                    Builtiz read those details and post on your personal profile, and nothing more. Builtiz sends LinkedIn only the images you add to a post, with their descriptions.
                   </li>
                 ) : null}
                 {mastodon ? (
@@ -130,7 +130,7 @@ export default function PrivacyPage() {
                 {threads ? (
                   <li>
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
-                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more. A post takes the images you add.
+                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more. Builtiz sends Threads only the images you add to a post, with their descriptions.
                     Builtiz reads only your newest posts, to check that a post it sent arrived.
                   </li>
                 ) : null}
@@ -138,15 +138,15 @@ export default function PrivacyPage() {
                   <li>
                     Telegram: your bot's token, and the name, @name and ID of the channel or group your bot posts to. Builtiz has no sign-in of
                     your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
-                    uses it only to check the bot and post. A post takes the images you add. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
-                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect.
+                    uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
+                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect. Builtiz sends Telegram only the images you add to a post.
                   </li>
                 ) : null}
                 {discord ? (
                   <li>
                     Discord: your channel's ID, its server's ID and the name you give the channel in Builtiz. Also the link Discord makes so
-                    Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. A post takes the images you add. It
-                    can't read the Discord channel or anything about you. When you disconnect, Builtiz asks Discord to delete that link. If it is
+                    Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. It
+                    can't read the Discord channel or anything about you. Builtiz sends Discord only the images you add to a post, with their descriptions. When you disconnect, Builtiz asks Discord to delete that link. If it is
                     still there, delete it in your Discord server's settings, under "Integrations", then "Webhooks".
                   </li>
                 ) : null}
