@@ -67,6 +67,7 @@ jobs:
         env:
           BLOCKED_NAMES: ${{ secrets.BLOCKED_NAMES }}
           PR_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
+      - run: node --test .claude/hooks/guard-push.test.mjs
       - run: pnpm check:captures
       - run: pnpm typecheck
       - run: pnpm build

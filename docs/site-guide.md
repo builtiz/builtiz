@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 14 Dec 2026 (the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, and the pricing page). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 14 Dec 2026 (the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -275,9 +275,11 @@ For any public page (decided 2 Dec):
 
 1. **A new kind of page starts with wireframes:** structure only, with real headings and section order, desktop and phone, two or three options, on a Design canvas in a private Artifact that the founder opens on his phone. Options are labelled (Home A, B, C) so he answers in one line.
 2. **He picks one.** Then the page is built on a branch with real components, fonts, the demo and sample content.
-3. **He sees it before the merge:** full-page screenshots at 375 and 1280 px in a private Artifact, and the preview link.
+3. **He sees it before the merge:** full-page screenshots at 375 and 1280 px in a private Artifact, and the preview link. The pull request carries them too: a `## Preview` section with the preview link or the screenshots uploaded to GitHub, and an `## Audits` section with the `site-auditor` agent's UX, design and accessibility counts. CI's `PR description` check fails without them (decided 10 Dec).
 
 A change to an existing page skips the wireframe and keeps step 3.
+
+**A full audit of the site** (all pages, asked for by the founder) is not the `site-auditor`'s job: an agent cannot start agents. The session runs eight `audit-suite` lenses (design, UX, frontend, structural, repo maintainer, production readiness, performance, accessibility), each as its own Fable agent from one shared scope note, and judges their criticals in one master file, as on 13 Dec. On 13 Dec the backend and DX lenses were skipped: the pages are static, production readiness and frontend covered the email form, and nothing in the pages faces developers.
 
 ## What else must change
 
