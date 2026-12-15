@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as contracts from '@builtiz/contracts';
 import { drafts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
+import { RULES } from '@builtiz/connectors/rules';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteMedia } from '../src/media/media.js';
@@ -45,7 +46,11 @@ const scheduleOn = (draft: contracts.Draft, socialAccountIds: string[] | null) =
   http().post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), ...(socialAccountIds ? { socialAccountIds } : { socialAccountId: null }) });
 const idsOf = (post: contracts.Post) => (post.media ?? []).map((one) => one.id);
 
+// Every live network takes images now; X stands in for one that does not, in this file only, so that rule keeps its tests.
+const xRules = RULES.x as { images?: unknown };
+const xImages = xRules.images;
 beforeAll(async () => {
+  xRules.images = undefined;
   handle = await freshDb();
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
   api = await testApp(handle, queue);
@@ -55,6 +60,7 @@ beforeEach(async () => {
   await handle.db.execute(sql`truncate table ${drafts}, ${media}, ${socialAccounts} cascade`);
 });
 afterAll(async () => {
+  xRules.images = xImages;
   await api.close();
   await queue.stop();
   await handle.pool.end();
@@ -154,33 +160,33 @@ describe('a change to the draft\'s images after Schedule', () => {
     const draft = (await http().post('/api/drafts').send({ text: 'Shipped today.' }).expect(201)).body as contracts.Draft;
     // The test network is offered only while no social account is connected, so its post is scheduled first.
     await scheduleOn(draft, null).expect(201);
-    const threads = await account('threads');
-    await scheduleOn(draft, [threads]).expect(201);
-    // Images added afterwards: Threads cannot take them yet, so nothing is updated until it is told to post the words alone.
+    const x = await account('x');
+    await scheduleOn(draft, [x]).expect(201);
+    // Images added afterwards: X cannot take them, so nothing is updated until X is told to post the words alone.
     const pictured = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: a, description: '' }, { id: b, description: '' }] }).expect(200)).body as contracts.Draft;
     expect(pictured.posts.map((post) => post.changed)).toEqual([true, true]);
     const refused = await http().post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision }).expect(400);
-    expect(refused.body.message).toBe("Builtiz can't post images on Threads yet. The post was not changed. Post the words alone on Threads, or leave it out.");
+    expect(refused.body.message).toBe("Builtiz can't post images on X yet. The post was not changed. Post the words alone on X, or leave it out.");
     expect(await handle.db.select().from(postMedia)).toHaveLength(0);
-    const alone = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: pictured.revision, mediaChoices: { threads: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
-    expect(alone.posts.map((post) => [post.network, post.changed])).toEqual([['test', true], ['threads', false]]);
+    const alone = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: pictured.revision, mediaChoices: { x: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
+    expect(alone.posts.map((post) => [post.network, post.changed])).toEqual([['test', true], ['x', false]]);
     const updated = (await http().post(`/api/drafts/${draft.id}/update`).send({ revision: alone.revision }).expect(200)).body as contracts.UpdatedPosts;
-    expect(updated.updated.map((post) => [post.network, idsOf(post), post.changed])).toEqual([['test', [a, b], false], ['threads', [], false]]);
+    expect(updated.updated.map((post) => [post.network, idsOf(post), post.changed])).toEqual([['test', [a, b], false], ['x', [], false]]);
   });
 
   it('a post moved to another account must fit that network\'s image rules, and its saved network copies are cleared', async () => {
     const a = await image();
     const second = await draftWith([a]);
     const [pictured] = (await scheduleOn(second, null).expect(201)).body.posts as contracts.Post[];
-    const [threads, mastodon] = [await account('threads'), await account('mastodon')];
-    const draft = await draftWith([a], { mediaChoices: { threads: { mode: 'none' } } });
-    const [words] = (await scheduleOn(draft, [threads]).expect(201)).body.posts as contracts.Post[];
+    const [x, mastodon] = [await account('x'), await account('mastodon')];
+    const draft = await draftWith([a], { mediaChoices: { x: { mode: 'none' } } });
+    const [words] = (await scheduleOn(draft, [x]).expect(201)).body.posts as contracts.Post[];
     // A post with no images moves freely.
     await http().patch(`/api/posts/${words!.id}`).send({ socialAccountId: mastodon }).expect(200);
     // A post with an image cannot move to a network that takes none.
     await handle.db.update(postMedia).set({ networkMediaId: 'kept-by-the-network', networkMediaSavedAt: sql`now()` }).where(eq(postMedia.postId, pictured!.id));
-    const refused = await http().patch(`/api/posts/${pictured!.id}`).send({ socialAccountId: threads }).expect(400);
-    expect(refused.body.message).toBe("Builtiz can't post images on Threads yet. Nothing was changed. Post the words alone on Threads, or leave it out.");
+    const refused = await http().patch(`/api/posts/${pictured!.id}`).send({ socialAccountId: x }).expect(400);
+    expect(refused.body.message).toBe("Builtiz can't post images on X yet. Nothing was changed. Post the words alone on X, or leave it out.");
     expect((await handle.db.select().from(postMedia).where(eq(postMedia.postId, pictured!.id)))[0]!.networkMediaId).toBe('kept-by-the-network');
   });
 });

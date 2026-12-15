@@ -365,4 +365,4 @@ A 500 on a used key looks the same as a real server fault, so the answer alone n
 
 ## Later, each its own brief
 
-Images on Threads (the section above says how one is added), Bluesky's own sign-in page, results, the clean-up 30 days after a disconnect, LinkedIn Pages (the vetted Community Management API), mentions of LinkedIn people (a self-serve app cannot look people up).
+Images on a new network (the section above says how one is added), Bluesky's own sign-in page, results, the clean-up 30 days after a disconnect, LinkedIn Pages (the vetted Community Management API), mentions of LinkedIn people (a self-serve app cannot look people up).

@@ -1,10 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AttachedMedia, MediaChoices } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
 import { fixesFor, fixWords, leftOutOf, railNetworks } from './network-rail';
 import { chipStates } from './post-targets';
 import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
+
+// Every live network takes images now; Threads stands in for one that does not, here only, so that rule keeps its tests.
+const threads = RULES.threads as { images?: unknown };
+const threadsImages = threads.images;
+beforeAll(() => {
+  threads.images = undefined;
+});
+afterAll(() => {
+  threads.images = threadsImages;
+});
 
 const image = (id: string, over: Partial<AttachedMedia> = {}): AttachedMedia => ({ id, kind: 'image', url: `/api/media/${id}/file`, description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000, ...over });
 const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
