@@ -39,7 +39,7 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   telegram: 'live',
   // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
   discord: 'live',
-  // Built in #171 and after; Google is reviewing Builtiz's use of YouTube. Its page, the legal pages and the review
+  // Built in #171 and after; Builtiz is getting ready to ask Google to check its use of YouTube (`REVIEW_NOT_ASKED`). Its page, the legal pages and the review
   // pack are public; only the founder's account can connect it (`YOUTUBE_OFFERED=accounts`).
   youtube: 'review',
   // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
@@ -85,10 +85,10 @@ const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google', insta
 
 /**
  * A network in `review` whose review Builtiz has not asked for yet: its pages say Builtiz is getting ready to ask,
- * never that the review is under way (Instagram: Meta's App Review is not submitted, 15 Dec 2026). Removed from here
+ * never that the review is under way (Instagram: Meta's App Review is not submitted; YouTube: Google's project is still in Testing, so its check is not sent; 15 Dec 2026). Removed from here
  * the day the request is sent.
  */
-const REVIEW_NOT_ASKED: ReadonlySet<Network> = new Set(['instagram']);
+const REVIEW_NOT_ASKED: ReadonlySet<Network> = new Set(['instagram', 'youtube']);
 
 /** What a page says of a network in review, wherever it names one: never that it is open. */
 export function reviewLine(network: Network): string {

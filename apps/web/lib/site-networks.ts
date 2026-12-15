@@ -415,7 +415,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
-  // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube, and it says so.
+  // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube; it says Builtiz has not asked yet.
   youtube: {
     slug: 'youtube',
     counts: `A video, with a description of ${number(youtube.text.max)} characters`,
@@ -450,7 +450,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
     },
     faq: [
-      { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it works once Google approves.` },
+      { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it will work once Google approves.` },
       {
         q: 'Will I have to connect YouTube again later?',
         a: 'No. Builtiz renews its sign-in itself. You connect again if you disconnect, remove Builtiz at Google, or Google ends the sign-in.',

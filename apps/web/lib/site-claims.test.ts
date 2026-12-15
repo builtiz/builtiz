@@ -219,3 +219,15 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
     }
   });
 });
+
+describe('a network whose review is not asked for yet', () => {
+  it('says "not open yet" and that Builtiz is getting ready to ask, never that a review is under way (15 Dec 2026)', async () => {
+    const { reviewLabel, reviewLine } = await import('./site-claims');
+    expect(reviewLine('instagram')).toBe("Instagram is not open yet. Builtiz is getting ready to ask Meta to check how it uses Instagram. Until Meta approves, only Builtiz's test accounts can connect Instagram.");
+    expect(reviewLine('youtube')).toBe("YouTube is not open yet. Builtiz is getting ready to ask Google to check how it uses YouTube. Until Google approves, only Builtiz's test accounts can connect YouTube.");
+    for (const network of ['instagram', 'youtube'] as const) {
+      expect(reviewLabel(network)).toBe('Not open yet.');
+      expect(reviewLine(network)).not.toMatch(/in review|is reviewing/i);
+    }
+  });
+});
