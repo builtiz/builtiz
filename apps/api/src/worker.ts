@@ -12,7 +12,7 @@ import { loadNetworks } from './networks/networks.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
-import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
+import { endLapsedSignIns, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
 import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
@@ -160,9 +160,12 @@ async function main(): Promise<void> {
   const sweepOnce = async () => {
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
-    // Sign-ins nobody used for 30 days are renewed here, so they never run out.
+    // Sign-ins nobody used for 25 days are renewed here, so they never run out.
     const quiet = await renewQuietSignIns(db, networks);
     if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
+    // A YouTube channel's name and picture not read again for 30 days (disconnected, or removed at Google): deleted.
+    const forgotten = await forgetOldProfiles(db);
+    if (forgotten > 0) console.log(`[worker] social accounts whose name and picture were 30 days old, cleared: ${forgotten}`);
     // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
     const lapsed = await endLapsedSignIns(db, networks);
     if (lapsed > 0) console.log(`[worker] sign-ins that reached their end date: ${lapsed}`);

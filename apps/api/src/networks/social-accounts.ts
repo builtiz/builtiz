@@ -260,6 +260,7 @@ export async function saveConnection(
       signInEndsAt,
       signInReminder: null,
       textMax,
+      profileReadAt: sql`now()`,
     };
     // An account whose sign-in was found to end (a private Threads profile) keeps an end, the new one; otherwise as said.
     const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
@@ -384,6 +385,11 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
       .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
       .returning();
     if (!row) return undefined;
+    // A network that lets Builtiz keep the account's details only while it may read them (YouTube): deleted at once.
+    // The account's ID stays, so connecting the same channel again finds the posts that wait for it.
+    if (networks.connectors[row.network].rules.profileDays !== undefined) {
+      await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null }).where(eq(socialAccounts.id, id));
+    }
     const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
     const held = await holdScheduled(tx, id, 'disconnected');
     return { row, stored: stored?.secrets, onHold: held.length, held };
@@ -655,11 +661,18 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  * reminder already sent, so the person is reminded before the new end, and the same date keeps it, so never twice.
  */
 async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, answer: Secrets | Renewal): Promise<Secrets> {
-  const { secrets, signInEndsAt } = renewalOf(answer);
+  const { secrets, signInEndsAt, profile } = renewalOf(answer);
   await tx
     .update(socialAccountSecrets)
     .set({ secrets: keys.encrypt(JSON.stringify(secrets), boundTo(socialAccountId)), renewedAt: sql`now()` })
     .where(eq(socialAccountSecrets.socialAccountId, socialAccountId));
+  // Read again with the renewal (YouTube): the account shows its name and picture as they are now, read just now.
+  if (profile) {
+    await tx
+      .update(socialAccounts)
+      .set({ name: profile.name, handle: profile.handle, avatarUrl: profile.avatarUrl ?? null, profileReadAt: sql`now()` })
+      .where(eq(socialAccounts.id, socialAccountId));
+  }
   if (signInEndsAt !== undefined) {
     const ends = signInEndsAt === null ? null : signInEndsAt.toISOString();
     await tx
@@ -734,8 +747,11 @@ export async function endLapsedSignIns(db: Database, networks: Networks, limit =
   return lapsed.length;
 }
 
-/** How long a sign-in may go without being renewed before Builtiz renews it quietly. Bluesky's lasts 90 days. */
-const RENEW_AFTER_DAYS = 30;
+/**
+ * How long a sign-in may go without being renewed before Builtiz renews it quietly. Bluesky's lasts 90 days. Under 30,
+ * so a YouTube channel's name and picture, read again at each renewal, are read before they are 30 days old.
+ */
+const RENEW_AFTER_DAYS = 25;
 
 /**
  * Renews sign-ins that were not used for 30 days, so an account a person posts to rarely never needs
@@ -792,6 +808,37 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     }
   }
   return { renewed, ended };
+}
+
+/** The networks whose accounts' name, handle and picture are kept only `profileDays` without being read again. */
+const PROFILE_DAYS = (Object.keys(RULES) as Array<keyof typeof RULES>).flatMap((name) => {
+  const days = name === 'test' ? undefined : RULES[name].profileDays;
+  return days === undefined ? [] : [{ network: name as Network, days }];
+});
+
+/**
+ * Deletes the name, handle and picture of accounts on a network that limits how long they are kept (YouTube: 30 days,
+ * its Developer Policies III.E.4) once they were not read again in that time: an account disconnected, one whose
+ * sign-in was removed at the network (III.D.2: within 30 days), or one whose renewals keep failing. The account's ID
+ * stays, so its posts still find it. Answers how many accounts it cleared.
+ */
+export async function forgetOldProfiles(db: Database): Promise<number> {
+  let cleared = 0;
+  for (const { network, days } of PROFILE_DAYS) {
+    const rows = await db
+      .update(socialAccounts)
+      .set({ name: '', handle: '', avatarUrl: null })
+      .where(
+        and(
+          eq(socialAccounts.network, network),
+          sql`${socialAccounts.profileReadAt} < now() - make_interval(days => ${days})`,
+          or(ne(socialAccounts.name, ''), ne(socialAccounts.handle, ''), isNotNull(socialAccounts.avatarUrl)),
+        ),
+      )
+      .returning({ id: socialAccounts.id });
+    cleared += rows.length;
+  }
+  return cleared;
 }
 
 export interface ListedAccount {

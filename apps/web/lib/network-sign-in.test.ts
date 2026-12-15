@@ -29,6 +29,8 @@ describe('naming an account', () => {
     expect(shownName({ handle: 'demo.bsky.social', name: 'Demo' })).toBe('@demo.bsky.social');
     expect(shownName({ handle: '', name: 'Maya Chen' })).toBe('Maya Chen');
     expect(shownName({ handle: '', name: '  ' })).toBe('your account');
+    // A disconnected YouTube channel, whose name and picture Builtiz deletes (YouTube's Developer Policies).
+    expect(shownName({ handle: '', name: '', network: 'youtube' })).toBe('your YouTube account');
   });
 });
 
