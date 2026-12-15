@@ -35,6 +35,7 @@ As of 14 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 14 Dec | Nothing new to use. A pull request that changes only `.md` files finishes CI in about 2 minutes: it skips the API's tests, the browser tests and the image, which no `.md` file can change; `check` still runs. | #187 |
 | 14 Dec | Nothing new to use. CI answers in about 4 minutes, not 7: the API's test files are split across the four parts by their measured times (`apps/api/test/durations.json`), and FFmpeg's packages come from GitHub's cache, so a slow Ubuntu mirror no longer holds a part until its limit; the LinkedIn image tests no longer sleep through LinkedIn's real waits (118 s to 21 s). | #184, #185 |
 | 14 Dec | Nothing new to use. The code is public on GitHub (github.com/builtiz/builtiz), made public by the founder on 14 Dec, instead of at launch from a fresh repo, so GitHub Actions runs free; the docs that said otherwise now match. CI needs no budget, and GitHub's branch protection on `dev` now requires green CI and a pull request. | #182 |
 | 14 Dec | Nothing new to use. CI answers sooner: the API's tests run in their own job, as four parts at once, each on a machine and database of its own, beside the rest of the checks (the same tests, against real Postgres). | #178 |
