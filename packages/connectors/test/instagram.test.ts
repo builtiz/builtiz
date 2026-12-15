@@ -43,6 +43,8 @@ describe('Instagram rules', () => {
 
   it('counts hashtags and @mentions as Instagram does: the same one twice is twice, an email is no mention', () => {
     expect(instagramTags('#a #b #a, and #c')).toBe(4);
+    // Run together, each still counts: Builtiz never counts fewer than Instagram might.
+    expect(instagramTags('#ship#build ##launch')).toBe(3);
     expect(instagramTags('no tags, or a # alone, or issue#1')).toBe(0);
     expect(instagramNames('@maya and @sam.ships, mail me at a@b.dev')).toBe(2);
     const thirty = Array.from({ length: 30 }, (_, i) => `#t${i}`).join(' ');
@@ -105,10 +107,10 @@ describe('what each Instagram answer means', () => {
   });
 
   it('never keeps a token, the app token, a secret or an address in its words', () => {
-    const words = 'token EAAGm0PX4ZCpsBAKlmao1234567890abcdefgh app 1680000000000001|abcdefghijklmnopqrstuvwx secret 0123456789abcdef0123456789abcdef at https://app.builtiz.com/m/x and post-images/abc';
+    const words = 'token EAAFAKEFAKEnotARealToken1234567890abcd app 1680000000000001|abcdefghijklmnopqrstuvwx secret 0123456789abcdef0123456789abcdef at https://app.builtiz.com/m/x and post-images/abc';
     const scrubbed = scrubInstagram(words);
-    for (const part of ['EAAGm0PX4ZCpsBAKlmao', 'abcdefghijklmnopqrstuvwx', '0123456789abcdef0123456789abcdef', 'https://', 'post-images']) expect(scrubbed).not.toContain(part);
-    expect(classifyInstagramAnswer(answer(400, { error: { code: 190, message: words } }), 'publish', now).detail).not.toContain('EAAGm0PX4ZCpsBAKlmao');
+    for (const part of ['EAAFAKEFAKEnotARealToken', 'abcdefghijklmnopqrstuvwx', '0123456789abcdef0123456789abcdef', 'https://', 'post-images']) expect(scrubbed).not.toContain(part);
+    expect(classifyInstagramAnswer(answer(400, { error: { code: 190, message: words } }), 'publish', now).detail).not.toContain('EAAFAKEFAKEnotARealToken');
   });
 });
 
@@ -266,8 +268,8 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
     expect((await connect({ accountsHere: [MAYA] })).account.networkAccountId).toBe(SAM);
     // A reconnect keeps the account it was started for, whatever else is shared.
     expect((await connect({ accountsHere: [MAYA, SAM], reconnecting: MAYA })).account.networkAccountId).toBe(MAYA);
-    // Everything shared is here already, and no reconnect names one: Builtiz cannot tell which was meant.
-    await expect(connect({ accountsHere: [MAYA, SAM] })).rejects.toMatchObject({ problem: 'several_accounts' });
+    // Everything shared is connected already, and no reconnect names one: nothing new was picked.
+    await expect(connect({ accountsHere: [MAYA, SAM] })).rejects.toMatchObject({ problem: 'already_connected' });
     // Two not here yet: still the person's pick, one at a time.
     stand.share(MAYA, SAM, LEE);
     await expect(connect({ accountsHere: [MAYA] })).rejects.toMatchObject({ problem: 'several_accounts' });
@@ -527,6 +529,12 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
     stand.next('refused');
     stand.statusDown = true;
     expect(await connector.publish(ctx, refused.prepared, refused.postKey!)).toMatchObject({ kind: 'unknown' });
+    stand.statusDown = false;
+    // Refused, and Meta no longer has the container: that says nothing about the post, so unclear, as the check says.
+    const lapsed = await prepare(connection, 'refused, then gone');
+    stand.next('refused');
+    stand.containers.delete(lapsed.postKey!.split(':')[0]!);
+    expect(await connector.publish(ctx, lapsed.prepared, lapsed.postKey!)).toMatchObject({ kind: 'unknown' });
   });
 
   it('an account switched to personal, or a sign-in removed, is a refused sign-in at the publish', async () => {

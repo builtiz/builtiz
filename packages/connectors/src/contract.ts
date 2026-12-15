@@ -131,6 +131,8 @@ export const CONNECT_PROBLEMS = [
   'no_professional_account',
   /** The person shared more than one account at one connect (Instagram's portfolio step): Builtiz connects one at a time. */
   'several_accounts',
+  /** Every account the network handed back is connected here already, and no reconnect named one (Instagram). */
+  'already_connected',
   /** The person's plan has no posts on this network (X on Free). The engine's, never a connector's. */
   'needs_plan',
   /** The person's plan has its social accounts on this network connected already. The engine's, never a connector's. */
@@ -629,7 +631,8 @@ export interface Connector {
    * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
    * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person. `alreadyHere`: the
    * Builtiz account already has an account on this network, so the network's grant may be the one it posts with.
-   * `accountsHere`: the network's ids of the accounts on this network the Builtiz account already has, and
+   * `accountsHere`: the network's ids of the accounts on this network the Builtiz account has connected (a disconnected
+   * one is not here, so it can be picked again), and
    * `reconnecting` the one this connect was started for: a network that hands back several accounts at once picks by them.
    */
   finishConnect?(

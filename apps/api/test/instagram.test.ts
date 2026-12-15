@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { startInstagramStandIn, type InstagramStandIn } from '@builtiz/connectors/testing';
 import { accounts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
@@ -175,8 +175,13 @@ describe('Instagram, the whole send through the API', () => {
       const again = await connectOnce({ socialAccountId: first });
       expect(again.searchParams.get('problem')).toBeNull();
       expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(2);
-      // Both here, no reconnect named: Builtiz cannot tell which was meant.
-      expect((await connectOnce()).searchParams.get('problem')).toBe('several_accounts');
+      // Both connected, no reconnect named: nothing new was picked, and the person is told so.
+      expect((await connectOnce()).searchParams.get('problem')).toBe('already_connected');
+      // Maya disconnected in Builtiz: a plain Connect picks her again, though Meta still hands back Sam too.
+      expect((await person.agent.delete(`/api/social-accounts/${first}`)).status).toBe(200);
+      expect((await connectOnce()).searchParams.get('connected')).toBeTruthy();
+      const states = (await person.agent.get('/api/social-accounts')).body.accounts as Array<{ handle: string; state: string }>;
+      expect(states.filter((row) => row.state === 'connected').map((row) => row.handle).sort()).toEqual(['maya.builds', 'sam.ships']);
     } finally {
       stand.share(MAYA);
     }
@@ -192,6 +197,57 @@ describe('Instagram, the whole send through the API', () => {
     const after = await read(post.id);
     expect(after).toMatchObject({ status: 'posted', url: expect.stringMatching(/^https:\/\/www\.instagram\.com\/p\//) });
     expect(after.postKey).toMatch(/^\d+:[0-9a-f]{12}:2x[0-9a-f]{12}$/);
+  });
+
+  /** A post due now with one stored Reel, as the convert job leaves it. */
+  async function reelWith(row: { id: string; accountId: string }, text = `a reel ${Math.random()}`) {
+    const bytes = randomBytes(64_000);
+    const storageKey = `videos/${randomUUID()}.mp4`;
+    const etag = await storage.put(storageKey, bytes, 'video/mp4');
+    const [file] = await handle.db
+      .insert(media)
+      .values({ accountId: row.accountId, kind: 'video', contentType: 'video/mp4', bytes: bytes.length, width: 1080, height: 1920, durationMs: 12_000, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const post = await seedPost(handle, { text, publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'instagram' });
+    await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position: 0 });
+    return { id: post.id, text, bytes: bytes.length };
+  }
+
+  it('a Reel goes out once: its bytes in one upload, then the publish once Meta has processed it', async () => {
+    const row = await connected();
+    stand.containerReadyMs = 300;
+    const uploads = stand.uploads;
+    const reel = await reelWith(row);
+    expect(await publishPost(deps, reel.id)).toBe('posted');
+    expect(stand.uploads - uploads).toBe(1);
+    expect(stand.posts.filter((one) => one.caption === reel.text)).toEqual([expect.objectContaining({ mediaType: 'VIDEO' })]);
+    const after = await read(reel.id);
+    expect(after).toMatchObject({ status: 'posted', url: expect.stringContaining('/reel/') });
+    expect(after.postKey).toMatch(/^\d+:[0-9a-f]{12}:v[0-9a-f]{12}$/);
+    expect(stand.containers.get(after.postKey!.split(':')[0]!)!.uploaded).toBe(reel.bytes);
+  });
+
+  it('a Reel still processing when the wait runs out is not sent; the next try publishes the same container, uploaded once', async () => {
+    const row = await connected();
+    stand.containerReadyMs = 60 * 60_000;
+    const uploads = stand.uploads;
+    const creates = stand.containerCreates;
+    const reel = await reelWith(row);
+    expect(await publishPost(deps, reel.id, AbortSignal.timeout(3_000))).toBe('not_sent');
+    const waiting = await read(reel.id);
+    expect(waiting.status).toBe('scheduled');
+    expect(stand.posts.filter((one) => one.caption === reel.text)).toHaveLength(0);
+    // Meta finishes processing; the next try finds the container by the key and publishes it.
+    const container = stand.containers.get(waiting.postKey!.split(':')[0]!)!;
+    container.readyAt = 0;
+    stand.containerReadyMs = 300;
+    // The retry's wait, skipped (the engine sets it; its length is not what this test is about).
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, reel.id));
+    expect(await publishPost(deps, reel.id)).toBe('posted');
+    expect(stand.posts.filter((one) => one.caption === reel.text)).toHaveLength(1);
+    expect(stand.uploads - uploads).toBe(1);
+    expect(stand.containerCreates - creates).toBe(1);
+    expect((await read(reel.id)).postKey).toBe(waiting.postKey);
   });
 
   it('a tall screenshot is sent with white bars to 4:5, never cut and never refused', async () => {

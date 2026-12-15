@@ -114,7 +114,7 @@ export function readReturn(search: string): Returned | null {
   if (connected && known && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
   if (network && network in RULES && network !== 'test' && problem) {
-    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used', 'no_professional_account', 'several_accounts'];
+    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used', 'no_professional_account', 'several_accounts', 'already_connected'];
     return { kind: 'refused', network: network as PostNetwork, problem: (known as string[]).includes(problem) ? (problem as ConnectProblem) : 'other' };
   }
   return null;
@@ -170,6 +170,8 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
       return { words: `${name} didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In ${possessive(name)} settings, choose \"Account type and tools\" to switch, then try again.`, tryAgain: true };
     case 'several_accounts':
       return { words: `You shared more than one ${name} account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`, tryAgain: true };
+    case 'already_connected':
+      return { words: `The ${name} account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`, tryAgain: true };
     case 'needs_plan':
       return { words: `${name} needs a plan. Nothing was connected.`, tryAgain: false };
     case 'plan_accounts_used':

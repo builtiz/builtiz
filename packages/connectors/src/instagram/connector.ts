@@ -362,8 +362,10 @@ export function instagramConnector(config: InstagramConfig): Connector {
       // A personal account cannot be shared on Meta's page, so none shared is the person's account type (or no pick).
       if (shared.length === 0) throw new ConnectRefused('no_professional_account', 'no Instagram account was shared');
       // Meta may hand back accounts shared on an earlier connect too: the one a reconnect names, else the only one this
-      // Builtiz account does not have yet. Anything else is the person's pick, one account at a time.
+      // Builtiz account does not have connected yet. Anything else is the person's pick, one account at a time.
       const chosen = shared.length === 1 ? shared : reconnecting ? shared.filter((one) => one.id === reconnecting) : shared.filter((one) => !accountsHere.includes(one.id as string));
+      // Every one handed back is connected already: nothing new was picked, and Builtiz cannot tell which one was.
+      if (chosen.length === 0 && !reconnecting) throw new ConnectRefused('already_connected', `${shared.length} Instagram accounts were shared, all connected already`);
       if (chosen.length !== 1) throw new ConnectRefused('several_accounts', `${shared.length} Instagram accounts were shared`);
       const pick = chosen[0]!;
       const igId = pick.id as string;
@@ -521,12 +523,15 @@ export function instagramConnector(config: InstagramConfig): Connector {
       if (answer.status === 200 && isMetaId(id)) return { kind: 'posted', externalId: id, url: await permalink(ctx, id) };
       const outcome = classifyInstagramAnswer(answer, 'publish', ctx.now());
       if (outcome.kind === 'unknown') return outcome;
-      // Any refusal of a container that reads published after all is unclear, never failed or put back as unsent: a
+      // Any refusal of a container that reads published after all, or is gone, is unclear, never failed or put back as unsent: a
       // "not sent" post may be sent again under a new key (Threads' rule, review 13 Dec).
       try {
         const read = await statusOf(ctx, containerId);
         if (outcome.kind === 'auth' && 'kind' in read && read.kind === 'auth') return outcome;
-        if ('kind' in read || read.status === 'PUBLISHED') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : 'published'}` };
+        // Gone says nothing either way (it may have published before it lapsed), as in `findPost`.
+        if ('kind' in read || read.status === 'PUBLISHED' || read.status === 'GONE') {
+          return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : read.status === 'GONE' ? 'gone' : 'published'}` };
+        }
       } catch {
         return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };
       }

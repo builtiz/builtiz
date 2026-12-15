@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 14 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 15 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -441,6 +441,7 @@ Under the networks to connect, while TikTok has not approved Builtiz (the API's 
 | Under the networks to connect, while Instagram is offered | Instagram posts only from business and creator accounts. Switching is free in the Instagram app, under Settings, then "Account type and tools". On Meta's page, pick your business portfolio, then your account. |
 | Back from Meta's page, no professional account shared (`no_professional_account`) | Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In Instagram's settings, choose "Account type and tools" to switch, then try again. |
 | Back from Meta's page, more than one account shared (`several_accounts`) | You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own. |
+| Back from Meta's page, every account shared is connected already (`already_connected`) | The Instagram account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page. |
 | Over 30 tags or 20 @names, before Schedule | Remove 1 tag to post this on Instagram. · Remove {3} tags to post this on Instagram. · Remove 1 @name to post this on Instagram. · Remove {2} @names to post this on Instagram. |
 | The same, on a social account left out | Instagram takes at most 30 tags, and this has {31}, so this will not post there. · Instagram takes at most 20 @names, and this has {21}, so this will not post there. |
 

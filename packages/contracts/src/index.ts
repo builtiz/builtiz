@@ -441,6 +441,8 @@ export const CONNECT_PROBLEMS = [
   'no_professional_account',
   /** Instagram: more than one account was shared; each is connected on its own. */
   'several_accounts',
+  /** Instagram: every account Meta handed back is connected already. */
+  'already_connected',
   /** The plan in force has no X (Free): X needs a plan. */
   'needs_plan',
   /** The plan's social accounts on this network are all connected. */

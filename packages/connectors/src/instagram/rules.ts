@@ -31,8 +31,13 @@ export const INSTAGRAM_POSTS_PER_DAY = 50;
 /** The shapes Instagram takes, as width over height: 4:5 tall to 1.91:1 wide. */
 export const INSTAGRAM_RATIO = { min: 4 / 5, max: 1.91 } as const;
 
-/** A #tag as Instagram links it: `#` and letters, digits or `_`, not inside a word or a link. */
-const HASHTAG = /(^|[^\p{L}\p{N}_&/#])#([\p{L}\p{N}_]*[\p{L}_][\p{L}\p{N}_]*)/gu;
+/**
+ * A run of #tags as Instagram links them: `#` and letters, digits or `_`, not inside a word or a link; tags written
+ * together (`#ship#build`) are a run, and each one in it counts.
+ */
+const HASHTAG = /(^|[^\p{L}\p{N}_&/#])((?:#+[\p{L}\p{N}_]+)+)/gu;
+/** One tag inside a run: at least one letter or `_`, so `#1` is not a tag. */
+const TAG = /#([\p{L}\p{N}_]*[\p{L}_][\p{L}\p{N}_]*)/gu;
 /** An @name as Instagram links it: `@` and up to 30 letters, digits, `.` or `_`, not inside a word or an address. */
 const MENTION = /(^|[^\p{L}\p{N}_.@/])@([A-Za-z0-9._]{1,30})/gu;
 const withoutLinks = (text: string) => text.replace(/\bhttps?:\/\/[^\s<>"]+/gi, ' ');
@@ -41,7 +46,7 @@ const withoutLinks = (text: string) => text.replace(/\bhttps?:\/\/[^\s<>"]+/gi, 
 export function instagramTags(text: string): number {
   // Every one counts, a repeat too: Meta's page says "30 hashtags" without saying whether a repeat counts, so Builtiz
   // never counts fewer than Instagram might and a post it takes is never refused for its tags.
-  return Array.from(withoutLinks(text).matchAll(HASHTAG)).length;
+  return Array.from(withoutLinks(text).matchAll(HASHTAG)).reduce((sum, run) => sum + Array.from(run[2]!.matchAll(TAG)).length, 0);
 }
 
 /** The @names in a caption, every one counted, as the hashtags. */
