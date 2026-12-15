@@ -70,6 +70,10 @@ export default function PrivacyPage() {
           <H3>What you write</H3>
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
+          <P>
+            The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It keeps
+            only that copy, and deletes the file you sent once it is checked. It sends an image only to the networks you post it on.
+          </P>
           {bluesky || mastodon ? (
             <P>
               {bluesky && mastodon
@@ -89,6 +93,7 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
+          <P>An assistant reads how many images a draft or a post has, and each one's description. It never gets the image itself.</P>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
@@ -100,13 +105,13 @@ export default function PrivacyPage() {
                 {bluesky ? (
                   <li>
                     Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
-                    not keep the app password itself. You can delete the app password on Bluesky at any time.
+                    not keep the app password itself. You can delete the app password on Bluesky at any time. Builtiz sends Bluesky only the images you add to a post, with their descriptions.
                   </li>
                 ) : null}
                 {linkedin ? (
                   <li>
                     LinkedIn: your name, picture and member ID, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
-                    Builtiz read those details and post on your personal profile, and nothing more.
+                    Builtiz read those details and post on your personal profile, and nothing more. Builtiz sends LinkedIn only the images you add to a post, with their descriptions.
                   </li>
                 ) : null}
                 {mastodon ? (
@@ -129,7 +134,7 @@ export default function PrivacyPage() {
                 {threads ? (
                   <li>
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
-                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more.
+                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more. Builtiz sends Threads only the images you add to a post, with their descriptions.
                     Builtiz reads only your newest posts, to check that a post it sent arrived.
                   </li>
                 ) : null}
@@ -138,14 +143,14 @@ export default function PrivacyPage() {
                     Telegram: your bot's token, and the name, @name and ID of the channel or group your bot posts to. Builtiz has no sign-in of
                     your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
                     uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
-                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect.
+                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect. Builtiz sends Telegram only the images you add to a post.
                   </li>
                 ) : null}
                 {discord ? (
                   <li>
                     Discord: your channel's ID, its server's ID and the name you give the channel in Builtiz. Also the link Discord makes so
                     Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. It
-                    can't read the Discord channel or anything about you. When you disconnect, Builtiz asks Discord to delete that link. If it is
+                    can't read the Discord channel or anything about you. Builtiz sends Discord only the images you add to a post, with their descriptions. When you disconnect, Builtiz asks Discord to delete that link. If it is
                     still there, delete it in your Discord server's settings, under "Integrations", then "Webhooks".
                   </li>
                 ) : null}
@@ -364,6 +369,7 @@ export default function PrivacyPage() {
               ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and a location near you'],
               ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
+              ['Cloudflare', 'Stores the images you add', 'Western North America'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
               ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
@@ -377,7 +383,7 @@ export default function PrivacyPage() {
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
           <P>
-            Your account and your work are stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            Your account and your work are stored in the United States. Your images are stored in Western North America. Builtiz uses each service under its data terms. These include the standard contractual clauses of
             the EU and the UK for data sent there.
           </P>
         </>
@@ -389,6 +395,10 @@ export default function PrivacyPage() {
       body: (
         <List>
           <li>Your account and your work: until you delete your account.</li>
+          <li>
+            An image you add: while a draft, a waiting post or a post that didn't post uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
+            finished: 1 day.
+          </li>
           <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
             delete your account.{youtube ? ' For YouTube, Builtiz deletes the ID, name, handle and picture at once too. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account.' : ''}
@@ -424,7 +434,7 @@ export default function PrivacyPage() {
             Write to {mail} from the address you sign in with. The steps, the times and what stays are on <A href="/data-deletion">Delete your Builtiz data</A>.
           </P>
           <P>
-            Deleting removes your account, your work, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
+            Deleting removes your account, your work, your images, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
             the network.
           </P>
         </>
@@ -495,7 +505,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-14"
+      effective="2026-12-15"
       summary={{
         title: 'In short',
         body: (

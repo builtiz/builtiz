@@ -75,6 +75,8 @@ export interface XStoredPost {
   createdAt: Date;
   /** The uploads the post names, in order. */
   mediaIds?: string[];
+  /** Listed with its media link but without `attachments`, as X does for media it withholds. */
+  attachmentsHidden?: boolean;
 }
 
 export interface XStandIn {
@@ -123,6 +125,10 @@ export interface XStandIn {
   failProcessing: number;
   /** The next `count` uploads answer `status` and store nothing. */
   failUploads(count: number, status: number): void;
+  /** The next `count` reads of an upload's state (`command=STATUS`) answer `status`. */
+  failStatusReads(count: number, status: number): void;
+  /** The next `count` alt-text calls (`POST /2/media/metadata`) answer `status` and set nothing. */
+  failMetadata(count: number, status: number): void;
   /**
    * Whether X writes a media link (`https://t.co/…`) after the words of a post with media when it lists it. Not
    * stated in X's v2 pages; on by default, so the read-back is tested against it.
@@ -155,6 +161,8 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
   let idCounter = 1_990_000_000_000_000_000n;
   let cost = 0;
   const uploadFaults: number[] = [];
+  const statusFaults: number[] = [];
+  const metadataFaults: number[] = [];
   let mediaCounter = 1_870_000_000_000_000_000n;
 
   const stand: XStandIn = {
@@ -194,6 +202,8 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
     failProcessing: 0,
     mediaLinkInText: true,
     failUploads: (count, status) => void uploadFaults.push(...Array.from({ length: count }, () => status)),
+    failStatusReads: (count, status) => void statusFaults.push(...Array.from({ length: count }, () => status)),
+    failMetadata: (count, status) => void metadataFaults.push(...Array.from({ length: count }, () => status)),
     postByHand(authorId, text, at = new Date(), mediaIds) {
       idCounter += 1n;
       const post: XStoredPost = { id: String(idCounter), authorId, text, createdAt: at, ...(mediaIds && mediaIds.length > 0 ? { mediaIds } : {}) };
@@ -384,6 +394,8 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
       if (url.pathname === '/2/media/upload' && req.method === 'GET') {
         const token = bearer(req);
         if (!token) return unauthorized(res);
+        const statusFault = statusFaults.shift();
+        if (statusFault !== undefined) return problem(res, statusFault, 'Service Error', 'The stand-in answered as told.', 'stand-in');
         const one = stand.media.get(url.searchParams.get('media_id') ?? '');
         if (url.searchParams.get('command') !== 'STATUS' || !one || one.owner !== token.id) return problem(res, 404, 'Not Found Error', 'Could not find the resource.', 'resource-not-found');
         const state = one.state === 'failed' ? 'failed' : Date.now() >= one.readyAt ? 'succeeded' : 'in_progress';
@@ -397,6 +409,8 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         cost += 0.005;
         const token = bearer(req);
         if (!token) return unauthorized(res);
+        const metadataFault = metadataFaults.shift();
+        if (metadataFault !== undefined) return problem(res, metadataFault, 'Service Error', 'The stand-in answered as told.', 'stand-in');
         let body: { id?: unknown; metadata?: { alt_text?: { text?: unknown } } };
         try {
           body = JSON.parse(raw.toString('utf8')) as typeof body;
@@ -485,7 +499,7 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         const listed = (post: XStoredPost) => {
           const media = post.mediaIds ?? [];
           const shownText = media.length > 0 && stand.mediaLinkInText ? `${asX(post.text)}${post.text === '' ? '' : ' '}https://t.co/${randomBytes(5).toString('hex')}` : asX(post.text);
-          return { id: post.id, text: shownText, created_at: post.createdAt.toISOString(), edit_history_tweet_ids: [post.id], ...(withAttachments && media.length > 0 ? { attachments: { media_keys: media.map((id) => `3_${id}`) } } : {}) };
+          return { id: post.id, text: shownText, created_at: post.createdAt.toISOString(), edit_history_tweet_ids: [post.id], ...(withAttachments && media.length > 0 && !post.attachmentsHidden ? { attachments: { media_keys: media.map((id) => `3_${id}`) } } : {}) };
         };
         return send(res, 200, { data: page.map(listed), meta });
       }

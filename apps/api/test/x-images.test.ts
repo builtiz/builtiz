@@ -6,6 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
+import { RULES } from '@builtiz/connectors/rules';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -160,6 +161,66 @@ describe('images on X', () => {
     expect(stand.creates).toBe(0);
   });
 
+  it('while a GIF is processed, X limiting the state reads makes the post wait, and nothing is posted', async () => {
+    stand.processingMs = 2_000;
+    const id = postId(await scheduled('A limited wait', await gif()));
+    stand.failStatusReads(1, 429);
+    expect(await send(id)).toBe('limited');
+    expect(await read(id)).toMatchObject({ status: 'scheduled' });
+    expect(stand.creates).toBe(0);
+  });
+
+  it('while a GIF is processed, X not knowing the upload (400, 404) or the pass ending (401) sends nothing: tried again later', async () => {
+    for (const status of [400, 404, 401]) {
+      stand.processingMs = 2_000;
+      const id = postId(await scheduled(`Unknown upload ${status}`, await gif()));
+      stand.failStatusReads(1, status);
+      expect(await send(id), String(status)).toBe('not_sent');
+      expect(await read(id), String(status)).toMatchObject({ status: 'scheduled' });
+    }
+    expect(stand.creates).toBe(0);
+  });
+
+  it('X failing every state read until the wait clock ends sends nothing: tried again later', async () => {
+    const rules = RULES.x as { publishWaitSeconds?: number };
+    const kept = rules.publishWaitSeconds;
+    rules.publishWaitSeconds = 2;
+    try {
+      // The GIF is ready at once: only X's 503s keep the wait going.
+      stand.processingMs = 0;
+      const id = postId(await scheduled('A wait that never ends', await gif()));
+      stand.failStatusReads(100, 503);
+      const started = Date.now();
+      expect(await send(id)).toBe('not_sent');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(2_000);
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(await read(id)).toMatchObject({ status: 'scheduled' });
+      expect(stand.creates).toBe(0);
+    } finally {
+      rules.publishWaitSeconds = kept;
+    }
+  });
+
+  it('an image uploaded well whose description X limits makes the post wait; one X refuses fails the post: neither posts', async () => {
+    const limited = postId(await scheduled('Description limited', await images(1)));
+    stand.failMetadata(1, 429);
+    expect(await send(limited)).toBe('limited');
+    const refused = postId(await scheduled('Description refused', await images(1)));
+    stand.failMetadata(1, 400);
+    expect(await send(refused)).toBe('failed');
+    expect(await read(refused)).toMatchObject({ status: 'failed', problem: 'refused' });
+    expect([stand.uploads, stand.metadataCalls, stand.creates]).toEqual([2, 2, 0]);
+  });
+
+  it('a lost answer to the description call sends nothing: tried again later, and the post goes once', async () => {
+    const id = postId(await scheduled('Description lost', await images(1)));
+    stand.failMetadata(1, 500);
+    expect(await send(id)).toBe('not_sent');
+    expect(stand.creates).toBe(0);
+    expect(await send(id)).toBe('posted');
+    expect([stand.creates, held('Description lost')]).toEqual([1, [['Image 1']]]);
+  });
+
   it('an upload X limits makes the post wait; one it refuses fails the post: neither posts', async () => {
     const limited = postId(await scheduled('Limited', await images(1)));
     stand.failUploads(1, 429);
@@ -220,6 +281,40 @@ describe('images on X', () => {
     // The post X holds lost an image since (as a person can edit a post's media on X).
     const post = stand.posts.find((one) => one.text === 'Two or one')!;
     post.mediaIds = post.mediaIds!.slice(0, 1);
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
+  it('images and no words, and X now holds fewer: the person is asked, never told it was not sent', async () => {
+    const id = postId(await scheduled('', await images(2)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    // An image removed on X since: "not found" here would let Schedule again post it a second time.
+    const post = stand.posts.find((one) => (one.mediaIds ?? []).length === 2)!;
+    post.mediaIds = post.mediaIds!.slice(0, 1);
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
+  it('images and no words, listed by X with its media link but no images (withheld): the person is asked, never told it was not sent', async () => {
+    const id = postId(await scheduled('', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    stand.posts.find((one) => (one.mediaIds ?? []).length === 1)!.attachmentsHidden = true;
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
+  it('a lost reply of a post with images and no words, listed with no words, no images and no media link, is never "not there"', async () => {
+    const id = postId(await scheduled('', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    // An X post with no words can only be a post of images: one listed empty may be ours with its images withheld.
+    stand.posts.find((one) => (one.mediaIds ?? []).length === 1)!.attachmentsHidden = true;
+    stand.mediaLinkInText = false;
     expect(await checkPost(deps, id)).toBe('skipped');
     expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
     expect(stand.creates).toBe(1);

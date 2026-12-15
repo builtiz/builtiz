@@ -12,7 +12,7 @@
  * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
  * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
  */
-import { RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { DRAFT_IMAGES_MAX, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
@@ -52,6 +52,19 @@ const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts
 const DISCONNECT_IN_BUILTIZ = (name: string) =>
   `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
 
+/**
+ * Images on a network's page (15 Dec 2026): what a post may hold, from the network's rules (and a draft's most), and
+ * under what Builtiz does not do, that no image has been posted on the network itself yet. Drop that line network by
+ * network as each live check passes.
+ */
+function imagesLimit(rules: { images?: { max: number; descriptionMax: number | null } }): string {
+  if (!rules.images) throw new Error('A network page says how many images a post holds: its rules have none.');
+  const most = Math.min(rules.images.max, DRAFT_IMAGES_MAX);
+  const described = rules.images.descriptionMax ? `, each with a description of up to ${number(rules.images.descriptionMax)} characters` : '';
+  return `A post holds up to ${most} images${described}.`;
+}
+const IMAGES_NOT_CHECKED = (name: string) => `Builtiz has not yet posted an image on ${name} to check it. It does not post videos.`;
+
 const number = (value: number) => value.toLocaleString('en-US');
 
 /** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
@@ -90,13 +103,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A Bluesky post holds ${number(bluesky.text.max)} characters, counted the way you see them: one emoji is one character. Builtiz counts the same way as you type.`,
       'A post over the limit cannot be scheduled for Bluesky. Builtiz shows how much is over, and you can give Bluesky its own, shorter words.',
       'Bluesky makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
+      `${imagesLimit(bluesky)} A post with images shows no link preview.`,
     ],
     access: [
       'Builtiz uses the app password once, to sign in, and does not keep it. It keeps the sign-in Bluesky gives it, encrypted, and renews it itself.',
       'Builtiz reads your handle, display name, picture and account ID, and posts what you schedule. It never reads your feed or your messages.',
     ],
     notDone: [
-      'Builtiz posts text, with a link preview. It does not post images or videos.',
+      IMAGES_NOT_CHECKED('Bluesky'),
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
       'You sign in with an app password. Bluesky\'s own sign-in page is not offered.',
@@ -138,6 +152,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `Each Mastodon account has its own length limit, most often ${number(mastodon.text.max)} characters. Builtiz reads your account's own limit when you connect, and counts to it.`,
       'Builtiz counts a post the way Mastodon does. Every link counts as 23 characters, and a mention like @name@mastodon.social counts only as @name.',
       'Mastodon makes the link preview itself, after the post is posted.',
+      imagesLimit(mastodon),
     ],
     tool: { href: MASTODON_TOOL_HREF, label: "Look up any Mastodon server's limit" },
     access: [
@@ -146,7 +161,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
-      'Images are not open on builtiz.com yet, and it does not post videos.',
+      IMAGES_NOT_CHECKED('Mastodon'),
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
     ],
@@ -188,6 +203,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz counts every character, so a post it accepts is never refused for its length.`,
       `LinkedIn shows about the first ${number(linkedinFold())} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
       'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
+      imagesLimit(linkedin),
     ],
     access: [
       linkedin.beforeLeaving ?? '',
@@ -196,7 +212,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts on your personal profile only, not on a company page.',
       'A mention of a LinkedIn member is posted as plain text, not as a link to them.',
-      'It does not post images or videos.',
+      IMAGES_NOT_CHECKED('LinkedIn'),
       'It never comments, and never sends messages.',
     ],
     disconnect: {
@@ -238,13 +254,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Chinese, Japanese and Korean characters count 2 each on X, and so does each emoji.',
       'Builtiz counts the same way as you type, and shows how much is over. You can give X its own, shorter words.',
       'X makes the link preview itself.',
+      imagesLimit(x),
     ],
     access: [
       x.beforeLeaving ?? '',
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
-      'Builtiz posts text. Images are not open on builtiz.com yet, and it does not post videos.',
+      IMAGES_NOT_CHECKED('X'),
       'It posts one post at a time, never a thread of replies.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'It never replies to anyone, and never sends direct messages.',
@@ -288,13 +305,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A Telegram post holds ${number(telegram.text.max)} characters. Builtiz counts each emoji as 2, so a post Builtiz accepts is never too long there.`,
       'Builtiz sends your words as you wrote them. Telegram turns links, @names and hashtags into links itself.',
       'Telegram makes the link preview itself, from the first link in the post.',
+      `${imagesLimit(telegram)} With images, the words hold ${number(telegram.images!.textMaxWithImages!)} characters.`,
     ],
     access: [
       'Builtiz posts as your own bot, made by you in BotFather. In a channel, the post shows as the channel. In a group, it shows as your bot.',
       "Builtiz keeps your bot's token encrypted, your bot's name, and the name, @name and ID of the channel or group. It uses the token only to check the bot, list your channels and post. It has no sign-in of your own Telegram account.",
     ],
     notDone: [
-      'Builtiz posts text, with the link preview Telegram makes. It does not post images or videos yet.',
+      IMAGES_NOT_CHECKED('Telegram'),
       'It posts one post at a time, never a thread of replies.',
       "To list your channels and groups, it reads your bot's recent updates and keeps none of them. It never reads your members or sends direct messages.",
       'It cannot choose a topic in a group with topics.',
@@ -342,13 +360,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A Discord message holds ${number(discord.text.max)} characters. Builtiz counts each emoji as 2, so a message Builtiz accepts is never too long there.`,
       'Builtiz sends your words as you wrote them, and Discord keeps them as sent.',
       'Discord makes the link preview itself.',
+      imagesLimit(discord),
     ],
     access: [
       'Discord makes a link for Builtiz in the one Discord channel you pick. Builtiz can post there with it, and nowhere else.',
       "Builtiz keeps that link encrypted, with your Discord channel's ID, its server's ID and the name you give it. It cannot read the Discord channel, and has no sign-in of your own Discord account.",
     ],
     notDone: [
-      'Builtiz posts text, with the link preview Discord makes. It does not post images or videos yet.',
+      IMAGES_NOT_CHECKED('Discord'),
       'It posts only to text and announcement channels on Discord, never to forum or media channels.',
       'It pings no one: Builtiz sends every Discord message with mentions turned off, @everyone included.',
       'It never reads messages, and never sends direct messages.',

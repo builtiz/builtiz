@@ -363,10 +363,9 @@ export function xConnector(config: XConfig): Connector {
         const message = error instanceof Error ? error.message : String(error);
         return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
       }
-      const outcome = classifyXCreate(answer, ctx.now(), ctx.account.handle);
       // X's one answer for media it will not post ("Your media IDs are invalid.", seen for a gone upload, a file too
       // large and one still processing) is a 400: refused as it is (classifyXCreate), never sent again every try.
-      return outcome;
+      return classifyXCreate(answer, ctx.now(), ctx.account.handle);
     },
 
     async deletePost(ctx, externalId) {
@@ -418,9 +417,13 @@ export function xConnector(config: XConfig): Connector {
           // extra t.co, a link of ours could be matched by X's media link on a post without it: not certain, so asked.
           const extra = (post.text.match(T_CO) ?? []).length > xLinks(text).length;
           const bare = extra ? post.text.replace(MEDIA_LINK_AT_END, '') : post.text;
-          // Images alone: any post of as many images and no words may be another; never taken as ours.
+          // Images alone: any post of as many images and no words may be another; never taken as ours. An X post with no
+          // words can only be a post of images, so one listed with none, or with X's media link alone, may be ours with
+          // its images withheld; one with other images may be ours with an image removed on X since: never "not there".
           if (wordless) {
-            if (count === imageCount && bare.trim() === '') return 'cannot_check';
+            if (bare.trim() !== '') continue;
+            if (count === imageCount || count === 0) return 'cannot_check';
+            otherImages = true;
             continue;
           }
           if (!matchesXText(text, bare)) continue;
