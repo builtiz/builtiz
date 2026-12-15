@@ -310,7 +310,7 @@ describe('disconnecting and reconnecting', () => {
     const waiting = expectStatus(await schedule(person, 'waiting'), 201);
 
     const gone = await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
-    expect(gone.body).toEqual({ onHold: 1 });
+    expect(gone.body).toEqual({ onHold: 1, accessEnded: true });
     expect((await person.agent.get(`/api/posts/${posted.body.id}`)).body.state).toBe('posted');
     expect((await person.agent.get(`/api/posts/${waiting.body.id}`)).body).toMatchObject({ state: 'on_hold', problem: 'disconnected', socialAccount: { state: 'disconnected' } });
     expect(await handle.db.select().from(socialAccountSecrets)).toHaveLength(0);

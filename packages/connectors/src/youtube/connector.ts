@@ -12,6 +12,7 @@ import {
   type HttpAnswer,
   type Outcome,
   type PostLookup,
+  type Secrets,
 } from '../contract.js';
 import { overLimit, RULES } from '../rules.js';
 import { youtubeDetailsToSend } from './details.js';
@@ -52,6 +53,15 @@ export const YOUTUBE_DEFAULTS: Omit<YoutubeConfig, 'clientId' | 'clientSecret'> 
 export const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'] as const;
 
 const CALL_TIMEOUT_MS = 15_000;
+/**
+ * A revoke at Disconnect: asked at most 3 times, 0.25 then 0.5 seconds apart, all within 5 seconds, so Disconnect never
+ * waits longer for Google.
+ */
+const REVOKE_TRIES = 3;
+const REVOKE_BUDGET_MS = 5_000;
+const REVOKE_WAIT_MS = 250;
+/** A try is made again only if it would still have this long: one with less cannot be answered. */
+const REVOKE_LEAST_MS = 1_000;
 /** A whole video's bytes in one PUT, up to the post's job clock: the job's own signal ends it first. */
 const UPLOAD_TIMEOUT_MS = 290_000;
 /** Renewed when less than this is left of the hour an access token lasts. */
@@ -283,6 +293,23 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
     return 'cannot_check';
   }
 
+  /** `channels.list mine=true`: the channel this sign-in uploads to, with its name, picture, uploads playlist and long uploads. */
+  function channelRead(accessToken: string, ctx: { http: CallContext['http'] }): Promise<HttpAnswer> {
+    const url = new URL('/youtube/v3/channels', config.apiUrl);
+    url.searchParams.set('part', 'snippet,contentDetails,status');
+    url.searchParams.set('mine', 'true');
+    return ctx.http.request({ method: 'GET', url: url.toString(), headers: { authorization: `Bearer ${accessToken}` }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
+  }
+
+  /** The sign-in's own channel as read again at a renewal, or undefined when YouTube did not answer it. */
+  async function readOwnChannel(accessToken: string, ctx: { http: CallContext['http'] }): Promise<Record<string, any> | undefined> {
+    const who = await channelRead(accessToken, ctx);
+    if (who.status !== 200) return undefined;
+    const items = json(who).items;
+    const channel = Array.isArray(items) ? (items[0] as Record<string, any> | undefined) : undefined;
+    return channel && typeof channel.id === 'string' ? channel : undefined;
+  }
+
   return {
     network: 'youtube',
     rules: RULES.youtube,
@@ -323,12 +350,9 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       if (!YOUTUBE_SCOPES.every((scope) => scopes.includes(scope))) throw new ConnectRefused('posting_not_allowed', `granted ${scopes.length} of the ${YOUTUBE_SCOPES.length} permissions`);
       const seconds = typeof granted.expires_in === 'number' && granted.expires_in > 0 ? granted.expires_in : 3600;
 
-      const url = new URL('/youtube/v3/channels', config.apiUrl);
-      url.searchParams.set('part', 'snippet,contentDetails,status');
-      url.searchParams.set('mine', 'true');
       let who: HttpAnswer;
       try {
-        who = await ctx.http.request({ method: 'GET', url: url.toString(), headers: { authorization: `Bearer ${accessToken}` }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
+        who = await channelRead(accessToken, ctx);
       } catch (error) {
         throw new ConnectRefused('network_unreachable', error instanceof Error ? error.message : String(error));
       }
@@ -338,19 +362,9 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       const channel = Array.isArray(items) ? (items[0] as Record<string, any> | undefined) : undefined;
       // A Google account with no YouTube channel cannot upload; YouTube asks the person to make one first.
       if (!channel || typeof channel.id !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(channel.id)) throw new ConnectRefused('account_cannot_post', 'the Google account has no YouTube channel');
-      const uploads = channel.contentDetails?.relatedPlaylists?.uploads;
-      const name = typeof channel.snippet?.title === 'string' ? Array.from(channel.snippet.title.trim() as string).slice(0, 100).join('') : '';
-      const custom = typeof channel.snippet?.customUrl === 'string' ? (channel.snippet.customUrl as string).replace(/^@/, '').slice(0, 100) : '';
-      const picture = channel.snippet?.thumbnails?.default?.url;
       return {
-        account: { networkAccountId: channel.id, handle: custom, name, serverUrl: '', avatarUrl: typeof picture === 'string' && picture.startsWith('https://') && picture.length <= 2_000 ? picture : null },
-        secrets: {
-          accessToken,
-          refreshToken,
-          expiresAt: String(ctx.now().getTime() + seconds * 1000),
-          uploads: typeof uploads === 'string' ? uploads : '',
-          longUploads: typeof channel.status?.longUploadsStatus === 'string' ? channel.status.longUploadsStatus : '',
-        },
+        account: { networkAccountId: channel.id, serverUrl: '', ...channelProfile(channel) },
+        secrets: { accessToken, refreshToken, expiresAt: String(ctx.now().getTime() + seconds * 1000), ...channelSecrets(channel) },
         signInEndsAt: null,
       };
     },
@@ -360,7 +374,7 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       return !Number.isFinite(expiresAt) || expiresAt - now.getTime() < RENEW_BEFORE_MS;
     },
 
-    async refresh(_account, secrets, ctx) {
+    async refresh(account, secrets, ctx) {
       const form = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: secrets.refreshToken ?? '', client_id: config.clientId, client_secret: config.clientSecret });
       let answer: HttpAnswer;
       try {
@@ -375,23 +389,43 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       const granted = json(answer);
       if (typeof granted.access_token !== 'string' || granted.access_token === '') throw new RenewalDeferred('the renewal held no access');
       const seconds = typeof granted.expires_in === 'number' && granted.expires_in > 0 ? granted.expires_in : 3600;
-      return { ...secrets, accessToken: granted.access_token, expiresAt: String(ctx.now().getTime() + seconds * 1000) };
+      const renewed: Secrets = { ...secrets, accessToken: granted.access_token, expiresAt: String(ctx.now().getTime() + seconds * 1000) };
+      // The channel's name, handle and picture are read again with every renewal, so none is kept more than 30 days
+      // unread (`profileDays`; YouTube's Developer Policies, III.E.4). A read that fails leaves them as they were: the
+      // worker deletes them once 30 days old, and the renewal itself still counts.
+      const channel = await readOwnChannel(renewed.accessToken ?? '', ctx).catch(() => undefined);
+      if (!channel || channel.id !== account.networkAccountId) return renewed;
+      return { secrets: { ...renewed, ...channelSecrets(channel) }, profile: channelProfile(channel) };
     },
 
     // Disconnect revokes at once, as YouTube's Developer Policies ask. Revoking the refresh token ends its access too.
     async signOut(_account, secrets, ctx) {
       const token = secrets.refreshToken || secrets.accessToken;
       if (!token) return;
-      const answer = await ctx.http.request({
-        method: 'POST',
-        url: `${config.tokenUrl}/revoke`,
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        bytes: Buffer.from(new URLSearchParams({ token }).toString()),
-        timeoutMs: CALL_TIMEOUT_MS,
-        maxBytes: 10_000,
-      });
-      // 400: Google no longer knows the token (already removed by the person): nothing is left to end.
-      if (answer.status !== 200 && answer.status !== 400) throw new Error(detail('the revoke', answer));
+      // YouTube's Developer Policies (III.D.2) ask that access be revoked. A 400 `invalid_token`: Google no longer knows
+      // the token (already revoked, or removed by the person), so nothing is left to end; any other 400 is a refusal. No answer, a 5xx or a 429 (busy) is asked again,
+      // twice at most, a moment apart, within 5 seconds in all. Any other 4xx is Google's firm refusal: never asked
+      // again, and thrown, so the token left open is logged and reported, never counted as ended.
+      const ends = Date.now() + REVOKE_BUDGET_MS;
+      for (let tries = 1; ; tries += 1) {
+        let answer: HttpAnswer | undefined;
+        try {
+          answer = await ctx.http.request({
+            method: 'POST',
+            url: `${config.tokenUrl}/revoke`,
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            bytes: Buffer.from(new URLSearchParams({ token }).toString()),
+            timeoutMs: Math.max(1, ends - Date.now()),
+            maxBytes: 10_000,
+          });
+        } catch (error) {
+          if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries + REVOKE_LEAST_MS >= ends) throw error;
+        }
+        if (answer && (answer.status === 200 || (answer.status === 400 && json(answer).error === 'invalid_token'))) return;
+        if (answer && answer.status !== 429 && answer.status < 500) throw new Error(detail('the revoke', answer));
+        if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries + REVOKE_LEAST_MS >= ends) throw new Error(answer ? detail('the revoke', answer) : 'the revoke had no answer');
+        await new Promise((resolve) => setTimeout(resolve, REVOKE_WAIT_MS * tries));
+      }
     },
 
     async prepare(ctx, content, signal) {
@@ -474,4 +508,18 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       return findByWords(ctx, lookup);
     },
   };
+}
+
+/** The channel's name, handle and picture, as Builtiz keeps them (`social_accounts`). */
+function channelProfile(channel: Record<string, any>): { name: string; handle: string; avatarUrl: string | null } {
+  const name = typeof channel.snippet?.title === 'string' ? Array.from(channel.snippet.title.trim() as string).slice(0, 100).join('') : '';
+  const handle = typeof channel.snippet?.customUrl === 'string' ? (channel.snippet.customUrl as string).replace(/^@/, '').slice(0, 100) : '';
+  const picture = channel.snippet?.thumbnails?.default?.url;
+  return { name, handle, avatarUrl: typeof picture === 'string' && picture.startsWith('https://') && picture.length <= 2_000 ? picture : null };
+}
+
+/** What Builtiz keeps of the channel with the sign-in: its uploads playlist (for the check) and whether long uploads are allowed. */
+function channelSecrets(channel: Record<string, any>): { uploads: string; longUploads: string } {
+  const uploads = channel.contentDetails?.relatedPlaylists?.uploads;
+  return { uploads: typeof uploads === 'string' ? uploads : '', longUploads: typeof channel.status?.longUploadsStatus === 'string' ? channel.status.longUploadsStatus : '' };
 }

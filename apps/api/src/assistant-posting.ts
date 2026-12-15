@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { RULES } from '@builtiz/connectors/rules';
-import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
+import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/connectors/rules';
+import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -214,6 +214,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   // Named before the transaction so the refusal can say which account; checked again inside it.
   const notAllowed = await refuseAccounts(db, assistant, targets, appUrl);
   if (notAllowed) return refused(`${notAllowed.reason} ${nothing} ${notAllowed.more}`);
+  const youtube = await refuseYoutube(db, assistant.accountId, draft, targets, nothing, draftLink);
+  if (youtube) return refused(youtube);
 
   const [account] = await db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, assistant.accountId));
   const timeZone = account?.timeZone ?? null;
@@ -347,6 +349,37 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     case 'not_yet':
     case 'refused':
       return refused(scheduleRefusal(result, nothing));
+  }
+}
+
+/**
+ * A YouTube post an assistant cannot schedule yet, said for the assistant: the video and made for kids are the
+ * person's alone (YouTube's own rules, `details.ts`); the title and who can see it are the assistant's to send.
+ * Read before the schedule only to say whose step it is: `schedule()` checks the same again inside its transaction,
+ * after the draft's lock, and refuses with nothing written.
+ */
+async function refuseYoutube(db: Database, accountId: string, draft: Draft, targets: string[], nothing: string, draftLink: string): Promise<string | undefined> {
+  const [toYoutube] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, targets), eq(socialAccounts.network, 'youtube')))
+    .limit(1);
+  if (!toYoutube) return undefined;
+  if (!draft.media?.some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Only the person can add it, in Builtiz: ${draftLink}`;
+  const problem = youtubeDetailsProblem(draft.networkDetails?.youtube);
+  if (!problem) return undefined;
+  const { reason } = youtubeDetailsSentence(problem);
+  const show = 'with update_draft, and show the person the new revision.';
+  switch (problem) {
+    case 'made_for_kids_missing':
+      return `${reason} ${nothing} Only the person can answer it, in Builtiz: ${draftLink}`;
+    case 'title_missing':
+    case 'visibility_missing':
+      return `${reason} ${nothing} Send \`videoTitle\` and \`visibility\` in \`youtube\` ${show}`;
+    case 'title_too_long':
+      return `${reason} ${nothing} Send a shorter \`videoTitle\` ${show}`;
+    case 'title_characters':
+      return `${reason} ${nothing} Remove them from \`videoTitle\` ${show}`;
   }
 }
 

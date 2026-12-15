@@ -110,14 +110,17 @@ describe("the footer's groups", () => {
     expect(groups.map((group) => group.title)).toEqual(['Builtiz', 'Networks', 'AI assistants', 'Free tools', 'Legal']);
     expect(groups[0]!.links).toEqual(SITE_PAGES.filter((page) => page.group === 'builtiz').map(({ href, label }) => ({ href, label })));
     expect(groups[1]!.links[0]).toEqual({ href: NETWORKS_HREF, label: 'All networks' });
-    expect(groups[1]!.links.slice(1)).toEqual(networkPages().map((page) => ({ href: page.href, label: page.name, mark: { network: page.slug } })));
+    // A network in review is in the sitemap, not the footer (decision 1A, 14 Dec 2026).
+    expect(groups[1]!.links.slice(1)).toEqual(networkPages().filter((page) => !page.inReview).map((page) => ({ href: page.href, label: page.name, mark: { network: page.slug } })));
     expect(groups[4]!.links.map((link) => link.href)).toEqual(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
   });
 
-  it('links every page the sitemap lists but home, and nothing else', () => {
+  it('links every page the sitemap lists but home and a network in review, and nothing else', () => {
     const on = day('2026-12-13');
     const linked = footerGroups(siteMap(on)).flatMap((group) => group.links.map((link) => link.href));
-    expect(linked.sort()).toEqual(sitemapPaths(on).filter((path) => path !== '/').sort());
+    const review: string[] = networkPages().filter((page) => page.inReview).map((page) => page.href);
+    expect(review).toEqual(['/networks/youtube']);
+    expect(linked.sort()).toEqual(sitemapPaths(on).filter((path) => path !== '/' && !review.includes(path)).sort());
   });
 
   it('leaves out a group with no page, but always draws Builtiz, which holds Sign in', () => {

@@ -50,6 +50,7 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
       versions: sql<Record<string, string>>`coalesce((select jsonb_object_agg(v.network, v.text) from draft_versions v where v.draft_id = "drafts"."id"), '{}'::jsonb)`,
       // Its images in the order they post, read with the row (never one more query per draft).
       images: sql<Array<{ id: string; description: string }>>`coalesce((select jsonb_agg(jsonb_build_object('id', m.media_id, 'description', m.description) order by m.position) from draft_media m where m.draft_id = "drafts"."id"), '[]'::jsonb)`,
+      youtube: sql<Record<string, unknown> | null>`(select d.details from draft_network_details d where d.draft_id = "drafts"."id" and d.network = 'youtube')`,
       revision: drafts.revision,
       proposedPublishAt: drafts.proposedPublishAt,
       writtenBy: assistants.name,
@@ -76,6 +77,7 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
         versions: row.versions as ApprovalDraft['versions'],
         revision: row.revision,
         socialAccountIds: row.socialAccountIds,
+        youtube: (row.youtube as ApprovalDraft['youtube']) ?? null,
         images: row.images.map((one) => ({ id: one.id, url: fileUrl(one.id), description: one.description })),
         proposedPublishAt: row.proposedPublishAt?.toISOString() ?? null,
         writtenBy: row.writtenBy,

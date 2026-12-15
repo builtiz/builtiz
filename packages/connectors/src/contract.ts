@@ -535,7 +535,13 @@ export interface SavedUpload {
  */
 export interface Renewal {
   secrets: Secrets;
-  signInEndsAt: Date | null;
+  /** Left out: the date stays as it was. */
+  signInEndsAt?: Date | null;
+  /**
+   * The account's name, handle and picture, read again with the renewal (YouTube, whose rules keep them only
+   * `profileDays`): written to the account, with the time they were read. Left out: they stay as they were.
+   */
+  profile?: Pick<NetworkAccount, 'name' | 'handle' | 'avatarUrl'>;
 }
 
 /**
@@ -543,13 +549,14 @@ export interface Renewal {
  * A date that is missing or not a real date names nothing (`signInEndsAt` left out): the date stays as it was, and
  * the new secrets are still saved.
  */
-export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null } {
+export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null; profile?: Renewal['profile'] } {
   const renewal = answer as Partial<Renewal>;
   if (typeof renewal.secrets !== 'object' || renewal.secrets === null) return { secrets: answer as Secrets };
+  const profile = renewal.profile && typeof renewal.profile.name === 'string' && typeof renewal.profile.handle === 'string' ? { profile: renewal.profile } : {};
   const ends = renewal.signInEndsAt;
-  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null };
-  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends };
-  return { secrets: renewal.secrets };
+  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null, ...profile };
+  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends, ...profile };
+  return { secrets: renewal.secrets, ...profile };
 }
 
 /** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */

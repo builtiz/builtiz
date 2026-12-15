@@ -9,7 +9,9 @@ export function shownName(account: { handle: string; name?: string; network?: st
   if (account.handle) return `@${account.handle}`;
   const named = account.name?.trim();
   if (named) return named;
-  // A place the person has not named yet (a Discord channel): "Discord channel", never "your account".
+  // A place the person has not named yet (a Discord channel): "Discord channel", never "your account". An account whose
+  // details Builtiz had to delete (a disconnected YouTube channel, `profileDays`): "your YouTube account".
   const network = account.network && account.network in RULES ? RULES[account.network as PostNetwork] : undefined;
-  return network?.place ? `${network.name} ${network.place}` : 'your account';
+  if (network?.place) return `${network.name} ${network.place}`;
+  return network ? `your ${network.name} account` : 'your account';
 }
