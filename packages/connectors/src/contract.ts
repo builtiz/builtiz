@@ -629,8 +629,13 @@ export interface Connector {
    * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
    * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person. `alreadyHere`: the
    * Builtiz account already has an account on this network, so the network's grant may be the one it posts with.
+   * `accountsHere`: the network's ids of the accounts on this network the Builtiz account already has, and
+   * `reconnecting` the one this connect was started for: a network that hands back several accounts at once picks by them.
    */
-  finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined; alreadyHere?: boolean }, ctx: BaseContext): Promise<Connection>;
+  finishConnect?(
+    input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined; alreadyHere?: boolean; accountsHere?: string[]; reconnecting?: string | undefined },
+    ctx: BaseContext,
+  ): Promise<Connection>;
   /**
    * The chats a bot was added to lately, for the person to pick one (Telegram: from the bot's own updates, kept 24
    * hours). `secret` is what the person pasted (the bot's token); nothing is kept. Throws `ConnectRefused`.

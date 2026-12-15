@@ -194,11 +194,11 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
       })();
     },
   });
-  async function connect(): Promise<Connection> {
+  async function connect(here: { accountsHere?: string[]; reconnecting?: string } = {}): Promise<Connection> {
     const page = await fetch(connector.signInAddress!({ state: 'state-0123456789', returnTo, codeChallenge: 'c' }), { redirect: 'manual' });
     const back = new URL(page.headers.get('location')!);
     // The browser drops Meta's `#_`; a code that kept it still works.
-    return connector.finishConnect!({ code: `${back.searchParams.get('code')!}#_`, returnTo, codeVerifier: 'v' }, base());
+    return connector.finishConnect!({ code: `${back.searchParams.get('code')!}#_`, returnTo, codeVerifier: 'v', ...here }, base());
   }
   async function send(connection: Connection, text: string, media: ContentMedia[] = [image('one')], clip?: ContentVideo) {
     const ctx = ctxOf(connection);
@@ -255,6 +255,26 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
     expect(connector.needsRefresh(connection.secrets, new Date(clock + 365 * 86_400_000))).toBe(false);
     expect(await connector.refresh(connection.account, connection.secrets, base())).toBe(connection.secrets);
     await expect(connector.refresh(connection.account, { ...connection.secrets, expiresAt: String(clock - 1) }, base())).rejects.toBeInstanceOf(SignInEnded);
+  });
+
+  it('with several accounts shared: the one being reconnected, else the only one not connected yet; two new ones are refused', async () => {
+    const SAM = '17841400000000002';
+    const LEE = '17841400000000004';
+    stand.addAccount(LEE, 'lee.makes', 'Lee Park');
+    // Meta may keep an account connected before in the portfolio's grant: the new one is the one not here yet.
+    stand.share(MAYA, SAM);
+    expect((await connect({ accountsHere: [MAYA] })).account.networkAccountId).toBe(SAM);
+    // A reconnect keeps the account it was started for, whatever else is shared.
+    expect((await connect({ accountsHere: [MAYA, SAM], reconnecting: MAYA })).account.networkAccountId).toBe(MAYA);
+    // Everything shared is here already, and no reconnect names one: Builtiz cannot tell which was meant.
+    await expect(connect({ accountsHere: [MAYA, SAM] })).rejects.toMatchObject({ problem: 'several_accounts' });
+    // Two not here yet: still the person's pick, one at a time.
+    stand.share(MAYA, SAM, LEE);
+    await expect(connect({ accountsHere: [MAYA] })).rejects.toMatchObject({ problem: 'several_accounts' });
+    // A reconnect for an account Meta did not share is not taken for another.
+    stand.share(SAM, LEE);
+    await expect(connect({ accountsHere: [MAYA, SAM], reconnecting: MAYA })).rejects.toMatchObject({ problem: 'several_accounts' });
+    stand.share(MAYA);
   });
 
   it('refuses a connect without publishing, with no account shared, or with two; and a code used twice', async () => {
@@ -461,10 +481,23 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
     expect(await connector.findPost({ ...ctx, now: () => new Date(clock) }, { postKey: waiting.postKey!, text: 'x', sentAfter })).toBe('absent');
   });
 
-  it('a container Meta no longer has is read again later, never called absent', async () => {
+  it('a container Meta no longer has: its post found by its words, else the person is asked, never "absent"', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);
-    await expect(connector.findPost(ctx, { postKey: `99999999999:${'a'.repeat(12)}:1x${'b'.repeat(12)}`, text: 'x', sentAfter: new Date() })).rejects.toThrow(/no longer at Instagram/);
+    const sentAfter = new Date(Date.now() - 1_000);
+    // Published, then Meta dropped the container: the post is found among the account's newest by its words.
+    stand.next('lost_reply');
+    const { key } = await send(connection, 'published, then the container went');
+    const containerId = key!.split(':')[0]!;
+    const ours = stand.posts.find((post) => post.containerId === containerId)!;
+    stand.containers.delete(containerId);
+    expect(await connector.findPost(ctx, { postKey: key!, text: 'x', sentAfter })).toMatchObject({ externalId: ours.id });
+    // No post with its words (never published, or deleted by the person): Builtiz cannot tell, so the person is asked.
+    // "absent" would send it again; reading again forever would leave it Checking with nobody told.
+    expect(await connector.findPost(ctx, { postKey: `99999999999:${'a'.repeat(12)}:1x${'b'.repeat(12)}`, text: 'x', sentAfter })).toBe('cannot_check');
+    // A post with no caption is never enough on its own once the container is gone.
+    ours.caption = '';
+    expect(await connector.findPost(ctx, { postKey: key!, text: 'x', sentAfter })).toBe('cannot_check');
   });
 
   it('a second publish of one container is unclear, never failed, whichever way Meta answers it', async () => {

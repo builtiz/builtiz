@@ -149,6 +149,39 @@ describe('Instagram, the whole send through the API', () => {
     expect(row).toMatchObject({ network: 'instagram', networkAccountId: MAYA, handle: 'maya.builds', signInEndsAt: null });
   });
 
+  it('a second account from one portfolio: Meta hands back both, and the one not connected yet is the one saved', async () => {
+    const SAM = '17841400000000002';
+    stand.addAccount(SAM, 'sam.ships', 'Sam Lee');
+    const person = await api.person();
+    const connectOnce = async (body: Record<string, unknown> = {}) => {
+      const started = await person.agent.post('/api/social-accounts/instagram/start').send(body);
+      expect(started.status, JSON.stringify(started.body)).toBe(200);
+      const page = await fetch(started.body.address, { redirect: 'manual' });
+      const back = new URL(page.headers.get('location')!);
+      const landed = await person.agent.get(`${back.pathname}${back.search}`);
+      expect(landed.status).toBe(303);
+      return new URL(landed.headers.location!);
+    };
+    try {
+      stand.share(MAYA);
+      const first = (await connectOnce()).searchParams.get('connected')!;
+      expect(first).toBeTruthy();
+      // The portfolio's grant keeps Maya: Meta now answers both, and Sam is the one Builtiz does not have.
+      stand.share(MAYA, SAM);
+      expect((await connectOnce()).searchParams.get('connected')).toBeTruthy();
+      const rows = (await person.agent.get('/api/social-accounts')).body.accounts as Array<{ id: string; handle: string }>;
+      expect(rows.map((row) => row.handle).sort()).toEqual(['maya.builds', 'sam.ships']);
+      // A reconnect of Maya keeps Maya, though Sam is shared too.
+      const again = await connectOnce({ socialAccountId: first });
+      expect(again.searchParams.get('problem')).toBeNull();
+      expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(2);
+      // Both here, no reconnect named: Builtiz cannot tell which was meant.
+      expect((await connectOnce()).searchParams.get('problem')).toBe('several_accounts');
+    } finally {
+      stand.share(MAYA);
+    }
+  });
+
   it('a post with two images goes out once as a carousel; Meta fetched each from the API while it was sent', async () => {
     const row = await connected();
     const post = await postWith(row, [await jpeg(500, 500), await jpeg(400, 500)]);

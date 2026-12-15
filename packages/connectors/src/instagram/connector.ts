@@ -326,7 +326,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
       return url.toString();
     },
 
-    async finishConnect({ code, returnTo }, ctx): Promise<Connection> {
+    async finishConnect({ code, returnTo, accountsHere = [], reconnecting }, ctx): Promise<Connection> {
       const call = async (request: HttpRequest) => {
         try {
           return await ctx.http.request(request);
@@ -361,8 +361,12 @@ export function instagramConnector(config: InstagramConfig): Connector {
       const shared = (Array.isArray(json(assigned).data) ? (json(assigned).data as Array<Record<string, unknown>>) : []).filter((one) => isMetaId(one.id));
       // A personal account cannot be shared on Meta's page, so none shared is the person's account type (or no pick).
       if (shared.length === 0) throw new ConnectRefused('no_professional_account', 'no Instagram account was shared');
-      if (shared.length > 1) throw new ConnectRefused('several_accounts', `${shared.length} Instagram accounts were shared`);
-      const igId = shared[0]!.id as string;
+      // Meta may hand back accounts shared on an earlier connect too: the one a reconnect names, else the only one this
+      // Builtiz account does not have yet. Anything else is the person's pick, one account at a time.
+      const chosen = shared.length === 1 ? shared : reconnecting ? shared.filter((one) => one.id === reconnecting) : shared.filter((one) => !accountsHere.includes(one.id as string));
+      if (chosen.length !== 1) throw new ConnectRefused('several_accounts', `${shared.length} Instagram accounts were shared`);
+      const pick = chosen[0]!;
+      const igId = pick.id as string;
 
       const who = await call({ method: 'GET', url: api(`/${igId}`, { fields: 'id,username,name,profile_picture_url', access_token: accessToken }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
       if (who.status !== 200) {
@@ -372,7 +376,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
         throw new ConnectRefused(outcome.kind === 'auth' ? 'posting_not_allowed' : 'network_unreachable', `profile ${detail(who)}`);
       }
       const person = json(who);
-      const username = typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username) ? person.username : typeof shared[0]!.username === 'string' ? (shared[0]!.username as string) : '';
+      const username = typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username) ? person.username : typeof pick.username === 'string' ? (pick.username as string) : '';
       const name = typeof person.name === 'string' ? Array.from(person.name.trim()).slice(0, 100).join('') : '';
       const picture = typeof person.profile_picture_url === 'string' && person.profile_picture_url.startsWith('https://') && person.profile_picture_url.length <= 2_000 ? person.profile_picture_url : null;
       const now = ctx.now().getTime();
@@ -539,7 +543,13 @@ export function instagramConnector(config: InstagramConfig): Connector {
         if (read.kind === 'auth') return 'cannot_check';
         throw new Error(`the container could not be read: ${read.detail}`);
       }
-      if (read.status === 'GONE') throw new Error('the container is no longer at Instagram');
+      // Meta no longer has the container, so its status says nothing. The post is found by its words among the account's
+      // newest; without them Builtiz cannot tell, so the person is asked: "absent" would send it again, and reading again
+      // would leave it Checking with nobody told.
+      if (read.status === 'GONE') {
+        const { worded } = await listed(ctx, container, sentAfter);
+        return worded.length === 1 ? foundOf(ctx, worded[0]!) : 'cannot_check';
+      }
       // Not published. A publish whose answer was lost may still be running at Meta (FINISHED, or IN_PROGRESS, which
       // Meta calls "still in the publishing process"): read again for 2 minutes after the last try before "absent".
       if (read.status !== 'PUBLISHED') {
@@ -548,37 +558,13 @@ export function instagramConnector(config: InstagramConfig): Connector {
         if (mayStillPublish && ctx.now().getTime() - since < 2 * 60_000) throw new Error('the container is not published yet; read again');
         return 'absent';
       }
-      // Published. The status names no post, so the post is found among the account's newest: of the right kind, made at
-      // or after the post's time, with the right number of images.
-      const answer = await ctx.http.request({
-        method: 'GET',
-        url: api(`/${userOf(ctx)}/media`, { fields: 'id,caption,media_type,timestamp,permalink,children{id}', since: String(Math.floor(sentAfter.getTime() / 1000) - CLOCK_SLACK_S), limit: '50', access_token: tokenOf(ctx) }),
-        timeoutMs: CALL_TIMEOUT_MS,
-        maxBytes: 1_000_000,
-      });
-      if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
-      const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
-      const kind = container.video ? 'VIDEO' : container.images > 1 ? 'CAROUSEL_ALBUM' : 'IMAGE';
-      const from = sentAfter.getTime() - CLOCK_SLACK_S * 1000;
-      const matches = data.filter((post) => {
-        if (!isMetaId(post.id) || post.media_type !== kind) return false;
-        const at = typeof post.timestamp === 'string' ? Date.parse(post.timestamp) : NaN;
-        if (Number.isFinite(at) && at < from) return false;
-        if (kind !== 'CAROUSEL_ALBUM') return true;
-        const children = (post.children as { data?: unknown[] } | undefined)?.data;
-        return !Array.isArray(children) || children.length === container.images;
-      });
-      // Its words tell it apart from posts made around it (the key holds their mark). A post with no caption (Instagram
-      // dropped it, or the post had no words) is this one only when it is the only one of its kind and time; a post with
-      // other words is someone else's, so this one is not listed yet.
-      const worded = matches.filter((post) => typeof post.caption === 'string' && markOf(post.caption) === container.words);
-      const uncaptioned = matches.filter((post) => typeof post.caption !== 'string' || post.caption === '');
+      // Published. The status names no post, so the post is found among the account's newest. Its words tell it apart
+      // from posts made around it (the key holds their mark). A post with no caption (Instagram dropped it, or the post had
+      // no words) is this one only when it is the only one of its kind and time; a post with other words is someone
+      // else's, so this one is not listed yet.
+      const { worded, uncaptioned } = await listed(ctx, container, sentAfter);
       const found = worded.length > 0 ? worded : uncaptioned;
-      if (found.length === 1) {
-        const match = found[0]!;
-        const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
-        return { externalId: match.id as string, url };
-      }
+      if (found.length === 1) return foundOf(ctx, found[0]!);
       // Published but not listed yet, or more than one could be it: read again later, never "absent". The container
       // already proves it is out, so 10 minutes on the profile stands in.
       const since = Math.max(sentAfter.getTime(), triedAt?.getTime() ?? 0);
@@ -586,6 +572,41 @@ export function instagramConnector(config: InstagramConfig): Connector {
       throw new Error(found.length > 1 ? 'the container is published, and more than one post in the list could be it' : 'the container is published, but its post is not in the list yet');
     },
   };
+
+  /**
+   * The account's posts made since the post's time that could be this one: of the right kind and, for a carousel, the
+   * right number of images; split into those carrying its words' mark and those with no caption. Throws on a failed read.
+   */
+  async function listed(ctx: CallContext, container: NonNullable<ReturnType<typeof containerOf>>, sentAfter: Date) {
+    const answer = await ctx.http.request({
+      method: 'GET',
+      url: api(`/${userOf(ctx)}/media`, { fields: 'id,caption,media_type,timestamp,permalink,children{id}', since: String(Math.floor(sentAfter.getTime() / 1000) - CLOCK_SLACK_S), limit: '50', access_token: tokenOf(ctx) }),
+      timeoutMs: CALL_TIMEOUT_MS,
+      maxBytes: 1_000_000,
+    });
+    if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
+    const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
+    const kind = container.video ? 'VIDEO' : container.images > 1 ? 'CAROUSEL_ALBUM' : 'IMAGE';
+    const from = sentAfter.getTime() - CLOCK_SLACK_S * 1000;
+    const matches = data.filter((post) => {
+      if (!isMetaId(post.id) || post.media_type !== kind) return false;
+      const at = typeof post.timestamp === 'string' ? Date.parse(post.timestamp) : NaN;
+      if (Number.isFinite(at) && at < from) return false;
+      if (kind !== 'CAROUSEL_ALBUM') return true;
+      const children = (post.children as { data?: unknown[] } | undefined)?.data;
+      return !Array.isArray(children) || children.length === container.images;
+    });
+    return {
+      worded: matches.filter((post) => typeof post.caption === 'string' && markOf(post.caption) === container.words),
+      uncaptioned: matches.filter((post) => typeof post.caption !== 'string' || post.caption === ''),
+    };
+  }
+
+  /** A listed post as the check's answer, with its address (the profile's when Meta gives none). */
+  function foundOf(ctx: CallContext, post: Record<string, unknown>): { externalId: string; url: string } {
+    const url = typeof post.permalink === 'string' && post.permalink.startsWith('https://') ? post.permalink : profileOf(ctx);
+    return { externalId: post.id as string, url };
+  }
 
   /** The post's address, read once it is published; the profile's when Meta does not say. Never fails the post. */
   async function permalink(ctx: CallContext, id: string): Promise<string> {
