@@ -323,9 +323,20 @@ export function disconnectQuestion(
 }
 
 /** The message after a disconnect. `handle`: the account as it is shown (`shownName`). */
-export function disconnectedWords(handle: string, onHold: number): string {
-  if (onHold <= 0) return `Disconnected ${handle}.`;
-  return onHold === 1 ? `Disconnected ${handle}. 1 post is on hold.` : `Disconnected ${handle}. ${onHold} posts are on hold.`;
+export function disconnectedWords(handle: string, onHold: number, network?: SocialAccount['network'], accessEnded = true): string {
+  const done = onHold <= 0 ? `Disconnected ${handle}.` : onHold === 1 ? `Disconnected ${handle}. 1 post is on hold.` : `Disconnected ${handle}. ${onHold} posts are on hold.`;
+  if (!network || !disconnectedAction(network, accessEnded)) return done;
+  return `${done} ${RULES[network].name} did not confirm that Builtiz's access ended. Remove Builtiz there too.`;
+}
+
+/**
+ * The button after a disconnect the network did not confirm (a revoke at Google still failing): its own page where the
+ * person removes Builtiz (`removeAccessAt`). Null when the access ended, or the network names no such page.
+ */
+export function disconnectedAction(network: SocialAccount['network'], accessEnded: boolean): { label: string; href: string } | null {
+  const href = RULES[network].removeAccessAt;
+  if (accessEnded || !href) return null;
+  return { label: `Remove Builtiz on ${RULES[network].name}`, href };
 }
 
 /**

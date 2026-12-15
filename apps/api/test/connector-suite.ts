@@ -483,7 +483,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const account = await start();
       const ahead = await newPost(account, new Date(Date.now() + 3_600_000));
       const passed = await newPost(account, new Date(Date.now() + 1_500));
-      expect(await disconnect(handle.db, networks, account.accountId, account.id)).toEqual({ kind: 'done', onHold: 2 });
+      expect(await disconnect(handle.db, networks, account.accountId, account.id)).toMatchObject({ kind: 'done', onHold: 2 });
       expect(await row(ahead)).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
       expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id))).toHaveLength(0);
       // A job that was already on its way finds nothing to claim.

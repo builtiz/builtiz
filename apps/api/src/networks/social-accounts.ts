@@ -260,6 +260,8 @@ export async function saveConnection(
             and not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${taken.id} and other.status <> 'canceled')`);
         // A forgotten account's code is freed for the account that stays, so its own Disconnect keeps the real code.
         await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()`, ...(forgotten ? { networkAccountId: `${FORGOTTEN}${randomUUID()}` } : {}) }).where(eq(socialAccounts.id, old.id));
+        // Its sign-in is deleted and not ended at the network: the person just signed in to the same account there, and
+        // on Google one revoke ends every token of that grant, the new connection's too.
         await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, old.id));
       }
     }
@@ -400,7 +402,7 @@ export async function nameAccount(db: Database, networks: Networks, accountId: s
  * Disconnect: the stored sign-in is deleted, the account's scheduled posts go on hold (they are kept, and
  * connecting the same account again schedules them), and the network is asked to end the sign-in too.
  */
-export async function disconnect(db: Database, networks: Networks, accountId: string, id: string): Promise<{ kind: 'done'; onHold: number } | { kind: 'not_found' }> {
+export async function disconnect(db: Database, networks: Networks, accountId: string, id: string): Promise<{ kind: 'done'; onHold: number; accessEnded: boolean } | { kind: 'not_found' }> {
   const result = await inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
       .update(socialAccounts)
@@ -425,8 +427,10 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
     reportHeld(db, result.held, 'disconnected');
   });
   refreshNetworksConnected(db, accountId);
-  if (result.stored) await signOutAtNetwork(db, networks, result.row, result.stored);
-  return { kind: 'done', onHold: result.onHold };
+  // Whether the network ended Builtiz's access: when it did not (a revoke still failing), the answer says so, and the
+  // person is pointed to the network's own page to remove Builtiz there (no stored sign-in: nothing was left to end).
+  const accessEnded = result.stored ? await signOutAtNetwork(db, networks, result.row, result.stored) : true;
+  return { kind: 'done', onHold: result.onHold, accessEnded };
 }
 
 /**
@@ -919,10 +923,10 @@ async function freeCodeFor(tx: TxDatabase, keys: TokenKeys | undefined, accountI
  * III.D.2: within 30 days, found at its renewal) also loses its sign-in and its ID, kept only as a code
  * (`forgottenId`), so connecting it again still finds its posts. Answers how many accounts it changed.
  */
-export async function forgetOldProfiles(db: Database, networks: Pick<Networks, 'keys'>): Promise<number> {
+export async function forgetOldProfiles(db: Database, networks: Networks): Promise<number> {
   let cleared = 0;
   for (const { network, days } of PROFILE_DAYS) {
-    cleared += await inTransaction(db, async ({ db: tx }) => {
+    const { count, deleted } = await inTransaction(db, async ({ db: tx }) => {
       // The accounts' rows, locked, then their sign-ins: the order everywhere.
       const rows = (await tx.execute(sql`
         select s.id, s.account_id, s.network_account_id, s.status from social_accounts s
@@ -939,9 +943,18 @@ export async function forgetOldProfiles(db: Database, networks: Pick<Networks, '
         await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, one.id));
       }
       const ended = rows.filter((one) => one.status !== 'connected').map((one) => one.id);
-      if (ended.length > 0) await tx.delete(socialAccountSecrets).where(inArray(socialAccountSecrets.socialAccountId, ended));
-      return rows.length;
+      const deleted = ended.length > 0
+        ? await tx.delete(socialAccountSecrets).where(inArray(socialAccountSecrets.socialAccountId, ended)).returning({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+        : [];
+      return { count: rows.length, deleted };
     });
+    cleared += count;
+    // A sign-in deleted here is also ended at the network (a revoke at Google, III.D.2), once the deletion has
+    // committed: a removal at Google answers that the token is gone, which counts as ended.
+    for (const one of deleted) {
+      const [row] = await db.select().from(socialAccounts).where(eq(socialAccounts.id, one.id));
+      if (row) await signOutAtNetwork(db, networks, row, one.secrets);
+    }
   }
   return cleared;
 }

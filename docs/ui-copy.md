@@ -197,6 +197,7 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Tabs over the words, once a network has its own (named "Words for") | Shared words · Bluesky |
 | The post pane's rows (named for screen readers) | Where this post goes |
 | Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
+| After Disconnect, when the network did not confirm Builtiz's access ended (Google's revoke still failing after its tries; a network whose rules name its own page, `removeAccessAt`) | Disconnected {name}. YouTube did not confirm that Builtiz's access ended. Remove Builtiz there too. [Remove Builtiz on YouTube] (opens Google's page of apps with access to the account, in a new tab) |
 | While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
 | In Mastodon's dialog, before leaving: what Mastodon's page lists and why Builtiz reads posts | Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture. |
 | While the browser goes to a Mastodon account's sign-in page, told to screen readers too: the page's host on the button, which may differ from the address's domain; the browser leaves at once | Opening mastodon.social… |

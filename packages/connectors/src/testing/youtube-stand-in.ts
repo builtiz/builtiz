@@ -81,7 +81,7 @@ export interface YoutubeStandIn {
   endSessions(): void;
   /** Every access and refresh token stops working, as when the person removes Builtiz at Google. */
   revokeAll(): void;
-  /** The next revokes answer these statuses (a 503: Google failed; 0: no answer at all), one each, before the token is touched. */
+  /** The next revokes answer these statuses (a 503: Google failed; a 400: a request Google refuses, not an unknown token; 0: no answer at all), one each, before the token is touched. */
   nextRevokes(...statuses: number[]): void;
   /** Revokes asked so far, answered or not. */
   revokes: number;
@@ -250,7 +250,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         stand.revokes += 1;
         const scripted = revokeScript.shift();
         if (scripted === 0) return; // Never answers: the caller's time runs out.
-        if (scripted !== undefined) return send(res, scripted, { error: 'backend_error' });
+        if (scripted !== undefined) return send(res, scripted, { error: scripted === 400 ? 'invalid_request' : 'backend_error' });
         const form = new URLSearchParams((await readBody(req)).toString());
         const value = form.get('token') ?? '';
         const known = refresh.delete(value) || access.delete(value);

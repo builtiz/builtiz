@@ -25,7 +25,7 @@ import { formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
-import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
+import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { legalLinks } from '../lib/legal-links';
 import { CONNECT_NOTE, connectButtonName, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
@@ -110,10 +110,15 @@ export function SocialAccountsScreen() {
     confirmed.current = true;
     setBusy(true);
     try {
-      const { onHold } = await calls.disconnect(account.id);
+      // An API from before `accessEnded` answers none: read as ended, as it was then.
+      const { onHold, accessEnded = true } = await calls.disconnect(account.id);
       socialAccountDisconnected(account.id, onHold);
       postsChanged();
-      say(disconnectedWords(shownName(account), onHold), { tone: 'worked' });
+      const removeAt = disconnectedAction(account.network, accessEnded);
+      say(disconnectedWords(shownName(account), onHold, account.network, accessEnded), {
+        tone: 'worked',
+        ...(removeAt ? { action: { label: removeAt.label, onClick: () => window.open(removeAt.href, '_blank', 'noopener,noreferrer') } } : {}),
+      });
     } catch (problem) {
       // Already gone (disconnected in another tab): the list is read again, and says so by itself.
       if (isGone(problem)) loadSocialAccounts(true);

@@ -129,7 +129,7 @@ describe("a YouTube channel's name and picture", () => {
 
   it("are not asked again after Google's firm refusal, which is reported as not ended; a busy Google is asked again", async () => {
     const stored = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
-    for (const status of [401, 403]) {
+    for (const status of [400, 401, 403]) {
       const asked = yt.revokes;
       yt.nextRevokes(status);
       expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(false);
@@ -139,6 +139,18 @@ describe("a YouTube channel's name and picture", () => {
     yt.nextRevokes(429);
     expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(true);
     expect(yt.revokes - asked).toBe(2);
+  });
+
+  it('say in the Disconnect answer when Google did not end the access, so the screen can point to its page', async () => {
+    yt.nextRevokes(403);
+    expect(await disconnect(handle.db, networks, social.accountId, social.id)).toEqual({ kind: 'done', onHold: 0, accessEnded: false });
+  });
+
+  it('count a token Google already revoked as ended, asked once', async () => {
+    const stored = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    yt.revokeAll();
+    expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(true);
+    expect(yt.revokes).toBe(1);
   });
 
   it('keep Disconnect waiting on Google 5 seconds at most, however long Google stays silent', async () => {
@@ -246,6 +258,13 @@ describe("a YouTube channel's name and picture", () => {
     expect(kept.startsWith('forgotten:')).toBe(true);
     expect(kept).not.toBe(code);
     expect(kept).not.toContain(channel.id);
+  });
+
+  it('are ended at Google by the worker when it deletes a sign-in, not only deleted at Builtiz', async () => {
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting', profileReadAt: sql`now() - interval '31 days'` }).where(eq(socialAccounts.id, social.id));
+    expect(await forgetOldProfiles(handle.db, networks)).toBe(1);
+    expect(yt.revokes).toBe(1);
+    expect(yt.knowsToken()).toBe(false);
   });
 
   it('are forgotten by the worker at once for a channel disconnected before this rule, whatever its age', async () => {
