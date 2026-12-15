@@ -124,6 +124,13 @@ export const CONNECT_PROBLEMS = [
   'bot_cannot_post',
   /** The bot's updates go to a webhook elsewhere, so Builtiz cannot list the chats it was added to. */
   'bot_in_use',
+  /**
+   * The person finished the network's page without sharing a professional account Builtiz can post to (Instagram: a
+   * personal account, or none picked).
+   */
+  'no_professional_account',
+  /** The person shared more than one account at one connect (Instagram's portfolio step): Builtiz connects one at a time. */
+  'several_accounts',
   /** The person's plan has no posts on this network (X on Free). The engine's, never a connector's. */
   'needs_plan',
   /** The person's plan has its social accounts on this network connected already. The engine's, never a connector's. */
