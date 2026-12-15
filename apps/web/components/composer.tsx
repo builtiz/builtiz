@@ -223,7 +223,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The chosen TikTok accounts: its tab reads what each allows now, and the dialog carries TikTok's declaration. */
   const tiktokIds = useMemo(() => pressed.filter((account) => account.network === 'tiktok').map((account) => account.id), [pressed]);
   const connected = connectedOf(social.accounts).length;
-  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords }), [text, versions, media, mediaChoices, formattedWords]);
+  // `networkDetails`: TikTok's and YouTube's own choices leave their network out until made, as the API asks them.
+  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords, networkDetails }), [text, versions, media, mediaChoices, formattedWords, networkDetails]);
   const networks = chosenNetworks(pressed);
   /**
    * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
@@ -916,11 +917,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const onAccount = useCallback(
     (chip: ChipState<SocialAccount>) => {
       const { account, locked, postState } = chip;
-      if (!locked) return targets.choice.toggle(account.id);
+      if (!locked) {
+        // A message about the choice before ("This post goes nowhere yet.") is no longer true: the chips say it now.
+        toast.dismiss(railToast);
+        return targets.choice.toggle(account.id);
+      }
       if (postState === 'scheduled' || postState === 'on_hold') return onTakeOff(account);
       say(lockedChipWords(RULES[account.network].name, postState ?? ''), { tone: 'news' });
     },
-    [onTakeOff, targets.choice],
+    [onTakeOff, railToast, targets.choice],
   );
 
   /** A fix from the rail or the left-out list: a version of its own, its own words, or the shared words again. */
@@ -960,7 +965,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // A post waits or went out on one of its accounts: its accounts open, where each post comes off with Undo.
       if (next.held) return setDock({ kind: 'network', network });
       if (next.on) {
-        // The mark shows it: no message over the marks, only words for screen readers.
+        // The mark shows it: no message over the marks, only words for screen readers. A message about the choice
+        // before ("This post goes nowhere yet.") is no longer true, so it goes (seen on the first live TikTok post).
+        toast.dismiss(railToast);
         targets.choice.set(next.chosen);
         setRailSaid(onWords(network, lineFor(next.chosen)));
         return;
@@ -2056,6 +2063,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           onUnschedule={() => onMoveToDrafts('unschedule')}
           onTimeShown={setBarAt}
           chosen={chosenTime}
+          consent={plan.targets.some((account) => account.network === 'tiktok') ? { branded: networkDetails.tiktok?.discloseBranded === true } : null}
         />
       ) : null}
       <CheckDialog

@@ -31,7 +31,8 @@ type RailPost = Pick<Post, 'state' | 'socialAccount'>;
 export interface NetworkProblem {
   /** `counted`: the network's own count of the account's posts leaves it out (X's allowance or daily cap). */
   /** `images`: the network's image rules leave it out (`image` says which). */
-  kind: 'over' | 'empty' | 'reconnect' | 'counted' | 'images';
+  /** `details`: the network's own choices are still to make (TikTok's who can see it, YouTube's title), in its tab. */
+  kind: 'over' | 'empty' | 'reconnect' | 'counted' | 'images' | 'details';
   /** For `images`: the rule that stops it, which decides the fixes. */
   image?: ImageProblem;
   /** Characters over, for `over`. */
@@ -99,6 +100,7 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
     const sentence = [...new Set(left.map((row) => row.reason))].join(' ');
     // The words fit and the images do not: the fixes are about the images.
     if (first.image) return { kind: 'images', image: first.image, by: first.image.kind === 'text_too_long' ? first.image.length - first.image.max : 0, leftOut: true, sentence, accounts };
+    if (first.details) return { kind: 'details', by: 0, leftOut: true, sentence, accounts };
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
     if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutImages ? { withImages: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
@@ -116,6 +118,7 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
   counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'No posts with links left' : 'No posts left'),
   images: (problem) => imageTag(problem.image!),
+  details: () => 'Choose',
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
@@ -149,6 +152,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
   if (problem?.kind === 'images') return imageTag(problem.image!).toLowerCase();
+  if (problem?.kind === 'details') return 'choices to make';
   if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links || problem.withImages ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
@@ -198,6 +202,8 @@ export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetwo
     return one.problem.image!.kind === 'text_too_long' ? [one.own ? 'edit' : 'write', ...fixes] : fixes;
   }
   if (one.problem.kind === 'empty') return ['shared'];
+  // Made in the network's own tab.
+  if (one.problem.kind === 'details') return ['choose'];
   if (one.own) return ['edit'];
   return chosenNetworks > 1 ? ['write'] : [];
 }
@@ -363,9 +369,13 @@ export function allNone<T extends RailAccount>(chosen: readonly string[], rail: 
   return { all: rail.some((one) => allOf(one, chosen).length > 0), none: chosen.length > 0 && rail.reduce((sum, one) => sum + one.total, 0) > 1 };
 }
 
-/** "All 2 networks": the button says what it turns on (networks with an account it can choose); with one network, its accounts. */
+/**
+ * "All 2 networks": the button says where the post goes once pressed (networks with an account it can choose, or one
+ * that holds this post and stays on); with one network, its accounts. A network does not drop out of the count when
+ * its post goes out (seen on the first live TikTok post: "All 8 networks", then "All 7 networks").
+ */
 export function allWords<T extends RailAccount>(rail: readonly RailNetwork<T>[]): string {
-  const networks = rail.filter((one) => choosable(one).length > 0).length;
+  const networks = rail.filter((one) => choosable(one).length > 0 || heldByPost(one)).length;
   return networks <= 1 ? 'All accounts' : `All ${networksWords(networks)}`;
 }
 

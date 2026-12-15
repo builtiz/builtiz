@@ -11,11 +11,11 @@
  */
 
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
-import { linksOver, overLimit, RULES, tagsOver, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, tagsOver, tiktokDetailsProblem, tiktokDetailsSentence, youtubeDetailsProblem, youtubeDetailsSentence, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
 import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
-import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import type { NetworkDetails, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, formattedFor, wordsFor } from './network-words';
 import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
@@ -310,11 +310,31 @@ export interface LeftOut {
   reason: string;
   /** Set when the network's image rules leave it out: the left-out list offers that problem's fixes. */
   image?: ImageProblem;
+  /** Set when the network's own choices are still to make (TikTok's who can see it, YouTube's title): its tab fixes it. */
+  details?: true;
 }
 
 /** What the rules read of a draft: its words, each network's own, and its images with each network's choice. */
 /** `formattedWords`: the words the person used Bold or Italic in, counted without their marks where the network takes them. */
-export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string> } & Pictured;
+/** `networkDetails`: each network's own choices; a draft read without them (the Calendar's) is not judged on them. */
+export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string>; networkDetails?: NetworkDetails } & Pictured;
+
+/**
+ * The network's own choices still to make for this account, in the words the API refuses a press with
+ * (`apps/api/src/networks/network-details.ts`), or null. Without this the button invited a press the API refused.
+ */
+function choicesMissing(account: TargetAccount, draft: FitDraft): string | null {
+  if (!draft.networkDetails) return null;
+  if (account.network === 'tiktok') {
+    const problem = tiktokDetailsProblem(draft.networkDetails.tiktok, [account.id]);
+    return problem ? tiktokDetailsSentence(problem).reason : null;
+  }
+  if (account.network === 'youtube') {
+    const problem = youtubeDetailsProblem(draft.networkDetails.youtube);
+    return problem ? youtubeDetailsSentence(problem).reason : null;
+  }
+  return null;
+}
 
 /** A post that has started or waits for its time: Schedule leaves its account as it is. A failed post or one on hold is set aside and replaced. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
@@ -323,7 +343,7 @@ const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.st
  * Why an account's words cannot be sent, as its row says it, or null when they fit. `named`: another chosen account
  * on its network has another limit, so a limit of its own (a Mastodon server's) is said of the account.
  */
-function leftReason(account: TargetAccount, draft: FitDraft, named = false): string | { reason: string; image: ImageProblem } | null {
+function leftReason(account: TargetAccount, draft: FitDraft, named = false): string | { reason: string; image: ImageProblem } | { reason: string; details: true } | null {
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
   const image = imageProblemOn(account.network, draft, words);
@@ -346,6 +366,9 @@ function leftReason(account: TargetAccount, draft: FitDraft, named = false): str
   const over = overLimit(account.network, words, account.textMax, formattedFor(account.network, draft));
   // The words fit: the images are asked next, by the rules the API reads.
   if (over <= 0 && image) return { reason: imageLeftSentence(account.network, image), image };
+  // The words and images fit: the network's own choices are asked next, as the API asks them.
+  const choices = over <= 0 ? choicesMissing(account, draft) : null;
+  if (choices) return { reason: choices, details: true };
   if (over <= 0) return account.leftOut ?? null;
   const characters = over === 1 ? 'character' : 'characters';
   if (named) return `${shownName(account)} on ${name} is ${over} ${characters} over, so this will not post there.`;

@@ -195,6 +195,13 @@ export function tiktokDetailsToSend(value: unknown): TikTokDetails | null {
   };
 }
 
+/**
+ * The pages TikTok's declaration links to, as its Content Sharing Guidelines write them (updated 30 Nov 2026, read
+ * raw 15 Dec): "By posting, you agree to TikTok's [Music Usage Confirmation](…)".
+ */
+export const TIKTOK_MUSIC_USAGE_URL = 'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en';
+export const TIKTOK_BRANDED_POLICY_URL = 'https://www.tiktok.com/legal/page/global/bc-policy/en';
+
 /** TikTok's declaration, in its own words, shown before the button that sends while TikTok is chosen. */
 export function tiktokConsentLine(branded: boolean): string {
   return branded ? "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation." : "By posting, you agree to TikTok's Music Usage Confirmation.";

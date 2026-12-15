@@ -5,7 +5,7 @@
  * the press).
  */
 import type { AccountChoices, NetworkDetails, SocialNetwork } from '@builtiz/contracts';
-import { TIKTOK_VISIBILITIES, tiktokConsentLine, tiktokDetailsProblem, youtubeDetailsProblem, type TikTokVisibility } from '@builtiz/connectors/rules';
+import { TIKTOK_BRANDED_POLICY_URL, TIKTOK_MUSIC_USAGE_URL, TIKTOK_VISIBILITIES, tiktokConsentLine, tiktokDetailsProblem, youtubeDetailsProblem, type TikTokVisibility } from '@builtiz/connectors/rules';
 
 type TikTokDraft = NonNullable<NetworkDetails['tiktok']>;
 
@@ -70,9 +70,20 @@ export function detailsMissing(network: SocialNetwork, details: NetworkDetails, 
 }
 
 /** TikTok's row in the Schedule dialog, and the declaration said right above its button. */
-export function checkLine(details: TikTokDraft): { who: string; consent: string } {
+export function checkLine(details: TikTokDraft): { who: string; consent: string; branded: boolean } {
   const who = details.visibility ? `${WHO[details.visibility]} can see it` : '';
-  return { who, consent: tiktokConsentLine(details.discloseBranded === true) };
+  const branded = details.discloseBranded === true;
+  return { who, consent: tiktokConsentLine(branded), branded };
+}
+
+/**
+ * TikTok's declaration in pieces, its two policy names linked to TikTok's pages as its guidelines show them. Joined,
+ * the pieces are `tiktokConsentLine` word for word.
+ */
+export function consentParts(branded: boolean): { text: string; href?: string }[] {
+  const music = { text: 'Music Usage Confirmation', href: TIKTOK_MUSIC_USAGE_URL };
+  if (!branded) return [{ text: "By posting, you agree to TikTok's " }, music, { text: '.' }];
+  return [{ text: "By posting, you agree to TikTok's " }, { text: 'Branded Content Policy', href: TIKTOK_BRANDED_POLICY_URL }, { text: ' and ' }, music, { text: '.' }];
 }
 
 /** Said by "Add to this post" or "Try again" for a TikTok account: TikTok's declaration is in the check before Schedule. */

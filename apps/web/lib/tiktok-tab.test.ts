@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountChoices } from '@builtiz/contracts';
-import { brandedLines, checkLine, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
+import { brandedLines, checkLine, consentParts, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
 
 const account = (over: Partial<AccountChoices> = {}): AccountChoices => ({ nickname: 'Maya', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false, ...over });
 
@@ -46,7 +46,7 @@ describe("TikTok's tab", () => {
   });
 
   it("gives the Schedule dialog TikTok's row and its declaration, Branded Content's when ticked", () => {
-    expect(checkLine({ visibility: 'SELF_ONLY' })).toEqual({ who: 'Only you can see it', consent: "By posting, you agree to TikTok's Music Usage Confirmation." });
+    expect(checkLine({ visibility: 'SELF_ONLY' })).toEqual({ who: 'Only you can see it', consent: "By posting, you agree to TikTok's Music Usage Confirmation.", branded: false });
     expect(checkLine({ visibility: 'FOLLOWER_OF_CREATOR', discloseBranded: true }).consent).toBe("By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.");
     expect(checkLine({ visibility: 'PUBLIC_TO_EVERYONE' }).who).toBe('Everyone can see it');
   });
@@ -66,5 +66,31 @@ describe("TikTok's tab", () => {
     expect(brandedLines({ visibility: 'SELF_ONLY' }, ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'])).toEqual({ brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see.", onlyYouNote: null });
     expect(brandedLines({ visibility: 'PUBLIC_TO_EVERYONE', discloseBranded: true }, ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'])).toEqual({ brandedOff: false, brandedNote: null, onlyYouNote: 'Untick Branded content to choose Only you.' });
     expect(brandedLines({ visibility: 'PUBLIC_TO_EVERYONE' }, ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'])).toEqual({ brandedOff: false, brandedNote: null, onlyYouNote: null });
+  });
+});
+
+describe("TikTok's declaration, in TikTok's words with its links (Content Sharing Guidelines, 30 Nov 2026)", () => {
+  const MUSIC = 'https://www.tiktok.com/legal/page/global/music-usage-confirmation/en';
+  const BRANDED = 'https://www.tiktok.com/legal/page/global/bc-policy/en';
+  const said = (parts: ReturnType<typeof consentParts>) => parts.map((part) => part.text).join('');
+
+  it('links the Music Usage Confirmation to TikTok\'s own page', () => {
+    const parts = consentParts(false);
+    expect(said(parts)).toBe("By posting, you agree to TikTok's Music Usage Confirmation.");
+    expect(parts.filter((part) => part.href)).toEqual([{ text: 'Music Usage Confirmation', href: MUSIC }]);
+  });
+
+  it('with Branded content, links the Branded Content Policy too', () => {
+    const parts = consentParts(true);
+    expect(said(parts)).toBe("By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.");
+    expect(parts.filter((part) => part.href)).toEqual([
+      { text: 'Branded Content Policy', href: BRANDED },
+      { text: 'Music Usage Confirmation', href: MUSIC },
+    ]);
+  });
+
+  it('says the same words as the line the check carries', () => {
+    expect(said(consentParts(true))).toBe(checkLine({ discloseBranded: true }).consent);
+    expect(said(consentParts(false))).toBe(checkLine({}).consent);
   });
 });
