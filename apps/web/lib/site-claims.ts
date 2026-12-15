@@ -14,12 +14,15 @@ import { RULES, type Network } from '@builtiz/connectors/rules';
 export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
 /**
- * Each network's state on the hosted copy. `live`: anyone with an account can connect it there. `testers`: only
- * people the network lets in while it reviews Builtiz. `hidden`: not named as open on the public pages yet (a built one may already be
- * connectable there: `BUILT_NOT_OPEN` in lib/site-demo.ts, which the privacy policy and the deletion page cover).
+ * Each network's state on the hosted copy. `live`: anyone with an account can connect it there. `review`: built, and
+ * the network is reviewing Builtiz; its page and the legal pages are public so the network's reviewer can read them,
+ * and every page that names it says it is in review, never open (the founder, 14 Dec 2026: decision 1A). Only accounts
+ * the network lets in while it reviews (`<NETWORK>_OFFERED=accounts`) can connect it. `hidden`: not named on the public
+ * pages yet (a built one may already be connectable there: `BUILT_NOT_OPEN` in lib/site-demo.ts, which the privacy
+ * policy and the deletion page cover). Opening a network in review is this line set to `live`, with its `_OFFERED` on.
  * Typed over every network, so a network added to the registry does not build until it has a state here.
  */
-export type HostedState = 'live' | 'testers' | 'hidden';
+export type HostedState = 'live' | 'review' | 'hidden';
 
 export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   // Connected and posting on the hosted copy since 23 Nov 2026.
@@ -36,8 +39,9 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   telegram: 'live',
   // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
   discord: 'live',
-  // Built on stand-ins; off on the hosted copy until Builtiz's Google project passes its live check.
-  youtube: 'hidden',
+  // Built in #171 and after; Google is reviewing Builtiz's use of YouTube. Its page, the legal pages and the review
+  // pack are public; only the founder's account can connect it (`YOUTUBE_OFFERED=accounts`).
+  youtube: 'review',
   // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
   // go-ahead: the network page, privacy lines and /networks row are connected pieces awaiting approval.
   tiktok: 'hidden',
@@ -48,7 +52,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
 
 /**
  * One sentence per network, said on its network page (lib/site-networks.ts; on the home page until 8 Dec 2026), only
- * while the network is `live`. A network gets its line when it stops being `hidden`; a test checks none is without.
+ * while the network is `live` or in `review`. A network gets its line when it stops being `hidden`; a test checks none
+ * is without.
  */
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
@@ -57,6 +62,7 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
   mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
   discord: 'Builtiz posts to the Discord channel you pick. It counts each emoji as 2, so a message it accepts is never too long there.',
   telegram: 'Builtiz posts to Telegram for you. It counts each emoji as 2, so a post it accepts is never too long there.',
+  youtube: 'Builtiz uploads your video to your YouTube channel at your time. You choose its title and who can watch it.',
 };
 
 /**
@@ -66,6 +72,20 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
  * and the footer.
  */
 export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'discord', 'linkedin', 'threads', 'instagram', 'telegram', 'tiktok', 'youtube', 'x'] as const satisfies readonly Network[];
+
+/** The networks in review (`review`), in the site's order. */
+export function reviewNetworks(): Network[] {
+  return SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'review');
+}
+
+/** Who reviews Builtiz for a network, where it is not the network itself: Google, for YouTube. */
+const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google' };
+
+/** What a page says of a network in review, wherever it names one: never that it is open. */
+export function reviewLine(network: Network): string {
+  const name = RULES[network].name;
+  return `${name} is in review. Builtiz is asking ${REVIEWED_BY[network] ?? name} to check how it uses ${name}. Until it approves, only Builtiz's test accounts can connect ${name}.`;
+}
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the site's order. */
 export function liveNetworks(): { network: Network; name: string; line: string }[] {

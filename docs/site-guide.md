@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 14 Dec 2026 (the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 14 Dec 2026 (YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -44,7 +44,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | Page | Address | State |
 | --- | --- | --- |
 | Home | `/` | Built; changes below |
-| Networks | `/networks` | Built: one row per live network, each to its page |
+| Networks | `/networks` | Built: one row per live network, each to its page, then one per network in review (YouTube since 14 Dec) |
 | Network | `/networks/{network}` (`/networks/bluesky`) | Built, one per live network (Bluesky, Mastodon, Discord, LinkedIn, Telegram, X) |
 | AI assistants | `/assistants` | Built 8 Dec, shown since the tests of 9 Dec: one row per assistant tested within 90 days |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for thirteen assistants (ten on 8 Dec, Muse Code, Grok Bot and Grok on 14 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec; ChatGPT again 10 Dec, Codex 11 Dec, Claude Code and Claude 12 Dec), the nine others hidden until tested |
@@ -288,9 +288,10 @@ A new thing on the site touches more than one file. Check each line in the same 
 **A new network** (or one going live):
 - `packages/connectors/src/rules.ts` (the registry), then `HOSTED_NETWORKS` (the build fails without it) and `SITE_NETWORK_ORDER`.
 - `NETWORK_LINES` when it stops being `hidden` (a test checks).
+- **In review** (`'review'`, YouTube since 14 Dec, Register 14 Dec, YouTube 1A): a network whose platform must see its pages before it approves. Its network page, the legal pages and `/networks` ("In review." before its counts) show it; its page says who reviews it and that only Builtiz's test accounts can connect it (`reviewLine`, `REVIEWED_BY`), and its first question asks whether it can be connected now. The home page, the demo and the footer leave it out, so nobody is told it is open. Going live is the state set to `'live'`.
 - `BUILT_NOT_OPEN` in `lib/site-demo.ts` while built and not open.
 - The privacy policy and the deletion page (`legal-networks.test.ts`).
-- Its network page in `NETWORK_PAGES` once `live` (the test fails without it), the footer and the sitemap (from data).
+- Its network page in `NETWORK_PAGES` once `live` or `review` (the test fails without it), the footer and the sitemap (from data).
 - The assistant x network pages tested for it.
 - `docs/ui-copy.md` (the "Public pages" table), `README.md`'s status line, `apps/web/PRODUCT.md`, `docs/connectors.md`.
 

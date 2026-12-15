@@ -42,9 +42,12 @@ export const YOUTUBE_RULES: NetworkRules = {
   refusesBeforeWriting: true,
   signIn: 'network-page',
   renewal: 'builtiz',
+  // The channel's name, handle and picture: read again at each renewal, deleted when 30 days old or on Disconnect.
+  profileDays: 30,
   // Said beside Connect while Google's check of Builtiz is not done: its "unverified app" screen comes first.
   beforeLeaving: 'Google will warn that Builtiz is not verified yet. Press Advanced, then the link that goes to Builtiz at the bottom. Builtiz reads your channel and your newest uploads only to check that a video it sent arrived.',
-  removeAccessAt: 'https://myaccount.google.com/permissions',
+  // The page YouTube's Developer Policies name (III.A.2.i, III.D.2); Google sends it on to the account's own page.
+  removeAccessAt: 'https://security.google.com/settings/security/permissions',
   // YouTube's red (brand resources page).
   color: '#FF0000',
   readOn: '2026-12-14',

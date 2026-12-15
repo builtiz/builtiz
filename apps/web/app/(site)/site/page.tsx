@@ -12,7 +12,7 @@ import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { serverAddress } from '@/lib/assistants';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, ASSISTANTS_WORDS } from '@/lib/site-assistants';
-import { emailListOpen, HOME_WORDS, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
+import { emailListOpen, HOME_WORDS, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, reviewLine, reviewNetworks, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -59,7 +59,9 @@ export default function SiteHome() {
   // The form takes addresses only once the privacy page exists; until then the page offers none.
   const emailList = emailListOpen();
   const live = liveNetworkNames();
-  const pages = networkPages();
+  // The rows name the open networks only; one in review is named in the answer below, with its review line.
+  const pages = networkPages().filter((page) => !page.inReview);
+  const review = reviewNetworks().map(reviewLine).join(' ');
   const assistants = assistantRows(address);
   const map = siteMap();
   const tools = map.filter((page) => page.group === 'tools');
@@ -215,6 +217,7 @@ export default function SiteHome() {
               <Question q={HOME_WORDS.networksQ}>
                 {networksAnswer(live)}
                 {soon ? ` ${soon}` : null}
+                {review ? ` ${review}` : null}
               </Question>
             ) : null}
             <Question q={HOME_WORDS.asksQ}>{PRODUCT_LINES.asks}</Question>

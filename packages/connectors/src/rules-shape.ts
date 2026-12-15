@@ -145,6 +145,13 @@ export interface NetworkRules {
   /** How many days a sign-in lasts before the person signs in again (LinkedIn's 60; a private Threads profile's 90). */
   signInDays?: number;
   /**
+   * How many days Builtiz may keep the account's name, handle and picture without reading them again from the network.
+   * Older ones are deleted, and Disconnect deletes them at once (YouTube's Developer Policies, III.D.2 and III.E.4:
+   * "no longer than 30 calendar days", deletion "within 7 calendar days of the revocation"). Unset: kept until the
+   * account is deleted.
+   */
+  profileDays?: number;
+  /**
    * Where the signed-in person sees their own recent posts, for a post Builtiz cannot settle itself (LinkedIn always,
    * X past what it reads). `{handle}` is the account's @name.
    */

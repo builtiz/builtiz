@@ -374,6 +374,12 @@ export const socialAccounts = pgTable(
      */
     textMax: integer('text_max'),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
+    /**
+     * When Builtiz last read the account's name, handle and picture from the network: at connect, and at each renewal
+     * where the network's connector reads them again (YouTube). A network with `profileDays` in its rules has them
+     * deleted once this is older (YouTube's Developer Policies, III.E.4).
+     */
+    profileReadAt: timestamp('profile_read_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [

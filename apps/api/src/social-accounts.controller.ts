@@ -321,14 +321,17 @@ export class SocialAccountsController {
     return { id: row.id, name: row.name };
   }
 
-  /** Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them. */
+  /**
+   * Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them.
+   * `accessEnded` false: the network did not confirm Builtiz's access ended, so the screen points to its own page.
+   */
   @Delete(':id')
-  async disconnect(@Req() request: object, @Param('id') id: string): Promise<{ onHold: number }> {
+  async disconnect(@Req() request: object, @Param('id') id: string): Promise<{ onHold: number; accessEnded: boolean }> {
     const notFound = () => new NotFoundException("Builtiz couldn't find this social account. Nothing was changed.");
     if (!UUID.test(id)) throw notFound();
     const result = await disconnect(this.db, this.networks, currentAccount(request), id.toLowerCase());
     if (result.kind === 'not_found') throw notFound();
-    return { onHold: result.onHold };
+    return { onHold: result.onHold, accessEnded: result.accessEnded };
   }
 
   /** Sets the account's scheduled posts that go to the test network to post on this social account, at their own times. */
