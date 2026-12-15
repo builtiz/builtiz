@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as contracts from '@builtiz/contracts';
 import { drafts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
+import { RULES } from '@builtiz/connectors/rules';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteMedia } from '../src/media/media.js';
@@ -45,7 +46,11 @@ const scheduleOn = (draft: contracts.Draft, socialAccountIds: string[] | null) =
   http().post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: later(), ...(socialAccountIds ? { socialAccountIds } : { socialAccountId: null }) });
 const idsOf = (post: contracts.Post) => (post.media ?? []).map((one) => one.id);
 
+// Every live network takes images now; X stands in for one that does not, in this file only, so that rule keeps its tests.
+const xRules = RULES.x as { images?: unknown };
+const xImages = xRules.images;
 beforeAll(async () => {
+  xRules.images = undefined;
   handle = await freshDb();
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
   api = await testApp(handle, queue);
@@ -55,6 +60,7 @@ beforeEach(async () => {
   await handle.db.execute(sql`truncate table ${drafts}, ${media}, ${socialAccounts} cascade`);
 });
 afterAll(async () => {
+  xRules.images = xImages;
   await api.close();
   await queue.stop();
   await handle.pool.end();

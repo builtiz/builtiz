@@ -8,7 +8,7 @@ import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
 import { nothingCanStillPost } from './late-success.js';
 import type { ReadFirst } from './read-before-new-post.js';
-import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
+import { leftOutReason, overCount, postsBefore, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { copyToPost, imagesOfDraft, mediaOfPosts, readPostMedia, refuseImages } from './media/post-media.js';
@@ -400,7 +400,9 @@ export async function schedule(
           if (!place) continue;
           const row = await readForNewPost(tx, accountId, place.id);
           if (!row) return { kind: 'refused', reason: notConnected(1) };
-          const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true, earlier });
+          // The images it goes with there, as the press will write them: X counts a post with images as one with a link.
+          const pictured = images(place.network, words(place.network));
+          const answer = await check(tx, { place: row, text: words(place.network), imageCount: 'images' in pictured ? pictured.images.length : 0, publishAt: when, draftId, lock: true, earlier });
           if (answer.kind !== 'left_out') {
             earlier.push(place.network);
             continue;
@@ -409,7 +411,7 @@ export async function schedule(
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers, { timeZone: await zoneOnce() });
           firstRefusal ??= refusal;
-          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), reason: `${refusal.reason} ${refusal.more}` });
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), ...(answer.images ? { images: answer.images } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
         if (due.length === 0 && firstRefusal) {
@@ -500,7 +502,7 @@ export async function checkPlaces(
   db: Database,
   accountId: string,
   draftId: string,
-  places: Array<{ socialAccountId: string; text: string }>,
+  places: Array<{ socialAccountId: string; text: string; imageCount?: number }>,
   publishAt: Date,
   check: CheckPlace,
 ): Promise<{ kind: 'done'; places: PlaceCheck[] } | { kind: 'not_found' }> {
@@ -512,16 +514,19 @@ export async function checkPlaces(
     // month. A place where the draft already has its post adds nothing: that post is read from the table.
     const earlier: SocialNetwork[] = [];
     const live = await readPostsOfDraft(tx, accountId, draftId);
-    for (const { socialAccountId, text } of places) {
+    // The images the screen shows going there, as it sends the words; else the draft's saved ones, as Schedule reads them.
+    const images = await imagesOfDraft(tx, draftId);
+    for (const { socialAccountId, text, imageCount } of places) {
       const place = await readForNewPost(tx, accountId, socialAccountId);
       if (!place) continue;
-      const answer = await check(tx, { place, text, publishAt, draftId, lock: false, earlier });
+      const pictured = images(place.network, text);
+      const answer = await check(tx, { place, text, imageCount: imageCount ?? ('images' in pictured ? pictured.images.length : 0), publishAt, draftId, lock: false, earlier });
       const post = live.find((one) => one.socialAccount?.id === place.id);
       const adds = !post || post.state === 'failed' || (post.state === 'on_hold' && place.status === 'connected');
       if (answer.kind === 'fits' && adds) earlier.push(place.network);
       answers.push({
         socialAccountId,
-        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}) } : null,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.from ? { from: answer.from.toISOString() } : {}), ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), ...(answer.planCount ? { planCount: true } : {}), ...(answer.images ? { images: answer.images } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
         ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
         ...(answer.kind === 'fits' && answer.monthUntil ? { monthUntil: answer.monthUntil.toISOString() } : {}),
@@ -630,10 +635,14 @@ export type CancelResult =
  * post stays: "not yet". By id, never a yes for the whole press: a post that failed as not found after the read
  * began was not read.
  */
-const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost);
+const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost === true);
+/** Read again only for a post that went with images (X). */
+const READ_AGAIN_WITH_IMAGES = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost === 'with_images');
 const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
-  if (READ_AGAIN_NETWORKS.length === 0) return sql`true`;
-  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and ${inArray(posts.network, READ_AGAIN_NETWORKS)})`;
+  if (READ_AGAIN_NETWORKS.length === 0 && READ_AGAIN_WITH_IMAGES.length === 0) return sql`true`;
+  const always = READ_AGAIN_NETWORKS.length > 0 ? inArray(posts.network, READ_AGAIN_NETWORKS) : sql`false`;
+  const pictured = READ_AGAIN_WITH_IMAGES.length > 0 ? sql`(${inArray(posts.network, READ_AGAIN_WITH_IMAGES)} and exists (select 1 from ${postMedia} where ${postMedia.postId} = ${posts.id}))` : sql`false`;
+  const unread = sql`(${posts.status} = 'failed' and ${posts.problem} is not distinct from 'not_found_after_check' and (${always} or ${pictured}))`;
   return readAbsent.length > 0 ? sql`(not ${unread} or ${inArray(posts.id, [...readAbsent])})` : sql`not ${unread}`;
 };
 
@@ -818,11 +827,12 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if ('refusal' in pictured) return { kind: 'refused', ...pictured.refusal };
     const chosen = (await detailsOfDraft(tx, row.draftId))(network);
     if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
+    // New words or images may spend an allowance the old ones did not (a link or an image added on X): read first.
+    const before = await postsBefore(tx, [id]);
     // An upload opened for the old words, video or channel is never finished with new ones: the next try opens a new one.
     await tx.update(posts).set({ text, formatted, approvedAt: sql`now()`, ...detailsToCopy(chosen), uploadSessionUrl: null }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     await copyToPost(tx, accountId, id, pictured.images);
-    // New words may spend an allowance the old ones did not (a link added on X); the old words say whether they do.
-    const over = await overCount(tx, check, [id], true, new Map([[id, row.text]]));
+    const over = await overCount(tx, check, [id], true, before);
     if (over) throw new Undone<UpdateResult>({ kind: 'refused', ...over });
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
@@ -876,7 +886,7 @@ export async function changeSocialAccount(
     const twice = refuseTwoOnOne([...others, { id: place.id, network: place.network }]);
     if (twice) return { kind: 'refused', ...twice };
     if (check && place.id !== row.socialAccountId) {
-      const answer = await check(tx, { place, text: row.text, publishAt: row.publishAt, draftId: draft.id, lock: true, postId: id });
+      const answer = await check(tx, { place, text: row.text, imageCount: pictures.length, publishAt: row.publishAt, draftId: draft.id, lock: true, postId: id });
       if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer, false, false, { timeZone: await zoneOf(tx, accountId) }) };
     }
     const [taken] = await tx
@@ -1093,13 +1103,14 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       const chosen = details(networkOf(row));
       if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
     }
+    const before = await postsBefore(tx, waiting.map((row) => row.id));
     for (const row of waiting) {
       // An upload opened for the old words, video or channel is never finished with new ones: the next try opens a new one.
       await tx.update(posts).set({ text: words(networkOf(row)), formatted: formatted(networkOf(row)), approvedAt: sql`now()`, ...detailsToCopy(details(networkOf(row))), uploadSessionUrl: null }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
       const pictured = images(networkOf(row), words(networkOf(row)));
       if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
     }
-    const over = await overCount(tx, check, waiting.map((row) => row.id), true, new Map(waiting.map((row) => [row.id, row.text])));
+    const over = await overCount(tx, check, waiting.map((row) => row.id), true, before);
     if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });
     const all = await readPostsOfDraft(tx, accountId, draftId);
     const ids = new Set(waiting.map((row) => row.id));

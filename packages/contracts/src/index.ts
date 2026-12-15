@@ -192,6 +192,8 @@ export interface ScheduleLeftOut {
   firstWeekPerDay?: number;
   /** `allowance_used` counted by the person's plan (billing on), not by the account's own count. */
   planCount?: boolean;
+  /** `allowance_used` for a post with images (X counts one as a post with a link): `alone` with no link in its words, else `and_link`. */
+  images?: 'alone' | 'and_link';
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -495,9 +497,11 @@ export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
-  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean } | null;
+  /** `images`: a post with images counted among X's posts with links: `alone` (posting it without them fixes it) or `and_link` (the link must go too). */
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean; images?: 'alone' | 'and_link' } | null;
   /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
-  uses: { kind: AllowanceKind; used: number; of: number } | null;
+  /** `images`: counted among X's posts with links for its images alone. */
+  uses: { kind: AllowanceKind; used: number; of: number; images?: boolean } | null;
   /**
    * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts.
    * The count starts again …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.

@@ -294,6 +294,8 @@ export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'n
   leftOut?: string | null;
   /** The account is left out because its posts with links are used up (X's allowance): another version can drop the link. */
   leftOutLinks?: boolean;
+  /** Left out among X's posts with links for its images alone (no link in its words): posting it without them fixes it. */
+  leftOutImages?: boolean;
   /** The account is left out by the person's plan (its posts, its posts with links, or no X on it), not by the account's own count. */
   leftOutPlan?: boolean;
   uses?: string | null;
