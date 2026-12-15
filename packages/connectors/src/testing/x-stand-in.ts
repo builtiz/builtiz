@@ -75,6 +75,8 @@ export interface XStoredPost {
   createdAt: Date;
   /** The uploads the post names, in order. */
   mediaIds?: string[];
+  /** Listed with its media link but without `attachments`, as X does for media it withholds. */
+  attachmentsHidden?: boolean;
 }
 
 export interface XStandIn {
@@ -497,7 +499,7 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         const listed = (post: XStoredPost) => {
           const media = post.mediaIds ?? [];
           const shownText = media.length > 0 && stand.mediaLinkInText ? `${asX(post.text)}${post.text === '' ? '' : ' '}https://t.co/${randomBytes(5).toString('hex')}` : asX(post.text);
-          return { id: post.id, text: shownText, created_at: post.createdAt.toISOString(), edit_history_tweet_ids: [post.id], ...(withAttachments && media.length > 0 ? { attachments: { media_keys: media.map((id) => `3_${id}`) } } : {}) };
+          return { id: post.id, text: shownText, created_at: post.createdAt.toISOString(), edit_history_tweet_ids: [post.id], ...(withAttachments && media.length > 0 && !post.attachmentsHidden ? { attachments: { media_keys: media.map((id) => `3_${id}`) } } : {}) };
         };
         return send(res, 200, { data: page.map(listed), meta });
       }

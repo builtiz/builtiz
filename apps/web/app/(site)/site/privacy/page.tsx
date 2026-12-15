@@ -101,7 +101,7 @@ export default function PrivacyPage() {
                 {bluesky ? (
                   <li>
                     Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
-                    not keep the app password itself. You can delete the app password on Bluesky at any time.
+                    not keep the app password itself. You can delete the app password on Bluesky at any time. A post takes the images you add.
                   </li>
                 ) : null}
                 {linkedin ? (
@@ -138,14 +138,14 @@ export default function PrivacyPage() {
                   <li>
                     Telegram: your bot's token, and the name, @name and ID of the channel or group your bot posts to. Builtiz has no sign-in of
                     your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
-                    uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
+                    uses it only to check the bot and post. A post takes the images you add. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
                     It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect.
                   </li>
                 ) : null}
                 {discord ? (
                   <li>
                     Discord: your channel's ID, its server's ID and the name you give the channel in Builtiz. Also the link Discord makes so
-                    Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. It
+                    Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. A post takes the images you add. It
                     can't read the Discord channel or anything about you. When you disconnect, Builtiz asks Discord to delete that link. If it is
                     still there, delete it in your Discord server's settings, under "Integrations", then "Webhooks".
                   </li>

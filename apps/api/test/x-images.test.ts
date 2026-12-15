@@ -298,6 +298,16 @@ describe('images on X', () => {
     expect(stand.creates).toBe(1);
   });
 
+  it('images and no words, listed by X with its media link but no images (withheld): the person is asked, never told it was not sent', async () => {
+    const id = postId(await scheduled('', await images(1)));
+    stand.next('lost_reply');
+    expect(await send(id)).toBe('unconfirmed');
+    stand.posts.find((one) => (one.mediaIds ?? []).length === 1)!.attachmentsHidden = true;
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
   it('a lost reply of a post with images and no words is never matched to another such post: the person is asked', async () => {
     stand.postByHand(AUTHOR, '', new Date(), ['1']);
     const id = postId(await scheduled('', await images(1)));

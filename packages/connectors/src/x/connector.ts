@@ -418,9 +418,10 @@ export function xConnector(config: XConfig): Connector {
           const extra = (post.text.match(T_CO) ?? []).length > xLinks(text).length;
           const bare = extra ? post.text.replace(MEDIA_LINK_AT_END, '') : post.text;
           // Images alone: any post of as many images and no words may be another; never taken as ours. One with no words
-          // and other images may be ours with an image removed on X since: never "not there" either.
+          // and other images may be ours with an image removed on X since, and one with X's media link but no images
+          // listed may be ours with them withheld: never "not there" either.
           if (wordless) {
-            if (bare.trim() !== '' || count === 0) continue;
+            if (bare.trim() !== '' || (count === 0 && !extra)) continue;
             if (count === imageCount) return 'cannot_check';
             otherImages = true;
             continue;

@@ -50,6 +50,12 @@ const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts
 const DISCONNECT_IN_BUILTIZ = (name: string) =>
   `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
 
+/**
+ * Images on a network's page, one wording for all, under what Builtiz does not do (15 Dec 2026): built and on for the hosted copy, not yet seen on the
+ * network itself. Change it network by network as each live check passes.
+ */
+const IMAGES_NOT_CHECKED = (name: string) => `Images are not yet checked on ${name} itself, though Builtiz can post them. It does not post videos.`;
+
 const number = (value: number) => value.toLocaleString('en-US');
 
 /** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
@@ -86,7 +92,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your handle, display name, picture and account ID, and posts what you schedule. It never reads your feed or your messages.',
     ],
     notDone: [
-      'Builtiz posts text, with a link preview. It does not post images or videos.',
+      'Builtiz posts text, with a link preview.',
+      IMAGES_NOT_CHECKED('Bluesky'),
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
       'You sign in with an app password. Bluesky\'s own sign-in page is not offered.',
@@ -136,7 +143,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
-      'Images are not open on builtiz.com yet, and it does not post videos.',
+      IMAGES_NOT_CHECKED('Mastodon'),
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
     ],
@@ -186,7 +193,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts on your personal profile only, not on a company page.',
       'A mention of a LinkedIn member is posted as plain text, not as a link to them.',
-      'It does not post images or videos.',
+      IMAGES_NOT_CHECKED('LinkedIn'),
       'It never comments, and never sends messages.',
     ],
     disconnect: {
@@ -234,7 +241,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
-      'Builtiz posts text. Images are not open on builtiz.com yet, and it does not post videos.',
+      IMAGES_NOT_CHECKED('X'),
       'It posts one post at a time, never a thread of replies.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'It never replies to anyone, and never sends direct messages.',
@@ -284,7 +291,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       "Builtiz keeps your bot's token encrypted, your bot's name, and the name, @name and ID of the channel or group. It uses the token only to check the bot, list your channels and post. It has no sign-in of your own Telegram account.",
     ],
     notDone: [
-      'Builtiz posts text, with the link preview Telegram makes. It does not post images or videos yet.',
+      'Builtiz posts text, with the link preview Telegram makes.',
+      IMAGES_NOT_CHECKED('Telegram'),
       'It posts one post at a time, never a thread of replies.',
       "To list your channels and groups, it reads your bot's recent updates and keeps none of them. It never reads your members or sends direct messages.",
       'It cannot choose a topic in a group with topics.',
@@ -338,7 +346,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       "Builtiz keeps that link encrypted, with your Discord channel's ID, its server's ID and the name you give it. It cannot read the Discord channel, and has no sign-in of your own Discord account.",
     ],
     notDone: [
-      'Builtiz posts text, with the link preview Discord makes. It does not post images or videos yet.',
+      'Builtiz posts text, with the link preview Discord makes.',
+      IMAGES_NOT_CHECKED('Discord'),
       'It posts only to text and announcement channels on Discord, never to forum or media channels.',
       'It pings no one: Builtiz sends every Discord message with mentions turned off, @everyone included.',
       'It never reads messages, and never sends direct messages.',
