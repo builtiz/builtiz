@@ -17,7 +17,9 @@ import { ObjectTooLarge, type Storage } from './storage.js';
  *
  * - **One route, nothing else.** On that host only `GET` or `HEAD /m/<post>/<file>/<expires>/<mark>` is read; every
  *   other path, method or body answers an empty 404 before anything else in the API sees it: no cookie, no session,
- *   no CORS, no status check. The host is known from the `Host` header alone, never a forwarded one.
+ *   no CORS, no status check. The one exception is the host's readiness check, exactly `GET /api/readyz` with no
+ *   body, since Render checks a service on its custom domain. The host is known from the `Host` header alone, never
+ *   a forwarded one.
  * - **Signed, short-lived, one file of one post.** The mark is from `TOKEN_KEYS` (`TokenKeys.sign`, a purpose of its
  *   own) over the post, the file and the moment the address ends. It is checked first, with nothing read.
  * - **Only while the post is being sent:** `publishing`, or, for a network that fetches after taking the post
@@ -32,6 +34,11 @@ import { ObjectTooLarge, type Storage } from './storage.js';
 const PURPOSE = 'post-media-pull';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PATH = /^\/m\/([^/]+)\/([^/]+)\/(\d{1,12})\/([^/]+)$/;
+/** The host's readiness check, the one other request the media host passes on (see `mediaHostRoute`). */
+const READY_PATH = '/api/readyz';
+
+/** Whether a request says it carries a body: such a GET of the readiness check is refused, never parsed. */
+const hasBody = (request: Request) => request.headers['transfer-encoding'] !== undefined || (request.headers['content-length'] ?? '0') !== '0';
 
 /**
  * How long a network may fetch after a try is armed. TikTok's download "times out one hour after the download task is
@@ -139,7 +146,7 @@ const unquote = (value: string | null) => (value ?? '').replace(/^W\//, '').repl
 
 /**
  * The media host's whole answer, first in the API (`createApp`): a request to another host goes on (and an address
- * path there is a 404 too); a request to the media host never reaches anything else.
+ * path there is a 404 too); a request to the media host reaches nothing else but the readiness check.
  */
 export function mediaHostRoute(deps: { db: Database; storage: Storage | null; keys: TokenKeys | undefined; host: string | undefined }) {
   const host = deps.host ? hostName(deps.host) : null;
@@ -165,6 +172,10 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     }
     // Nothing a caller sends is read but the path: no cookie, no body.
     delete request.headers.cookie;
+    // The one exception: Render sends its health check with a verified custom domain as Host, and this is the API's
+    // only one (render.com/docs/health-checks). Exactly GET /api/readyz with no body, which answers what the API's own
+    // address already answers to anyone; the cookie is gone, and nothing else it was sent is read.
+    if (request.method === 'GET' && request.url === READY_PATH && !hasBody(request)) return next();
     const matched = PATH.exec(request.path);
     const query = request.url.indexOf('?');
     if ((request.method !== 'GET' && request.method !== 'HEAD') || !matched || query !== -1 || !deps.storage || !deps.keys) return nothing(response);
