@@ -291,6 +291,19 @@ describe('a post with images on Mastodon', () => {
     expect(stand.creates).toBe(1);
   });
 
+  it('a lost reply to a post of images with no words, listed now with other images or none, is never "not there"', async () => {
+    const answer = await scheduled('', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }, { id: await stored(await flat(40, 40), 40, 40), description: 'Two' }]);
+    stand.next('lost_reply');
+    expect(await send(postId(answer))).toBe('unconfirmed');
+    // A post with no words is a post of images: one listed with fewer may be ours with an image removed since.
+    stand.posts[0]!.mediaIds = stand.posts[0]!.mediaIds.slice(0, 1);
+    expect(await checkPost(deps, postId(answer))).toBe('skipped');
+    stand.posts[0]!.mediaIds = [];
+    expect(await checkPost(deps, postId(answer))).toBe('skipped');
+    expect(await read(postId(answer))).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.creates).toBe(1);
+  });
+
   it('Schedule again on an image post that failed as not found reads Mastodon once more: a post the server stored late is Posted, and nothing is sent again', async () => {
     const answer = await scheduled('Stored late', [{ id: await stored(await flat(40, 40), 40, 40), description: 'One' }]);
     const id = postId(answer);
