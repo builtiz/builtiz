@@ -56,7 +56,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -77,7 +78,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -103,7 +105,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -129,7 +132,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
-        "packages/connectors/src/mastodon/rules.ts"
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -156,7 +160,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -212,7 +217,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "apps/web/components/connect-dialog-host.tsx"
+        "apps/web/components/connect-dialog-host.tsx",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -233,7 +239,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -285,7 +292,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -337,7 +345,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -365,7 +374,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -394,7 +404,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -422,7 +433,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -451,7 +463,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -479,7 +492,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -508,7 +522,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -536,7 +551,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -564,7 +580,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -592,7 +609,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -620,7 +638,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -649,7 +668,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -678,7 +698,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -707,7 +728,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -736,7 +758,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -765,7 +788,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -793,7 +817,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -821,7 +846,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -849,7 +875,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -877,7 +904,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -905,7 +933,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -933,7 +962,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     }
   ]
