@@ -288,18 +288,19 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
           200,
           `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Stand-in Meta: Builtiz</title></head><body style="font-family:system-ui;max-width:28rem;margin:3rem auto;padding:0 1rem">
 <h1>Stand-in Meta</h1><p>Builtiz would like to access your Instagram account. Business portfolio: Stand-in.</p>
-<form method="post" action="/dialog/oauth/answer">
+<form method="get" action="/dialog/oauth/answer">
 <input type="hidden" name="redirect_uri" value="${html(redirectUri)}"><input type="hidden" name="state" value="${html(state)}">
 <fieldset><legend>Instagram account to share</legend>${choices || '<p>No professional account.</p>'}</fieldset>
 <button name="answer" value="allow">Allow</button> <button name="answer" value="cancel">Cancel</button>
 </form></body></html>`,
         );
       }
-      if (path === '/dialog/oauth/answer' && req.method === 'POST') {
-        const redirectUri = form.get('redirect_uri') ?? '';
-        const state = form.get('state') ?? '';
-        if (form.get('answer') !== 'allow') return redirect(res, back(redirectUri, { error: 'access_denied', error_reason: 'user_denied', error_description: 'Permissions error', state }));
-        return redirect(res, back(redirectUri, { code: grant(redirectUri, form.get('account') ? [form.get('account')!] : [], ['instagram_basic', 'instagram_content_publish']), state }));
+      // A GET, as Meta's own page ends with a GET back to Builtiz, so a SameSite=Lax sign-in cookie comes along.
+      if (path === '/dialog/oauth/answer' && req.method === 'GET') {
+        const redirectUri = param('redirect_uri') ?? '';
+        const state = param('state') ?? '';
+        if (param('answer') !== 'allow') return redirect(res, back(redirectUri, { error: 'access_denied', error_reason: 'user_denied', error_description: 'Permissions error', state }));
+        return redirect(res, back(redirectUri, { code: grant(redirectUri, param('account') ? [param('account')!] : [], ['instagram_basic', 'instagram_content_publish']), state }));
       }
 
       if (path === '/oauth/access_token' && req.method === 'GET') {

@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, CONNECT_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { beforeLeaving, CONNECT_NOTE, INSTAGRAM_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -133,6 +133,16 @@ describe('connecting on the network\'s own page', () => {
     for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'other'] as const) {
       expect(refusedBackWords('linkedin', problem).words).not.toMatch(/token|OAuth|error|invalid/i);
     }
+  });
+  it('says why Instagram connected nothing: no professional account shared, or several, and both can be tried again', () => {
+    expect(readReturn('?network=instagram&problem=no_professional_account')).toEqual({ kind: 'refused', network: 'instagram', problem: 'no_professional_account' });
+    expect(readReturn('?network=instagram&problem=several_accounts')).toEqual({ kind: 'refused', network: 'instagram', problem: 'several_accounts' });
+    expect(refusedBackWords('instagram', 'no_professional_account')).toEqual({
+      words: "Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. Switch your account in Instagram's settings, under Account type and tools, then try again.",
+      tryAgain: true,
+    });
+    expect(refusedBackWords('instagram', 'several_accounts')).toEqual({ words: 'You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.', tryAgain: true });
+    expect(INSTAGRAM_NOTE).toContain('business and creator accounts');
   });
 });
 

@@ -57,6 +57,12 @@ export function privateOnlyNote(network: PostNetwork): string {
   return `Until ${name} approves Builtiz, your ${name} account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the ${name} app.`;
 }
 
+/**
+ * Said under the networks to connect while Instagram is among them: it posts only from a professional account, and
+ * Meta's page asks for a business portfolio first, which surprises a person who has never had one.
+ */
+export const INSTAGRAM_NOTE = "Instagram posts only from business and creator accounts. Switching is free in the Instagram app, under Settings, then Account type and tools. On Meta's page, pick your business portfolio, then your account.";
+
 /** A network's connect button, by what it adds: the first account, another account, or another place (a Discord channel). */
 export function connectButtonName(network: PostNetwork, hasOne: boolean): string {
   const { name, place } = RULES[network];
