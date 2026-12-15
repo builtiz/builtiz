@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
+import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
+  NETWORKS,
   RenewalDeferred,
   renewalOf,
   RULES,
@@ -17,8 +20,9 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
+import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
@@ -35,6 +39,13 @@ export interface Networks {
   offered: Network[];
   /** Networks not offered whose accounts already here can still be reconnected (their app values are set). */
   reconnectable?: Network[];
+  /**
+   * Networks offered only to the accounts listed, by account id, while the network's own review runs
+   * (`<NETWORK>_OFFERED=accounts`, `networks.ts`). Read with `offeredTo`, never alone.
+   */
+  offeredOnlyTo?: Partial<Record<Network, string[]>>;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok). */
+  privateOnly?: Network[];
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
@@ -46,12 +57,40 @@ export interface Networks {
    * again at the next hold. Never throws.
    */
   onHeld?: (network: Network, detail: string) => Promise<boolean>;
+  /** Where the editor's people search asks Bluesky: its public search, or the stand-in when BLUESKY_DEV_URL is set. */
+  blueskySearchUrl?: string;
   /** Tests and local demos (a `*_DEV_URL` is set): a network's server may be a stand-in on this machine, over http. */
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
   prepareMs?: number;
+  /** Tests only: how long a post's images may take in all, in place of 150 seconds. */
+  imagesMs?: number;
   /** Plans and their limits (BILLING, `billing/plans.ts`). Undefined: billing is off, and nothing counts a plan. */
   billing?: Billing | undefined;
+  /** Where people's images are stored. Without it a post with images is not sent (the worker; the API never reads a file to post it). */
+  storage?: Storage | null | undefined;
+  /** VIDEO_OFFERED "on": people can add videos (with storage set up). Off: uploads take images only; a video already kept stays. */
+  video?: boolean;
+  /**
+   * The address a network that fetches images (`ImageRules.byAddress`, Threads) is given for one image of a post
+   * (media/post-images.ts). The worker sets it from APP_URL and TOKEN_KEYS; without it such a post is not sent.
+   */
+  imageAddress?: ((postId: string, mediaId: string) => string) | undefined;
+  /**
+   * The media address (media/media-host.ts) for a network that fetches the files after taking the post
+   * (`ImageRules.fetchedAfterTake`, TikTok). The worker sets it from MEDIA_HOST and TOKEN_KEYS; without it such a post
+   * is not sent.
+   */
+  mediaAddress?: ((postId: string, fileId: string, expiresAt: Date) => string) | undefined;
+}
+
+/**
+ * The networks this account may connect: those offered to everyone, and each network offered only to listed accounts
+ * whose list holds it. Every place that offers Connect reads this, never `offered` alone.
+ */
+export function offeredTo(networks: Pick<Networks, 'offered' | 'offeredOnlyTo'>, accountId: string): Network[] {
+  const id = accountId.toLowerCase();
+  return NETWORKS.filter((network) => networks.offered.includes(network) || (networks.offeredOnlyTo?.[network]?.includes(id) ?? false));
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -166,7 +205,14 @@ export async function saveConnection(
   if (!keys) return { kind: 'turned_off' };
   const { account, secrets, signInEndsAt } = connection;
   const textMax = connection.textMax ?? null;
-  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) {
+  // A network whose account ID Builtiz keeps only as a one-way code once it forgets the account (YouTube): connecting the
+  // same account again finds it by that code, as an account the network moved, so its waiting posts are found again.
+  const forgets = networks.connectors[network].rules.profileDays !== undefined;
+  // Read here for the event only; the write finds it again under the rows' locks, as a Disconnect or the sweep may
+  // code the ID between the two.
+  const forgottenBefore = forgets ? await findForgotten(db, keys, accountId, network, account.networkAccountId) : undefined;
+  const isForgotten = reconnecting !== undefined && forgets && isForgottenAs(keys, accountId, account.networkAccountId, reconnecting.networkAccountId);
+  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId && !isForgotten) {
     await keepOtherSignIn(db, networks, accountId, network, connection);
     return { kind: 'refused', problem: 'other_account' };
   }
@@ -175,22 +221,31 @@ export async function saveConnection(
   const [before] = await db
     .select({ id: socialAccounts.id })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...(connection.movedFrom ? [connection.movedFrom] : [])])));
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...[connection.movedFrom ?? forgottenBefore].filter((id): id is string => id !== undefined)])));
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
+    // The account kept under its raw ID and the account's forgotten ones, locked: a Disconnect or the sweep coding the
+    // raw ID meanwhile is waited for, and the row is then found by its code, never made twice.
+    const forgotten = forgets ? await findForgotten(tx, keys, accountId, network, account.networkAccountId, true) : undefined;
+    const movedFrom = connection.movedFrom ?? forgotten;
     // The network moved the account to a new id: the account kept here under the old one is moved with it, under its
     // row lock, so it keeps its posts and is never doubled.
-    if (connection.movedFrom) {
+    let renamed: { id: string; from: string } | undefined;
+    if (movedFrom) {
       const [old] = await tx
         .select({ id: socialAccounts.id })
         .from(socialAccounts)
-        .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, connection.movedFrom)))
+        .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, movedFrom)))
         .for('update');
       const [taken] = await tx
         .select({ id: socialAccounts.id })
         .from(socialAccounts)
         .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)))
         .for('update');
-      if (old && !taken) await tx.update(socialAccounts).set({ networkAccountId: account.networkAccountId }).where(eq(socialAccounts.id, old.id));
+      if (old && !taken) {
+        await tx.update(socialAccounts).set({ networkAccountId: account.networkAccountId }).where(eq(socialAccounts.id, old.id));
+        // Only a forgotten account's code goes back on a refusal; a move the network reported (Telegram) stays.
+        if (!connection.movedFrom) renamed = { id: old.id, from: movedFrom };
+      }
       if (old && taken) {
         // The new id is already another account here (connected on its own): the two are one. The old one's posts that
         // are not settled move to it (a draft already going there keeps its own post): waiting, being sent, or
@@ -203,14 +258,21 @@ export async function saveConnection(
           where posts.social_account_id = ${old.id}
             and (posts.status in ('publishing', 'unconfirmed') or (posts.status = 'on_hold' and posts.problem is distinct from 'needs_plan'))
             and not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${taken.id} and other.status <> 'canceled')`);
-        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()` }).where(eq(socialAccounts.id, old.id));
+        // A forgotten account's code is freed for the account that stays, so its own Disconnect keeps the real code.
+        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()`, ...(forgotten ? { networkAccountId: `${FORGOTTEN}${randomUUID()}` } : {}) }).where(eq(socialAccounts.id, old.id));
+        // Its sign-in is deleted and not ended at the network: the person just signed in to the same account there, and
+        // on Google one revoke ends every token of that grant, the new connection's too.
         await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, old.id));
       }
     }
     // The plan's social accounts on this network (billing on): counted under the plan lock, so two connects at once
     // cannot both take the last one. A reconnect of an account still here is not a new one, and is never refused.
     const refusal = await planRefusesConnect(tx, networks, accountId, network, account.networkAccountId);
-    if (refusal) return { kind: 'refused' as const, problem: refusal };
+    if (refusal) {
+      // Refused: the account keeps the ID it had (a forgotten one its code, so the raw ID is never left behind).
+      if (renamed) await tx.update(socialAccounts).set({ networkAccountId: renamed.from }).where(eq(socialAccounts.id, renamed.id));
+      return { kind: 'refused' as const, problem: refusal };
+    }
     const values = {
       handle: account.handle,
       name: account.name,
@@ -223,6 +285,7 @@ export async function saveConnection(
       signInEndsAt,
       signInReminder: null,
       textMax,
+      profileReadAt: sql`now()`,
     };
     // An account whose sign-in was found to end (a private Threads profile) keeps an end, the new one; otherwise as said.
     const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
@@ -259,7 +322,8 @@ export async function saveConnection(
       .set({ status: 'scheduled', problem: null, notBefore: null })
       // A post held because the plan did not cover it waits for the person (Schedule again) or, held ahead of its time,
       // for the plan (`releasePlanHolds`): never for a reconnect.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.publishAt} > now()`))
+      // Nor one Builtiz paused after a restore: only the person's "Post as planned" sends it (posts.ts).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`, sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
     // A post left waiting for the person only because its account could not be read (disconnected, a sign-in that
@@ -277,7 +341,10 @@ export async function saveConnection(
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold));
+      // Nor one Builtiz paused after a restore: the person looks at it first, and its own line says so. Nor one the
+      // network holds until the person changes the post (TikTok's choices, a video too long, a public account): a new
+      // time alone does not send it, and the web app's new times leave it out too (`fixFirst`).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.problem} is distinct from 'posting_paused'`, or(isNull(posts.problem), notInArray(posts.problem, [...FIX_FIRST_PROBLEMS]))));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, replaced: replaced?.secrets };
   });
@@ -286,7 +353,7 @@ export async function saveConnection(
     result = await write();
   } catch (error) {
     // A move raced a connect of the new id, which took it first: written again, now as the case where both are here.
-    if (!connection.movedFrom || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
+    if ((!connection.movedFrom && !forgets) || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
     result = await write();
   }
   if (result.kind === 'refused') {
@@ -335,7 +402,7 @@ export async function nameAccount(db: Database, networks: Networks, accountId: s
  * Disconnect: the stored sign-in is deleted, the account's scheduled posts go on hold (they are kept, and
  * connecting the same account again schedules them), and the network is asked to end the sign-in too.
  */
-export async function disconnect(db: Database, networks: Networks, accountId: string, id: string): Promise<{ kind: 'done'; onHold: number } | { kind: 'not_found' }> {
+export async function disconnect(db: Database, networks: Networks, accountId: string, id: string): Promise<{ kind: 'done'; onHold: number; accessEnded: boolean } | { kind: 'not_found' }> {
   const result = await inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
       .update(socialAccounts)
@@ -343,6 +410,12 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
       .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
       .returning();
     if (!row) return undefined;
+    // A network that lets Builtiz keep the account's details only while it may read them (YouTube): deleted at once,
+    // the ID too, kept only as a one-way code, so connecting the same channel again finds the posts that wait for it.
+    if (networks.connectors[row.network].rules.profileDays !== undefined) {
+      const kept = row.networkAccountId.startsWith(FORGOTTEN) ? row.networkAccountId : await freeCodeFor(tx, networks.keys, row.accountId, row.network, row.networkAccountId);
+      await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, id));
+    }
     const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
     const held = await holdScheduled(tx, id, 'disconnected');
     return { row, stored: stored?.secrets, onHold: held.length, held };
@@ -354,14 +427,17 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
     reportHeld(db, result.held, 'disconnected');
   });
   refreshNetworksConnected(db, accountId);
-  if (result.stored) await signOutAtNetwork(db, networks, result.row, result.stored);
-  return { kind: 'done', onHold: result.onHold };
+  // Whether the network ended Builtiz's access: when it did not (a revoke still failing), the answer says so, and the
+  // person is pointed to the network's own page to remove Builtiz there (no stored sign-in: nothing was left to end).
+  const accessEnded = result.stored ? await signOutAtNetwork(db, networks, result.row, result.stored) : true;
+  return { kind: 'done', onHold: result.onHold, accessEnded };
 }
 
 /**
  * Asks the network to end a sign-in whose stored copy Builtiz has already deleted (Disconnect, and deleting an
- * account). Answers whether the network was asked. Its answer changes nothing here, and a failure is not one:
- * the sign-in is no longer stored at Builtiz either way.
+ * account). A connector asks again itself where the network may only be busy (YouTube, Discord). A failure is logged
+ * and reported, so the team sees a sign-in left open at a network. Answers whether the network was asked without an
+ * error. Its answer changes nothing here: the sign-in is no longer stored at Builtiz either way.
  */
 export async function signOutAtNetwork(db: Database, networks: Networks, row: SocialAccountRow, stored: string): Promise<boolean> {
   if (!networks.keys) return false;
@@ -369,13 +445,18 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
     const secrets = JSON.parse(networks.keys.decrypt(stored, boundTo(row.id))) as Secrets;
     await networks.connectors[row.network].signOut(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
     return true;
-  } catch {
+  } catch (error) {
+    console.error(`[social-accounts] a ${row.network} sign-in was not ended at the network: ${error instanceof Error ? error.name : 'error'}`);
+    reportError(error, { where: 'api', route: 'sign-out-at-network', network: row.network });
     return false;
   }
 }
 
 /** Not a post held for a plan: a reconnect never releases those. */
 const notPlanHold = or(isNull(posts.problem), ne(posts.problem, 'needs_plan'));
+
+/** Holds the person must fix in the post before a new time sends it (the web app's `fixFirst`). */
+const FIX_FIRST_PROBLEMS = ['network_choice_changed', 'video_too_long', 'account_not_private'] as const;
 
 /**
  * Whether the person's plan refuses connecting this network account (billing on): X on a plan with no X
@@ -414,6 +495,10 @@ export async function planRefusesConnect(
   if (first) await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, first.id), inArray(posts.status, ['on_hold', 'unconfirmed']))).orderBy(asc(posts.id)).for('update');
   if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
   await lockPlan(tx, accountId);
+  // The plan read again under its lock: a change of plan written meanwhile (a smaller one) decides, as at Schedule.
+  const current = await networks.billing!.planOf(tx, accountId);
+  if (!current) return undefined;
+  if (network === 'x' && current.limits.xPostsPerMonth === 0) return 'needs_plan';
   // Asked again under the plan's lock: the same account connected meanwhile (a second tab) is a reconnect now.
   const again = await mine();
   if (again && again.status !== 'disconnected') return undefined;
@@ -421,7 +506,7 @@ export async function planRefusesConnect(
     .select({ total: sql<number>`count(*)::int` })
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
-  return (here?.total ?? 0) >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
+  return (here?.total ?? 0) >= current.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
 }
 
 
@@ -454,6 +539,8 @@ export async function releasePlanHoldsIn(
     /** Only these posts (the ones the plan in force covers). Left out: every hold for a plan. */
     only?: readonly string[];
     noWait?: boolean;
+    /** Filled with the id of each post whose hold changed: sent back to waiting, or left waiting for its social account. */
+    changed?: string[];
   } = {},
 ): Promise<number> {
   const { only, noWait = false } = options;
@@ -479,7 +566,8 @@ export async function releasePlanHoldsIn(
     if (!place) continue;
     if (place.status !== 'connected') {
       const waitsFor: Problem = place.status === 'disconnected' ? 'disconnected' : place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
-      await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead));
+      const moved = await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead)).returning({ id: posts.id });
+      if (moved.length > 0) options.changed?.push(post.id);
       continue;
     }
     const [back] = await tx
@@ -489,6 +577,7 @@ export async function releasePlanHoldsIn(
       .returning({ id: posts.id, publishAt: posts.publishAt });
     if (!back) continue;
     await queue.schedulePublish(back.id, post.socialAccountId!, back.publishAt, executor);
+    options.changed?.push(back.id);
     again += 1;
   }
   return again;
@@ -603,11 +692,18 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  * reminder already sent, so the person is reminded before the new end, and the same date keeps it, so never twice.
  */
 async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, answer: Secrets | Renewal): Promise<Secrets> {
-  const { secrets, signInEndsAt } = renewalOf(answer);
+  const { secrets, signInEndsAt, profile } = renewalOf(answer);
   await tx
     .update(socialAccountSecrets)
     .set({ secrets: keys.encrypt(JSON.stringify(secrets), boundTo(socialAccountId)), renewedAt: sql`now()` })
     .where(eq(socialAccountSecrets.socialAccountId, socialAccountId));
+  // Read again with the renewal (YouTube): the account shows its name and picture as they are now, read just now.
+  if (profile) {
+    await tx
+      .update(socialAccounts)
+      .set({ name: profile.name, handle: profile.handle, avatarUrl: profile.avatarUrl ?? null, profileReadAt: sql`now()` })
+      .where(eq(socialAccounts.id, socialAccountId));
+  }
   if (signInEndsAt !== undefined) {
     const ends = signInEndsAt === null ? null : signInEndsAt.toISOString();
     await tx
@@ -682,11 +778,15 @@ export async function endLapsedSignIns(db: Database, networks: Networks, limit =
   return lapsed.length;
 }
 
-/** How long a sign-in may go without being renewed before Builtiz renews it quietly. Bluesky's lasts 90 days. */
-const RENEW_AFTER_DAYS = 30;
+/**
+ * How long a sign-in may go without being renewed before Builtiz renews it quietly. Bluesky's lasts 90 days. Under 30,
+ * so a YouTube channel's name and picture, read again at each renewal, are read before they are 30 days old.
+ */
+const RENEW_AFTER_DAYS = 25;
 
 /**
- * Renews sign-ins that were not used for 30 days, so an account a person posts to rarely never needs
+ * Renews sign-ins that were not renewed for 25 days (and, on a network whose details Builtiz keeps 30 days, any whose
+ * details are that old), so an account a person posts to rarely never needs
  * reconnecting only because time passed. A refusal for good marks the account; any other failure waits for the next run.
  */
 export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number }> {
@@ -700,7 +800,18 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         eq(socialAccounts.status, 'connected'),
         // A network whose sign-in only the person can renew (LinkedIn) is never renewed here: it ends on its date.
         inArray(socialAccounts.network, QUIET_NETWORKS),
-        sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+        or(
+          sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+          // Details the network lets Builtiz keep only so long (YouTube), not read at the last renewals (the read
+          // failed): read again from 25 days, at most once a day so a read that keeps failing never runs each sweep.
+          PROFILE_DAYS.length > 0
+            ? and(
+                inArray(socialAccounts.network, PROFILE_DAYS.map((one) => one.network)),
+                sql`${socialAccounts.profileReadAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+                sql`${socialAccountSecrets.renewedAt} < now() - interval '1 day'`,
+              )
+            : undefined,
+        ),
       ),
     )
     .orderBy(asc(socialAccountSecrets.renewedAt))
@@ -734,12 +845,119 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         ended += 1;
       } else {
         // Tried again tomorrow, so an account that keeps failing never stands in front of the others.
-        await db.update(socialAccountSecrets).set({ renewedAt: sql`${socialAccountSecrets.renewedAt} + interval '1 day'` }).where(eq(socialAccountSecrets.socialAccountId, account.id));
+        // On a network whose details are read again from 25 days (`profileDays`), that pick runs once the sign-in is a day
+        // old: the try is counted from now, or it would run at every sweep.
+        const retryAt = networks.connectors[account.network].rules.profileDays !== undefined ? sql`now()` : sql`${socialAccountSecrets.renewedAt} + interval '1 day'`;
+        await db.update(socialAccountSecrets).set({ renewedAt: retryAt }).where(eq(socialAccountSecrets.socialAccountId, account.id));
         console.error(`[social-accounts] a quiet renewal failed and will be tried again in 1 day: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
       }
     }
   }
   return { renewed, ended };
+}
+
+/** The networks whose accounts' name, handle and picture are kept only `profileDays` without being read again. */
+const PROFILE_DAYS = (Object.keys(RULES) as Array<keyof typeof RULES>).flatMap((name) => {
+  const days = name === 'test' ? undefined : RULES[name].profileDays;
+  return days === undefined ? [] : [{ network: name as Network, days }];
+});
+
+/** How a forgotten account's ID is kept: a code of it that only Builtiz's keys can make, never the ID. */
+const FORGOTTEN = 'forgotten:';
+const FORGOTTEN_PURPOSE = 'forgotten social account';
+
+/**
+ * The code an account's ID is kept as once Builtiz forgets the account (YouTube, Developer Policies III.D.2 and
+ * III.E.4): a mark of the Builtiz account and the network's ID made with `TOKEN_KEYS` (HMAC, a key of its own for this
+ * purpose). A network's IDs are often public (a YouTube channel's is), so a plain hash could be matched by anyone holding
+ * the table; this one only by Builtiz, when the same account connects again.
+ */
+export function forgottenId(keys: TokenKeys, accountId: string, networkAccountId: string): string {
+  return `${FORGOTTEN}${keys.sign(FORGOTTEN_PURPOSE, `${accountId}:${networkAccountId}`)}`;
+}
+
+/** The code to keep: with no keys (social accounts turned off) one nothing can match, so nothing of the ID is kept. */
+function codeFor(keys: TokenKeys | undefined, accountId: string, networkAccountId: string): string {
+  return keys ? forgottenId(keys, accountId, networkAccountId) : `${FORGOTTEN}${randomUUID()}`;
+}
+
+/** Whether a kept ID is the code of this network ID, made by any key still held (so a new key never loses a channel). */
+function isForgottenAs(keys: TokenKeys, accountId: string, networkAccountId: string, kept: string): boolean {
+  return kept.startsWith(FORGOTTEN) && keys.verify(FORGOTTEN_PURPOSE, `${accountId}:${networkAccountId}`, kept.slice(FORGOTTEN.length));
+}
+
+/** The account's forgotten account on this network whose code is this network ID's, if there is one. */
+async function findForgotten(db: Database | TxDatabase, keys: TokenKeys, accountId: string, network: Network, networkAccountId: string, lock = false): Promise<string | undefined> {
+  // With the lock, the raw ID's row too: a Disconnect coding it meanwhile is waited for, then read again by its code.
+  const query = db
+    .select({ id: socialAccounts.networkAccountId })
+    .from(socialAccounts)
+    .where(and(
+      eq(socialAccounts.accountId, accountId),
+      eq(socialAccounts.network, network),
+      or(sql`${socialAccounts.networkAccountId} like ${`${FORGOTTEN}%`}`, lock ? eq(socialAccounts.networkAccountId, networkAccountId) : sql`false`),
+    ))
+    .orderBy(asc(socialAccounts.id));
+  const kept = lock ? await query.for('update') : await query;
+  return kept.find((one) => isForgottenAs(keys, accountId, networkAccountId, one.id))?.id;
+}
+
+/**
+ * The code to write for an account forgotten now. Another account of this person on this network may already hold the
+ * same code (only after a race this code waits out); then a code nothing matches, so nothing of the ID is kept and the
+ * write never fails.
+ */
+async function freeCodeFor(tx: TxDatabase, keys: TokenKeys | undefined, accountId: string, network: Network, networkAccountId: string): Promise<string> {
+  const code = codeFor(keys, accountId, networkAccountId);
+  const [held] = await tx
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, code)));
+  return held ? `${FORGOTTEN}${randomUUID()}` : code;
+}
+
+/**
+ * Forgets what Builtiz keeps from a network that limits it (YouTube: 30 days, Developer Policies III.E.4) once it was
+ * not read again in that time. A connected account loses only its name, handle and picture: it still posts, and its
+ * next renewal reads them again. An account that is not connected (disconnected, or its sign-in removed at the network,
+ * III.D.2: within 30 days, found at its renewal) also loses its sign-in and its ID, kept only as a code
+ * (`forgottenId`), so connecting it again still finds its posts. Answers how many accounts it changed.
+ */
+export async function forgetOldProfiles(db: Database, networks: Networks): Promise<number> {
+  let cleared = 0;
+  for (const { network, days } of PROFILE_DAYS) {
+    const { count, deleted } = await inTransaction(db, async ({ db: tx }) => {
+      // The accounts' rows, locked, then their sign-ins: the order everywhere.
+      const rows = (await tx.execute(sql`
+        select s.id, s.account_id, s.network_account_id, s.status from social_accounts s
+        where s.network = ${network}
+          and (s.profile_read_at < now() - make_interval(days => ${days}) or s.status = 'disconnected')
+          and (s.name <> '' or s.handle <> '' or s.avatar_url is not null
+            or (s.status <> 'connected' and (s.network_account_id not like ${`${FORGOTTEN}%`}
+              or exists (select 1 from social_account_secrets k where k.social_account_id = s.id))))
+        order by s.id
+        for update of s`)).rows as Array<{ id: string; account_id: string; network_account_id: string; status: string }>;
+      for (const one of rows) {
+        const ended = one.status !== 'connected';
+        const kept = ended && !one.network_account_id.startsWith(FORGOTTEN) ? await freeCodeFor(tx, networks.keys, one.account_id, network, one.network_account_id) : one.network_account_id;
+        await tx.update(socialAccounts).set({ name: '', handle: '', avatarUrl: null, networkAccountId: kept }).where(eq(socialAccounts.id, one.id));
+      }
+      const ended = rows.filter((one) => one.status !== 'connected').map((one) => one.id);
+      const deleted = ended.length > 0
+        ? await tx.delete(socialAccountSecrets).where(inArray(socialAccountSecrets.socialAccountId, ended)).returning({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+        : [];
+      return { count: rows.length, deleted };
+    });
+    cleared += count;
+    // A sign-in deleted here is also ended at the network (a revoke at Google, III.D.2), once the deletion has
+    // committed: a removal at Google answers that the token is gone, which counts as ended. The row is read again
+    // first: one reconnected meanwhile is skipped, as a revoke ends every token of the grant, the new connection's too.
+    for (const one of deleted) {
+      const [row] = await db.select().from(socialAccounts).where(eq(socialAccounts.id, one.id));
+      if (row && row.status !== 'connected') await signOutAtNetwork(db, networks, row, one.secrets);
+    }
+  }
+  return cleared;
 }
 
 export interface ListedAccount {
@@ -754,7 +972,7 @@ export interface ListedAccount {
 export async function list(db: Database | TxDatabase, accountId: string): Promise<{ accounts: ListedAccount[]; onTestNetwork: number }> {
   // Written with the tables' names: inside a one-table read, Drizzle leaves the table off a column, and `id` would then be the post's.
   // A post held for a plan is not about this account: not counted among the account's posts on hold.
-  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem <> 'needs_plan'))`;
+  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem not in ('needs_plan', 'posting_paused')))`;
   const rows = await db
     .select({ row: socialAccounts, onHold })
     .from(socialAccounts)

@@ -14,12 +14,15 @@ import { RULES, type Network } from '@builtiz/connectors/rules';
 export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
 /**
- * Each network's state on the hosted copy. `live`: anyone with an account can connect it there. `testers`: only
- * people the network lets in while it reviews Builtiz. `hidden`: not named as open on the public pages yet (a built one may already be
- * connectable there: `BUILT_NOT_OPEN` in lib/site-demo.ts, which the privacy policy and the deletion page cover).
+ * Each network's state on the hosted copy. `live`: anyone with an account can connect it there. `review`: built, and
+ * the network is reviewing Builtiz; its page and the legal pages are public so the network's reviewer can read them,
+ * and every page that names it says it is in review, never open (the founder, 14 Dec 2026: decision 1A). Only accounts
+ * the network lets in while it reviews (`<NETWORK>_OFFERED=accounts`) can connect it. `hidden`: not named on the public
+ * pages yet (a built one may already be connectable there: `BUILT_NOT_OPEN` in lib/site-demo.ts, which the privacy
+ * policy and the deletion page cover). Opening a network in review is this line set to `live`, with its `_OFFERED` on.
  * Typed over every network, so a network added to the registry does not build until it has a state here.
  */
-export type HostedState = 'live' | 'testers' | 'hidden';
+export type HostedState = 'live' | 'review' | 'hidden';
 
 export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   // Connected and posting on the hosted copy since 23 Nov 2026.
@@ -36,11 +39,22 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   telegram: 'live',
   // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
   discord: 'live',
+  // Built in #171 and after; Builtiz is getting ready to ask Google to check its use of YouTube (`REVIEW_NOT_ASKED`). Its page, the legal pages and the review
+  // pack are public; only the founder's account can connect it (`YOUTUBE_OFFERED=accounts`).
+  youtube: 'review',
+  // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
+  // go-ahead: the network page, privacy lines and /networks row are connected pieces awaiting approval.
+  tiktok: 'hidden',
+  // Built in #193; Builtiz is getting ready to ask Meta for App Review (not submitted, 15 Dec 2026: `REVIEW_NOT_ASKED`).
+  // Its page and the legal pages are public, for Meta's reviewer;
+  // only the founder's account can connect it (`INSTAGRAM_OFFERED=accounts`).
+  instagram: 'review',
 };
 
 /**
  * One sentence per network, said on its network page (lib/site-networks.ts; on the home page until 8 Dec 2026), only
- * while the network is `live`. A network gets its line when it stops being `hidden`; a test checks none is without.
+ * while the network is `live` or in `review`. A network gets its line when it stops being `hidden`; a test checks none
+ * is without.
  */
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
@@ -49,6 +63,8 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
   mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
   discord: 'Builtiz posts to the Discord channel you pick. It counts each emoji as 2, so a message it accepts is never too long there.',
   telegram: 'Builtiz posts to Telegram for you. It counts each emoji as 2, so a post it accepts is never too long there.',
+  youtube: 'Builtiz uploads your video to your YouTube channel at your time. You choose its title and who can watch it.',
+  instagram: 'Builtiz posts photos, carousels and Reels to your Instagram professional account. It counts your caption, tags and @names so a post it accepts is never too long there.',
 };
 
 /**
@@ -57,7 +73,35 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
  * Every list of networks on the site reads it: the home page's names, rows and demo, /networks, the network pages
  * and the footer.
  */
-export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'discord', 'linkedin', 'threads', 'telegram', 'x'] as const satisfies readonly Network[];
+export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'discord', 'linkedin', 'threads', 'instagram', 'telegram', 'tiktok', 'youtube', 'x'] as const satisfies readonly Network[];
+
+/** The networks in review (`review`), in the site's order. */
+export function reviewNetworks(): Network[] {
+  return SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'review');
+}
+
+/** Who reviews Builtiz for a network, where it is not the network itself: Google, for YouTube; Meta, for Instagram. */
+const REVIEWED_BY: Partial<Record<Network, string>> = { youtube: 'Google', instagram: 'Meta' };
+
+/**
+ * A network in `review` whose review Builtiz has not asked for yet: its pages say Builtiz is getting ready to ask,
+ * never that the review is under way (Instagram: Meta's App Review is not submitted; YouTube: Google's project is still in Testing, so its check is not sent; 15 Dec 2026). Removed from here
+ * the day the request is sent.
+ */
+const REVIEW_NOT_ASKED: ReadonlySet<Network> = new Set(['instagram', 'youtube']);
+
+/** What a page says of a network in review, wherever it names one: never that it is open. */
+export function reviewLine(network: Network): string {
+  const name = RULES[network].name;
+  const by = REVIEWED_BY[network] ?? name;
+  if (REVIEW_NOT_ASKED.has(network)) return `${name} is not open yet. Builtiz is getting ready to ask ${by} to check how it uses ${name}. Until ${by} approves, only Builtiz's test accounts can connect ${name}.`;
+  return `${name} is in review. Builtiz is asking ${by} to check how it uses ${name}. Until it approves, only Builtiz's test accounts can connect ${name}.`;
+}
+
+/** The short label of a network in review, on /networks: "In review.", or "Not open yet." before the review is asked for. */
+export function reviewLabel(network: Network): string {
+  return REVIEW_NOT_ASKED.has(network) ? 'Not open yet.' : 'In review.';
+}
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the site's order. */
 export function liveNetworks(): { network: Network; name: string; line: string }[] {
@@ -86,6 +130,8 @@ export function networksSentence(names: string[]): string {
  * - `export`: a person can download their data.
  * - `foundingOpen`: the founding-member price is still offered.
  * - `inAppDelete`: an account is deleted from Settings, not by email.
+ * - `plansShown`: the pricing page is up, so the legal pages speak of plans and who sells them. It came before
+ *   `billing` (Register 8 Dec 2026, 8): plans are shown first, and paid for once Builtiz opens.
  * - `repoPublic`: the code is public, so pages may link to it.
  */
 export const FEATURES = {
@@ -94,6 +140,7 @@ export const FEATURES = {
   export: false,
   foundingOpen: false,
   inAppDelete: false,
+  plansShown: true,
   repoPublic: false,
 } as const;
 
@@ -123,7 +170,66 @@ export const PRODUCT_LINES = {
   checks: 'When a network does not answer, Builtiz first checks whether the post is there. It sends the post again only when the post is not there.',
   failed: 'If a post fails, Builtiz says why, and you can try again.',
   promises: ['Builtiz never posts without your yes.', 'It never sends private messages for you.', "It never replies as you in other people's conversations."],
-  asks: 'No. Builtiz posts only after you schedule a post or press Post now. You can unschedule a post until it posts.',
+  /**
+   * The home page's answer to "Will Builtiz post without asking?", beside its AI assistants (Register 13 Dec, 6): it
+   * names the assistant you allowed, as /assistants does, so the promise above it stays true once one is connected.
+   */
+  asks: 'No. Builtiz posts only after you schedule a post, press Post now, or let an AI assistant you allowed schedule one. You can unschedule anything before it posts.',
+} as const;
+
+/**
+ * That nobody can make an account yet, said wherever a page leads to one before launch: the home page's and pricing's
+ * email sections, and under the header of every page whose steps need an account (`closedLine`). No date (the founder,
+ * 13 Dec 2026).
+ */
+export const CLOSED_WORDS = 'Builtiz is not open to new accounts yet.';
+
+/**
+ * The line under a page's lead while new accounts are closed (Register 13 Dec, 5, which reverses 12 Dec, 8): that
+ * Builtiz is not open yet, then "Leave your email" to the home page's form while its list is open. Drawn by one piece,
+ * `ClosedLine`, on the AI assistant pages, the network pages, /networks and /assistants (the 13 Dec site audit: their
+ * steps say "In Builtiz, open Social accounts"). Nothing once sign-ups open.
+ */
+export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { words: string; email: boolean } | null {
+  return prelaunch ? { words: CLOSED_WORDS, email: emailList } : null;
+}
+
+/**
+ * The home page's own words, here so the copy check reads every sentence and a test can pin the claims (the 13 Dec site
+ * audit found them typed in the page, out of both). Its numbers and network names come from the lists above.
+ */
+export const HOME_WORDS = {
+  headline: 'Write once, shaped for each network.',
+  subline: 'Type a post below. See how each network shows it: what fits, where it folds, and what is too long.',
+  /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
+  freeTool: 'Free tool:',
+  weekTitle: 'See your whole week.',
+  weekCaption: 'The Calendar in Builtiz, with sample posts.',
+  onceTitle: 'It posts once.',
+  promisesTitle: 'What Builtiz will not do',
+  questionsTitle: 'Questions',
+  /** Asked only before launch; the answer offers the form below while the email list is open. */
+  now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.' },
+  networksQ: 'Which networks does Builtiz post on?',
+  asksQ: 'Will Builtiz post without asking?',
+  /** True while the demo sends nothing: it runs on the composer's rules in the browser (site-claims.test.ts reads demo.tsx). */
+  demo: { q: 'Is the demo saved anywhere?', a: 'No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.' },
+  cost: { q: 'What does Builtiz cost?', link: 'See the plans' },
+  launchTitle: 'Get an email when Builtiz opens.',
+  launchLine: CLOSED_WORDS,
+  /** The sample posts beside "It posts once.", shown with the app's own state badges. */
+  sample: {
+    rows: [
+      { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' },
+      { when: 'Today, 4:30 PM', words: 'On Telegram and Discord, Builtiz counts each emoji as 2', state: 'checking' },
+      { when: 'Today, 9:00 AM', words: 'Now one Allow is enough for an AI assistant to schedule', state: 'posted' },
+    ],
+    failedAt: 'Yesterday, 6:15 PM',
+    refused: (network: string) => `${network} refused this post. Nothing was posted.`,
+    tryAgain: (network: string) => `Try again on ${network}`,
+    caption: 'Sample posts.',
+    captionForReaders: 'Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.',
+  },
 } as const;
 
 /**

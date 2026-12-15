@@ -51,17 +51,33 @@ describe('the post pane, one row per account', () => {
     expect(postRows([{ ...held, socialAccount: { ...LINKED, state: 'connected' } }])[0]?.next).toEqual({ kind: 'try_again', label: 'Try again on LinkedIn' });
   });
 
+  it('never offers Try again on a TikTok post held until the person changes something; once TikTok takes posts again, it does', () => {
+    const T: PostSocialAccount = { id: 't', network: 'tiktok', handle: 'maya', name: '', state: 'connected' };
+    for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private'] as const) {
+      expect(postRows([post(T, { state: 'on_hold', problem, publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toBeNull();
+    }
+    expect(postRows([post(T, { state: 'on_hold', problem: 'cannot_post_now', publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toMatchObject({ kind: 'try_again' });
+  });
+
   it('never offers Try again on a post held for a plan, whatever its account: a new time does not help, and on a plan with no X it is refused', () => {
     const X: PostSocialAccount = { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' };
     for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {
       const held = post({ ...X, state }, { state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-10T12:00:00.000Z' });
       const [row] = postRows([held]);
       expect(row?.next).toBeNull();
-      expect(row?.line).toEqual({ words: 'Your plan had no X posts left for December (in universal time). Nothing was posted. Move it to drafts.', action: null, link: null });
+      expect(row?.line).toEqual({ words: "Your plan did not cover this X post at its time. Nothing was posted. Move it to drafts.", action: null, link: null });
     }
     // Beside a failed post, the failed one still offers it: only the plan's hold does not.
     const rows = postRows([post({ id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' }, { state: 'on_hold', problem: 'needs_plan' }), post(LINKED, { id: 'p-l', state: 'failed', problem: 'refused' })]);
     expect(rows.map((one) => one.next?.kind ?? null)).toEqual([null, 'try_again']);
+  });
+
+  it('offers "Post as planned" on a post Builtiz paused while its time is ahead, and never Post now once it passed: it may be on its network', () => {
+    const when = { zone: 'UTC', now: NOW };
+    const ahead = postRows([post(SKY, { state: 'on_hold', problem: 'posting_paused' })], when);
+    expect(ahead[0]?.next).toEqual({ kind: 'as_planned', label: 'Post as planned' });
+    const passed = postRows([post(SKY, { state: 'on_hold', problem: 'posting_paused', publishAt: new Date(NOW - 60_000).toISOString() })], when);
+    expect(passed[0]?.next).toBeNull();
   });
 
   it('offers the two answers when only the person can tell', () => {
@@ -199,6 +215,15 @@ describe('Update post, for the whole post', () => {
 });
 
 describe('Change time, for the whole post', () => {
+  it('moves every account waiting for the plan ahead of its time too (a time with room posts it); no other hold moves', async () => {
+    const api = deps();
+    const held = { state: 'on_hold' as const, problem: 'needs_plan' as const, planUntil: '2027-01-14T17:30:00.000Z' };
+    const result = await changeWholeTime(api, [post(SKY, held), post(LINKED, held), post(SKY, { id: 'p-paused', state: 'on_hold', problem: 'posting_paused' })], OTHER);
+    expect(api.api.changeTime).toHaveBeenCalledTimes(2);
+    expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky', 'p-linked']);
+    expect(result.stayed.map((stayed) => stayed.id)).toEqual(['p-paused']);
+  });
+
   it('moves every account still waiting, each only from the time the person saw, and names any that stayed', async () => {
     const api = deps();
     const result = await changeWholeTime(api, [post(SKY), post(LINKED, { state: 'posting' })], OTHER);
@@ -258,6 +283,11 @@ describe('the pane of the whole post', () => {
     expect(pane).toMatchObject({ mode: 'update', editable: true, changed: true, publishAt: new Date(LATER).toISOString() });
     expect(pane.waiting.map((one) => one.id)).toEqual(['p-sky', 'p-linked']);
     expect(wholePane(draft([post(SKY), post(LINKED)])).changed).toBe(false);
+    // Images count as the words do: a waiting post without the draft's image is changed; one read from a list (no images named) is not.
+    const picture = { id: 'm1', kind: 'image' as const, url: '/api/media/m1/file', description: '', contentType: 'image/jpeg', width: 4, height: 3, bytes: 10 };
+    expect(wholePane({ ...draft([{ ...post(SKY), media: [] }]), media: [picture] }).changed).toBe(true);
+    expect(wholePane({ ...draft([{ ...post(SKY), media: [picture] }]), media: [picture] }).changed).toBe(false);
+    expect(wholePane({ ...draft([post(SKY)]), media: [picture] }).changed).toBe(false);
   });
   it('keeps the words editable when one posted and one failed: the failed one is tried again with them', () => {
     expect(wholePane(draft([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })], 'New'))).toMatchObject({ mode: 'none', editable: true });

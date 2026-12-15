@@ -42,6 +42,54 @@ export const PROBLEMS = [
   'duplicate',
   /** The person's plan does not cover the post (an X post on Free, or past the month's X posts). The engine's, never a connector's: it waits on hold, for the person (held at its time) or for the plan (held ahead of it). */
   'needs_plan',
+  /**
+   * Builtiz restored its data from a backup and can no longer tell whether the person changed this post after it, or
+   * whether it already went out (docs/backup-and-restore.md). The engine's, never a connector's: the post waits on hold
+   * until the person says "Post as planned", gives it a new time or moves it to drafts.
+   */
+  'posting_paused',
+  /** Builtiz was more than 24 hours late with the post, so it was not posted (Register 13 Dec 2026, 18). The engine's: it waits on hold for the person. */
+  'too_late',
+  /** The network kept asking Builtiz to wait until the post was more than 24 hours late, so it was not posted. The engine's: it waits on hold for the person, like `too_late`, with words that say what happened. */
+  'limited_too_late',
+  /** Builtiz could not reach the network for 24 hours of tries, each of which sent nothing. The engine's: the post is failed. */
+  'network_unreachable',
+  /**
+   * An image of the post is not the file that was checked, or is gone from storage, or cannot be opened. The
+   * engine's, found before any call to the network: the post is failed.
+   */
+  'image_changed',
+  /**
+   * An image of the post cannot be made small enough for the network: found by the engine before any call, or a
+   * network that takes the files inside the send refused it for its size, writing nothing. The post is failed.
+   */
+  'image_too_large',
+  /**
+   * The post has images the network does not take: none at all, or more than it takes. Builtiz's own rule, a backstop
+   * behind scheduling, found before any call to the network: the post is failed.
+   */
+  'images_not_taken',
+  /**
+   * A network that takes the files inside the send refused an image of the post (its type, its shape, a file it
+   * could not read), writing nothing; or Builtiz's own check found the same before the send. The post is failed.
+   */
+  'image_refused',
+  /**
+   * Something the person chose for the network is no longer allowed by it (TikTok: who can see it, an interaction the
+   * account turned off, a video longer than the account may post). Read at posting, before anything is sent: the post
+   * waits on hold until the person chooses again.
+   */
+  'network_choice_changed',
+  /** The post's video is longer than the network lets this account post (TikTok reads each account's own limit). Found before anything is sent: on hold. */
+  'video_too_long',
+  /** The network takes posts from Builtiz only from a private account for now (TikTok before its audit), and this one is public. Found before anything is sent: on hold. */
+  'account_not_private',
+  /** The network says the account cannot post more for now (TikTok's daily posts). Found before anything is sent: on hold, for the person to try again. */
+  'cannot_post_now',
+  /** The network took the post, then refused its video (its format, length, frame rate or size). Nothing was posted: failed. */
+  'video_refused',
+  /** The network took the post, then could not fetch its files from Builtiz's address. Nothing was posted: failed, and safe to schedule again. */
+  'fetch_failed',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -76,6 +124,15 @@ export const CONNECT_PROBLEMS = [
   'bot_cannot_post',
   /** The bot's updates go to a webhook elsewhere, so Builtiz cannot list the chats it was added to. */
   'bot_in_use',
+  /**
+   * The person finished the network's page without sharing a professional account Builtiz can post to (Instagram: a
+   * personal account, or none picked).
+   */
+  'no_professional_account',
+  /** The person shared more than one account at one connect (Instagram's portfolio step): Builtiz connects one at a time. */
+  'several_accounts',
+  /** Every account the network handed back is connected here already, and no reconnect named one (Instagram). */
+  'already_connected',
   /** The person's plan has no posts on this network (X on Free). The engine's, never a connector's. */
   'needs_plan',
   /** The person's plan has its social accounts on this network connected already. The engine's, never a connector's. */
@@ -140,7 +197,12 @@ export type Outcome =
    */
   | { kind: 'posted'; externalId: string; url: string; thenReconnect?: boolean }
   /** Provably nothing left this machine, or the network answered before writing anything and trying again is safe. */
-  | { kind: 'not_sent'; detail: string }
+  /**
+   * `staleMedia`: the network refused the create because it no longer knows an upload saved earlier
+   * (`network_media_id`), or an upload in parts (`uploadSession`) that ended before any video came of it. Nothing was
+   * written: the engine forgets the saved uploads and the upload, and the next try uploads again.
+   */
+  | { kind: 'not_sent'; detail: string; staleMedia?: boolean }
   /** A definite refusal: it will not work unchanged. */
   | { kind: 'rejected'; problem: Problem; detail: string }
   /**
@@ -169,7 +231,43 @@ export type Outcome =
    * Refused before writing because of Builtiz's own account at the network, not the person's (X: no credit left).
    * The post waits until `retryAt`, and the instance's owner is told once.
    */
-  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string };
+  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string }
+  /**
+   * The network took the post and is still finishing it (TikTok downloads, processes and moderates a video): not yet
+   * posted. `postKey` is the network's own name for the post, the one a check reads; the engine saves it in the same
+   * write that marks the post Checking, and the check (`findPost`) settles it.
+   */
+  | { kind: 'processing'; postKey: string; detail: string }
+  /**
+   * Refused before anything was sent because of a choice only the person can change (`HELD_PROBLEMS`): the post waits
+   * on hold for them. Unlike `auth`, the account's sign-in is fine and is left as it is.
+   */
+  | { kind: 'held'; problem: HeldProblem; detail: string };
+
+/** The problems a connector may answer as `held`. */
+export const HELD_PROBLEMS = ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now'] as const satisfies readonly Problem[];
+export type HeldProblem = (typeof HELD_PROBLEMS)[number];
+
+/**
+ * What a check answers of a post the network took and was still finishing (`processing`): `pending`, not finished yet,
+ * so the post stays Checking and is read again soon; or `failed`, the network says it posted nothing, with why.
+ */
+/**
+ * What one account may choose for a post now (TikTok's `creator_info`): its nickname, the choices of who can see it
+ * that Builtiz offers (before TikTok's audit only "Only you", and none for a public account), the interactions the
+ * account turned off, and its longest video. `mustBePrivate`: TikTok takes no post of this account until it is private.
+ */
+export interface AccountChoices {
+  nickname: string;
+  visibilities: string[];
+  commentsOff: boolean;
+  duetOff: boolean;
+  stitchOff: boolean;
+  maxVideoSeconds: number;
+  mustBePrivate: boolean;
+}
+
+export type CheckAnswer = Found | 'absent' | 'cannot_check' | 'resume' | 'pending' | { failed: Extract<Problem, 'video_refused' | 'fetch_failed' | 'refused' | 'account_cannot_post'>; detail: string };
 
 /** One HTTP answer, whatever its status. */
 export interface HttpAnswer {
@@ -199,6 +297,11 @@ export interface HttpRequest {
   /** A JSON value, or raw bytes with their own content type in `headers`. */
   json?: unknown;
   bytes?: Uint8Array;
+  /**
+   * Bytes read as they are sent, never held whole (a video of up to 1 GB on a worker with 512 MB): `length` is
+   * sent as the body's size, and the stream must hold exactly that many bytes.
+   */
+  stream?: { length: number; body: AsyncIterable<Uint8Array> };
   timeoutMs: number;
   /** The most bytes of answer to read. More is a failure, unless `cut` is set: then the answer stops there. */
   maxBytes?: number;
@@ -280,6 +383,17 @@ export interface PostLookup {
    * Never a reason to look earlier than `sentAfter`.
    */
   triedAt?: Date;
+  /**
+   * How many images the post went out with, when it has any. A network checked by its words takes a post as ours
+   * only when it also holds this many images, so the same words posted by hand with other images are never ours.
+   */
+  imageCount?: number;
+  /** The post's own choices at the network (YouTube's video title), read by a network that matches by them. */
+  networkDetails?: Record<string, unknown>;
+  /** Where the post's file was being sent in parts, when `prepare` named such an address (`Content.uploadSession`). */
+  uploadSession?: string;
+  /** The size of the post's video in bytes, when it has one: asking an upload session names the whole size. */
+  videoBytes?: number;
 }
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
@@ -301,21 +415,33 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 
 /**
  * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("This is post 1
- * of your 25 X posts with links this month."); or `left_out`, with why, and when it fits again where that is known.
+ * of your 25 X posts with links. The count starts again …", with `monthUntil`); or `left_out`, with why, and when it fits again where that is known.
  */
 export type ScheduleCheck =
   | {
       kind: 'fits';
-      uses?: { kind: AllowanceKind; used: number; of: number } | undefined;
+      /** `images`: the post is counted for its images alone (no link in its words), so its words can say why. */
+      uses?: { kind: AllowanceKind; used: number; of: number; images?: boolean } | undefined;
       /** What the post uses of the plan's posts that month, when `ScheduleInput.plan` was given. */
       planUses?: { used: number; of: number } | undefined;
+      /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words can name it. */
+      monthUntil?: Date | undefined;
     }
   | {
       kind: 'left_out';
       problem: ScheduleProblem;
       until: Date | null;
+      /** For a monthly count (`plan_used`, `allowance_used`): when the full month started, so its words can name it. */
+      from?: Date;
       /** A day full at a smaller count because the account is new to Builtiz (X: 10 a day for 7 days): that count. */
       firstWeekPerDay?: number;
+      /** `allowance_used` counted by the person's plan (billing on), not by the account's own count: said as the plan's. */
+      planCount?: boolean;
+      /**
+       * `allowance_used` for a post with images (X counts one as a post with a link): `alone` when its words hold no
+       * link, so posting it without them fixes it; `and_link` when they do, so both must go.
+       */
+      images?: 'alone' | 'and_link';
     };
 
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
@@ -324,14 +450,22 @@ export interface ScheduleInput {
   /** When the account was connected to Builtiz (again, after a disconnect): a count may be smaller in its first days (X: 10 a day for 7 days). */
   connectedAt: Date;
   text: string;
+  /** The images the post goes with there (none: left out). X counts a post with images as a post with a link. */
+  imageCount?: number;
   /** When the post would go. */
   publishAt: Date;
   now: Date;
   /**
    * The account's live posts (scheduled, on their way, or posted) with a time from `since` on, the post being
-   * checked not among them. Read by the engine; the connector counts them its own way.
+   * checked not among them, each with its images. Read by the engine; the connector counts them its own way.
    */
-  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date; imageCount?: number }>>;
+  /**
+   * The person's month that holds an instant, for every count by the month (X's posts with links, a plan's posts):
+   * the plan's month, or without a plan the months from the person's sign-up (Register 11 Dec 2026, 8 and 12). The
+   * engine says it; a connector never counts months itself.
+   */
+  month(at: Date): { start: Date; next: Date };
   /**
    * The person's plan, where billing counts this account's posts: its monthly counts replace the connector's own
    * defaults (X: 25 posts with links per account), and are counted across the plan, not the one account. Left out:
@@ -346,12 +480,74 @@ export interface PlanCount {
   postsPerMonth: number;
   /** Of those, posts with a link (X). */
   linkPostsPerMonth: number;
-  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them. */
-  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them, each with its images. */
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date; imageCount?: number }>>;
 }
 
+/**
+ * One image of a post, in the post's order. It comes as its bytes, already checked against what was stored and made
+ * to fit the network's `images.maxBytes`, or as `networkMediaId`: what the network called an earlier upload of it
+ * that is still fresh (`images.keptSeconds`), to be used again without a new upload. Never both.
+ */
+export interface ContentMedia {
+  /** Builtiz's id of the file: what `prepare` names when it answers an upload to save. */
+  id: string;
+  contentType: string;
+  width: number;
+  height: number;
+  /** The image description (the network's "alt text"). May be empty. */
+  description: string;
+  bytes?: Uint8Array;
+  networkMediaId?: string;
+  /**
+   * Where the network fetches the file from, for a network that takes images by address (`ImageRules.byAddress`,
+   * Threads): Builtiz's own address for this post's image, answering only while the post is being sent. It holds a
+   * mark that stands for a key: never put it in a detail, a log line or an answer.
+   */
+  url?: string;
+  /** A video's length, in milliseconds (`media.duration_ms`). Left out for an image. */
+  durationMs?: number;
+}
+
+/**
+ * The video of a post, read from storage as it is sent, never held whole. `open(start)` reads the stored file from
+ * byte `start` to its end (a resumed upload sends only what the network does not have yet).
+ */
+export interface ContentVideo {
+  id: string;
+  contentType: string;
+  bytes: number;
+  width: number;
+  height: number;
+  durationMs: number;
+  open(start: number, signal?: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
+}
 export interface Content {
   text: string;
+  /**
+   * The person used Bold or Italic in these words (`formatted` on the post), so `**` and `*` are marks, not stars
+   * (`marks.ts`). A network whose rules take marks as `entities` is sent the words without them; any other network
+   * gets the words as typed. False or left out: every star is a star.
+   */
+  formatted?: boolean;
+  /** The post's images, when it has any. Only a connector whose rules have `images` is given them. */
+  media?: ContentMedia[];
+  /** The post's video, when it has one. Only a connector whose rules have `video` is given it. */
+  video?: ContentVideo;
+  /** The network's own choices for the post (`posts.network_details`), in the network's own shape: YouTube's title; TikTok's who can see it, interactions and
+   * disclosure. Each network reads its own shape and refuses one it cannot read. Left out: none were chosen. */
+  networkDetails?: Record<string, unknown>;
+  /**
+   * Where an earlier try of this post began sending its file in parts (YouTube's upload session), as `prepare` named
+   * it. A connector given one never opens a new one: the earlier one may still finish.
+   */
+  uploadSession?: string;
+}
+
+/** An upload `prepare` made that the network keeps for a while: saved before the create, and used again by a retry while fresh. */
+export interface SavedUpload {
+  id: string;
+  networkMediaId: string;
 }
 
 /**
@@ -363,7 +559,13 @@ export interface Content {
  */
 export interface Renewal {
   secrets: Secrets;
-  signInEndsAt: Date | null;
+  /** Left out: the date stays as it was. */
+  signInEndsAt?: Date | null;
+  /**
+   * The account's name, handle and picture, read again with the renewal (YouTube, whose rules keep them only
+   * `profileDays`): written to the account, with the time they were read. Left out: they stay as they were.
+   */
+  profile?: Pick<NetworkAccount, 'name' | 'handle' | 'avatarUrl'>;
 }
 
 /**
@@ -371,13 +573,14 @@ export interface Renewal {
  * A date that is missing or not a real date names nothing (`signInEndsAt` left out): the date stays as it was, and
  * the new secrets are still saved.
  */
-export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null } {
+export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null; profile?: Renewal['profile'] } {
   const renewal = answer as Partial<Renewal>;
   if (typeof renewal.secrets !== 'object' || renewal.secrets === null) return { secrets: answer as Secrets };
+  const profile = renewal.profile && typeof renewal.profile.name === 'string' && typeof renewal.profile.handle === 'string' ? { profile: renewal.profile } : {};
   const ends = renewal.signInEndsAt;
-  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null };
-  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends };
-  return { secrets: renewal.secrets };
+  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null, ...profile };
+  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends, ...profile };
+  return { secrets: renewal.secrets, ...profile };
 }
 
 /** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */
@@ -443,6 +646,11 @@ export interface Connector {
    */
   registerApp?(serverUrl: string, returnTo: string, ctx: BaseContext): Promise<{ clientId: string; clientSecret: string }>;
   /**
+   * The scopes `registerApp` registers with. A server lets an app ask only for the scopes it was registered with, so
+   * the engine registers again on a server whose app it registered with other ones.
+   */
+  readonly appScopes?: string;
+  /**
    * The address of the network's own sign-in page. `state` comes back unchanged with the person; `returnTo` is
    * where the network sends them, and must be one the network has on its list. `codeChallenge`: the S256 challenge
    * of a verifier the engine keeps for the return (PKCE), for a network that takes one. `app`: Builtiz's app on the
@@ -451,9 +659,16 @@ export interface Connector {
   signInAddress?(input: { state: string; returnTo: string; codeChallenge: string; app?: ServerApp | undefined; address?: string | undefined }): string;
   /**
    * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
-   * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person.
+   * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person. `alreadyHere`: the
+   * Builtiz account already has an account on this network, so the network's grant may be the one it posts with.
+   * `accountsHere`: the network's ids of the accounts on this network the Builtiz account has connected (a disconnected
+   * one is not here, so it can be picked again), and
+   * `reconnecting` the one this connect was started for: a network that hands back several accounts at once picks by them.
    */
-  finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined }, ctx: BaseContext): Promise<Connection>;
+  finishConnect?(
+    input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined; alreadyHere?: boolean; accountsHere?: string[]; reconnecting?: string | undefined },
+    ctx: BaseContext,
+  ): Promise<Connection>;
   /**
    * The chats a bot was added to lately, for the person to pick one (Telegram: from the bot's own updates, kept 24
    * hours). `secret` is what the person pasted (the bot's token); nothing is kept. Throws `ConnectRefused`.
@@ -471,6 +686,13 @@ export interface Connector {
    * Answers the new secrets, or a `Renewal` when the renewal also tells when the sign-in now ends.
    */
   refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets | Renewal>;
+  /**
+   * The picture the account shows on the network now, read with its sign-in: an https address, or null when it shows
+   * none. Read again when the saved address stopped loading in a person's browser: Meta's and TikTok's addresses are
+   * signed and stop working within days, LinkedIn's within weeks, and Bluesky's and Mastodon's change when the person
+   * changes their picture. Reads only. Throws when the network could not be asked or refused: the saved one then stays.
+   */
+  readPicture?(ctx: CallContext): Promise<string | null>;
   /** Ends the sign-in at the network, where the network allows. */
   signOut(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<void>;
   /**
@@ -486,13 +708,22 @@ export interface Connector {
    * post. It answers an `Outcome` only to say the post cannot be sent. `postKey`: the network named the post
    * itself (Threads: the container's id); the engine saves it before `publish`, in place of its own key, and it is
    * what a check reads. `postKey` here is the key saved so far.
+   *
+   * Images: an upload that is separate from the create happens here, so nothing is uploaded after the post is armed.
+   * An upload that fails answers `not_sent` (or `limited`, `auth`), never a post without its image. `signal` is the
+   * clock of the extras (30 seconds between them); an upload runs on `uploadSignal`, the job's own, so slow extras
+   * never cut an upload short. `uploads`: what the network called each new upload, where it keeps them
+   * (`images.keptSeconds`); the engine saves them before the create. `uploadSession`: an address where the network
+   * takes the post's file in parts (YouTube), opened here and saved by the engine, encrypted, before anything is sent
+   * to it; given back as `Content.uploadSession` on every later try, so no second one is ever opened.
    */
   prepare(
     ctx: CallContext,
     content: Content,
     signal?: AbortSignal,
     postKey?: string,
-  ): Promise<{ prepared: Prepared; postKey?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
+    uploadSignal?: AbortSignal,
+  ): Promise<{ prepared: Prepared; postKey?: string | undefined; uploads?: SavedUpload[] | undefined; uploadSession?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
   /**
    * A network that builds the post first and asks Builtiz to wait until it is ready (`publishWaitSeconds`, Threads'
    * container): the wait happens here, after `prepare` and before anything is armed, on a clock of its own, so
@@ -511,6 +742,28 @@ export interface Connector {
   /**
    * Reads the post back: by its key (`check: 'exact'`), or by its words among the account's newest posts sent
    * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
+   * `resume`: the post is not on the network yet, and its file was sent in part to an upload the network still holds
+   * open (`uploadSession`): nothing else can make it appear, and only the same upload may finish it. The engine sends
+   * it again, under a new claim, and the connector sends only the rest of the file to that same upload.
    */
-  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
+  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check' | 'resume'>;
+  /**
+   * For a network whose create answers `processing`: reads the post the network is still finishing, by the key it
+   * named. Used by the check in place of `findPost` (`CheckAnswer`). Throws on a read that failed, so it is tried again.
+   */
+  checkProcessing?(ctx: CallContext, lookup: PostLookup): Promise<CheckAnswer>;
+  /**
+   * For a network whose choices belong to the account (TikTok): what this account may choose now, read from the
+   * network each time, for the network's tab and its Schedule dialog. Throws `PassExpired` when the network refuses
+   * the pass, so the caller renews and reads again; throws on any other failure.
+   */
+  accountChoices?(ctx: CallContext): Promise<AccountChoices>;
+  /**
+   * On a network read by key (`check: 'exact'`), the read for a post that has no key: one restored from a backup made
+   * before it was sent (docs/backup-and-restore.md). Looks for the post's exact words among the account's own posts
+   * created at or after `sentAfter`. It answers `absent` only when it read every post back to `sentAfter`; when
+   * there are more than it reads, `cannot_check`, and the person is asked. A network without it cannot say. Throws on a
+   * read that failed.
+   */
+  findPostByWords?(ctx: CallContext, lookup: Pick<PostLookup, 'text' | 'sentAfter' | 'imageCount'>): Promise<Found | 'absent' | 'cannot_check'>;
 }

@@ -80,6 +80,13 @@ describe('which posts missed their time', () => {
     expect(missedPosts([row('z', 60), row('m', 60), row('a', 60)]).map((post) => post.id)).toEqual(['a', 'm', 'z']);
     // A post held for a plan is never among them: a new time does not help it ("Give them new times" leaves it out).
     expect(missedPosts([row('a', 60), row('plan', 30, { network: 'x', socialAccount: { ...account, network: 'x' }, problem: 'needs_plan' })]).map((post) => post.id)).toEqual(['a']);
+    // Nor one Builtiz paused after a restore: the person looks for each on its network first, so it gets no time in a batch.
+    expect(missedPosts([row('a', 60), row('paused', 30, { problem: 'posting_paused' })]).map((post) => post.id)).toEqual(['a']);
+    // Nor a TikTok post held until the person changes something (its choices, its video, the account's privacy): a new
+    // time alone would hold it again. One held for TikTok's posts for now does get a time.
+    const tiktok = { ...account, network: 'tiktok' as const };
+    const held = (id: string, problem: PostSummary['problem']) => row(id, 30, { network: 'tiktok', socialAccount: tiktok, problem });
+    expect(missedPosts([row('a', 60), held('choice', 'network_choice_changed'), held('long', 'video_too_long'), held('public', 'account_not_private'), held('later', 'cannot_post_now')]).map((post) => post.id)).toEqual(['a', 'later']);
   });
 });
 

@@ -87,6 +87,25 @@ describe('stored sign-ins', () => {
     expect(keys.encrypt('x', 'r')).not.toBe(keys.encrypt('x', 'r'));
   });
 
+  it('sign an address the same way every time, checked by any key still held, and by no other value or purpose', () => {
+    const oldKey = newTokenKey(new Date('2026-01-01'));
+    const newKey = newTokenKey(new Date('2026-06-01'));
+    const old = readTokenKeys(oldKey)!;
+    const mark = old.sign('post-image', 'p1/m1');
+    expect(mark).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(old.sign('post-image', 'p1/m1')).toBe(mark);
+    expect(old.verify('post-image', 'p1/m1', mark)).toBe(true);
+    expect(old.verify('post-image', 'p1/m2', mark)).toBe(false);
+    expect(old.verify('other-purpose', 'p1/m1', mark)).toBe(false);
+    expect(old.verify('post-image', 'p1/m1', mark.slice(0, 42))).toBe(false);
+    expect(old.verify('post-image', 'p1/m1', '')).toBe(false);
+    // A rotation: the newer key signs, the older one still checks what it signed until it is removed.
+    const both = readTokenKeys(`${newKey},${oldKey}`)!;
+    expect(both.verify('post-image', 'p1/m1', mark)).toBe(true);
+    expect(both.sign('post-image', 'p1/m1')).not.toBe(mark);
+    expect(readTokenKeys(newKey)!.verify('post-image', 'p1/m1', mark)).toBe(false);
+  });
+
   it('can still be read after a newer key is put first, and not once their key is removed', () => {
     const oldKey = newTokenKey(new Date('2026-01-01'));
     const newKey = newTokenKey(new Date('2026-06-01'));

@@ -1,0 +1,1 @@
+ALTER TABLE "social_accounts" ADD COLUMN "profile_read_at" timestamp (3) with time zone DEFAULT now() NOT NULL;

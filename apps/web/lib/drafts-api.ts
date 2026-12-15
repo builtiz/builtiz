@@ -1,7 +1,7 @@
 /** Calls to the drafts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, isScheduleCheckAnswer, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
-import type { VersionChange } from './draft-saver';
+import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, isScheduleCheckAnswer, type DraftPage, type DraftSummary, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import type { DetailsChange, MediaChoiceChange, MediaSave, VersionChange } from './draft-saver';
 
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { currentAccount } from './current-account';
@@ -80,8 +80,11 @@ export async function createDraft(draft: { id: string; title: string; text: stri
   const response = await send('', { method: 'POST', body: JSON.stringify(draft) }, account);
   return { draft: await readAs(response, isDraft), existed: response.status === 200 };
 }
-/** Saves the words. `versions` goes only when a network's own words changed: its words, or null to post the shared words there again. */
-export const saveDraft = async (id: string, change: { title: string; text: string; versions?: VersionChange; revision: number }, account?: string | null) =>
+/**
+ * Saves the words. `versions` goes only when a network's own words changed: its words, or null to post the shared
+ * words there again. `media` (the whole list, in order) and `mediaChoices` go only when the images or a choice changed.
+ */
+export const saveDraft = async (id: string, change: { title: string; text: string; versions?: VersionChange; media?: MediaSave; mediaChoices?: MediaChoiceChange; networkDetails?: DetailsChange; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }, account?: string | null) =>
   readAs(await send(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) }, account), isDraft);
 /** Where the draft posts: the social accounts ticked, oldest choice first. Replaces the set before it; safe to send twice. */
 export const chooseSocialAccounts = async (id: string, socialAccountIds: readonly string[], account?: string | null) =>
@@ -90,7 +93,7 @@ export const chooseSocialAccounts = async (id: string, socialAccountIds: readonl
  * Before Schedule: whether each chosen account of a network that counts its posts (X) can take this post, for the
  * words shown now. Changes nothing.
  */
-export const checkPlaces = async (id: string, places: ReadonlyArray<{ socialAccountId: string; text: string }>, publishAt: Date, account?: string | null) =>
+export const checkPlaces = async (id: string, places: ReadonlyArray<{ socialAccountId: string; text: string; imageCount?: number }>, publishAt: Date, account?: string | null) =>
   readAs(await send(`/${id}/schedule-check`, { method: 'POST', body: JSON.stringify({ places, publishAt: publishAt.toISOString() }) }, account), isScheduleCheckAnswer);
 
 export const deleteDraft = async (id: string, account?: string | null): Promise<void> => void (await send(`/${id}`, { method: 'DELETE' }, account));

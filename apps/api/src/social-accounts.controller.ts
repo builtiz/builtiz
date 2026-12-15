@@ -1,19 +1,24 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { SOCIAL_NETWORKS, waitWords, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Put, Query, Redirect, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, ServiceUnavailableException, Post, Put, Query, Redirect, Req } from '@nestjs/common';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
+import { outageOver, reportOutage } from './error-reports.js';
+import { callLimitsOf } from './call-limit.js';
+import { readAccountChoices } from './networks/account-choices.js';
+import { readPictureAgain } from './networks/account-pictures.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
-import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, offeredTo, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
-import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG } from './tokens.js';
+import type { Storage } from './media/storage.js';
+import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG, STORAGE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTHING = 'Nothing was connected.';
@@ -40,6 +45,11 @@ const refusals = (name: string): Record<ConnectProblem, string> => ({
   address_shape: `That is not a ${name} address. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
   address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the last @.`,
   ...TELEGRAM_REFUSALS,
+  // These three come back only from Instagram, through Meta's page.
+  // The same words as the web app's (`refusedBackWords`) and docs/ui-copy.md, "Instagram".
+  no_professional_account: `Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In Instagram's settings, choose "Account type and tools" to switch, then try again.`,
+  several_accounts: `You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`,
+  already_connected: `The Instagram account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`,
   // These two come only with billing on, from the person's plan.
   needs_plan: `${name} needs a plan. ${NOTHING}`,
   plan_accounts_used: `Your plan's ${name} accounts are all connected. ${NOTHING} Disconnect one to connect another.`,
@@ -80,30 +90,32 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
 
 /** At most this many connect tries per account in 5 minutes, so Builtiz cannot be used to guess a password at a network. */
 const TRIES = 10;
-const WINDOW_MS = 5 * 60_000;
+const WINDOW_SECONDS = 5 * 60;
 
 @Controller('social-accounts')
 export class SocialAccountsController {
-  private readonly tries = new Map<string, number[]>();
-
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
     @Inject(NETWORKS) private readonly networks: Networks,
     @Inject(SIGN_IN_CONFIG) private readonly signInConfig: SignInConfig,
+    @Inject(STORAGE) private readonly storage: Storage | null,
   ) {}
 
   /**
    * One more connect try for the account: Bluesky's form, or a start on a network's own sign-in page. More than
    * 10 in 5 minutes are refused, so Builtiz cannot be used to guess a password, or to fill its table of starts.
+   * Counted in Postgres (call-limit.ts): a restart, or a second copy of the API, does not start the count again.
    */
-  private countTry(accountId: string): void {
-    const now = Date.now();
-    const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
-    if (recent.length >= TRIES) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
-    this.tries.set(accountId, [...recent, now]);
-    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
-    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
+  private async countTry(accountId: string): Promise<void> {
+    const counted = await callLimitsOf(this.db)
+      .take(`connect:${accountId}`, TRIES, WINDOW_SECONDS)
+      .catch((error: unknown) => {
+        reportOutage('connect-count', error, { where: 'api' });
+        throw new ServiceUnavailableException(`Builtiz couldn't answer this right now. ${NOTHING} Try again in 1 minute.`);
+      });
+    outageOver('connect-count');
+    if (!counted.allowed) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
   }
 
   /** Where a network sends the person back after its own sign-in page. It must be on the network app's list. */
@@ -119,12 +131,18 @@ export class SocialAccountsController {
     // A plan that counts posts on every network (Free's 15, billing on) has every network checked before Schedule.
     const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, accountId) : null;
     const everyNetwork = plan?.limits.postsPerMonth != null;
+    const offered = offeredTo(this.networks, accountId);
     return {
       accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
       turnedOn: this.networks.keys !== undefined,
-      offered: this.networks.offered,
+      offered,
+      ...(this.networks.privateOnly?.length ? { privateOnly: this.networks.privateOnly } : {}),
       onTestNetwork,
-      counted: this.networks.offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      // Said only where images can be kept: a copy without the storage values runs text only.
+      ...(this.storage ? { images: true } : {}),
+      // Videos too, where they are also turned on (VIDEO_OFFERED).
+      ...(this.storage && this.networks.video ? { videos: true } : {}),
     };
   }
 
@@ -134,7 +152,7 @@ export class SocialAccountsController {
    */
   private async telegramChatOf(accountId: string, socialAccountId: string): Promise<string | undefined> {
     if (!UUID.test(socialAccountId)) return undefined;
-    const offered = this.networks.offered.includes('telegram');
+    const offered = offeredTo(this.networks, accountId).includes('telegram');
     const [row] = await this.db
       .select({ chat: socialAccounts.networkAccountId })
       .from(socialAccounts)
@@ -151,16 +169,30 @@ export class SocialAccountsController {
   async telegramChats(@Req() request: object, @Body() body: unknown): Promise<TelegramChats> {
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const token = botTokenOf(input);
-    this.countTry(currentAccount(request));
+    await this.countTry(currentAccount(request));
     if (!this.networks.keys) throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     const connector = this.networks.connectors.telegram;
-    if (!this.networks.offered.includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
+    if (!offeredTo(this.networks, currentAccount(request)).includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     try {
       return { chats: await connector.findChats(token, this.networks.base) };
     } catch (error) {
       if (error instanceof ConnectorRefused) throw new BadRequestException(refusedAnswer(error.problem, 'telegram', error.retryAfterSeconds));
       throw error;
     }
+  }
+
+  /**
+   * A social account's picture at `avatarUrl` did not load in the person's browser: read it again from the network
+   * (lib/account-picture.ts sends this once per address). Safe twice: an address no longer saved reads nothing.
+   */
+  @Post('picture')
+  @HttpCode(200)
+  async pictureFailed(@Req() request: object, @Body() body: unknown): Promise<PictureRead> {
+    const raw = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).avatarUrl : undefined;
+    if (typeof raw !== 'string' || raw === '' || raw.length > 2048 || raw.includes('\u0000')) {
+      throw new BadRequestException({ message: "That isn't a picture's address. Nothing was changed. Send `avatarUrl` as the address of the picture that did not load." });
+    }
+    return { socialAccount: await readPictureAgain(this.db, this.networks, currentAccount(request), raw) };
   }
 
   /**
@@ -174,7 +206,7 @@ export class SocialAccountsController {
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     // A network not offered here takes no new account; one already connected can still be reconnected (Telegram, until
     // its live check passes: TELEGRAM_OFFERED).
-    if (network === 'telegram' && !this.networks.offered.includes('telegram') && typeof input.socialAccountId !== 'string') {
+    if (network === 'telegram' && !offeredTo(this.networks, currentAccount(request)).includes('telegram') && typeof input.socialAccountId !== 'string') {
       throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     }
     // Telegram's form sends the chat and the bot's token; every other network here, a handle and an app password.
@@ -184,7 +216,7 @@ export class SocialAccountsController {
       throw new BadRequestException({ message: refusal('main_password', 'bluesky'), problem: 'main_password' });
     }
     const accountId = currentAccount(request);
-    this.countTry(accountId);
+    await this.countTry(accountId);
 
     const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
     if (result.kind === 'turned_off') {
@@ -221,7 +253,7 @@ export class SocialAccountsController {
     if (address !== undefined && address !== null && (typeof address !== 'string' || address.length > 300)) throw new BadRequestException({ message: refusal('address_shape', network as SocialNetwork), problem: 'address_shape' });
     const name = RULES[network as SocialNetwork].name;
     const accountId = currentAccount(request);
-    this.countTry(accountId);
+    await this.countTry(accountId);
     const result = await startConnect(
       this.db,
       this.networks,
@@ -306,14 +338,33 @@ export class SocialAccountsController {
     return { id: row.id, name: row.name };
   }
 
-  /** Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them. */
+  /**
+   * What this social account may choose for a post now, read from its network each time (TikTok's tab). Not found for
+   * another person's account, and for a network with no choices of its own.
+   */
+  @Get(':id/choices')
+  async choices(@Req() request: object, @Param('id') id: string): Promise<AccountChoices> {
+    const notFound = () => new NotFoundException("Builtiz couldn't find this social account.");
+    if (!UUID.test(id)) throw notFound();
+    const read = await readAccountChoices(this.db, this.networks, currentAccount(request), id.toLowerCase());
+    if (read === 'not_found') throw notFound();
+    const name = 'TikTok';
+    if (read === 'ended') throw new ConflictException(`${name} ended Builtiz's sign-in. Reconnect ${name}, then choose again.`);
+    if (read === 'unreachable') throw new ServiceUnavailableException(`Builtiz couldn't reach ${name} to read this account's choices. Try again in 1 minute.`);
+    return read;
+  }
+
+  /**
+   * Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them.
+   * `accessEnded` false: the network did not confirm Builtiz's access ended, so the screen points to its own page.
+   */
   @Delete(':id')
-  async disconnect(@Req() request: object, @Param('id') id: string): Promise<{ onHold: number }> {
+  async disconnect(@Req() request: object, @Param('id') id: string): Promise<{ onHold: number; accessEnded: boolean }> {
     const notFound = () => new NotFoundException("Builtiz couldn't find this social account. Nothing was changed.");
     if (!UUID.test(id)) throw notFound();
     const result = await disconnect(this.db, this.networks, currentAccount(request), id.toLowerCase());
     if (result.kind === 'not_found') throw notFound();
-    return { onHold: result.onHold };
+    return { onHold: result.onHold, accessEnded: result.accessEnded };
   }
 
   /** Sets the account's scheduled posts that go to the test network to post on this social account, at their own times. */

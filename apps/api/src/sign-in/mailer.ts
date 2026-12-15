@@ -1,10 +1,27 @@
+import { createHmac } from 'node:crypto';
 import { createTransport } from 'nodemailer';
+import type { CallLimits } from '../call-limit.js';
 
 /** One email, as plain text. Every word in it follows docs/ui-copy.md. */
 export interface Email {
   to: string;
   subject: string;
   text: string;
+  /**
+   * An email anyone can make Builtiz send to any address, with no sign-in. A stranger can cause them at
+   * will, so they have a budget of their own that no other email shares, and one address gets only a few an hour
+   * (`cappedMailer`). Nobody can sign in without them, so they pass that budget's cap when it is reached. `link`:
+   * it carries the link the person needs (confirm, reset). `notice`: it only tells them ("you already have an
+   * account"). One address's 5 an hour are counted apart for the two, so a stranger who sends notices to an address
+   * cannot use up that person's links. Both kinds share the sign-in emails' budget.
+   */
+  anyoneCanAsk?: 'link' | 'notice';
+  /**
+   * An email that tells a person their account changed in a way an attacker would want kept quiet (password changed,
+   * an AI assistant connected or allowed more). One address gets a few an hour and a day, counted from the
+   * first (a signed-in person can cause them at will); those pass a reached cap, sent, counted and reported.
+   */
+  security?: 'password' | 'assistant-connected' | 'assistant-more' | 'command-line-signed-in';
 }
 
 export interface Mailer {
@@ -20,6 +37,195 @@ export function smtpMailer(smtpUrl: string, from: string): Mailer {
   return {
     async send(email) {
       await transport.sendMail({ from, to: email.to, subject: email.subject, text: email.text });
+    },
+  };
+}
+
+/**
+ * Emails this copy of Builtiz sends at most, the API and the worker together. Two budgets, so neither can use up the
+ * other: `perHour`/`perDay` for the emails Builtiz sends a person about their account and posts (`EMAIL_MAX_PER_HOUR`,
+ * `EMAIL_MAX_PER_DAY`), and `signInPerHour`/`signInPerDay` for the emails anyone can ask for with no sign-in
+ * (`EMAIL_SIGN_IN_MAX_PER_HOUR`, `EMAIL_SIGN_IN_MAX_PER_DAY`).
+ */
+export interface EmailCaps {
+  perHour: number;
+  perDay: number;
+  signInPerHour: number;
+  signInPerDay: number;
+}
+/** Sized so both budgets together sit under the smallest allowance in use, 100 emails a day (the mail service's free plan): the cap reports before the service refuses. */
+export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 30, perDay: 50, signInPerHour: 20, signInPerDay: 40 };
+/** Emails anyone can ask for (`Email.anyoneCanAsk`) that one address gets in an hour, whoever asks. */
+export const EMAILS_TO_ONE_ADDRESS_PER_HOUR = 5;
+const HOUR_SECONDS = 3600;
+
+/** Security emails (`Email.security`) that one address gets at most in a day. */
+export const SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY = 10;
+/** What is counted for one address: sign-in links, sign-in notices, security emails by the hour and by the day (that last one is kept a day, `email-to-day:`). */
+export type RecipientCount = 'link' | 'notice' | 'security' | 'security-day' | `security-first:${NonNullable<Email['security']>}`;
+
+/**
+ * An email address as that count keeps it: a keyed hash, so the table holds no address, deleted when its hour ends
+ * (`email-to:` in call-limit.ts). The count is by mailbox: `Ada@x.com ` and `ada@x.com` are one, and so is
+ * `ada+anything@x.com`, since mail services deliver a +tag to the same inbox and a stranger could otherwise write one
+ * address a thousand ways. Dots stay: only some services read them as nothing. The email is still sent to the address
+ * as written.
+ */
+export function recipientKey(to: string, secret: string, kind: RecipientCount = 'link'): string {
+  const address = to.trim().toLowerCase();
+  const at = address.lastIndexOf('@');
+  const plus = address.indexOf('+');
+  // A + after the @ is the domain's; one with nothing before it leaves no mailbox to count by.
+  const mailbox = plus > 0 && plus < at ? `${address.slice(0, plus)}${address.slice(at)}` : address;
+  return `${kind === 'security-day' || kind.startsWith('security-first:') ? 'email-to-day:' : 'email-to:'}${createHmac('sha256', secret).update(`${kind}\n${mailbox}`).digest('hex')}`;
+}
+
+/** The caps from the environment. A value that is not a whole number above 0 stops the start: a typo must not mean "no cap". */
+export function emailCapsFromEnv(env: Record<string, string | undefined>): EmailCaps {
+  const read = (name: string, otherwise: number): number => {
+    const value = env[name]?.trim();
+    if (!value) return otherwise;
+    if (!/^[1-9]\d{0,8}$/.test(value)) throw new Error(`${name} must be a whole number above 0, such as ${otherwise}.`);
+    return Number(value);
+  };
+  return {
+    perHour: read('EMAIL_MAX_PER_HOUR', DEFAULT_EMAIL_CAPS.perHour),
+    perDay: read('EMAIL_MAX_PER_DAY', DEFAULT_EMAIL_CAPS.perDay),
+    signInPerHour: read('EMAIL_SIGN_IN_MAX_PER_HOUR', DEFAULT_EMAIL_CAPS.signInPerHour),
+    signInPerDay: read('EMAIL_SIGN_IN_MAX_PER_DAY', DEFAULT_EMAIL_CAPS.signInPerDay),
+  };
+}
+
+/** Thrown for an email that was not sent because a cap was reached. Every caller already handles a failed send. */
+export class EmailCapReached extends Error {
+  /** What the error report carries: it sends an error's type and code, never its message (error-reports.ts). */
+  readonly code: 'EMAIL_CAP_HOUR' | 'EMAIL_CAP_DAY' | 'EMAIL_CAP_SIGN_IN_HOUR' | 'EMAIL_CAP_SIGN_IN_DAY';
+  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' = 'all') {
+    super(`EMAIL_CAP_REACHED: the cap of ${cap} ${budget === 'sign-in' ? 'sign-in ' : ''}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`);
+    this.name = 'EmailCapReached';
+    this.code = `EMAIL_CAP_${budget === 'sign-in' ? 'SIGN_IN_' : ''}${window === 'hour' ? 'HOUR' : 'DAY'}`;
+  }
+}
+
+/** Thrown for an email that was not sent because its address already got its few this hour. Never reported: a stranger can cause it at will. */
+export class EmailRecipientCapReached extends Error {
+  readonly code = 'EMAIL_CAP_RECIPIENT';
+  constructor() {
+    super(`EMAIL_CAP_REACHED: one address already got ${EMAILS_TO_ONE_ADDRESS_PER_HOUR} sign-in emails this hour`);
+    this.name = 'EmailRecipientCapReached';
+  }
+}
+
+/**
+ * A mailer with two budgets, counted in Postgres (call-limit.ts) for every copy of the API and the worker together.
+ * A bug or a script that makes Builtiz send without end cannot spend the mail service's allowance or its sender
+ * reputation, and a stranger who asks for sign-in emails cannot use up the emails Builtiz owes its people, or the
+ * other way round.
+ *
+ * - An email anyone can ask for (`Email.anyoneCanAsk`) counts under `email-sign-in-hour` and `email-sign-in-day`,
+ *   against `caps.signInPerHour` and `caps.signInPerDay`, and passes them when reached: sent, counted until the cap
+ *   is reached, reported. The cap tells a person a flood is on; it never spends the other emails' budget. Before that, one address gets
+ *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour of each kind (links, notices), counted under `recipientKey`: the ones
+ *   over it are logged, count nowhere else and are not reported, since a stranger can cause them at will. Without
+ *   `recipientKey` (the worker, which sends none of these) that count is not made.
+ * - Every other email counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
+ * - A security email (`Email.security`) is counted by address from the first one, under `recipientKey`:
+ *   the first of each kind in a day always goes, then `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and
+ *   `SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY` a day for all kinds together, since a signed-in person can cause them
+ *   in a loop. The ones over it are logged, count nowhere else and are not reported. The ones
+ *   within it pass a reached cap: sent, counted until the cap is reached, reported. Without `recipientKey` (the
+ *   worker, which sends none) it is an email like any other.
+ *
+ * An email over a cap is never dropped in silence: each one is logged by its subject (Builtiz's own words, never an
+ * address), `alarm` is told once per window in each process (the error report, so a person hears), and `send` throws
+ * `EmailCapReached` like any failed send. A count that cannot be made (the database did not answer) sends the email.
+ */
+export function cappedMailer(
+  inner: Mailer,
+  limits: CallLimits,
+  caps: EmailCaps,
+  alarm: (reached: EmailCapReached) => void,
+  log: (line: string) => void = console.error,
+  recipientKey?: (to: string, kind: RecipientCount) => string,
+): Mailer {
+  const budgets = {
+    all: [
+      { window: 'hour', key: 'email-hour', cap: caps.perHour, seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-day', cap: caps.perDay, seconds: 86_400 },
+    ],
+    'sign-in': [
+      { window: 'hour', key: 'email-sign-in-hour', cap: caps.signInPerHour, seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-sign-in-day', cap: caps.signInPerDay, seconds: 86_400 },
+    ],
+  } as const;
+  const uncounted = (error: unknown) => log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  return {
+    async send(email) {
+      if (email.anyoneCanAsk && recipientKey) {
+        let allowed = true;
+        try {
+          allowed = (await limits.take(recipientKey(email.to, email.anyoneCanAsk), EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)).allowed;
+        } catch (error) {
+          uncounted(error);
+        }
+        if (!allowed) {
+          log(`[mail] NOT SENT, one address already got ${EMAILS_TO_ONE_ADDRESS_PER_HOUR} sign-in emails this hour: "${email.subject}"`);
+          throw new EmailRecipientCapReached();
+        }
+      }
+      if (email.security && recipientKey) {
+        // From the first one, not only at a cap: a signed-in person can cause these in a loop (change the password
+        // again and again), and the ones over the count must not spend the budget everyone's emails share.
+        const within = async (kind: RecipientCount, most: number, seconds: number) =>
+          limits.take(recipientKey(email.to, kind), most, seconds).then(
+            (taken) => taken.allowed,
+            (error: unknown) => {
+              uncounted(error);
+              return true;
+            },
+          );
+        // The first of each kind in a day always goes, apart from the count below: "an AI assistant connected" is
+        // the alarm for a takeover, so nobody may silence it by using the count up with password changes first.
+        const first = await limits.take(recipientKey(email.to, `security-first:${email.security}`), 1, 86_400).then(
+          (taken) => taken.allowed,
+          () => false,
+        );
+        const allowed = first || ((await within('security', EMAILS_TO_ONE_ADDRESS_PER_HOUR, HOUR_SECONDS)) && (await within('security-day', SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY, 86_400)));
+        if (!allowed) {
+          log(`[mail] NOT SENT, one address already got its security emails for now (${EMAILS_TO_ONE_ADDRESS_PER_HOUR} an hour, ${SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY} a day): "${email.subject}"`);
+          throw new EmailRecipientCapReached();
+        }
+      }
+      const budget = email.anyoneCanAsk ? 'sign-in' : 'all';
+      let past: string | undefined;
+      for (const { window, key, cap, seconds } of budgets[budget]) {
+        const told = limits.refused(key) !== undefined;
+        let allowed = true;
+        try {
+          allowed = (await limits.take(key, cap, seconds)).allowed;
+        } catch (error) {
+          uncounted(error);
+        }
+        if (allowed) continue;
+        const reached = new EmailCapReached(window, cap, budget);
+        const which = `the cap of ${cap} ${budget === 'sign-in' ? 'sign-in ' : ''}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`;
+        if (!told) alarm(reached);
+        // Nobody can sign in without these, and one address already gets only a few an hour (above): sent past
+        // their own cap, which is there to report a flood, not to lock everyone out (Register 13 Dec).
+        if (email.anyoneCanAsk) {
+          past ??= which;
+          continue;
+        }
+        // Already counted by address (above), so no loop of them can come through here.
+        if (email.security && recipientKey) {
+          past ??= which;
+          continue;
+        }
+        log(`[mail] NOT SENT, ${which}: "${email.subject}"`);
+        throw reached;
+      }
+      if (past) log(`[mail] sent past the cap, ${email.security ? 'a security email' : 'a person cannot sign in without it'}; ${past}: "${email.subject}"`);
+      await inner.send(email);
     },
   };
 }
@@ -46,17 +252,20 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
 export const emails = {
   confirm: (to: string, link: string): Email => ({
     to,
+    anyoneCanAsk: 'link',
     subject: 'Confirm your email for Builtiz',
     text: `Open this link to confirm your email and finish creating your Builtiz account:\n\n${link}\n\nThe link works for 24 hours. If you did not create a Builtiz account, you can ignore this email.`,
   }),
   resetPassword: (to: string, link: string): Email => ({
     to,
+    anyoneCanAsk: 'link',
     subject: 'Reset your Builtiz password',
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
   passwordChanged: (to: string, assistants = 0): Email => ({
     to,
+    security: 'password',
     subject: 'Your Builtiz password changed',
     text: `Your Builtiz password was changed, and Builtiz signed out your other devices.${
       assistants === 1
@@ -72,6 +281,7 @@ export const emails = {
    */
   assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
+    security: 'assistant-connected',
     // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
     subject: 'An AI assistant connected to Builtiz',
     // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
@@ -79,12 +289,26 @@ export const emails = {
   }),
   assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
+    security: 'assistant-more',
     // Sent at Allow for an assistant already connected: what it may do changes at once.
     subject: 'An AI assistant may do more in Builtiz',
     text: `An AI assistant on your Builtiz account may now do more.\n\n${assistantLines(input)}`,
   }),
+  /**
+   * A security email: another computer signed in to Builtiz's command line, already connected on the account. Every
+   * computer shares one "Command line", so without this a code someone sent the person, typed and allowed, is silent.
+   */
+  commandLineSignedIn: (to: string, input: { settingsLink: string; mayDoMore?: boolean }): Email => ({
+    to,
+    security: 'command-line-signed-in',
+    subject: "A computer signed in to Builtiz's command line",
+    text: `A computer signed in to Builtiz's command line on your account, with a code you allowed.${
+      input.mayDoMore ? ' It may now do more than before, on every computer signed in.' : ''
+    }\n\nIf you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:\n\n${input.settingsLink}`,
+  }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,
+    anyoneCanAsk: 'notice',
     subject: 'You already have a Builtiz account',
     text: `Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.\n\nSign in here:\n\n${signInLink}\n\nIf you forgot your password, choose "Forgot password?" on that screen.`,
   }),

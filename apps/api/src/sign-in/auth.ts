@@ -2,7 +2,9 @@ import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { mcp } from '@better-auth/mcp';
+import { oauthDeviceAuthorization } from '@better-auth/oauth-provider';
 import {
+  authDeviceCodes,
   authOauthAccessTokens,
   authOauthClientAssertions,
   authOauthClientResources,
@@ -21,9 +23,9 @@ import {
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins';
-import { addressOf, allPlacesAllowed, disconnectEveryAssistant, markConnected, samePlaceAsAllowed } from '../assistants.js';
+import { addressOf, allPlacesAllowed, disconnectEveryAssistant, ensureCommandLineClient, markConnected, samePlaceAsAllowed, hasLiveAssistant } from '../assistants.js';
 import { reportError } from '../error-reports.js';
-import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
+import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, DEVICE_CODE_MINUTES, DEVICE_CODE_POLL_SECONDS } from './assistant-sign-in.js';
 import { ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
@@ -105,6 +107,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         oauthConsent: authOauthConsents,
         oauthClientAssertion: authOauthClientAssertions,
         jwks: authSigningKeys,
+        deviceCode: authDeviceCodes,
       },
     }),
     plugins: [
@@ -141,6 +144,11 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // A described app's return addresses must be on its description's own host (an app on the person's computer
       // still may use 127.0.0.1 or its own scheme), so the host the permission screen names is where the code goes.
       cimd({ fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28', originBoundFields: ['redirect_uris', 'post_logout_redirect_uris'] }),
+      // A terminal signs in with a code (`builtiz login`, RFC 8628) and collects the same assistant's key at the token
+      // route, never a full sign-in. Only Builtiz's own command line may ask for a code (the hook below). The person
+      // allows it on Builtiz's screen, which writes the assistant's row (assistants.controller.ts); the library's own
+      // screens for it are closed (CLOSED_ASSISTANT_PATHS).
+      oauthDeviceAuthorization({ verificationUri: `${appUrl}/assistants/code`, expiresIn: `${DEVICE_CODE_MINUTES}m`, interval: `${DEVICE_CODE_POLL_SECONDS}s` }),
     ],
     advanced: {
       // The database makes every id, as it does for every other table.
@@ -267,6 +275,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         const body = (context.body ?? {}) as Record<string, unknown>;
         // Changing a password always signs out the other devices, whatever the caller asked for.
         if (context.path === '/change-password') return { context: { body: { ...body, revokeOtherSessions: true } } };
+        if (context.path === '/device/code') return { context: { body: await commandLineCodeRequest(context.request, body) } };
         // An app that registers itself names only return addresses Builtiz sends codes to: web hosts, this computer,
         // or its own link in a form that stays here (assistants.ts `addressOf`).
         if (context.path === '/oauth2/register') {
@@ -311,10 +320,20 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // An assistant counts as connected once its app collects its first key after Allow, not at Allow (Register, 9 Dec,
         // 19): Settings shows it, the person is emailed, and analytics counts it. A renewed key marks a row whose mark was
         // lost (a failure, or a key from an older API), so an app that only renews is never hidden; once marked, nothing
-        // changes. The key is already given, so nothing here may fail the answer or hold it for the mail service.
+        // changes. The mark may never fail the answer or hold it for the mail service.
         const grant = (context.body as { grant_type?: unknown } | undefined)?.grant_type;
-        if (context.path === '/oauth2/token' && (grant === 'authorization_code' || grant === 'refresh_token')) {
+        if (context.path === '/oauth2/token' && (grant === 'authorization_code' || grant === 'refresh_token' || grant === DEVICE_CODE_GRANT)) {
           const issued = keyHolder(context.context.returned);
+          // No key leaves while no assistant of this app is on the person's account (review, 13 Dec): a renewal in
+          // flight at a Disconnect can leave a live refresh token, and a key it made in the seconds before the next
+          // Allow would pass for that Allow's own (`madeBeforeAllow` has a slack). The library has already rotated
+          // the token; its answer is replaced by a refusal, so the app signs in again.
+          // A check that cannot be made lets the key out: every call still reads the assistant's row, and a failed
+          // answer here would cost a connected app its sign-in (its refresh token is already rotated).
+          const connected = issued ? await hasLiveAssistant(db, issued.userId, issued.clientId).catch((error: unknown) => (reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }), true)) : true;
+          if (issued && !connected) {
+            throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.' });
+          }
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }
         // A changed password is told to its owner, who may not be the one who changed it.
@@ -327,6 +346,27 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       }),
     },
   });
+  /**
+   * A terminal's request for a code: only Builtiz's own command line, for the MCP server alone, tied to nobody in
+   * advance (the library would otherwise let the caller name the person the code is for). The library reads a form
+   * body again from the request itself, so the request's own fields are checked, not only the parsed body. The app is
+   * made here if it is not there yet.
+   */
+  async function commandLineCodeRequest(request: Request | undefined, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const form = request && /application\/x-www-form-urlencoded/i.test(request.headers.get('content-type') ?? '') ? new URLSearchParams(await request.clone().text()) : undefined;
+    const all = (field: string): unknown[] => [...(form?.getAll(field) ?? []), ...(body[field] === undefined ? [] : [body[field]].flat())].filter((value) => value !== '');
+    const refuse = (description: string) => new APIError('BAD_REQUEST', { error: 'invalid_request', error_description: description });
+    if (all('client_id').length === 0 || all('client_id').some((value) => value !== COMMAND_LINE_CLIENT_ID)) {
+      throw new APIError('BAD_REQUEST', { error: 'invalid_client', error_description: 'Only the Builtiz command line signs in with a code. Nothing was started.' });
+    }
+    if (all('user_id').length > 0) throw refuse('A code is for whoever allows it on Builtiz. Nothing was started.');
+    if (all('resource').some((value) => value !== config.mcpUrl)) {
+      throw new APIError('BAD_REQUEST', { error: 'invalid_target', error_description: `A code is only for ${config.mcpUrl}. Nothing was started.` });
+    }
+    await ensureCommandLineClient(db, config.mcpUrl);
+    return { ...body, resource: config.mcpUrl };
+  }
+
   // The library's own type names files deep inside it, which a build cannot refer to. Its plain form says the same routes.
   return library as unknown as SignIn;
 }

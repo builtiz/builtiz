@@ -75,6 +75,14 @@ describe('an account the API leaves out at the press', () => {
     ]);
   });
 
+  it('names the account a full plan month leaves out when another account on its network still goes', () => {
+    const after = leftByApi({ targets: [MAYA, SAM], left: [] }, [{ socialAccountId: 'sam', problem: 'plan_used', until: null, reason: 'x' }]);
+    expect(after.left[0]?.reason).toBe("Your plan does not cover more posts in this post's month, so @sam@small.example will not post this on Mastodon. Choose a later time.");
+    // Both left out: the network, as before.
+    const both = leftByApi({ targets: [MAYA, SAM], left: [] }, [{ socialAccountId: 'maya', problem: 'plan_used', until: null, reason: 'x' }, { socialAccountId: 'sam', problem: 'plan_used', until: null, reason: 'x' }]);
+    expect(both.left.map((row) => row.reason)).toEqual(Array(2).fill("Your plan does not cover more posts in this post's month, so this will not post on Mastodon. Choose a later time."));
+  });
+
   it('after Post now speaks of today, since no day was chosen', () => {
     const after = leftByApi({ targets: [MAYA], left: [] }, [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }], true);
     expect(after.left[0]?.reason).toBe('@maya@big.example has no Mastodon posts left today, so this did not post there. Schedule it for another day.');
@@ -189,6 +197,13 @@ describe('Schedule sends only what fits', () => {
     const open = saver({ saveState: 'unsaved', text: 'x'.repeat(320) }, { saveState: 'saved', revision: 5, versions: { bluesky: 'short' } });
     await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, LINKED], connected: 2 });
     expect(calls).toEqual([{ draftId: 'd1', revision: 5, now: true, socialAccountIds: ['sky', 'linked'] }]);
+  });
+
+  it("carries TikTok's consent to the API only when the press gives it", async () => {
+    const { deps, calls } = setUp();
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 6 }), LATER, { chosen: [SKY], connected: 1, consent: ['tiktok'] });
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 7 }), LATER, { chosen: [SKY], connected: 1 });
+    expect(calls.map((call) => (call as { consent?: unknown }).consent)).toEqual([['tiktok'], undefined]);
   });
 
   it('sends nothing when nothing fits, in the API’s words', async () => {

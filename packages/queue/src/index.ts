@@ -10,6 +10,9 @@ export const PUBLISH_QUEUE = 'publish-post';
 export const CHECK_QUEUE = 'check-post';
 export const SWEEP_QUEUE = 'sweep';
 export const BILLING_QUEUE = 'billing-event';
+export const MEDIA_QUEUE = 'media-convert';
+/** Videos have their own queue: converting one takes minutes, and must never wait behind, or hold up, an image. */
+export const VIDEO_QUEUE = 'video-convert';
 
 /** A publish job carries only the post's ID; the worker reads everything else when it runs. */
 export interface PublishJobData {
@@ -23,6 +26,11 @@ export interface BillingJobData {
   billingEventId: string;
 }
 
+/** A media job carries only the `media` row's id; the job reads the upload from storage itself. */
+export interface MediaJobData {
+  mediaId: string;
+}
+
 /** Runs raw SQL on a caller's connection, typically inside the caller's transaction. */
 export interface SqlExecutor {
   executeSql(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
@@ -31,6 +39,8 @@ export interface SqlExecutor {
 export type PublishHandler = (data: PublishJobData, signal: AbortSignal) => Promise<void>;
 export type CheckHandler = (data: CheckJobData) => Promise<void>;
 export type BillingHandler = (data: BillingJobData) => Promise<void>;
+export type MediaHandler = (data: MediaJobData) => Promise<void>;
+export type VideoHandler = (data: MediaJobData, signal: AbortSignal) => Promise<void>;
 
 export interface Queue {
   stop(): Promise<void>;
@@ -52,6 +62,17 @@ export interface Queue {
   startBillingWorker(handler: BillingHandler): Promise<void>;
   /** Whether a billing event already has a job waiting, retrying or running: then it is not queued again. */
   billingEventQueued(billingEventId: string): Promise<boolean>;
+  /**
+   * Queues the check of one uploaded file (read it, refuse it or store it converted). Safe to send twice: the job
+   * does nothing for a file already checked. With `executor`, written in the caller's transaction.
+   */
+  scheduleMediaConvert(mediaId: string, executor?: SqlExecutor): Promise<string | null>;
+  /** One file at a time on a worker: converting a large photo takes most of a small machine's memory. */
+  startMediaWorker(handler: MediaHandler): Promise<void>;
+  /** Queues the check of one uploaded video, on the video queue. Safe to send twice, as for an image. */
+  scheduleVideoConvert(mediaId: string, executor?: SqlExecutor): Promise<string | null>;
+  /** One video at a time on a worker; `signal` aborts at the run's ceiling, so the converter can stop. */
+  startVideoWorker(handler: VideoHandler): Promise<void>;
   startPublishWorker(handler: PublishHandler): Promise<void>;
   startCheckWorker(handler: CheckHandler): Promise<void>;
   /** Runs `handler` on the sweep schedule (every 5 minutes), one run at a time across all workers. */
@@ -111,6 +132,13 @@ const BILLING_SETTINGS = {
   retryDelayMax: 3600,
   expireInSeconds: 120,
 } as const;
+// Reading the upload and writing the stored file can fail for a moment (storage, memory): a few tries, minutes apart.
+// A repeat is harmless: a file already checked is left alone. A file still unchecked after these is refused by the sweep.
+const MEDIA_SETTINGS = { retryLimit: 4, retryDelay: 15, retryBackoff: true, retryDelayMax: 300, expireInSeconds: 120 } as const;
+// Converting a video takes minutes on a small machine (measured: docs/research/2026-12-14-media-and-networks/
+// 7-video-base.md). A run whose worker died is seen by its missed heartbeat; one that runs past the ceiling is
+// aborted. A repeat is harmless: a video already checked is left alone.
+const VIDEO_SETTINGS = { retryLimit: 2, retryDelay: 60, retryBackoff: true, retryDelayMax: 600, expireInSeconds: 3600, heartbeatSeconds: 120 } as const;
 const SWEEP_SETTINGS = { policy: 'singleton', retryLimit: 0, expireInSeconds: 240 } as const;
 export const SWEEP_CRON = '*/5 * * * *';
 
@@ -171,6 +199,8 @@ export async function installQueue(connectionString: string, options: { ssl?: Qu
       [CHECK_QUEUE, CHECK_SETTINGS],
       [SWEEP_QUEUE, SWEEP_SETTINGS],
       [BILLING_QUEUE, BILLING_SETTINGS],
+      [MEDIA_QUEUE, MEDIA_SETTINGS],
+      [VIDEO_QUEUE, VIDEO_SETTINGS],
     ] as const) {
       const existing = await boss.getQueue(name);
       if (!existing) {
@@ -244,6 +274,22 @@ export async function createQueue(connectionString: string, options: QueueOption
     async startBillingWorker(handler) {
       await boss.work<BillingJobData>(BILLING_QUEUE, { pollingIntervalSeconds: 2, localConcurrency: 2 }, async (jobs) => {
         for (const job of jobs) await handler(job.data);
+      });
+    },
+    async scheduleMediaConvert(mediaId, executor) {
+      return boss.send(MEDIA_QUEUE, { mediaId } satisfies MediaJobData, { ...(executor ? { db: executor } : {}) });
+    },
+    async startMediaWorker(handler) {
+      await boss.work<MediaJobData>(MEDIA_QUEUE, { pollingIntervalSeconds: 1, localConcurrency: 1, batchSize: 1 }, async (jobs) => {
+        for (const job of jobs) await handler(job.data);
+      });
+    },
+    async scheduleVideoConvert(mediaId, executor) {
+      return boss.send(VIDEO_QUEUE, { mediaId } satisfies MediaJobData, { ...(executor ? { db: executor } : {}) });
+    },
+    async startVideoWorker(handler) {
+      await boss.work<MediaJobData>(VIDEO_QUEUE, { pollingIntervalSeconds: 2, localConcurrency: 1, batchSize: 1, heartbeatRefreshSeconds: 30 }, async (jobs) => {
+        for (const job of jobs) await handler(job.data, job.signal);
       });
     },
     async startPublishWorker(handler) {

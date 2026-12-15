@@ -313,6 +313,21 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(countLine(marks)).toEqual({ line: '@maya@big.example on Mastodon', leftOut: 2 });
   });
 
+  it('an X post counted among the posts with links for its images alone: the same tag, and posting it without them', () => {
+    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: "@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one with a link. Post it on X without images, or choose a later time.", leftOutImages: true };
+    const x = rail(['x1'], 'a photo', {}, [], [X]).find((one) => one.network === 'x')!;
+    expect(x.problem).toMatchObject({ kind: 'counted', withImages: true });
+    expect(x.tag).toBe('No posts with links left');
+    // With one network or more, the fix is the same: no other words would help.
+    expect(fixesFor(x, 1)).toEqual(['no_images']);
+    expect(fixWords('no_images', 'x')).toBe('Post on X without images');
+    // A link too: going without the images, and an X version without the link when another network shares the words.
+    const BOTH = { ...X, leftOutLinks: true };
+    const both = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, BOTH]).find((one) => one.network === 'x')!;
+    expect(both.problem).toMatchObject({ kind: 'counted', links: true, withImages: true });
+    expect(fixesFor(both, 2)).toEqual(['no_images', 'write']);
+  });
+
   it("an X account whose link posts are used up: its own tag, and with another network chosen, an X version to drop the link", () => {
     const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: '@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Remove the link, or choose a later time.', leftOutLinks: true };
     const marks = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, X]);
@@ -327,6 +342,20 @@ describe('a limit or a count of its own: one account left out, the network still
     const day = rail(['x1', 'li'], 'hi', {}, [], [LI, DAY]).find((one) => one.network === 'x')!;
     expect(day.tag).toBe('No posts left');
     expect(fixesFor(day, 2)).toEqual([]);
+  });
+
+  it("an account the person's plan leaves out says the plan's words, never a count of posts left; with links, an X version still drops the link", () => {
+    const PLAN = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: 'Your plan does not cover more X posts until Mon, Nov 30, 4:00 PM, so this will not post on X. Choose a later time.', leftOutPlan: true };
+    const plan = rail(['x1', 'li'], 'hi', {}, [], [LI, PLAN]).find((one) => one.network === 'x')!;
+    expect(plan.tag).toBe('Not covered by your plan');
+    expect(plan.state).toContain('not covered by your plan');
+    expect(plan.state).not.toContain('left');
+    expect(fixesFor(plan, 2)).toEqual([]);
+    const LINKS = { ...PLAN, leftOut: 'Your plan does not cover more X posts with links until Mon, Nov 30, 4:00 PM, so this will not post on X. Write an X version without the link, or choose a later time.', leftOutLinks: true };
+    const links = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, LINKS]).find((one) => one.network === 'x')!;
+    expect(links.tag).toBe('Not covered by your plan');
+    expect(links.state).toContain('not covered by your plan');
+    expect(fixesFor(links, 2)).toEqual(['write']);
   });
 
   it('a network that takes one account per post: All and its mark turn on one account, and All is not offered again', () => {

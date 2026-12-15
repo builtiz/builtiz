@@ -27,11 +27,17 @@
     "apps/web/components/name-dialog.tsx",
     "apps/web/lib/account-name.ts",
     "packages/connectors/src/rules.ts",
+    "packages/connectors/src/marks.ts",
+    "packages/connectors/src/mentions.ts",
     "packages/connectors/src/discord/rules.ts",
     "packages/connectors/src/telegram/rules.ts",
     "packages/connectors/src/threads/rules.ts",
+    "packages/connectors/src/tiktok/details.ts",
+    "packages/connectors/src/tiktok/rules.ts",
     "packages/connectors/src/x/count.ts",
-    "packages/connectors/src/x/endings.ts"
+    "packages/connectors/src/x/endings.ts",
+    "packages/connectors/src/youtube/details.ts",
+    "packages/connectors/src/youtube/rules.ts"
   ],
   "captures": [
     {
@@ -51,7 +57,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -72,7 +79,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -98,7 +106,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -124,7 +133,63 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
-        "packages/connectors/src/mastodon/rules.ts"
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "connect-youtube",
+      "file": "apps/web/public/site/captures/connect-youtube.webp",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on YouTube.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/youtube/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-picture.tsx",
+        "apps/web/components/top-bar.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/components/ui/dropdown-menu.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "connect-instagram",
+      "file": "apps/web/public/site/captures/connect-instagram.webp",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on Instagram, and what Instagram asks of an account.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-picture.tsx",
+        "apps/web/components/top-bar.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/components/ui/dropdown-menu.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -153,7 +218,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "apps/web/components/connect-dialog-host.tsx"
+        "apps/web/components/connect-dialog-host.tsx",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -174,7 +240,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -226,7 +293,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -278,7 +346,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -288,6 +357,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -305,7 +375,38 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-claude-phone",
+      "assistant": "Claude",
+      "phone": true,
+      "file": "apps/web/site-pictures/assistants/approvals-claude-phone.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -315,6 +416,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -332,7 +434,38 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-claude-code-phone",
+      "assistant": "Claude Code",
+      "phone": true,
+      "file": "apps/web/site-pictures/assistants/approvals-claude-code-phone.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -342,6 +475,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -359,7 +493,38 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-codex-phone",
+      "assistant": "Codex",
+      "phone": true,
+      "file": "apps/web/site-pictures/assistants/approvals-codex-phone.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -369,6 +534,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok Build: its words, where it posts and the time Grok Build proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -386,7 +552,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -396,6 +563,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From VS Code: its words, where it posts and the time VS Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -413,7 +581,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -423,6 +592,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Antigravity: its words, where it posts and the time Antigravity proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -440,7 +610,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -450,6 +621,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -467,7 +639,158 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-chatgpt-phone",
+      "assistant": "ChatGPT",
+      "phone": true,
+      "file": "apps/web/site-pictures/assistants/approvals-chatgpt-phone.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "allow-chatgpt",
+      "allow": "ChatGPT",
+      "returnTo": "https://chatgpt.com/connector_platform_oauth_redirect",
+      "file": "apps/web/site-pictures/assistants/allow-chatgpt.webp",
+      "alt": "The top of Builtiz's own screen, Allow ChatGPT to use Builtiz?: the signed-in account, and what ChatGPT may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "sources": [
+        "apps/web/components/assistant-allow.tsx",
+        "apps/web/components/assistant-choices.tsx",
+        "apps/web/app/(sign-in)/assistants/allow/page.tsx",
+        "apps/web/app/(sign-in)/layout.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/allow-choices.ts",
+        "apps/web/components/brand-mark.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/schedule-times.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "apps/api/src/assistants.controller.ts",
+        "apps/api/src/sign-in/assistant-sign-in.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "allow-claude",
+      "allow": "Claude",
+      "returnTo": "https://claude.ai/api/mcp/auth_callback",
+      "file": "apps/web/site-pictures/assistants/allow-claude.webp",
+      "alt": "The top of Builtiz's own screen, Allow Claude to use Builtiz?: the signed-in account, that Claude connects through claude.ai, and what Claude may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "sources": [
+        "apps/web/components/assistant-allow.tsx",
+        "apps/web/components/assistant-choices.tsx",
+        "apps/web/app/(sign-in)/assistants/allow/page.tsx",
+        "apps/web/app/(sign-in)/layout.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/allow-choices.ts",
+        "apps/web/components/brand-mark.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/schedule-times.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "apps/api/src/assistants.controller.ts",
+        "apps/api/src/sign-in/assistant-sign-in.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "allow-claude-code",
+      "allow": "Claude Code",
+      "returnTo": "http://localhost:65453/callback",
+      "file": "apps/web/site-pictures/assistants/allow-claude-code.webp",
+      "alt": "The top of Builtiz's own screen, Allow Claude Code to use Builtiz?: the signed-in account, that Claude Code connects through an app on this computer, and what Claude Code may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "sources": [
+        "apps/web/components/assistant-allow.tsx",
+        "apps/web/components/assistant-choices.tsx",
+        "apps/web/app/(sign-in)/assistants/allow/page.tsx",
+        "apps/web/app/(sign-in)/layout.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/allow-choices.ts",
+        "apps/web/components/brand-mark.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/schedule-times.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "apps/api/src/assistants.controller.ts",
+        "apps/api/src/sign-in/assistant-sign-in.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "allow-codex",
+      "allow": "Codex",
+      "returnTo": "http://127.0.0.1/callback",
+      "file": "apps/web/site-pictures/assistants/allow-codex.webp",
+      "alt": "The top of Builtiz's own screen, Allow Codex to use Builtiz?: the signed-in account, that Codex connects through an app on this computer, and what Codex may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "sources": [
+        "apps/web/components/assistant-allow.tsx",
+        "apps/web/components/assistant-choices.tsx",
+        "apps/web/app/(sign-in)/assistants/allow/page.tsx",
+        "apps/web/app/(sign-in)/layout.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/allow-choices.ts",
+        "apps/web/components/brand-mark.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/schedule-times.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "apps/api/src/assistants.controller.ts",
+        "apps/api/src/sign-in/assistant-sign-in.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -477,6 +800,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Devin Desktop: its words, where it posts and the time Devin Desktop proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -494,7 +818,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -504,6 +829,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Gemini CLI: its words, where it posts and the time Gemini CLI proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -521,7 +847,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -531,6 +858,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Zed: its words, where it posts and the time Zed proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -548,7 +876,95 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-muse-code",
+      "assistant": "Muse Code",
+      "file": "apps/web/site-pictures/assistants/approvals-muse-code.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Muse Code: its words, where it posts and the time Muse Code proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-grok-bot",
+      "assistant": "Grok Bot",
+      "file": "apps/web/site-pictures/assistants/approvals-grok-bot.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Grok Bot: its words, where it posts and the time Grok Bot proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "approvals-grok",
+      "assistant": "Grok",
+      "file": "apps/web/site-pictures/assistants/approvals-grok.webp",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Grok: its words, where it posts and the time Grok proposed.",
+      "sources": [
+        "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
+        "apps/web/lib/approvals.ts",
+        "apps/web/components/section.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/lib/schedule-times.ts",
+        "scripts/site-assistant-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/approvals.ts",
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     }
   ]

@@ -1,36 +1,46 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
-import { ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
+import { AssistantLogo } from '@/components/site/assistant-logo';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
-import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
-import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, SITE_PAGES, soonAnswer } from '@/lib/site-claims';
+import { Question, Questions } from '@/components/site/questions';
+import { EarlyAccessForm } from '@/components/site/early-access-form';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
+import { serverAddress } from '@/lib/assistants';
+import { assistantRows } from '@/lib/site-assistant-pages';
+import { ASSISTANTS_HREF, ASSISTANTS_WORDS } from '@/lib/site-assistants';
+import { emailListOpen, HOME_WORDS, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, reviewLine, reviewNetworks, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata, siteMap } from '@/lib/site-map';
 import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
+import { PRICING_HREF, pricingAnswer } from '@/lib/site-pricing';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 import captureList from '@/lib/site-captures.json';
 import { numbersFont } from '@/components/site/numbers-font';
+import { TextLink } from '@/components/site/text-link';
+import { SiteRow, SiteRows } from '@/components/site/site-row';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
- * types a post and sees it shaped for each network, then sees where Builtiz posts, the week and how it posts, and
- * leaves an email for launch. The numbered "How it works" steps were cut on 9 Dec 2026: the demo shows writing once
+ * types a post and sees it shaped for each network, then sees where Builtiz posts, the AI assistants it works in, the
+ * week and how it posts, and leaves an email for launch. The numbered "How it works" steps were cut on 9 Dec 2026: the demo shows writing once
  * and a network's own words, and the week shows choosing a time. Every claim comes from lib/site-claims.ts; the demo
- * runs on the composer's own rules (lib/site-demo.ts).
+ * runs on the composer's own rules (lib/site-demo.ts), and every sentence the page says is in `HOME_WORDS` there.
  */
 export const metadata: Metadata = pageMetadata('/');
 
 /** The site's own address, for the structured data; none on a copy with no site. */
-const siteHost = readSiteSettings(process.env).siteHost;
+const settings = readSiteSettings(process.env);
+const siteHost = settings.siteHost;
+/** Builtiz's address for assistants, read at build: an assistant's page, and so its row here, is drawn only with one. */
+const address = serverAddress(settings.appUrl ?? '');
 
 /** A capture's alt text as lib/site-captures.json holds it, beside the files that draw it. */
 function captureAlt(id: string): string {
@@ -49,8 +59,14 @@ export default function SiteHome() {
   // The form takes addresses only once the privacy page exists; until then the page offers none.
   const emailList = emailListOpen();
   const live = liveNetworkNames();
-  const pages = networkPages();
-  const tools = SITE_PAGES.filter((page) => page.group === 'tools');
+  // The rows name the open networks only; one in review is named in the answer below, with its review line.
+  const pages = networkPages().filter((page) => !page.inReview);
+  const review = reviewNetworks().map(reviewLine).join(' ');
+  const assistants = assistantRows(address);
+  const map = siteMap();
+  const tools = map.filter((page) => page.group === 'tools');
+  // "All networks" and "All assistants", as the footer says them.
+  const allOf = (group: 'networks' | 'assistants') => map.find((page) => page.group === group && page.all)?.all;
   const soon = soonAnswer(
     demoNetworks()
       .filter((one) => one.soon)
@@ -68,9 +84,9 @@ export default function SiteHome() {
           intro={
             <>
               <h1 id="hero" className="max-w-[12ch] text-landing-phone lg:text-landing">
-                Write once, shaped for each network.
+                {HOME_WORDS.headline}
               </h1>
-              <p className={`mt-5 max-w-[34rem] sm:mt-6 ${LEAD}`}>Type a post below. See how each network shows it: what fits, where it folds, and what is too long.</p>
+              <p className={`mt-5 max-w-[34rem] sm:mt-6 ${LEAD}`}>{HOME_WORDS.subline}</p>
             </>
           }
         />
@@ -85,13 +101,13 @@ export default function SiteHome() {
               </h2>
               <p className="mt-5 text-lead">
                 <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
-                  All networks
+                  {allOf('networks')}
                 </Link>
               </p>
               {/* The free tools, beside the networks they are for (decided 9 Dec 2026), until the bar links them at 3. */}
               {tools.map((tool) => (
                 <p key={tool.href} className="mt-1 text-lead text-ink-secondary">
-                  {'Free tool: '}
+                  {`${HOME_WORDS.freeTool} `}
                   <Link href={tool.href} className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4">
                     {tool.label}
                   </Link>
@@ -99,27 +115,41 @@ export default function SiteHome() {
               ))}
             </div>
             {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
-            <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+            <SiteRows>
               {pages.map((page) => (
-                <li key={page.slug}>
-                  <Link href={page.href} className="group flex min-h-14 items-center gap-4 py-4">
-                    <NetworkIcon network={page.slug} className="size-5 shrink-0" />
-                    <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                      <span className="text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
-                      <span className="text-body text-ink-secondary">{page.title}</span>
-                    </span>
-                    <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
-                  </Link>
-                </li>
+                <SiteRow key={page.slug} size="home" href={page.href} mark={<NetworkIcon network={page.slug} className="size-5 shrink-0" />} name={page.name} detail={page.title} />
               ))}
-            </ul>
+            </SiteRows>
           </div>
         </section>
       ) : null}
 
-      <section aria-labelledby="week" className={pages.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
+      {/* The assistants it works in, in the rows the networks have (Register 13 Dec, 3): each to its own page. */}
+      {assistants.length > 0 ? (
+        <section aria-labelledby="assistants" className={pages.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
+            <div>
+              <h2 id="assistants" className={H2}>
+                {ASSISTANTS_WORDS.title}
+              </h2>
+              <p className="mt-5 text-lead">
+                <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+                  {allOf('assistants')}
+                </Link>
+              </p>
+            </div>
+            <SiteRows>
+              {assistants.map((assistant) => (
+                <SiteRow key={assistant.id} size="home" href={assistant.href} mark={<AssistantLogo id={assistant.id} size="home" />} name={assistant.name} detail={assistant.title} />
+              ))}
+            </SiteRows>
+          </div>
+        </section>
+      ) : null}
+
+      <section aria-labelledby="week" className={pages.length > 0 || assistants.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
         <h2 id="week" className={H2}>
-          See your whole week.
+          {HOME_WORDS.weekTitle}
         </h2>
         <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{PRODUCT_LINES.week}</p>
         <figure className="m-0 mt-10">
@@ -141,7 +171,7 @@ export default function SiteHome() {
               className="block h-auto w-full sm:hidden"
             />
           </div>
-          <figcaption className="mt-3 text-xs text-muted-foreground">The Calendar in Builtiz, with sample posts.</figcaption>
+          <figcaption className="mt-3 text-xs text-muted-foreground">{HOME_WORDS.weekCaption}</figcaption>
         </figure>
       </section>
 
@@ -149,7 +179,7 @@ export default function SiteHome() {
         <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
           <div>
             <h2 id="once" className={H2}>
-              It posts once.
+              {HOME_WORDS.onceTitle}
             </h2>
             <p className={`mt-4 max-w-[32rem] ${LEAD}`}>
               {PRODUCT_LINES.once}
@@ -165,7 +195,7 @@ export default function SiteHome() {
 
       <section aria-labelledby="promises" className="py-16 sm:py-section">
         <h2 id="promises" className="sr-only">
-          What Builtiz will not do
+          {HOME_WORDS.promisesTitle}
         </h2>
         <ul className="flex max-w-[46rem] flex-col gap-3 text-promise font-bold sm:text-statement">
           {PRODUCT_LINES.promises.map((line) => (
@@ -177,23 +207,27 @@ export default function SiteHome() {
       <section aria-labelledby="questions" className="py-16 sm:py-section">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
           <h2 id="questions" className={H2}>
-            Questions
+            {HOME_WORDS.questionsTitle}
           </h2>
-          <dl className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+          <Questions>
             {prelaunch ? (
-              <Question q="Can I use Builtiz now?">
-                {emailList ? 'Not yet. Leave your email below, and Builtiz emails you when it opens.' : 'Not yet. New accounts open at launch.'}
-              </Question>
+              <Question q={HOME_WORDS.now.q}>{emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}</Question>
             ) : null}
             {live.length > 0 ? (
-              <Question q="Which networks does Builtiz post on?">
+              <Question q={HOME_WORDS.networksQ}>
                 {networksAnswer(live)}
                 {soon ? ` ${soon}` : null}
+                {review ? ` ${review}` : null}
               </Question>
             ) : null}
-            <Question q="Will Builtiz post without asking?">{PRODUCT_LINES.asks}</Question>
-            <Question q="Is the demo saved anywhere?">No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.</Question>
-          </dl>
+            <Question q={HOME_WORDS.asksQ}>{PRODUCT_LINES.asks}</Question>
+            <Question q={HOME_WORDS.demo.q}>{HOME_WORDS.demo.a}</Question>
+            <Question q={HOME_WORDS.cost.q}>
+              {pricingAnswer()}{' '}
+              <TextLink href={PRICING_HREF}>{HOME_WORDS.cost.link}</TextLink>
+              .
+            </Question>
+          </Questions>
         </div>
       </section>
 
@@ -202,9 +236,9 @@ export default function SiteHome() {
           <div className="grid grid-cols-[minmax(0,1fr)] gap-8 rounded-panel bg-card px-6 py-10 shadow-lift sm:px-12 sm:py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start lg:gap-20">
             <div>
               <h2 id="launch" className={H2}>
-                Get an email when Builtiz opens.
+                {HOME_WORDS.launchTitle}
               </h2>
-              <p className={`mt-4 max-w-[30rem] ${LEAD}`}>Builtiz is not open to new accounts yet.</p>
+              <p className={`mt-4 max-w-[30rem] ${LEAD}`}>{HOME_WORDS.launchLine}</p>
             </div>
             <EarlyAccessForm />
           </div>
@@ -214,32 +248,18 @@ export default function SiteHome() {
   );
 }
 
-function Question({ q, children }: { q: string; children: ReactNode }) {
-  return (
-    <div className="py-6">
-      <dt className="text-title font-semibold">{q}</dt>
-      <dd className={`mt-2 max-w-[38rem] ${LEAD}`}>{children}</dd>
-    </div>
-  );
-}
-
 /**
  * The states a post can be in, as the app shows them: its own state badges on sample posts. Drawn out of the tab
  * order, with one sentence for screen readers and a visible "Sample posts." under it.
  */
 function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['network'] }) {
-  const rows = [
-    { when: 'Tomorrow, 9:05 AM', words: 'Paperkite 2.4 is out. You can now export any board as a PDF', state: 'scheduled' as const },
-    { when: 'Today, 4:30 PM', words: 'Dark mode covers every screen in Paperkite, menus too', state: 'checking' as const },
-    { when: 'Today, 9:00 AM', words: 'Big boards open twice as fast in the new version', state: 'posted' as const },
-  ];
-  const failedAt = 'Yesterday, 6:15 PM';
+  const words = HOME_WORDS.sample;
   const name = RULES[network].name;
   return (
     <figure className="m-0">
       <div aria-hidden="true" inert className="overflow-hidden rounded-panel bg-card text-body shadow-lift">
         <ul className="divide-y">
-          {rows.map((row) => (
+          {words.rows.map((row) => (
             <li key={row.state} className="flex items-center gap-3 px-5 py-4">
               <NetworkIcon network={network} className="size-5 shrink-0" />
               <div className="min-w-0 flex-1">
@@ -252,17 +272,17 @@ function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['n
           <li className="flex items-start gap-3 bg-not-posted/40 px-5 py-4">
             <NetworkIcon network={network} className="mt-0.5 size-5 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">{failedAt}</p>
-              <p className="text-ink-secondary">{`${name} refused this post. Nothing was posted.`}</p>
-              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">{`Try again on ${name}`}</span>
+              <p className="font-semibold">{words.failedAt}</p>
+              <p className="text-ink-secondary">{words.refused(name)}</p>
+              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">{words.tryAgain(name)}</span>
             </div>
             <StateBadge state="failed" />
           </li>
         </ul>
       </div>
       <figcaption className="mt-3 text-xs text-muted-foreground">
-        <span aria-hidden="true">Sample posts.</span>
-        <span className="sr-only">Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.</span>
+        <span aria-hidden="true">{words.caption}</span>
+        <span className="sr-only">{words.captionForReaders}</span>
       </figcaption>
     </figure>
   );

@@ -2,6 +2,7 @@ import { connectors, type Outcome } from '@builtiz/connectors';
 import { createDb, socialAccounts } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { liveCheckImages } from './live-check-images.js';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
 import { onThisMachine } from './networks/networks.js';
 import { readTokenKeys } from './networks/secrets.js';
@@ -21,13 +22,16 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * rockets (2,002 units: whether Discord takes them says how it counts) and 2,001 plain characters (Discord must refuse
  * them). Any of them Discord kept is deleted at once. It prints the limit headers Discord sends a webhook. A first
  * message that did not clearly post stops the run before any long one.
+ * --images, once the one message posted, also sends ONE message with three pictures made on the spot (a JPEG, a PNG
+ * and a GIF), each with its description, reads it back by its id (three files, their descriptions) and deletes it.
  * --keep-seconds 60 waits before deleting, so the message can be seen. SOCIAL_ACCOUNT_ID names the channel: needed to
  * post on any database but this machine's, and when more than one is connected. With DISCORD_DEV_URL set it runs against the stand-in Discord instead.
  * A message whose answer is unclear is never sent again: the check stops and says so. The webhook is never printed.
  */
 const args = process.argv.slice(2);
-const posting = args.includes('--post') || args.includes('--limits');
+const posting = args.includes('--post') || args.includes('--limits') || args.includes('--images');
 const limits = args.includes('--limits');
+const withImages = args.includes('--images');
 const keepAt = args.indexOf('--keep-seconds');
 const keepSeconds = keepAt >= 0 ? Math.min(Math.max(Number(args[keepAt + 1]) || 0, 0), 600) : 0;
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, DISCORD_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen } = process.env;
@@ -134,6 +138,35 @@ try {
       step('delete the test message, and it is gone', gone.status === 404, `answered ${gone.status}`);
     } catch (error) {
       step('delete the test message', false, `${error instanceof Error ? error.message : 'unknown'}. Delete it by hand: ${outcome.url}`);
+    }
+  }
+
+  if (withImages && outcome.kind === 'posted') {
+    const media = await liveCheckImages(['image/jpeg', 'image/png', 'image/gif']);
+    const ready = await connector.prepare(ctx, { text: `Builtiz live check ${new Date().toISOString()}: three pictures. Deleted right away.`, media });
+    if (!('prepared' in ready)) throw new Error(`prepare was refused: ${ready.detail}`);
+    const whilePictures = () => {
+      console.log('\nStopped while posting the pictures. Look at the channel and delete the message of three pictures if it is there.');
+      process.exit(130);
+    };
+    process.once('SIGINT', whilePictures);
+    const pictures = await connector.publish(ctx, ready.prepared, connector.newPostKey());
+    process.off('SIGINT', whilePictures);
+    step('post one message with three pictures, once', pictures.kind === 'posted', said(pictures));
+    if (pictures.kind === 'posted') {
+      const back = await base.http.request({ method: 'GET', url: `${hook}/messages/${pictures.externalId}`, timeoutMs: 10_000, maxBytes: 200_000 });
+      const held = back.status === 200 ? ((JSON.parse(back.body.toString('utf8')) as { attachments?: Array<{ description?: string; content_type?: string }> }).attachments ?? []) : [];
+      step('read it back: three files, each with its description', held.length === 3 && held.every((file, at) => file.description === media[at]!.description), `${held.length} files: ${held.map((file) => file.content_type).join(', ')}`);
+      if (keepSeconds > 0) {
+        console.log(`The message stays ${keepSeconds} seconds before it is deleted: ${pictures.url}`);
+        await sleep(keepSeconds * 1000);
+      }
+      await connector.deletePost!(ctx, pictures.externalId).then(
+        () => step('delete the message of pictures', true),
+        (error: unknown) => step('delete the message of pictures', false, `${error instanceof Error ? error.message : 'unknown'}. Delete it by hand: ${pictures.url}`),
+      );
+    } else if (pictures.kind === 'unknown') {
+      console.log('Discord gave no clear answer. Look at the channel and delete the message of three pictures if it is there.');
     }
   }
 

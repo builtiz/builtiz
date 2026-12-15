@@ -34,6 +34,7 @@ import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { ensureZone, useTimeZone } from '@/lib/time-zone';
 import { say, undoShowing } from '@/lib/toasts';
+import { WHO_CAN_WATCH } from '@/components/youtube-fields';
 
 const UNREACHABLE = 'Builtiz did not answer. Some posts may be scheduled. Check Scheduled before you try again.';
 /** How long the Undo of Approve all stays: as long as a post's own Undo. */
@@ -356,6 +357,27 @@ function ApprovalRow({
             <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
           </div>
         ))}
+        {/* YouTube's own choices: Approve all posts them too, so no title, viewer choice or answer the person never read is approved. */}
+        {draft.youtube && Object.keys(draft.youtube).length > 0 ? (
+          <div className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
+            <p className="text-xs font-semibold text-ink-secondary">On YouTube</p>
+            <p className="text-body [overflow-wrap:anywhere]">Title: {draft.youtube.videoTitle?.trim() || 'not chosen yet'}</p>
+            <p className="text-body">Who can watch: {WHO_CAN_WATCH.find((one) => one.value === draft.youtube?.visibility)?.label ?? 'not chosen yet'}</p>
+            <p className="text-body">Made for kids: {draft.youtube.madeForKids === undefined ? 'not answered yet' : draft.youtube.madeForKids ? 'yes' : 'no'}</p>
+            {draft.youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
+          </div>
+        ) : null}
+        {/* Its images, in the order they post: Approve all posts them too, so they are shown, each with its description as its name. */}
+        {draft.images && draft.images.length > 0 ? (
+          <ul aria-label={draft.images.length === 1 ? '1 image' : `${draft.images.length} images`} className="flex flex-wrap gap-1.5">
+            {draft.images.map((image, at) => (
+              <li key={image.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address */}
+                <img src={image.url} alt={image.description.trim() || `Image ${at + 1}, no description`} loading="lazy" className="size-16 rounded-md border border-border object-cover" />
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {draft.socialAccountIds.length > 0 ? (
           accounts === null ? (
             <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>

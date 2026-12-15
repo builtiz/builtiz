@@ -9,16 +9,22 @@ import { DraftsController } from './drafts.controller.js';
 import { EarlyAccessController } from './early-access.controller.js';
 import { HealthController } from './health.controller.js';
 import { LinkPreviewsController } from './link-previews.controller.js';
+import { NameSuggestionsController } from './name-suggestions.controller.js';
+import { TagsController } from './tags.controller.js';
 import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
+import { callLimitsOf } from './call-limit.js';
+import { ADDRESS_UNNAMED_HEADER, CALLS_PER_MINUTE, RequestLimit, type RequestLimits } from './request-limit.js';
 import { PADDLE_WEBHOOK_PATH, paddleWebhook, type WebhookDeps } from './billing/webhook.js';
 import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
+import { READ_FIRST_MS, readBeforeNewPost } from './read-before-new-post.js';
 import { UndoLinksController } from './undo-links.controller.js';
+import { settleAfterChange, settleAfterChangeKnown } from './billing/billing-job.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -28,7 +34,11 @@ import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
-import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG, STATUS_KEPT_MS, STORAGE, VIDEO_PART_BYTES_TOKEN } from './tokens.js';
+import { MediaController } from './media/media.controller.js';
+import { PostImagesController } from './media/post-images.controller.js';
+import { mediaHostRoute } from './media/media-host.js';
+import type { Storage } from './media/storage.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
 import { errorReportsOn, reportError } from './error-reports.js';
@@ -49,8 +59,18 @@ export interface AppDeps {
   analytics?: SwitchDeps;
   /** Tests: smaller limits on calls to the MCP server. */
   mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
+  /** Calls a minute to the API's own routes (request-limit.ts). Left out: `CALLS_PER_MINUTE`. `'off'`: tests that are not about it. */
+  requestLimits?: RequestLimits | 'off';
+  /** How long the status check's answer is kept, in milliseconds. Left out: every call reads (tests). The real API: 10 seconds. */
+  statusKeptMs?: number;
   /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
   billingWebhook?: WebhookDeps;
+  /** Where uploaded images are kept. Undefined: this copy runs text only, and uploads answer a plain refusal. */
+  storage?: Storage;
+  /** The media address's own host (`MEDIA_HOST`, media/media-host.ts). Undefined: no network fetches from this API. */
+  mediaHost?: string;
+  /** Tests only: the size of a video upload's parts, in place of 16 MiB. */
+  videoPartBytes?: number;
 }
 
 @Module({})
@@ -58,14 +78,17 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, ToolsController, UndoLinksController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController, PostImagesController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
         { provide: SIGN_IN, useValue: deps.signIn },
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
         { provide: MAILER, useValue: deps.mailer },
+        { provide: STATUS_KEPT_MS, useValue: deps.statusKeptMs ?? 0 },
         { provide: NETWORKS, useValue: deps.networks },
+        { provide: STORAGE, useValue: deps.storage ?? null },
+        { provide: VIDEO_PART_BYTES_TOKEN, useValue: deps.videoPartBytes },
         { provide: ANALYTICS_SWITCH, useValue: deps.analytics ?? { deleter: { kind: 'off' } } },
       ],
     };
@@ -89,7 +112,14 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     signIn: deps.signIn,
     config: deps.signInConfig,
     http: deps.networks.base.http,
-    posting: { queue: deps.queue, mailer: deps.mailer, check: placeChecker(deps.networks) },
+    posting: {
+      queue: deps.queue,
+      mailer: deps.mailer,
+      check: placeChecker(deps.networks),
+      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant', deps.queue),
+      changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
+      settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
+    },
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const paddleRoute = paddleWebhook(deps.billingWebhook);
@@ -98,11 +128,22 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   const refuse = (response: Response, status: number, message: string) => {
     if (!response.headersSent) response.status(status).json({ message });
   };
+  // First of all: the media host answers its one route (and passes on the host's readiness check), before any other
+  // part of the API sees it.
+  app.use(mediaHostRoute({ db: deps.db, storage: deps.storage ?? null, keys: deps.networks.keys, host: deps.mediaHost }));
   app.use((request: Request, response: Response, next: NextFunction) => {
-    // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
-    // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
-    // Behind the proxy, a call with no address named is counted by the connection's address as well.
-    if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
+    // Only a call that carries the proxy's secret is trusted to name the caller's address. Any other (no proxy in
+    // front, or a route the proxy's secret does not guard, such as the status check) gets the connection's own: a
+    // header a caller sent is overwritten, so the limits cannot be dodged, or turned on someone else, by making
+    // addresses up.
+    const throughProxy = secrets.length > 0 && hasProxySecret(secrets, request.headers);
+    const named = throughProxy && Boolean(request.headers[CLIENT_ADDRESS_HEADER]);
+    // Through the proxy with no address named, the connection's address is the proxy's own, the same for every
+    // caller: marked, so the count of calls by address (request-limit.ts) leaves such a call out and one caller
+    // cannot use up everyone's allowance. The mark is the API's own: one a caller sent is removed.
+    if (throughProxy && !named) request.headers[ADDRESS_UNNAMED_HEADER] = '1';
+    else delete request.headers[ADDRESS_UNNAMED_HEADER];
+    if (!named) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     // The payment provider calls the API's own address with no proxy secret and no person: its signature, over the
     // raw body, is checked by the route itself (billing/webhook.ts). Before the body reader, which would rewrite it.
     if (request.path === PADDLE_WEBHOOK_PATH) return paddleRoute(request, response);
@@ -148,7 +189,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
       .then(() => signInRoutes(request, response))
       .catch((error: unknown) => {
         reportError(error, { where: 'api', route: `${request.method} /api/auth` });
-        refuse(response, 503, 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+        refuse(response, 503, "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
       });
   });
   app.use(readBody());
@@ -157,7 +198,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   if (errorReportsOn()) app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.
   if (secrets.length > 0) app.useGlobalGuards(new ProxySecretGuard(secrets));
-  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl));
+  const requestLimit = deps.requestLimits === 'off' ? undefined : new RequestLimit(callLimitsOf(deps.db), deps.requestLimits ?? CALLS_PER_MINUTE, deps.signInConfig.secret);
+  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl, requestLimit));
   // Do not tell callers which server framework answers them.
   (app.getHttpAdapter().getInstance() as { disable(setting: string): void }).disable('x-powered-by');
   return app;

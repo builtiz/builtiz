@@ -5,7 +5,9 @@ import {
   accounts,
   assistants,
   assistantSocialAccounts,
+  authDeviceCodes,
   authOauthAccessTokens,
+  authOneTimeCodes,
   authOauthClients,
   authOauthConsents,
   authOauthRefreshTokens,
@@ -16,6 +18,7 @@ import {
   type Database,
 } from '@builtiz/db';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { ASSISTANT_SCOPES, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, scopesFor } from './sign-in/assistant-sign-in.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { emails, type Mailer } from './sign-in/mailer.js';
 
@@ -93,22 +96,54 @@ export interface LiveAssistant {
  *
  * A row its app has not yet connected answers only a key made since its Allow (`issuedAt`, the token's `iat`). An older
  * key is from an earlier connection, disconnected since and still within its 15 minutes: it must not mark this Allow
- * connected, email the person or keep the row from the sweep (reviews, 9 Dec). A connected row answers any key it is
- * given, as a second computer's key survives the person allowing the same app again.
+ * connected, email the person or keep the row from the sweep (reviews, 9 Dec). A connected row answers a second
+ * computer's key, which survives the person allowing the same app again.
+ *
+ * No row answers a key made before the app was last disconnected on this account (Disconnect, or a password change):
+ * such a key cannot be taken back and lives 15 minutes, so without this it would speak for the next Allow of the same
+ * app, with what that Allow permits (audit, 13 Dec). A key's time is in whole seconds from the API's clock, which may
+ * run a little ahead of the database's, so a key made in the Disconnect's own second or the few after it
+ * (`TOKEN_CLOCK_SLACK`) is refused too: an app renewing its key every second would otherwise hold one that passes
+ * (review, 13 Dec). The cost: an app allowed again and connected within those seconds waits for its next renewal.
  */
 export async function liveAssistant(db: Database, userId: string, clientId: string, issuedAt: unknown): Promise<LiveAssistant | undefined> {
   const [row] = await db
-    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, connectedAt: assistants.connectedAt, allowedAt: assistants.createdAt })
+    .select({
+      id: assistants.id,
+      accountId: assistants.accountId,
+      userId: assistants.userId,
+      name: assistants.name,
+      canPost: assistants.canPost,
+      connectedAt: assistants.connectedAt,
+      allowedAt: assistants.createdAt,
+      // Written with the table's name, as `madeSinceAllow` is: the second of this app's last disconnect on the account.
+      disconnectedSecond: sql<string | null>`(select floor(extract(epoch from max(earlier.disconnected_at)))::text from "assistants" earlier
+        where earlier.account_id = "assistants"."account_id" and earlier.client_id = "assistants"."client_id" and earlier.disconnected_at is not null)`,
+    })
     .from(assistants)
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
   if (!row) return undefined;
-  if (row.connectedAt === null && madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
+  if (row.disconnectedSecond !== null && (typeof issuedAt !== 'number' || issuedAt <= Number(row.disconnectedSecond) + TOKEN_CLOCK_SLACK_SECONDS)) return undefined;
+  // Whether or not the row is marked connected (review, 13 Dec): a key from an earlier Allow whose row is gone has no
+  // disconnect to be compared with, and would work again once the new connection's own key had marked the row.
+  if (madeBeforeAllow(issuedAt, row.allowedAt)) return undefined;
   await db
     .update(assistants)
     .set({ lastUsedAt: sql`now()` })
     .where(and(eq(assistants.id, row.id), sql`(${assistants.lastUsedAt} is null or ${assistants.lastUsedAt} < now() - interval '1 hour')`));
   return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost, connected: row.connectedAt !== null };
+}
+
+/** Whether an assistant of this app is on the person's account now, connected or still collecting its first key. */
+export async function hasLiveAssistant(db: Database, userId: string, clientId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: assistants.id })
+    .from(assistants)
+    .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
+    .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)))
+    .limit(1);
+  return row !== undefined;
 }
 
 /** What `markConnected` needs to tell the person: the mailer, and where Settings is. */
@@ -337,11 +372,21 @@ export type AllowRefusal = 'unknown_social_account';
  */
 export async function allowAssistant(
   db: Database,
-  input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[]; assistantPostEmails?: boolean },
-): Promise<{ id: string; widened: boolean } | AllowRefusal> {
+  input: {
+    accountId: string;
+    userId: string;
+    client: AssistantClient;
+    canPost: boolean;
+    socialAccountIds: string[];
+    assistantPostEmails?: boolean;
+    /** The library's yes given in the same transaction (a terminal's code): false refuses the whole Allow, nothing kept. */
+    claim?: (tx: Database) => Promise<boolean>;
+  },
+): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> {
   const wanted = [...new Set(input.socialAccountIds)];
-  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean } | AllowRefusal> => {
+  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> => {
     if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
+    if (input.claim && !(await input.claim(tx as unknown as Database))) return 'request_ended';
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
     const [live] = await tx
@@ -369,11 +414,24 @@ export async function allowAssistant(
         .values({ accountId: input.accountId, userId: input.userId, clientId: input.client.clientId, name: input.client.name, clientAddress: input.client.address, canPost: input.canPost })
         .returning({ id: assistants.id });
       id = made!.id;
+      // A new connection starts with no refresh token of an earlier one (review, 13 Dec): a renewal in flight at the
+      // Disconnect can write its next token after the Disconnect revoked the rest, and that token would come back to
+      // life here. Deleted, the revoked ones too, never marked: the library reads a revoked token sent again as a
+      // stolen one and deletes every token of that person and app, the new connection's with them. This Allow's own
+      // tokens are made after it, when the app collects its code.
+      await tx
+        .delete(authOauthRefreshTokens)
+        .where(
+          and(
+            eq(authOauthRefreshTokens.clientId, input.client.clientId),
+            inArray(authOauthRefreshTokens.userId, tx.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, input.accountId))),
+          ),
+        );
     }
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
-    return { id, widened };
+    return { id, widened, wasConnected: Boolean(live?.connected) };
   });
 }
 
@@ -501,7 +559,8 @@ export async function disconnectEveryAssistant(db: Database, userId: string): Pr
       .where(and(eq(assistants.accountId, membership.accountId), isNull(assistants.disconnectedAt)))
       .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt, connected: sql<boolean>`${assistants.connectedAt} is not null` });
     for (const { clientId } of gone) await forgetSignIn(tx as unknown as Database, membership.accountId, clientId);
-    // An app the person allowed whose row was already gone still holds the library's tokens: those end too.
+    // An app the person allowed whose row was already gone still holds the library's tokens and codes: those end too.
+    await forgetPendingCodes(tx as unknown as Database, [userId]);
     await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
     await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
     return { accountId: membership.accountId, gone: gone.filter((one) => one.connected) };
@@ -523,14 +582,43 @@ export async function forgetYes(db: Database, userId: string, clientId: string, 
   await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), eq(authOauthConsents.userId, userId)));
 }
 
-/** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten. */
+/** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten, pending sign-in codes deleted. */
 async function forgetSignIn(db: Database, accountId: string, clientId: string): Promise<void> {
   const people = db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
+  const members = await db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
+  await forgetPendingCodes(db, members.map((member) => member.userId), clientId);
   await db
     .update(authOauthRefreshTokens)
     .set({ revoked: sql`now()` })
     .where(and(eq(authOauthRefreshTokens.clientId, clientId), inArray(authOauthRefreshTokens.userId, people), isNull(authOauthRefreshTokens.revoked)));
   await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), inArray(authOauthConsents.userId, people)));
+}
+
+/**
+ * Deletes the sign-in codes these people's apps have not collected yet: of one app, or of every app. A code lives 10
+ * minutes and would otherwise become a key for the next Allow of the same app (audit, 13 Dec). The library keeps a
+ * code as JSON text beside its other one-time codes, with whatever the app sent in it. It is read here and never by
+ * the database, which refuses some JSON (a NUL) and would fail everyone's Disconnect on one such row (review, 13
+ * Dec); a row that does not read is not a code Builtiz can name, and is left to end by itself.
+ */
+const CODE_START = '{"type":"authorization_code",';
+async function forgetPendingCodes(db: Database, userIds: string[], clientId?: string): Promise<void> {
+  if (userIds.length === 0) return;
+  // A terminal's code allowed and not yet collected (`builtiz login`) ends the same way.
+  await db.delete(authDeviceCodes).where(and(inArray(authDeviceCodes.userId, userIds), clientId === undefined ? undefined : eq(authDeviceCodes.oauthClientId, clientId)));
+  const pending = await db
+    .select({ id: authOneTimeCodes.id, value: authOneTimeCodes.value })
+    .from(authOneTimeCodes)
+    .where(sql`left(${authOneTimeCodes.value}, ${CODE_START.length}) = ${CODE_START}`);
+  const theirs = pending.filter(({ value }) => {
+    try {
+      const code = JSON.parse(value) as { userId?: unknown; query?: { client_id?: unknown } };
+      return typeof code.userId === 'string' && userIds.includes(code.userId) && (clientId === undefined || code.query?.client_id === clientId);
+    } catch {
+      return false;
+    }
+  });
+  if (theirs.length > 0) await db.delete(authOneTimeCodes).where(inArray(authOneTimeCodes.id, theirs.map((code) => code.id)));
 }
 
 /**
@@ -545,7 +633,9 @@ export async function forgetSpentTokens(db: Database): Promise<number> {
         and not exists (select 1 from auth_oauth_access_tokens a where a.refresh_token_id = r.id)`,
   );
   const proofs = await db.execute(sql`delete from auth_oauth_client_assertions where expires_at < now()`);
-  return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0);
+  // A terminal's code past its 10 minutes can no longer be allowed or collected.
+  const codes = await db.execute(sql`delete from auth_device_codes where expires_at < now()`);
+  return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0) + (codes.rowCount ?? 0);
 }
 
 /**
@@ -595,10 +685,87 @@ export async function forgetUnallowedClients(db: Database): Promise<number> {
     .where(
       and(
         sql`${authOauthClients.createdAt} < now() - interval '1 day'`,
+        // Builtiz's own command line is not an app that registered itself.
+        ne(authOauthClients.clientId, COMMAND_LINE_CLIENT_ID),
         sql`not exists (select 1 from ${assistants} where ${assistants.clientId} = "auth_oauth_clients"."client_id")`,
         sql`not exists (select 1 from ${authOauthConsents} where ${authOauthConsents.clientId} = "auth_oauth_clients"."client_id")`,
       ),
     )
     .returning({ id: authOauthClients.id });
   return gone.length;
+}
+
+/**
+ * Builtiz's own command line, as the permission screen and Settings show it. Its address says where a sign-in with a
+ * code starts, since a code has no return address: the person compares the code instead.
+ */
+export const COMMAND_LINE: Omit<AssistantClient, 'clientId'> = { name: 'Command line', address: 'builtiz login, in a terminal' };
+
+/**
+ * Makes Builtiz's own command-line app if it is not there yet (a new copy, or a database emptied by tests). Public, with
+ * no secret and no return address: it signs in only with a code the person allows, and renews its key. Run before each
+ * code is asked for; inserts that do nothing once the app and its link exist.
+ */
+export async function ensureCommandLineClient(db: Database, mcpUrl: string): Promise<void> {
+  await db
+    .insert(authOauthClients)
+    .values({
+      clientId: COMMAND_LINE_CLIENT_ID,
+      name: COMMAND_LINE.name,
+      redirectUris: [],
+      tokenEndpointAuthMethod: 'none',
+      grantTypes: [DEVICE_CODE_GRANT, 'refresh_token'],
+      responseTypes: [],
+      scopes: [...ASSISTANT_SCOPES],
+      applicationType: 'native',
+      requirePKCE: false,
+      disabled: false,
+    })
+    .onConflictDoNothing({ target: authOauthClients.clientId });
+  // Its keys are for the MCP server alone: the library gives a key only for a place the app is linked to.
+  await db.execute(sql`insert into auth_oauth_client_resources (client_id, resource_address)
+    select ${COMMAND_LINE_CLIENT_ID}, r.address from auth_oauth_resources r
+    where r.address = ${mcpUrl}
+      and not exists (select 1 from auth_oauth_client_resources l where l.client_id = ${COMMAND_LINE_CLIENT_ID} and l.resource_address = r.address)`);
+}
+
+/** A code as a person may type it: any case, with a dash or spaces. The library's codes are 8 of `A-Z` without I and O, and `2-9`. */
+export function readUserCode(typed: unknown): string | undefined {
+  if (typeof typed !== 'string' || typed.length > 40) return undefined;
+  const code = typed.replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-HJ-NP-Z2-9]{8}$/.test(code) ? code : undefined;
+}
+
+/** A terminal's code that can still be allowed: Builtiz's command line's, waiting, within its 10 minutes. */
+const codeWaiting = (userCode: string) =>
+  and(eq(authDeviceCodes.userCode, userCode), eq(authDeviceCodes.status, 'pending'), eq(authDeviceCodes.oauthClientId, COMMAND_LINE_CLIENT_ID), sql`${authDeviceCodes.expiresAt} > now()`);
+
+/** Whether a code can still be allowed. */
+export async function codeIsWaiting(db: Database, userCode: string): Promise<boolean> {
+  const [row] = await db.select({ id: authDeviceCodes.id }).from(authDeviceCodes).where(codeWaiting(userCode));
+  return row !== undefined;
+}
+
+/**
+ * The person's yes to a terminal's code, given to the library's row: approved, for this person, with the scopes asked
+ * for that their choice allows ("Drafts only" grants no `posts`). One conditional update, so a code is allowed once.
+ */
+export async function approveCode(db: Database, userCode: string, userId: string, canPost: boolean): Promise<boolean> {
+  const allowed = scopesFor(canPost);
+  const [row] = await db
+    .select({ scope: authDeviceCodes.scope })
+    .from(authDeviceCodes)
+    .where(codeWaiting(userCode))
+    .for('update');
+  if (!row) return false;
+  const asked = row.scope?.split(' ').filter(Boolean) ?? allowed;
+  const scope = asked.filter((name) => allowed.includes(name)).join(' ');
+  const done = await db.update(authDeviceCodes).set({ status: 'approved', userId, scope }).where(codeWaiting(userCode)).returning({ id: authDeviceCodes.id });
+  return done.length === 1;
+}
+
+/** Not now, for a terminal's code: the command line is told no. */
+export async function denyCode(db: Database, userCode: string, userId: string): Promise<boolean> {
+  const done = await db.update(authDeviceCodes).set({ status: 'denied', userId }).where(codeWaiting(userCode)).returning({ id: authDeviceCodes.id });
+  return done.length === 1;
 }

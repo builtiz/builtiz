@@ -1,9 +1,12 @@
+import { RULES } from '@builtiz/connectors/rules';
 import { reportDraftsApproved } from './analytics-events.js';
 import type { ApprovalDraft, Approvals, CanceledMany, Post, PostState, ScheduledOne } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { fileUrl } from './media/media.js';
 import type { CheckPlace } from './networks/schedule-checks.js';
+import type { ReadFirst } from './read-before-new-post.js';
 import { cancel, schedule, scheduleRefusal } from './posts.js';
 
 /**
@@ -45,6 +48,9 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
       start: sql<string | null>`left(btrim(regexp_replace(${draftTexts.text}, '\\s+', ' ', 'g')), ${EXCERPT_CHARACTERS + 1})`,
       text: draftTexts.text,
       versions: sql<Record<string, string>>`coalesce((select jsonb_object_agg(v.network, v.text) from draft_versions v where v.draft_id = "drafts"."id"), '{}'::jsonb)`,
+      // Its images in the order they post, read with the row (never one more query per draft).
+      images: sql<Array<{ id: string; description: string }>>`coalesce((select jsonb_agg(jsonb_build_object('id', m.media_id, 'description', m.description) order by m.position) from draft_media m where m.draft_id = "drafts"."id"), '[]'::jsonb)`,
+      youtube: sql<Record<string, unknown> | null>`(select d.details from draft_network_details d where d.draft_id = "drafts"."id" and d.network = 'youtube')`,
       revision: drafts.revision,
       proposedPublishAt: drafts.proposedPublishAt,
       writtenBy: assistants.name,
@@ -71,6 +77,8 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
         versions: row.versions as ApprovalDraft['versions'],
         revision: row.revision,
         socialAccountIds: row.socialAccountIds,
+        youtube: (row.youtube as ApprovalDraft['youtube']) ?? null,
+        images: row.images.map((one) => ({ id: one.id, url: fileUrl(one.id), description: one.description })),
         proposedPublishAt: row.proposedPublishAt?.toISOString() ?? null,
         writtenBy: row.writtenBy,
         createdAt: row.createdAt.toISOString(),
@@ -100,12 +108,13 @@ export async function scheduleMany(
   accountId: string,
   items: ApproveItem[],
   check?: CheckPlace,
+  readFirst?: ReadFirst,
 ): Promise<ScheduledOne[]> {
   const results: ScheduledOne[] = [];
   let approved = 0;
   try {
     for (const item of items) {
-      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
+      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check, undefined, readFirst);
       if (result.kind === 'created') {
         approved += 1;
         const mine = result.posts.filter((post) => result.written.includes(post.id));
@@ -167,6 +176,11 @@ export async function cancelMany(db: Database, accountId: string, ids: string[])
     }
     if (result.kind === 'not_yet') {
       answer.kept.push({ id, reason: 'Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.' });
+      continue;
+    }
+    // This Undo does not read the network; Move to drafts on the post does (read-before-new-post.ts).
+    if (result.kind === 'needs_read') {
+      answer.kept.push({ id, reason: `Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was changed. Open Failed and press "Move to drafts" on the post.` });
       continue;
     }
     answer.kept.push({ id, reason: result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.' });

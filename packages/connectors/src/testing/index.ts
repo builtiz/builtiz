@@ -7,3 +7,6 @@ export * from './mastodon-stand-in.js';
 export * from './threads-stand-in.js';
 export * from './telegram-stand-in.js';
 export * from './discord-stand-in.js';
+export * from './tiktok-stand-in.js';
+export * from './youtube-stand-in.js';
+export * from './instagram-stand-in.js';

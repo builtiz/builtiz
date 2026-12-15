@@ -2,12 +2,13 @@ import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, media, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
+import { limitedAddress } from '../src/call-limit.js';
+import { messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
 import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
@@ -187,13 +188,25 @@ describe('without sign-in', () => {
     expect(short.isError).toBe(false);
     expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
     const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
-    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram and Discord\. It is too long for Bluesky and X\. Nothing was saved\./);
+    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord, YouTube and Instagram\. It is too long for Bluesky and X\. Nothing was saved\./);
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
+    // Not TikTok until its place here is approved.
+    expect(long.data.networks.map((one: { network: string }) => one.network)).not.toContain('TikTok');
     const links = await tool(undefined, 'preview_post', { text: [1, 2, 3, 4, 5, 6].map((n) => `https://example.com/${n}`).join(' ') });
     expect(links.text).toContain('It has too many links for Threads.');
     expect(links.text).not.toMatch(/too long for[^.]*Threads/);
+  });
+
+  it("counts Instagram's tags and @names, and says a post there needs photos or a video (approved 15 Dec 2026)", async () => {
+    const tags = Array.from({ length: 31 }, (_, n) => `#tag${n}`).join(' ');
+    const many = await tool(undefined, 'preview_post', { text: `Shipped ${tags}` });
+    expect(many.text).toContain('It has 31 tags, and Instagram takes 30.');
+    const instagram = many.data.networks.find((one: { network: string }) => one.network === 'Instagram');
+    expect(instagram).toMatchObject({ fits: false, tooMany: [{ kind: 'tags', used: 31, most: 30 }], alsoNeeds: 'An Instagram post also needs photos or a video, which only the person can add in Builtiz.' });
+    const names = await tool(undefined, 'preview_post', { text: Array.from({ length: 21 }, (_, n) => `@maker${n}`).join(' ') });
+    expect(names.text).toContain('It has 21 @names, and Instagram takes 20.');
   });
 
   it("reads a Mastodon server's limit, from an address on it too, and says so in words when it cannot", async () => {
@@ -211,7 +224,7 @@ describe('without sign-in', () => {
     expect([a, b, c].map((one) => (typeof one === 'object' ? one.maxCharacters : one)).sort()).toEqual([600, 600, 'busy'].sort());
     const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
     expect(nonsense.isError).toBe(true);
-    expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');
+    expect(mastodonHost('https://social.example/@ada')).toBe('social.example');
     expect(mastodonHost('127.0.0.1')).toBeUndefined();
   });
 
@@ -260,11 +273,11 @@ describe('without sign-in', () => {
     expect(answer.status).toBe(429);
     expect(answer.text).toContain(TOO_MANY_FREE_CALLS);
     expect(messageCount(JSON.stringify(batch))).toBe(3);
-    expect(addressKey('2001:db8:1:2:aaaa::1')).toBe(addressKey('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
-    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
-    expect(addressKey('2001:db8::5:6:7:8:9')).toBe('2001:db8:0:5::/64');
-    expect(addressKey('203.0.113.7')).toBe('203.0.113.7');
-    expect(addressKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(limitedAddress('2001:db8:1:2:aaaa::1')).toBe(limitedAddress('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
+    expect(limitedAddress('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(limitedAddress('2001:db8::5:6:7:8:9')).toBe('2001:db8:0:5::/64');
+    expect(limitedAddress('203.0.113.7')).toBe('203.0.113.7');
+    expect(limitedAddress('::ffff:203.0.113.7')).toBe('203.0.113.7');
   });
 });
 
@@ -286,6 +299,62 @@ describe('drafts from an assistant', () => {
     expect(row).toBeUndefined();
     const read = await tool(token, 'get_draft', { id: made.data.draft.id });
     expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky] });
+  });
+
+  it('reads a draft with its images, by description only, and changing its words keeps them', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const ids: string[] = [];
+    for (const name of ['a', 'b']) {
+      const [row] = await handle.db
+        .insert(media)
+        .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/${name}-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+        .returning();
+      ids.push(row!.id);
+    }
+    const made = (await ada.agent.post('/api/drafts').send({ text: 'Shipped today.' }).expect(201)).body;
+    await ada.agent.patch(`/api/drafts/${made.id}`).send({ revision: made.revision, media: [{ id: ids[0], description: 'The new settings screen' }, { id: ids[1], description: '' }] }).expect(200);
+
+    const read = await tool(token, 'get_draft', { id: made.id });
+    // What the assistant can use: how many, in order, and what each one shows. Never a file's address or id.
+    expect(read.data.draft.images).toEqual([{ description: 'The new settings screen' }, { description: '' }]);
+    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed.');
+    expect(read.text).not.toContain(ids[0]);
+    expect(JSON.stringify(read.data)).not.toContain(ids[0]);
+
+    const changed = await tool(token, 'update_draft', { id: made.id, revision: read.data.draft.revision, text: 'Shipped it today.' });
+    expect(changed.isError).toBe(false);
+    expect((await tool(token, 'get_draft', { id: made.id })).data.draft).toMatchObject({ text: 'Shipped it today.', images: [{ description: 'The new settings screen' }, { description: '' }] });
+    const after = (await ada.agent.get(`/api/drafts/${made.id}`).expect(200)).body;
+    expect(after.media.map((one: { id: string }) => one.id)).toEqual(ids);
+
+    // A draft without images says nothing about them.
+    const plain = await tool(token, 'create_draft', { text: 'No pictures here.' });
+    const plainRead = await tool(token, 'get_draft', { id: plain.data.draft.id });
+    expect(plainRead.text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
+    expect(plainRead.data.draft.images).toEqual([]);
+  });
+
+  it("shows an assistant's draft in Approvals with the images the person put on it, in order: what is approved is what is seen", async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Shipped dark mode.', socialAccountIds: [bluesky] });
+    const ids: string[] = [];
+    for (const name of ['a', 'b']) {
+      const [row] = await handle.db
+        .insert(media)
+        .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/${name}-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+        .returning();
+      ids.push(row!.id);
+    }
+    expect((await ada.agent.get('/api/approvals').expect(200)).body.drafts[0].images).toEqual([]);
+    // Second file first: the order on the draft, not the order of upload.
+    await ada.agent.patch(`/api/drafts/${made.data.draft.id}`).send({ revision: made.data.draft.revision, media: [{ id: ids[1], description: 'After' }, { id: ids[0], description: '' }] }).expect(200);
+    const waiting = (await ada.agent.get('/api/approvals').expect(200)).body;
+    expect(waiting.drafts).toHaveLength(1);
+    expect(waiting.drafts[0].images).toEqual([{ id: ids[1], url: `/api/media/${ids[1]}/file`, description: 'After' }, { id: ids[0], url: `/api/media/${ids[0]}/file`, description: '' }]);
   });
 
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {
@@ -389,6 +458,7 @@ describe('drafts from an assistant', () => {
     expect((await tool(token, 'update_draft', { id: beas.body.id, revision: 1, text: 'x' })).isError).toBe(true);
     const list = await tool(token, 'list_drafts');
     expect(list.data.drafts.map((one: { id: string }) => one.id)).toEqual([made.data.draft.id]);
+    expect(list.text).toMatch(/^1 draft is not scheduled\. This page has 1\. Nothing was changed\./);
     const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
     expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
   });
@@ -719,5 +789,200 @@ describe('analytics', () => {
     expect(assistantKind('Visual Studio Code')).toBe('vscode');
     expect(assistantKind('Antigravity')).toBe('antigravity');
     expect(assistantKind(`My own ${CANARY}`)).toBe('other');
+  });
+});
+
+/**
+ * YouTube from an assistant (14 Dec 2026). The assistant may write the video's title, who can see it and made with
+ * AI. Made for kids and the video are the person's alone (YouTube's own rules, details.ts), so an assistant never
+ * sets or erases them, and a schedule without them is refused with nothing written.
+ */
+describe('YouTube from an assistant', () => {
+  async function youtubeChannel(person: TestPerson): Promise<string> {
+    const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'youtube', networkAccountId: `UC${person.accountId.slice(0, 22)}`, handle: 'buildership' }).returning();
+    return row!.id;
+  }
+  /** The person adds a video to the draft in Builtiz, as the composer does. Answers the new revision. */
+  async function personAddsVideo(person: TestPerson, draftId: string): Promise<number> {
+    const [video] = await handle.db
+      .insert(media)
+      .values({ accountId: person.accountId, kind: 'video', contentType: 'video/mp4', bytes: 1_000, width: 1920, height: 1080, durationMs: 30_000, etag: 'mark', storageKey: `videos/${randomBytes(6).toString('hex')}.mp4`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const now = (await person.agent.get(`/api/drafts/${draftId}`).expect(200)).body;
+    const saved = await person.agent.patch(`/api/drafts/${draftId}`).send({ revision: now.revision, media: [{ id: video!.id, description: '' }] }).expect(200);
+    return saved.body.revision as number;
+  }
+  /** The person's own choices in YouTube's tab: the composer sends them all at once. */
+  async function personAnswers(person: TestPerson, draftId: string, youtube: Record<string, unknown>): Promise<number> {
+    const now = (await person.agent.get(`/api/drafts/${draftId}`).expect(200)).body;
+    const saved = await person.agent.patch(`/api/drafts/${draftId}`).send({ revision: now.revision, networkDetails: { youtube: { ...now.networkDetails.youtube, ...youtube } } }).expect(200);
+    return saved.body.revision as number;
+  }
+  const detailsOf = async (person: TestPerson, draftId: string) => (await person.agent.get(`/api/drafts/${draftId}`).expect(200)).body.networkDetails;
+
+  it('offers create_draft and update_draft only the title, who can see it and made with AI: never made for kids', async () => {
+    const { message } = await rpc(undefined, 'tools/list');
+    const tools = message.result.tools as Array<{ name: string; inputSchema: { properties: Record<string, any> } }>;
+    for (const name of ['create_draft', 'update_draft']) {
+      const youtube = tools.find((one) => one.name === name)!.inputSchema.properties.youtube;
+      const shape = youtube.anyOf ? youtube.anyOf.find((one: { type?: string }) => one.type === 'object') : youtube;
+      expect(Object.keys(shape.properties).sort(), name).toEqual(['madeWithAi', 'videoTitle', 'visibility']);
+      expect(JSON.stringify(youtube), name).not.toContain('"madeForKids"');
+    }
+  });
+
+  it("saves YouTube's title, who can see it and made with AI; never erases the person's made for kids answer, not even with null", async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    expect(made.isError).toBe(false);
+    expect(made.text).toMatch(/^Saved the draft\. Nothing was scheduled\./);
+    const id = made.data.draft.id as string;
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    // Approvals shows them, so the person never approves a title or who can see it they did not read.
+    const waiting = (await ada.agent.get('/api/approvals').expect(200)).body.drafts;
+    expect(waiting.find((one: { id: string }) => one.id === id).youtube).toEqual({ videoTitle: 'Week 12', visibility: 'unlisted' });
+
+    await personAnswers(ada, id, { madeForKids: false });
+    const read = await tool(token, 'get_draft', { id });
+    expect(read.data.draft.youtube).toEqual({ videoTitle: 'Week 12', visibility: 'unlisted', madeForKids: false, madeWithAi: false });
+    // Only what it sends changes: the title and made with AI. Who can see it and the person's answer stay.
+    const changed = await tool(token, 'update_draft', { id, revision: read.data.draft.revision, youtube: { videoTitle: 'Week 13', madeWithAi: true } });
+    expect(changed.isError).toBe(false);
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 13', visibility: 'unlisted', madeForKids: false, madeWithAi: true } });
+
+    // null removes the assistant's choices; the person's answer stays, since only the person gives or takes it back.
+    const removed = await tool(token, 'update_draft', { id, revision: changed.data.draft.revision, youtube: null });
+    expect(removed.isError).toBe(false);
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { madeForKids: false } });
+    expect((await tool(token, 'get_draft', { id })).data.draft.youtube).toEqual({ videoTitle: null, visibility: null, madeForKids: false, madeWithAi: false });
+  });
+
+  it('never lets an assistant answer made for kids: refused in words, and nothing saved', async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const refusedNew = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Week 12', visibility: 'public', madeForKids: false } });
+    expect(refusedNew).toMatchObject({
+      isError: true,
+      text: 'Only the person can answer whether a YouTube video is made for kids. Nothing was saved. Send `youtube` without `madeForKids`. The person answers it in Builtiz.',
+    });
+    expect(await handle.db.select().from(drafts)).toHaveLength(0);
+
+    const made = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Week 12', visibility: 'public' } });
+    const id = made.data.draft.id as string;
+    const revision = made.data.draft.revision as number;
+    const refusedChange = await tool(token, 'update_draft', { id, revision, youtube: { madeForKids: true } });
+    expect(refusedChange.isError).toBe(true);
+    expect(refusedChange.text).toContain('Only the person can answer whether a YouTube video is made for kids. Nothing was saved.');
+    expect(await detailsOf(ada, id)).toEqual({ youtube: { videoTitle: 'Week 12', visibility: 'public' } });
+    expect((await tool(token, 'get_draft', { id })).data.draft.revision).toBe(revision);
+  });
+
+  it('refuses YouTube details it cannot use, in words, and saves nothing', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    const everyone = await tool(token, 'create_draft', { text: 'Hi', youtube: { visibility: 'everyone' } });
+    expect(everyone).toMatchObject({ isError: true, text: 'Builtiz couldn\'t read who can see the YouTube video. Nothing was saved. Send `visibility` as `public`, `unlisted` or `private`.' });
+    const long = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'a'.repeat(101) } });
+    expect(long).toMatchObject({ isError: true, text: 'YouTube takes a title of up to 100 characters. Nothing was saved. Send a shorter `videoTitle`.' });
+    const arrows = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Faster <3' } });
+    expect(arrows).toMatchObject({ isError: true, text: "YouTube doesn't take < or > in a title. Nothing was saved. Send a `videoTitle` without them." });
+    const nul = await tool(token, 'create_draft', { text: 'Hi', youtube: { videoTitle: 'Week\u0000 12' } });
+    expect(nul).toMatchObject({ isError: true, text: "Builtiz couldn't read the YouTube title. Nothing was saved. Send `videoTitle` as plain text." });
+    const misnamed = await tool(token, 'create_draft', { text: 'Hi', youtube: { title: 'Week 12' } });
+    expect(misnamed).toMatchObject({ isError: true, text: "Builtiz couldn't read YouTube's choices. Nothing was saved. Send `youtube` with only `videoTitle`, `visibility` and `madeWithAi`." });
+    expect(await handle.db.select().from(drafts)).toHaveLength(0);
+  });
+
+  it('says in get_draft what a YouTube post still needs, and whose step each is', async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel] });
+    const id = made.data.draft.id as string;
+    const bare = await tool(token, 'get_draft', { id });
+    expect(bare.text.split('\n')[0]).toBe(
+      'Here is the draft. YouTube still needs a title for the video and who can see it. Send them in `youtube` with update_draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.',
+    );
+    expect(bare.data.draft.youtube).toBeNull();
+
+    await tool(token, 'update_draft', { id, revision: bare.data.draft.revision, youtube: { videoTitle: 'Week 12', visibility: 'public' } });
+    const titled = await tool(token, 'get_draft', { id });
+    expect(titled.text.split('\n')[0]).toBe('Here is the draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.');
+    expect(titled.data.draft.youtube).toEqual({ videoTitle: 'Week 12', visibility: 'public', madeForKids: null, madeWithAi: false });
+
+    await personAddsVideo(ada, id);
+    const filmed = await tool(token, 'get_draft', { id });
+    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
+
+    await personAnswers(ada, id, { madeForKids: false });
+    const ready = await tool(token, 'get_draft', { id });
+    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Nothing was changed.');
+
+    // A draft with no YouTube account and no YouTube details says nothing about YouTube; an empty `youtube` adds none.
+    const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
+    await tool(token, 'update_draft', { id: plain.data.draft.id, revision: plain.data.draft.revision, youtube: {} });
+    expect((await tool(token, 'get_draft', { id: plain.data.draft.id })).text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
+  });
+
+  it('refuses schedule_post and post_now on YouTube without the video or the made for kids answer: nothing is written', async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const token = await connect(ada, { socialAccountIds: [channel] });
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    const id = made.data.draft.id as string;
+    const link = `http://builtiz.test/drafts/${id}`;
+    const nothingWritten = async () => {
+      expect(await handle.db.select().from(posts)).toHaveLength(0);
+      expect((await handle.db.select().from(assistantActions)).filter((row) => row.outcome === 'scheduled' || row.outcome === 'posting_soon')).toHaveLength(0);
+      expect(await handle.db.select().from(undoLinks)).toHaveLength(0);
+    };
+
+    const noVideo = await tool(token, 'schedule_post', { draftId: id, revision: made.data.draft.revision, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(noVideo).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was scheduled. Only the person can add it, in Builtiz: ${link}` });
+    const noVideoNow = await tool(token, 'post_now', { draftId: id, revision: made.data.draft.revision, socialAccountIds: [channel] });
+    expect(noVideoNow).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was posted. Only the person can add it, in Builtiz: ${link}` });
+    await nothingWritten();
+
+    const revision = await personAddsVideo(ada, id);
+    const noAnswer = await tool(token, 'schedule_post', { draftId: id, revision, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(noAnswer).toMatchObject({ isError: true, text: `YouTube asks whether the video is made for kids. Nothing was scheduled. Only the person can answer it, in Builtiz: ${link}` });
+    const noAnswerNow = await tool(token, 'post_now', { draftId: id, revision, socialAccountIds: [channel] });
+    expect(noAnswerNow).toMatchObject({ isError: true, text: `YouTube asks whether the video is made for kids. Nothing was posted. Only the person can answer it, in Builtiz: ${link}` });
+    await nothingWritten();
+
+    // Without a title, the assistant is told to send one.
+    const untitled = await tool(token, 'update_draft', { id, revision, youtube: null });
+    const noTitle = await tool(token, 'schedule_post', { draftId: id, revision: untitled.data.draft.revision, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(noTitle).toMatchObject({ isError: true, text: 'YouTube needs a title for the video. Nothing was scheduled. Send `videoTitle` and `visibility` in `youtube` with update_draft, and show the person the new revision.' });
+    await nothingWritten();
+
+    // Once the person answers, it schedules, and the post carries the person's answer.
+    await tool(token, 'update_draft', { id, revision: untitled.data.draft.revision, youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    const answered = await personAnswers(ada, id, { madeForKids: true });
+    const scheduled = await tool(token, 'schedule_post', { draftId: id, revision: answered, publishAt: inHours(3), socialAccountIds: [channel] });
+    expect(scheduled.isError).toBe(false);
+    const [post] = await handle.db.select().from(posts);
+    expect(post!.networkDetails).toEqual({ videoTitle: 'Week 12', visibility: 'unlisted', madeForKids: true, madeWithAi: false });
+  });
+
+  it("previews YouTube's description: 5,000 characters, also 5,000 bytes, no < or >, and says the post also needs a video and a title", async () => {
+    const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
+    const youtube = short.data.networks.find((one: { network: string }) => one.network === 'YouTube');
+    expect(youtube).toMatchObject({ fits: true, characters: 24, limit: 5000, alsoNeeds: 'A YouTube post also needs a video, which only the person can add in Builtiz, and a title.' });
+    // Each € is 1 character and 3 bytes: under 5,000 characters, over 5,000 bytes.
+    const euros = await tool(undefined, 'preview_post', { text: '€'.repeat(2_000) });
+    const heavy = euros.data.networks.find((one: { network: string }) => one.network === 'YouTube');
+    expect(heavy).toMatchObject({ fits: false, characters: 2000, limit: 5000 });
+    expect(Array.from(heavy.cutAfter as string).length).toBe(40);
+    expect(euros.text).toContain('too long for');
+    expect(euros.text).toMatch(/too long for [^.]*YouTube/);
+    const arrows = await tool(undefined, 'preview_post', { text: 'Faster builds <3' });
+    const refused = arrows.data.networks.find((one: { network: string }) => one.network === 'YouTube');
+    expect(refused).toMatchObject({ fits: false, notTaken: ['<'] });
+    expect(arrows.text).toContain("YouTube doesn't take < in a description. Remove it to post there.");
+    expect(arrows.text).not.toMatch(/^This post fits on every network/);
   });
 });

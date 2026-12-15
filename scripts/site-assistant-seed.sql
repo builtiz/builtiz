@@ -4,7 +4,8 @@
 -- picture. By hand, on a demo database only, never on the one tests use (set :acc to the account's id):
 --   psql "$DEMO_DATABASE_URL" -v acc=<account id> -f scripts/site-assistant-seed.sql
 -- The sample assistant's sign-in app names a reserved address (.example) and can never sign in: it has no return
--- address anyone can reach. Paperkite is a sample product. One transaction, stopped at the first error.
+-- address anyone can reach. The sample product is Builtiz itself (Register 10 Dec, 11). One transaction, stopped at
+-- the first error.
 \set ON_ERROR_STOP on
 begin;
 
@@ -18,11 +19,11 @@ from auth_users u order by u.created_at limit 1;
 
 with d as (
   insert into drafts (account_id, title, assistant_id, proposed_publish_at, updated_at)
-  values (:'acc', 'Paperkite 2.4', '33333333-3333-4333-8333-333333333333', timestamptz '2026-11-27 09:05-08', timestamptz '2026-11-26 09:10-08')
+  values (:'acc', 'Telegram and Discord', '33333333-3333-4333-8333-333333333333', timestamptz '2026-12-11 09:05-08', timestamptz '2026-12-10 09:10-08')
   returning id
 )
 insert into draft_texts (draft_id, text)
-select id, 'Paperkite 2.4 is out. You can now export any board as a PDF, with every layer kept. Thank you to everyone who sent me broken files to test with.' from d;
+select id, 'Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network.' from d;
 
 -- Set to post on the sample week's Bluesky account (scripts/site-demo-seed.sql), when it is there.
 insert into draft_social_accounts (draft_id, social_account_id)

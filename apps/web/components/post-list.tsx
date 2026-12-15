@@ -13,11 +13,11 @@ import { changeTimeWithUndo, changeWholeTimeWithUndo, moveWholeToDraftsWithUndo 
 import { groupRows } from '../lib/post-groups';
 import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../lib/posts-store';
 import { missedNotice, SCHEDULING } from '../lib/missed-posts';
-import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
+import { NO_SOCIAL_ACCOUNT, rowActions, planRoomNote } from '../lib/schedule-actions';
 import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
 import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
-import { aheadGroup, pastGroup, rowWords, timesInWords } from '../lib/schedule-times';
+import { canChangeTime, aheadGroup, pastGroup, rowWords, timesInWords } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
 import { moreName, NetworkMarks } from './network-mark';
@@ -202,7 +202,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     // A draft split into several rows: each is highlighted, and the first is the one marked as open.
                     const current = open && groups.find((other) => other.draftId === post.draftId) === item;
                     const inTabOrder = item.key === tabRow ? 0 : -1;
-                    const actions = rowActions(post.state);
+                    // Decided by a row that can still change its time, when the post has one (a post on several accounts).
+                    const actions = rowActions(rows.find((row) => canChangeTime(row)) ?? post);
                     const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
                     const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
                     return (
@@ -295,7 +296,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={zone.shown}
-          note={moving[0] ? testNetworkNote(moving[0].network, connectedCount, social.accounts.length) : null}
+          note={planRoomNote(moving, zone.shown, Date.now()) ?? (moving[0] ? testNetworkNote(moving[0].network, connectedCount, social.accounts.length) : null)}
           current={Date.parse(moving[0]?.publishAt ?? new Date().toISOString())}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {

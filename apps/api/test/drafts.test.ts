@@ -48,7 +48,7 @@ afterAll(async () => {
 describe('creating and reading a draft', () => {
   it('saves a title and a text and reads them back in its own shape', async () => {
     const created = await http().post('/api/drafts').send({ title: 'CSV import', text: 'Shipped CSV import today.' }).expect(201);
-    expect(Object.keys(created.body).sort()).toEqual(['createdAt', 'id', 'posts', 'revision', 'socialAccountIds', 'text', 'title', 'updatedAt', 'versions']);
+    expect(Object.keys(created.body).sort()).toEqual(['createdAt', 'formatted', 'formattedVersions', 'id', 'media', 'mediaChoices', 'networkDetails', 'posts', 'revision', 'socialAccountIds', 'text', 'title', 'updatedAt', 'versions']);
     expect(created.body).toMatchObject({ title: 'CSV import', text: 'Shipped CSV import today.', revision: 1, posts: [] });
 
     const read = await http().get(`/api/drafts/${created.body.id}`).expect(200);

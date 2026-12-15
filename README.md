@@ -2,7 +2,7 @@
 
 Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
 
-**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and waits for its check on real Threads. See `docs/PROGRESS.md`.
+**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and waits for its check on real Threads; YouTube is built and in Google's review; Instagram is built and in Meta's App Review. See `docs/PROGRESS.md`.
 
 Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
 
@@ -37,11 +37,15 @@ A new copy lets one person create an account, and then closes sign-ups by itself
 
 Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. Email (`SMTP_URL`, `MAIL_FROM`) and each sign-in network are optional and are set the same way.
 
+### Images
+
+A post can carry images on Bluesky, Mastodon, LinkedIn, X, Threads, Telegram and Discord, each within its network's own limits, with a description where the network takes one. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker, and a CORS rule on the bucket that lets the web app's address `PUT` a file. Without them a copy runs as before, and the composer shows no image control. Set `STORAGE_BACKUP_BUCKET` as well to keep a second copy of every file, made each night and kept 7 days after its image is deleted. The emoji list the composer shows is served by the web app itself; nothing is fetched from another site.
+
 ### Social accounts
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
 
-Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and checked against a stand-in; it is offered once its Meta app values are set. Telegram is built and checked on a real bot, and offered once `TELEGRAM_OFFERED` is `on`, with no other values of yours: each person brings their own bot. Discord is built and checked on a real server; it is offered once its two values are set and `DISCORD_OFFERED` is `on`.
+Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and checked against a stand-in; it is offered once its Meta app values are set, to every account or, with `THREADS_OFFERED=accounts`, only to the account ids in `THREADS_ACCOUNTS`. Telegram is built and checked on a real bot, and offered once `TELEGRAM_OFFERED` is `on`, with no other values of yours: each person brings their own bot. Discord is built and checked on a real server; it is offered once its two values are set and `DISCORD_OFFERED` is `on`. YouTube is built and checked against a stand-in; once its Google values are set, `YOUTUBE_OFFERED=accounts` offers it only to the account ids in `YOUTUBE_ACCOUNTS`, and `on` to everyone (unset is off). Instagram is built and checked against a stand-in; once `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` and `INSTAGRAM_CONFIG_ID` (a Facebook Login for Business configuration) are set, `INSTAGRAM_OFFERED` gates it the same way, with `INSTAGRAM_ACCOUNTS`.
 
 - **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app. A self-hosted copy has no X allowance or daily cap (`X_POST_CAPS` unset); the hosted copy sets it to `on`, since Builtiz pays X there. A self-hosted copy also leaves `BILLING` unset (`off`): no plans and no limits beyond these.
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
@@ -50,7 +54,7 @@ Mastodon is built, offered and checked on a real server. X is built, offered onc
 
 ### AI assistants
 
-An AI assistant that supports MCP connects to your copy at `APP_URL` plus `/mcp`, through the web app. Claude, Claude Code, Codex and ChatGPT were tested against the hosted copy on 9 Dec 2026; builtiz.com/assistants has each one's steps. No new setting is needed. Paste that address into the assistant. It then opens your copy's sign-in and permission screen. `MCP_URL` moves the address, and every connected assistant then signs in again once.
+An AI assistant that supports MCP connects to your copy at `APP_URL` plus `/mcp`, through the web app. Claude, Claude Code, Codex and ChatGPT were tested against the hosted copy on 9 Dec 2026 (ChatGPT again on 10 Dec, Codex on 11 Dec, Claude Code and Claude on 12 Dec); builtiz.com/assistants has each one's steps. No new setting is needed. Paste that address into the assistant. It then opens your copy's sign-in and permission screen. `MCP_URL` moves the address, and every connected assistant then signs in again once.
 
 - **What it can do:** with no sign-in, preview a post on every network and read a Mastodon server's character limit. Once connected, it reads your social accounts, drafts and posts, and writes and changes drafts. Its drafts wait in Approvals, where you approve them all with one press. If you allowed it to post, it also schedules, posts now or unschedules, after your yes in the chat. It posts only to the social accounts you chose, and at most 10 times a day for all your assistants together.
 - **Post now from an assistant waits 5 minutes.** Any assistant post due within 1 hour, Post now included, emails you an Undo link that works without signing in, unless you turn these emails off in Settings, under AI assistants. The email needs your copy's mail settings (`SMTP_URL` and `MAIL_FROM`); without them the post still waits for its time, and you can unschedule it in the app.

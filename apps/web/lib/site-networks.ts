@@ -9,12 +9,11 @@
  * they are read again every month. What Builtiz keeps and how to remove it says the same as the privacy policy and
  * the deletion page (site-networks.test.ts holds them together).
  *
- * Typed over every network, `null` for one with no page: a test fails when a `live` network has none, and when a
- * network that is not `live` has one.
+ * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
+ * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
  */
-import { RULES, type Network } from '@builtiz/connectors/rules';
-import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER, SITE_PAGES } from './site-claims';
-import { ASSISTANTS_HREF, shownAssistants } from './site-assistants';
+import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
 
@@ -35,6 +34,8 @@ export interface NetworkPage {
   tool?: { href: string; label: string };
   /** What Builtiz may do with the account, and what it keeps. */
   access: string[];
+  /** Where the privacy policy says more, linked under what Builtiz can do (YouTube's own section, its Developer Policies III.A.2). */
+  accessLink?: { href: string; label: string };
   /** What Builtiz does not do on this network. */
   notDone: string[];
   /** How to disconnect: in Builtiz first, then on the network itself. */
@@ -51,7 +52,34 @@ const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts
 const DISCONNECT_IN_BUILTIZ = (name: string) =>
   `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
 
+/**
+ * Images on a network's page (15 Dec 2026): what a post may hold, from the network's rules (and a draft's most), and
+ * under what Builtiz does not do, that no image has been posted on the network itself yet. Drop that line network by
+ * network as each live check passes.
+ */
+function imagesLimit(rules: { images?: { max: number; descriptionMax: number | null } }): string {
+  if (!rules.images) throw new Error('A network page says how many images a post holds: its rules have none.');
+  const most = Math.min(rules.images.max, DRAFT_IMAGES_MAX);
+  const described = rules.images.descriptionMax ? `, each with a description of up to ${number(rules.images.descriptionMax)} characters` : '';
+  return `A post holds up to ${most} images${described}.`;
+}
+const IMAGES_NOT_CHECKED = (name: string) => `Builtiz has not yet posted an image on ${name} to check it. It does not post videos.`;
+
 const number = (value: number) => value.toLocaleString('en-US');
+
+/** Where Instagram folds a caption, from its rules: a page never says "about 0". */
+function instagramFold(): number {
+  const fold = RULES.instagram.preview?.fold;
+  if (!fold) throw new Error('Instagram has no fold in its rules: its page says where a caption folds.');
+  return fold;
+}
+
+/** Instagram's shapes in words, from the registry: "4:5 tall to 1.91:1 wide". A changed tallest shape fails the build here. */
+function instagramShapes(): string {
+  if (INSTAGRAM_RATIO.min !== 4 / 5) throw new Error('Instagram\'s tallest shape changed: say it in words on its page.');
+  return `4:5 tall to ${INSTAGRAM_RATIO.max}:1 wide`;
+}
+const INSTAGRAM_SHAPES = instagramShapes();
 
 /** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
 function linkedinFold(): number {
@@ -66,6 +94,15 @@ const mastodon = RULES.mastodon;
 const x = RULES.x;
 const telegram = RULES.telegram;
 const discord = RULES.discord;
+const youtube = RULES.youtube;
+const instagram = RULES.instagram;
+
+/** YouTube's longest video, from its rules, in hours: a page never retypes it. */
+function youtubeHours(): number {
+  const ms = youtube.video?.maxDurationMs;
+  if (!ms) throw new Error('YouTube has no longest video in its rules: its page says how long a video may be.');
+  return ms / 3_600_000;
+}
 
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
@@ -81,13 +118,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A Bluesky post holds ${number(bluesky.text.max)} characters, counted the way you see them: one emoji is one character. Builtiz counts the same way as you type.`,
       'A post over the limit cannot be scheduled for Bluesky. Builtiz shows how much is over, and you can give Bluesky its own, shorter words.',
       'Bluesky makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
+      `${imagesLimit(bluesky)} A post with images shows no link preview.`,
     ],
     access: [
       'Builtiz uses the app password once, to sign in, and does not keep it. It keeps the sign-in Bluesky gives it, encrypted, and renews it itself.',
       'Builtiz reads your handle, display name, picture and account ID, and posts what you schedule. It never reads your feed or your messages.',
     ],
     notDone: [
-      'Builtiz posts text, with a link preview. It does not post images or videos.',
+      IMAGES_NOT_CHECKED('Bluesky'),
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
       'You sign in with an app password. Bluesky\'s own sign-in page is not offered.',
@@ -129,6 +167,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `Each Mastodon account has its own length limit, most often ${number(mastodon.text.max)} characters. Builtiz reads your account's own limit when you connect, and counts to it.`,
       'Builtiz counts a post the way Mastodon does. Every link counts as 23 characters, and a mention like @name@mastodon.social counts only as @name.',
       'Mastodon makes the link preview itself, after the post is posted.',
+      imagesLimit(mastodon),
     ],
     tool: { href: MASTODON_TOOL_HREF, label: "Look up any Mastodon server's limit" },
     access: [
@@ -137,7 +176,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
-      'It does not post images or videos.',
+      IMAGES_NOT_CHECKED('Mastodon'),
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
     ],
@@ -179,6 +218,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz counts every character, so a post it accepts is never refused for its length.`,
       `LinkedIn shows about the first ${number(linkedinFold())} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
       'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
+      imagesLimit(linkedin),
     ],
     access: [
       linkedin.beforeLeaving ?? '',
@@ -187,7 +227,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts on your personal profile only, not on a company page.',
       'A mention of a LinkedIn member is posted as plain text, not as a link to them.',
-      'It does not post images or videos.',
+      IMAGES_NOT_CHECKED('LinkedIn'),
       'It never comments, and never sends messages.',
     ],
     disconnect: {
@@ -229,13 +269,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Chinese, Japanese and Korean characters count 2 each on X, and so does each emoji.',
       'Builtiz counts the same way as you type, and shows how much is over. You can give X its own, shorter words.',
       'X makes the link preview itself.',
+      imagesLimit(x),
     ],
     access: [
       x.beforeLeaving ?? '',
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
-      'Builtiz posts text. It does not post images or videos.',
+      IMAGES_NOT_CHECKED('X'),
       'It posts one post at a time, never a thread of replies.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'It never replies to anyone, and never sends direct messages.',
@@ -265,6 +306,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     checkedOn: '2026-12-07',
   },
   threads: null,
+  tiktok: null,
   telegram: {
     slug: 'telegram',
     counts: `${number(telegram.text.max)} characters, each emoji counted as 2`,
@@ -278,13 +320,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A Telegram post holds ${number(telegram.text.max)} characters. Builtiz counts each emoji as 2, so a post Builtiz accepts is never too long there.`,
       'Builtiz sends your words as you wrote them. Telegram turns links, @names and hashtags into links itself.',
       'Telegram makes the link preview itself, from the first link in the post.',
+      `${imagesLimit(telegram)} With images, the words hold ${number(telegram.images!.textMaxWithImages!)} characters.`,
     ],
     access: [
       'Builtiz posts as your own bot, made by you in BotFather. In a channel, the post shows as the channel. In a group, it shows as your bot.',
       "Builtiz keeps your bot's token encrypted, your bot's name, and the name, @name and ID of the channel or group. It uses the token only to check the bot, list your channels and post. It has no sign-in of your own Telegram account.",
     ],
     notDone: [
-      'Builtiz posts text, with the link preview Telegram makes. It does not post images or videos yet.',
+      IMAGES_NOT_CHECKED('Telegram'),
       'It posts one post at a time, never a thread of replies.',
       "To list your channels and groups, it reads your bot's recent updates and keeps none of them. It never reads your members or sends direct messages.",
       'It cannot choose a topic in a group with topics.',
@@ -332,13 +375,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A Discord message holds ${number(discord.text.max)} characters. Builtiz counts each emoji as 2, so a message Builtiz accepts is never too long there.`,
       'Builtiz sends your words as you wrote them, and Discord keeps them as sent.',
       'Discord makes the link preview itself.',
+      imagesLimit(discord),
     ],
     access: [
       'Discord makes a link for Builtiz in the one Discord channel you pick. Builtiz can post there with it, and nowhere else.',
       "Builtiz keeps that link encrypted, with your Discord channel's ID, its server's ID and the name you give it. It cannot read the Discord channel, and has no sign-in of your own Discord account.",
     ],
     notDone: [
-      'Builtiz posts text, with the link preview Discord makes. It does not post images or videos yet.',
+      IMAGES_NOT_CHECKED('Discord'),
       'It posts only to text and announcement channels on Discord, never to forum or media channels.',
       'It pings no one: Builtiz sends every Discord message with mentions turned off, @everyone included.',
       'It never reads messages, and never sends direct messages.',
@@ -371,29 +415,148 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
+  // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube; it says Builtiz has not asked yet.
+  youtube: {
+    slug: 'youtube',
+    counts: `A video, with a description of ${number(youtube.text.max)} characters`,
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('YouTube'),
+      "Google's own sign-in page opens. Choose the Google account that has your channel, and allow Builtiz to upload videos and to see your YouTube account.",
+      'You come back to Builtiz, and your YouTube channel shows in Social accounts.',
+    ],
+    capture: 'connect-youtube',
+    captureNote: "Google's own sign-in page opens next.",
+    limits: [
+      `A YouTube post is one video, from 1 second to ${youtubeHours()} hours long. Your words become its description, up to ${number(youtube.text.max)} characters. Builtiz counts them the way YouTube does.`,
+      `Each video has a title of up to ${YOUTUBE_TITLE_MAX} characters. You choose who can watch it: Public, Unlisted or Private. You also answer whether it is made for kids, as YouTube asks of every video.`,
+      'An upright or square video of 3 minutes or less becomes a Short. YouTube decides this, and Builtiz tells you before you schedule it.',
+      'Neither the title nor the description may hold < or >. Builtiz says so before you schedule.',
+    ],
+    access: [
+      "Builtiz asks Google for two things: to upload videos to your YouTube channel, and to see your YouTube account. It uploads only the videos you schedule. It reads your YouTube channel's name, handle and picture to show it. It reads your newest YouTube uploads only to check that a video it sent arrived.",
+      "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name, handle and picture again each time it renews the sign-in. It deletes them when you disconnect, or if it has not read them again for 30 days.",
+      "When you post to YouTube, you agree to YouTube's Terms of Service. Google's Privacy Policy covers what Google keeps.",
+    ],
+    accessLink: { href: '/privacy#youtube', label: 'How Builtiz handles YouTube data' },
+    notDone: [
+      'Builtiz posts one video per post. It does not post images or words alone on YouTube.',
+      'It never changes or deletes a video once it is on YouTube. Do that in YouTube Studio.',
+      'It sets no cover, playlist, tags or category. YouTube picks the cover from the video.',
+      'It never reads your comments, your subscribers or how your videos do, and it never comments or replies.',
+    ],
+    disconnect: {
+      builtiz:
+        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz asks Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. It keeps only a one-way code of the ID, made with Builtiz's own key, until you delete your account. Links of videos it already posted stay with your posts. Posts you scheduled for it wait, on hold, until you connect the channel again.",
+      network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
+    },
+    faq: [
+      { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it will work once Google approves.` },
+      {
+        q: 'Will I have to connect YouTube again later?',
+        a: 'No. Builtiz renews its sign-in itself. You connect again if you disconnect, remove Builtiz at Google, or Google ends the sign-in.',
+      },
+      {
+        q: 'What happens if YouTube does not answer when a video is due?',
+        a: 'Builtiz asks YouTube about the same upload, and finishes it if it stopped partway. It never starts a second upload for the same post. If it cannot tell, it asks you to look at your channel.',
+      },
+      {
+        q: 'Does deleting my Builtiz data delete my videos?',
+        a: 'No. Builtiz deletes only what it keeps. Videos already on YouTube stay there until you delete them on YouTube.',
+      },
+      {
+        q: 'Can an AI assistant post my video?',
+        a: 'An AI assistant you allowed can write the title and choose who can watch. You add the video and answer whether it is made for kids yourself, in Builtiz.',
+      },
+    ],
+    checkedOn: '2026-12-14',
+  },
+  // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram; it says Builtiz has not asked yet.
+  instagram: {
+    slug: 'instagram',
+    counts: `Photos, carousels and Reels, with a caption of ${number(instagram.text.max)} characters`,
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('Instagram'),
+      "Meta's own page opens. Sign in if it asks. Pick the portfolio, then your Instagram account, and allow Builtiz to post.",
+      'You come back to Builtiz, and your Instagram account shows in Social accounts.',
+    ],
+    capture: 'connect-instagram',
+    captureNote: "Meta's own page opens next.",
+    limits: [
+      `Instagram lets apps post only to professional accounts, Business or Creator. Switching is free in the Instagram app, under Settings, then "Account type and tools".`,
+      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts so that a caption it accepts is never too long there. Instagram shows about the first ${number(instagramFold())} characters before "more".`,
+      `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
+      `Instagram takes pictures from ${INSTAGRAM_SHAPES}. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.`,
+      "In a carousel, Instagram shows every picture at the first one's shape. Builtiz adds white bars to the others to match, so none is cut.",
+      `A Reel is an MP4 or MOV video from ${INSTAGRAM_VIDEO.minDurationMs / 1000} seconds to ${INSTAGRAM_VIDEO.maxDurationMs / 60_000} minutes long, up to ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB.`,
+      `Builtiz posts up to ${INSTAGRAM_POSTS_PER_DAY} times a day to one Instagram account, the lower of the limits Meta gives. It tells you before you schedule more.`,
+    ],
+    access: [
+      "Builtiz asks Meta for two things: to see your Instagram account, and to post to it. It posts only what you schedule. It reads your Instagram account's username, name and picture to show it. It reads your newest posts only to check that a post it sent arrived.",
+      'Builtiz keeps the Meta sign-in encrypted. It does not end on a date, so Builtiz never asks you to connect again on a schedule.',
+      "When you post to Instagram, Instagram's Terms of Use apply. Meta's Privacy Policy covers what Meta keeps.",
+    ],
+    accessLink: { href: '/privacy#instagram', label: 'How Builtiz handles Instagram data' },
+    notDone: [
+      'Builtiz posts photos, carousels and Reels. It does not post Stories, or a video inside a carousel.',
+      'It never changes or deletes a post once it is on Instagram. Do that in the Instagram app.',
+      'It adds no location, no tagged people, no collaborators and no music.',
+      'It never reads your comments, your messages, who follows you or how your posts do. It never comments or replies.',
+    ],
+    disconnect: {
+      builtiz: DISCONNECT_IN_BUILTIZ('Instagram'),
+      network: 'In Meta Business, open your business portfolio\'s settings, then "Integrations", then "Connected apps". Choose Builtiz and remove it.',
+    },
+    faq: [
+      { q: 'Can I connect Instagram in Builtiz now?', a: `Not yet. ${reviewLine('instagram')} This page says how it will work once Meta approves.` },
+      {
+        q: 'Can I post to a personal Instagram account?',
+        a: 'No. Instagram lets apps post only to Business and Creator accounts. Switching is free, and you can switch back in the Instagram app.',
+      },
+      {
+        q: 'Will I have to connect Instagram again later?',
+        a: 'No, not on a schedule. You connect again if you remove Builtiz or move the account. Also if you switch it back to personal, or Meta ends the sign-in.',
+      },
+      {
+        q: 'What happens if Instagram does not answer when a post is due?',
+        a: 'Builtiz asks Instagram about the same post before it tries again, so it never posts twice. If it cannot tell, it asks you to look at your account.',
+      },
+      {
+        q: 'Why does my picture have white bars?',
+        a: `Instagram takes pictures only from ${INSTAGRAM_SHAPES}. Builtiz fits a taller or wider picture inside white bars, never cutting it. In a carousel, it fits each picture to the first one's shape. The preview shows the bars first.`,
+      },
+    ],
+    checkedOn: '2026-12-14',
+  },
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */
 export interface ShownNetworkPage extends NetworkPage {
+  /** The network is in review (`review` in `HOSTED_NETWORKS`): the page says so at its top, and nobody can connect it yet. */
+  inReview: boolean;
   name: string;
-  href: string;
+  href: `/networks/${string}`;
   title: string;
   line: string;
   /** The capture's file, from the repository's root as site-captures.json names it, and its words for a screen reader. */
   picture: { file: string; alt: string };
 }
 
-/** The pages drawn today: only for a network that is `live`, in the site's order. */
+/**
+ * The pages drawn today, in the site's order: one for each network that is `live`, then one for each in `review`
+ * (marked `inReview`), so a list never puts a network nobody can connect among the open ones.
+ */
 export function networkPages(): ShownNetworkPage[] {
-  return SITE_NETWORK_ORDER.flatMap((network) => {
+  const shown = (state: 'live' | 'review') => SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === state);
+  return [...shown('live'), ...shown('review')].flatMap((network) => {
     const page = NETWORK_PAGES[network];
-    if (!page || HOSTED_NETWORKS[network] !== 'live') return [];
+    if (!page) return [];
     const capture = captureList.captures.find((one) => one.id === page.capture);
     if (!capture) throw new Error(`The network page "${network}" names a capture that is not in site-captures.json: "${page.capture}".`);
     const name = RULES[network].name;
     return [
       {
         ...page,
+        inReview: HOSTED_NETWORKS[network] === 'review',
         name,
         href: `/networks/${network}`,
         title: connectTitle(name, page.steps.length),
@@ -402,28 +565,6 @@ export function networkPages(): ShownNetworkPage[] {
       },
     ];
   });
-}
-
-/**
- * The links at the right of the site's top bar, in order: "Networks" while any network page is drawn, "AI assistants"
- * while any assistant is shown (lib/site-assistants.ts), then the site's own pages under Builtiz (lib/site-pages.ts),
- * never a legal page, which only the footer lists. Each leads to a page that exists. "Networks" joined the bar on
- * 9 Dec 2026, when the How it works link left; the order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1
- * (docs/site-guide.md, "Navigation").
- */
-export function barLinks(
-  pages: readonly unknown[] = networkPages(),
-  sitePages: ReadonlyArray<{ href: string; label: string; group: string }> = SITE_PAGES,
-  assistants: readonly unknown[] = shownAssistants(),
-): { href: string; label: string }[] {
-  const lists = [
-    ...(pages.length > 0 ? [{ href: NETWORKS_HREF, label: 'Networks' }] : []),
-    ...(assistants.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'AI assistants' }] : []),
-  ];
-  const own = sitePages
-    .filter((page) => page.group === 'builtiz' && !lists.some((link) => link.href === page.href))
-    .map(({ href, label }) => ({ href, label }));
-  return [...lists, ...own];
 }
 
 /** "1 step", "3 steps". */
@@ -438,11 +579,6 @@ export function connectTitle(name: string, steps: number): string {
 
 /** The list of every network page (docs/site-guide.md, "Networks"). Drawn once there is a network page to list. */
 export const NETWORKS_HREF = '/networks';
-
-/** The addresses of the network part of the site, the list first: what the sitemap and the search fields hold. */
-export function networkPaths(pages: readonly { href: string }[] = networkPages()): { href: string }[] {
-  return pages.length > 0 ? [{ href: NETWORKS_HREF }, ...pages] : [];
-}
 
 /** One page by its address, or null when there is none drawn. */
 export function networkPage(slug: string): ShownNetworkPage | null {

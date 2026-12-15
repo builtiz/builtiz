@@ -597,6 +597,81 @@ describe('the Threads connector, against a stand-in Threads', () => {
     await expect(connector.findPost(ctx, { postKey: key!, text: 'sent late', sentAfter: new Date(Date.now() - 3_600_000), triedAt: new Date(Date.now() - 60_000) })).rejects.toThrow(/not in the list/);
   });
 
+  it('a limit at the publish is a limit only when the container reads as not published; published or unreadable, it is unclear (audit, 13 Dec)', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const prepare = async (text: string) => {
+      const ready = await connector.prepare(ctx, { text }, undefined, connector.newPostKey());
+      if ('kind' in ready) throw new Error('not prepared');
+      return ready;
+    };
+    // Threads stored the post and still answered a limit: never "limited", which would put the post back as unsent.
+    const stored = await prepare('stored, then a limit');
+    stand.next('stored_limited');
+    expect(await connector.publish(ctx, stored.prepared, stored.postKey!)).toMatchObject({ kind: 'unknown' });
+    expect(stand.postsOf('17841400000000001', { text: 'stored, then a limit' })).toBe(1);
+    // A limit that stored nothing, and the container says so: a limit, tried again later.
+    const waiting = await prepare('a limit, nothing stored');
+    stand.next('limited');
+    expect(await connector.publish(ctx, waiting.prepared, waiting.postKey!)).toMatchObject({ kind: 'limited' });
+    expect(stand.postsOf('17841400000000001', { text: 'a limit, nothing stored' })).toBe(0);
+    // The container cannot be read after the limit: Threads did not say, so it is unclear.
+    const unread = await prepare('a limit, then unreadable');
+    stand.next('limited');
+    stand.statusDown = true;
+    try {
+      expect(await connector.publish(ctx, unread.prepared, unread.postKey!)).toMatchObject({ kind: 'unknown' });
+    } finally {
+      stand.statusDown = false;
+    }
+    // The read is answered with a limit too: still not Threads saying "not published", so unclear.
+    const both = await prepare('a limit, and the read limited too');
+    stand.next('limited');
+    stand.statusLimited = true;
+    try {
+      expect(await connector.publish(ctx, both.prepared, both.postKey!)).toMatchObject({ kind: 'unknown' });
+    } finally {
+      stand.statusLimited = false;
+    }
+  });
+
+  it('a publish answered "not ready" or with a refused sign-in is read too: a published container is unclear, never unsent (review, 13 Dec)', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const prepare = async (text: string) => {
+      const ready = await connector.prepare(ctx, { text }, undefined, connector.newPostKey());
+      if ('kind' in ready) throw new Error('not prepared');
+      return ready;
+    };
+    // Threads stored the post and still answered as if it had not: never "not sent" or "sign in again", which
+    // leave the post as unsent, where Move to drafts and Schedule again would send it a second time.
+    for (const step of ['stored_unready', 'stored_expired', 'stored_takedown'] as const) {
+      const stored = await prepare(`stored, then ${step}`);
+      stand.next(step);
+      expect(await connector.publish(ctx, stored.prepared, stored.postKey!), step).toMatchObject({ kind: 'unknown' });
+      expect(stand.postsOf('17841400000000001', { text: `stored, then ${step}` })).toBe(1);
+    }
+    // Nothing stored, and the container says so: the answer stands, so a run-out token still waits for its renewal.
+    const expired = await prepare('a run-out token, nothing stored');
+    stand.next('expired');
+    expect(await connector.publish(ctx, expired.prepared, expired.postKey!)).toMatchObject({ kind: 'auth', expired: true });
+    // "Not ready", and the container cannot be read: Threads did not say, so it is unclear.
+    const unread = await prepare('not ready, then unreadable');
+    stand.next('stored_unready');
+    stand.statusDown = true;
+    try {
+      expect(await connector.publish(ctx, unread.prepared, unread.postKey!)).toMatchObject({ kind: 'unknown' });
+    } finally {
+      stand.statusDown = false;
+    }
+    // A sign-in Threads ended refuses the read too: that is the same answer twice, so it stays a refused sign-in and
+    // the post waits for the person to reconnect.
+    const ended = await prepare('the sign-in ended');
+    stand.next('revoked');
+    expect(await connector.publish(ctx, ended.prepared, ended.postKey!)).toMatchObject({ kind: 'auth', expired: false, problem: 'needs_reconnecting' });
+    expect(stand.postsOf('17841400000000001', { text: 'the sign-in ended' })).toBe(0);
+  });
+
   it('a refused publish whose container cannot be read again is unclear, never failed', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);

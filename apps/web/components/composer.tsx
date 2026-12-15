@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
+import { UNDO_SECONDS, type NetworkDetails, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
@@ -19,6 +19,22 @@ import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
+import { YoutubeFields } from './youtube-fields';
+import { TikTokFields } from './tiktok-fields';
+import { checkLine, detailsMissing, TIKTOK_FROM_CHECK } from '../lib/tiktok-tab';
+import { useComposerImages } from '../lib/use-composer-images';
+import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
+import { isImageFile } from '../lib/image-uploads';
+import { withEmoji } from '../lib/emoji';
+import { cardLink } from '../lib/link-card';
+import { DRAFT_IMAGES_MAX } from '@builtiz/connectors/rules';
+import { ImageSheet } from './image-sheet';
+import { PreviewImages } from './previews/preview-images';
+import { MediaStrip } from './media-strip';
+import { ToolsLine } from './tools-line';
+import type { EditorHandle, EditorMarks, EditorSuggestions } from './post-editor';
+import { marksOffered, marksShown, mentionNetworks, nameAccounts, strayMarks, strayMarksWords, withoutMarks, withoutMarksLabel } from '../lib/rich-words';
+import { readTags, searchNames } from '../lib/suggestions-api';
 import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf } from '../lib/calendar-dates';
 import { markedParts } from '../lib/posted-text';
@@ -69,7 +85,7 @@ import {
   withoutWords,
 } from '../lib/network-rail';
 import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
-import { keepCheckAnswers, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
+import { keepCheckAnswers, leftOutByPlan, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
@@ -93,7 +109,7 @@ import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
 import { scheduledByLine } from '../lib/assistants';
-import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey } from '../lib/schedule-bar';
+import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
@@ -159,7 +175,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const textId = useId();
   const countId = useId();
   const wordsPaneId = useId();
-  const { phase, saveState, title, text, versions, exists, other, posts } = draft;
+  const { phase, saveState, title, text, versions, exists, other, posts, media, mediaChoices, networkDetails, formattedWords } = draft;
   // Everything this pane schedules belongs to the account that opened it, as its saver does.
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
@@ -179,8 +195,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // A network that counts an account's posts before Schedule (X): the API is asked once typing stops, and an account
   // past its allowance or its day's posts is left out with the reason; one within it says what the post uses.
   const toCheck = useMemo(
-    () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions })),
-    [social.accounts, social.counted, targets.chosen, text, versions],
+    () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions }), (network) => imagesOn(network, { media, mediaChoices }).length),
+    [social.accounts, social.counted, targets.chosen, text, versions, media, mediaChoices],
   );
   /** The time the bar's fields show: a check before Schedule asks about that day. */
   const [barAt, setBarAt] = useState<number | null>(null);
@@ -193,14 +209,21 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check) } : account;
+            const when = { zone: zone.shown, now: Date.now() };
+            // Another chosen account on this network fits: the sentence names this one, not the whole network.
+            const partly = social.accounts.some((other) => other.id !== account.id && other.network === account.network && targets.chosen.includes(other.id) && checks.get(other.id)?.leftOut === null);
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== 'alone', leftOutImages: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== undefined, leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
+  // The plan month the check found full for every chosen account at the time shown: the bar never offers a time in it.
+  const full = useMemo(() => fullMonth(targets.chosen, checks), [checks, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
+  /** The chosen TikTok accounts: its tab reads what each allows now, and the dialog carries TikTok's declaration. */
+  const tiktokIds = useMemo(() => pressed.filter((account) => account.network === 'tiktok').map((account) => account.id), [pressed]);
   const connected = connectedOf(social.accounts).length;
-  const words = useMemo(() => ({ text, versions }), [text, versions]);
+  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords }), [text, versions, media, mediaChoices, formattedWords]);
   const networks = chosenNetworks(pressed);
   /**
    * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
@@ -211,8 +234,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
   const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
-  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed));
-  const pane = wholePane({ text, versions, posts });
+  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
+  const pane = wholePane({ text, versions, posts, media, mediaChoices });
   // Nothing connected where one can be: the button connects one (`canConnect`); a local build keeps the test network.
   const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn });
   const addable = addToPostOffer(posts, pressed).filter((account): account is SocialAccount => 'avatarUrl' in account);
@@ -232,13 +255,33 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The Undo of "Use the shared words again" acts on this draft's saver: it goes when the draft closes. */
   const sharedAgainToast = useId();
   useEffect(() => () => void toast.dismiss(sharedAgainToast), [sharedAgainToast, saver]);
-  const tabs = wordsTabs(networks, words);
+  // A tab per network with its own words, and per network that needs something about its images.
+  const tabs = tabsWithImages(wordsTabs(networks, words), networks, words) as WordsTab[];
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
+  // The tab line scrolls sideways on a phone: the chosen tab is brought into view, never left cut at the edge.
+  const tabLineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const line = tabLineRef.current;
+    const chosen = line?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!line || !chosen) return;
+    // Only the line moves, never the page: the tab's edges are kept inside the line's own width.
+    const box = line.getBoundingClientRect();
+    const edges = chosen.getBoundingClientRect();
+    if (edges.left < box.left) line.scrollLeft -= box.left - edges.left;
+    else if (edges.right > box.right) line.scrollLeft += edges.right - box.right;
+  }, [activeTab]);
+  /** The open tab is a network's that posts the shared words: they are shown there, and changed in "Shared words". */
+  const sharedInTab = activeTab !== 'shared' && typeof versions[activeTab] !== 'string';
   // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
   const alone: SocialNetwork | null = activeTab !== 'shared' ? activeTab : networks.length === 1 ? networks[0]! : null;
   const aloneCount = alone ? RULES[alone].text.count : null;
   const linksOfWords = typeof aloneCount === 'function' ? aloneCount.links : undefined;
+  // Bold and Italic where every network these words go to shows them; the marks shown where they are read (lib/rich-words.ts).
+  const offersMarks = !sharedInTab && marksOffered(activeTab, networks, versions);
+  const showsMarks = marksShown(activeTab, networks, versions, formattedWords);
+  const [cursorMarks, setCursorMarks] = useState({ bold: false, italic: false });
+  const strays = activeTab === 'shared' ? strayMarks(networks, { text, versions, formattedWords }) : [];
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
@@ -286,7 +329,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         else next.set(account.id, before);
       }
     }
-    const said = [...fresh, ...back].join(' ');
+    // Two accounts on one network left out for the same reason share one sentence: said once.
+    const said = [...new Set([...fresh, ...back])].join(' ');
     if (!said) {
       checkSaid.current = next;
       return;
@@ -411,7 +455,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const dateField = useRef<HTMLButtonElement>(null);
   const focusMain = useCallback(() => (mainButtonRef.current ?? dateField.current ?? titleField.current)?.focus(), []);
   // A refusal about the words is about the words as they were: new typing clears it.
-  useEffect(() => setActionProblem(null), [text, versions]);
+  useEffect(() => setActionProblem(null), [text, versions, media, mediaChoices]);
 
   // "Add to this post" at the post's own time, or now (lib/schedule-actions.ts `addToPostWhen`).
   /** What the message after Schedule or Post now offers: "Write another", in Write or in the Calendar's panel. */
@@ -484,6 +528,34 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   }, [settledKind, pressedHere, zone.shown]);
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
+  // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
+  const images = useComposerImages(saver, owner, online, social.videos);
+  /** True where this copy of Builtiz stores images; without storage the composer is text only, and nothing says so. */
+  const imagesOnHere = social.images;
+  const [openImage, setOpenImage] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const editorHandle = useRef<EditorHandle | null>(null);
+  const pickFiles = useCallback(() => fileInput.current?.click(), []);
+  /** Before Schedule, once: the images going out with no description, and the first of them. */
+  const undescribed = useMemo(() => {
+    const going = chosenNetworks(pressed);
+    const line = undescribedLine(going, words);
+    const ids = new Set(going.flatMap((network) => imagesOn(network, words).map((image) => image.id)));
+    const first = media.find((image) => ids.has(image.id) && image.description.trim() === '');
+    return line && first ? { line, first: first.id } : null;
+  }, [media, pressed, words]);
+  /** Files held over the words: how many, for "Drop to add 3 images". Null while none are. */
+  const [dropping, setDropping] = useState<number | null>(null);
+  const onEmoji = useCallback(
+    (emoji: string) => {
+      if (editorHandle.current) return editorHandle.current.insert(emoji);
+      // The editor's code has not arrived: the plain text box holds the words.
+      const box = earlyBox.current;
+      const now = saver.snapshot().text;
+      saver.change({ text: withEmoji(now, emoji, box?.selectionStart ?? now.length, box?.selectionEnd ?? now.length).text });
+    },
+    [saver],
+  );
   // "Change the time" opens the fields, but the post still waits at its time: the header keeps saying so.
   const headerSettled = retiming ? settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming: false, posts, madeHere, now: Date.now() }) : settled;
   const headerNow = headerState({
@@ -540,6 +612,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
    * this pane did not name: the social accounts are read again, and when they are not what the chips showed, nothing
    * is sent and the chips show what is true. Answers a sentence when nothing was sent.
    */
+  /** TikTok's choices, written as the tab changes them (one function, so the tab's own effect runs only on a change). */
+  const changeTikTok = useCallback((next: NonNullable<NetworkDetails['tiktok']>) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, tiktok: next } }), [saver]);
+
   const press = useCallback(
     async (at: number | 'now', only: TargetAccount | null = null): Promise<string | null> => {
       const now = at === 'now';
@@ -560,7 +635,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown });
+      // TikTok's declaration is said in the check before Schedule: only that press agrees to it for TikTok.
+      const tiktok = current.some((account) => account.network === 'tiktok');
+      if (tiktok && only) return TIKTOK_FROM_CHECK;
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, ...(tiktok ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -759,8 +837,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (copying) return;
     setActionProblem(null);
     setCopying(true);
-    const { title: words_, text: newer, versions: own } = saver.snapshot();
-    const id = await copyToNewDraft({ title: words_, text: newer, versions: own }, owner);
+    const { title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices, networkDetails: details } = saver.snapshot();
+    const id = await copyToNewDraft({ title: words_, text: newer, versions: own, media: pictures, mediaChoices: choices, networkDetails: details }, owner);
     setCopying(false);
     if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
     // Over the Calendar the copy opens in the same panel.
@@ -778,11 +856,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [activeTab, saver],
   );
 
+  /** Bold or Italic was used in the open words: they are formatted from now on (its first press sets it). */
+  const onUseMarks = useCallback(() => {
+    const snap = saver.snapshot();
+    if (!snap.formattedWords.includes(activeTab)) saver.change({ formattedWords: [...snap.formattedWords, activeTab] });
+  }, [activeTab, saver]);
+  const editorMarks = useMemo<EditorMarks>(() => ({ offered: offersMarks, shown: showsMarks, onUse: onUseMarks, onCursor: setCursorMarks }), [offersMarks, showsMarks, onUseMarks]);
+  const onMark = useCallback(
+    (kind: 'bold' | 'italic') => {
+      if (!editorHandle.current) return;
+      onUseMarks();
+      editorHandle.current.toggle(kind);
+    },
+    [onUseMarks],
+  );
+  const chosenToSearch = useMemo(() => nameAccounts(activeTab, pressed, versions), [activeTab, pressed, versions]);
+  const editorSuggestions = useMemo<EditorSuggestions>(() => ({ nameAccounts: chosenToSearch, searchNames, readTags }), [chosenToSearch]);
+  const markedFor = useMemo(() => mentionNetworks(activeTab, networks, versions), [activeTab, networks, versions]);
+
   /** "Write a Bluesky version": a copy of the shared words, the network's own from now on, opened in its tab. */
   const onWriteVersion = useCallback(
     (network: SocialNetwork) => {
       const snap = saver.snapshot();
-      saver.change({ versions: writeVersion(network, snap) });
+      // Formatted shared words stay formatted in the copy: its marks mean the same there.
+      saver.change({ versions: writeVersion(network, snap), ...(snap.formattedWords.includes('shared') ? { formattedWords: [...snap.formattedWords, network] } : {}) });
       focusWords.current = true;
       setTab(network);
     },
@@ -794,6 +891,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (network: SocialNetwork) => {
       const { versions: rest, removed } = withoutVersion(network, saver.snapshot().versions);
       if (removed === null) return;
+      // Undo puts the words back as they were, Bold and Italic included.
+      const wasFormatted = (saver.snapshot().formattedWords ?? []).includes(network);
       saver.change({ versions: rest });
       focusWords.current = true;
       setTab('shared');
@@ -803,7 +902,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         id: sharedAgainToast,
         duration: UNDO_SECONDS * 1000,
         undo: () => {
-          saver.change({ versions: withVersion(network, saver.snapshot().versions, removed) });
+          const now = saver.snapshot();
+          saver.change({ versions: withVersion(network, now.versions, removed), ...(wasFormatted ? { formattedWords: [...(now.formattedWords ?? []), network] } : {}) });
           focusWords.current = true;
           setTab(network);
         },
@@ -828,10 +928,21 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (fix: Fix, network: SocialNetwork) => {
       if (fix === 'write') return onWriteVersion(network);
       if (fix === 'shared') return onUseShared(network);
+      if (fix === 'no_images') return images.withoutImages(network);
+      if (fix === 'no_video') return images.withoutVideos(network);
+      if (fix === 'shorten') {
+        // The image whose description is too long for this network, else its first.
+        const going = imagesOn(network, saver.snapshot());
+        const max = RULES[network].images?.descriptionMax;
+        const long = going.find((image) => typeof max === 'number' && image.description.length > max) ?? going[0];
+        if (long) setOpenImage(long.id);
+        return;
+      }
+      if (fix === 'choose') return setTab(network);
       focusWords.current = true;
       setTab(network);
     },
-    [onUseShared, onWriteVersion],
+    [images, onUseShared, onWriteVersion, saver],
   );
 
   const railActions: RailActions = {
@@ -1035,8 +1146,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The previews: each pressed account, with the words its network posts (once posted, the words that went).
   const previews: PreviewItem[] = pressed.map((account) => {
     const own = posts.find((post) => post.socialAccount?.id === account.id);
-    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words) };
+    const formatted = !pane.editable && own ? own.formatted === true : formattedWords.includes(typeof versions[account.network] === 'string' ? account.network : 'shared');
+    const videoTitle = account.network === 'youtube' ? networkDetails.youtube?.videoTitle : undefined;
+    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words), formatted, ...(videoTitle ? { videoTitle } : {}) };
   });
+  /** The images each previewed network posts (once posted, the ones that went). With images a network shows no link card. */
+  const previewImages = (network: PostNetwork) => {
+    const own = posts.find((post) => post.network === network);
+    return !pane.editable && own?.media ? own.media : imagesOn(network, words);
+  };
   // Accounts shown that need reconnecting: the post waits on hold for them, and the form opens over this post.
   const waiting = pressed.filter((account) => account.state === 'needs_reconnecting' && !posts.some((post) => post.socialAccount?.id === account.id && isLive(post)));
   // The line under the date and time: where it appears when the button cannot name it (the test network).
@@ -1049,7 +1167,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** Words for a network: the tab line shows with two or more connected networks, or once one has its own words. */
   const showTabs = pane.editable && (rail.length > 1 || tabs.length > 1);
   /** The chosen networks that post the shared words: each can get its own. */
-  const sharing = networks.filter((network) => !tabs.includes(network));
+  const sharing = networks.filter((network) => typeof versions[network] !== 'string');
   const connectLink = social.turnedOn ? (
     <Link
       href={connectLinkOf(social.offered).href}
@@ -1086,7 +1204,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     const out = rail.find((one) => one.network === network)?.problem?.accounts ?? [];
     const mine = pressed.filter((account) => account.network === network);
     const goes = mine.filter((account) => !out.includes(account.id));
-    return limitsOf(goes.length > 0 ? goes : mine)[network];
+    return limitsOf(goes.length > 0 ? goes : mine, { media, mediaChoices })[network];
   };
   const previewPane = (
     <PostPreviews
@@ -1097,9 +1215,73 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
-      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />}
+      extra={(network) =>
+        previewImages(network).length > 0 ? (
+          <PreviewImages images={previewImages(network)} fit={RULES[network].images?.fit?.ratio} />
+        ) : (
+          <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />
+        )
+      }
     />
   );
+
+  // The images under the words (lib/draft-images.ts): shown where this copy of Builtiz stores images, or the draft has some.
+  const shownMedia = !pane.editable && posts[0]?.media ? posts[0].media : media;
+  const stripNetwork = activeTab === 'shared' ? null : activeTab;
+  const strip =
+    imagesOnHere || shownMedia.length > 0 ? (
+      <MediaStrip
+        media={shownMedia}
+        uploads={pane.editable ? images.uploads : []}
+        editable={pane.editable}
+        phone={phone}
+        network={pane.editable ? stripNetwork : null}
+        going={stripNetwork ? new Set(imagesOn(stripNetwork, words).map((image) => image.id)) : undefined}
+        canTick={stripNetwork ? canTickMore(stripNetwork, words) : false}
+        room={images.room}
+        videos={social.videos}
+        onAdd={pickFiles}
+        onOpen={setOpenImage}
+        onRemove={images.remove}
+        onMove={images.move}
+        onTick={(id, on) => stripNetwork && images.tick(stripNetwork, id, on)}
+        onRetry={images.retry}
+        onDismiss={images.dismiss}
+        say={images.say}
+      />
+    ) : null;
+  /** What a network's tab says about its images, under its strip. */
+  const stripNote =
+    pane.editable && stripNetwork && media.length > 0 ? (
+      mediaChoices[stripNetwork]?.mode === 'none' ? (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>{`${RULES[stripNetwork].name} posts the words without images.`}</span>
+          <QuietLink onClick={() => images.firstImages(stripNetwork)}>Put the images back</QuietLink>
+        </p>
+      ) : RULES[stripNetwork].images ? (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>{`${RULES[stripNetwork].name} takes ${RULES[stripNetwork].images.max} images. The ticked ones post there.`}</span>
+          {mediaChoices[stripNetwork] ? <QuietLink onClick={() => images.firstImages(stripNetwork)}>{`Post the first ${Math.min(RULES[stripNetwork].images.max, media.length)} again`}</QuietLink> : null}
+        </p>
+      ) : null
+    ) : null;
+  /** Files can be added: this copy stores images, the post can change, and the shared words are open. */
+  const takesFiles = imagesOnHere && pane.editable;
+  const toolsLine =
+    pane.editable && !sharedInTab ? (
+      <ToolsLine
+        phone={phone}
+        owner={owner}
+        canAdd={imagesOnHere && activeTab === 'shared'}
+        videos={social.videos}
+        full={imagesOnHere && activeTab === 'shared' ? fullWords(media.length, DRAFT_IMAGES_MAX) : null}
+        onAdd={pickFiles}
+        onEmoji={onEmoji}
+        onEmojiClosed={() => editorHandle.current?.focus()}
+        marks={offersMarks ? cursorMarks : null}
+        onMark={onMark}
+      />
+    ) : null;
 
   /** The words of the open tab (or the post's own, once they cannot change). */
   const wordsField = (
@@ -1107,7 +1289,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       <span id={textId} className="sr-only">
         {activeTab === 'shared' ? 'Text' : `${RULES[activeTab].name} text`}
       </span>
-      {!pane.editable ? (
+      {sharedInTab ? (
+        // A network's tab without words of its own: the shared words, shown. They change in "Shared words".
+        <p className="min-h-24 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">
+          {text.trim() === '' ? <span className="text-muted-foreground">The shared words are empty.</span> : text}
+        </p>
+      ) : !pane.editable ? (
         // The post's own words: what went, or was meant to go. They cannot be changed here any more.
         <p className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">
           {markedParts(pane.text).map((part, index) =>
@@ -1136,12 +1323,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
-            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed))}
+            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed, { media, mediaChoices }))}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}
             autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
             linksOf={linksOfWords}
+            handle={editorHandle}
+            mentionNetworks={markedFor}
+            marks={editorMarks}
+            suggestions={editorSuggestions}
           />
           </div>
         </Suspense>
@@ -1198,13 +1389,40 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {spends}
         </p>
       ) : null}
+      {/* Formatted shared words going to a network that shows the marks as typed: said per network, with its fix. */}
+      {strays.map((network) => (
+        <p key={network} className="text-muted-foreground">
+          {strayMarksWords(network)}
+          {' · '}
+          <QuietLink
+            onClick={() => {
+              saver.change({ versions: { ...saver.snapshot().versions, [network]: withoutMarks(text) } });
+              focusWords.current = true;
+              setTab(network);
+            }}
+          >
+            {withoutMarksLabel(network)}
+          </QuietLink>
+        </p>
+      ))}
+      {/* A network that takes fewer images posts the first ones: said once, with the way to choose others. */}
+      {activeTab === 'shared'
+        ? postsFirst(networks, words).map((one) => (
+            <p key={one.network} className="text-muted-foreground" data-posts-first>
+              {one.words}
+              {' · '}
+              <QuietLink onClick={() => setTab(one.network)}>Choose</QuietLink>
+            </p>
+          ))
+        : null}
+      {media.length > 0 && networks.some((network) => imagesOn(network, words).length > 0 && cardLink(network, wordsFor(network, words), cardLimit(network)) !== null) ? <p className="text-muted-foreground">{NO_LINK_PREVIEW}</p> : null}
     </div>
   ) : null;
 
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
     <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
-      <TabsList aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
@@ -1219,6 +1437,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   <NetworkIcon network={name} className="size-4" />
                   {RULES[name].name}
                   {mine && mine.over > 0 ? <span className="text-xs font-normal text-not-posted-foreground">{`${mine.over.toLocaleString('en-US')} over`}</span> : null}
+                  {/* A network whose own choices still stop the post: a dot, and its name says so to a screen reader. */}
+                  {pane.editable && detailsMissing(name, networkDetails, tiktokIds) ? (
+                    <span data-tab-missing className="size-1.5 rounded-full bg-not-posted-foreground">
+                      <span className="sr-only">{`, ${RULES[name].name}'s choices need a look`}</span>
+                    </span>
+                  ) : null}
                 </>
               )}
             </TabsTrigger>
@@ -1472,7 +1696,44 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           if (main && main.getAttribute('aria-disabled') !== 'true') main.click();
         }}
       >
-        <div id={wordsPaneId} className="@container/words flex min-w-0 flex-1 flex-col px-4 pt-4 sm:px-8 sm:pt-6 md:min-h-0 md:overflow-y-auto @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12">
+        <div
+          id={wordsPaneId}
+          className={`@container/words relative flex min-w-0 flex-1 flex-col px-4 pt-4 sm:px-8 sm:pt-6 md:min-h-0 md:overflow-y-auto @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12 ${dropping !== null ? 'outline-2 -outline-offset-4 outline-foreground outline-dashed' : ''}`}
+          // Files dropped on the words, or an image pasted into them, go to the strip: never into the text.
+          onDragEnter={(event) => {
+            if (!takesFiles || !event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            setDropping(event.dataTransfer.items.length);
+          }}
+          onDragOver={(event) => {
+            if (!takesFiles || !event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(null);
+          }}
+          onDropCapture={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            // Never the browser's own answer to a dropped file (it would open it in place of Builtiz).
+            event.preventDefault();
+            event.stopPropagation();
+            setDropping(null);
+            if (takesFiles) images.add(Array.from(event.dataTransfer.files));
+          }}
+          onPasteCapture={(event) => {
+            const files = Array.from(event.clipboardData.files).filter((file) => isImageFile(file, social.videos));
+            if (!takesFiles || files.length === 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            images.add(files);
+          }}
+        >
+          {dropping !== null ? (
+            <p aria-hidden="true" className="pointer-events-none sticky top-2 z-10 mx-auto -mb-7 w-fit rounded-full bg-foreground px-3 py-1 text-xs font-medium text-card">
+              {dropWords(dropping, social.videos)}
+            </p>
+          ) : null}
           {/* One comfortable column of writing (680 px, decided 25 Nov), whatever the window: lines stay readable
               on a wide screen, and the count sits right under the words. */}
           <div className="mx-auto flex w-full max-w-column flex-1 flex-col">
@@ -1604,21 +1865,68 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className="mt-4 flex flex-col gap-0">
               {tabLine}
               {activeTab !== 'shared' ? (
+                sharedInTab ? (
+                  <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <span>Uses the shared words</span>
+                    <QuietLink onClick={() => onWriteVersion(activeTab)}>{writeVersionLabel(activeTab)}</QuietLink>
+                  </p>
+                ) : (
                 <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span>{`${RULES[activeTab].name} posts these words, not the shared words.`}</span>
                   <QuietLink onClick={() => onUseShared(activeTab)}>Use the shared words again</QuietLink>
                 </p>
+                )
               ) : null}
               <TabsContent value={activeTab} forceMount className="mt-5">
                 {wordsField}
+                {strip}
+                {stripNote}
+                {activeTab === 'youtube' ? (
+                  <YoutubeFields
+                    details={networkDetails.youtube ?? {}}
+                    video={imagesOn('youtube', { media, mediaChoices }).find((one) => one.kind === 'video')}
+                    onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
+                  />
+                ) : null}
+                {activeTab === 'tiktok' ? (
+                  <TikTokFields
+                    details={networkDetails.tiktok ?? {}}
+                    accountIds={tiktokIds}
+                    owner={owner}
+                    privateOnly={social.privateOnly.includes('tiktok')}
+                    waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}
+                    onChange={changeTikTok}
+                  />
+                ) : null}
               </TabsContent>
             </Tabs>
           ) : (
             <div className="mt-5">
               <span className="sr-only">Words</span>
               {wordsField}
+              {strip}
             </div>
           )}
+          {toolsLine}
+          {/* The strip's one polite voice: an upload starting and ending, a move, a remove. */}
+          <span role="status" className="sr-only" data-strip-said>
+            {images.said}
+          </span>
+          {imagesOnHere && pane.editable ? (
+            <input
+              ref={fileInput}
+              type="file"
+              accept={`image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,.heic,.heif,.avif${social.videos ? ',video/mp4,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm' : ''}`}
+              multiple
+              hidden
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(event) => {
+                images.add(Array.from(event.target.files ?? []));
+                event.target.value = '';
+              }}
+            />
+          ) : null}
           {limitRow}
           {/* The room under the count is the words' too: a press there puts the cursor in them, at the end. */}
           <div
@@ -1697,6 +2005,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         <ScheduleBar
           key={firstWaiting ? `${firstWaiting.id} ${firstWaiting.publishAt}` : 'new'}
           placeWords={placeWords}
+          full={full}
+          checkedAt={checksAt}
+          chosenAccounts={targets.chosen}
+          fullOnX={targets.chosen.length > 0 && targets.chosen.every((id) => accounts.find((account) => account.id === id)?.network === 'x')}
           zone={zone.shown}
           askedAt={askedAt}
           post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}
@@ -1749,6 +2061,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       <CheckDialog
         open={check !== null}
         plan={checkPlan(plan.targets, rail)}
+        tiktok={tiktokIds.length > 0 ? checkLine(networkDetails.tiktok ?? {}) : null}
         at={check?.at ?? 'now'}
         zone={zone.shown}
         busy={scheduling}
@@ -1763,6 +2076,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           setCheck(null);
           seeFixes();
         }}
+        images={
+          undescribed
+            ? {
+                line: undescribed.line,
+                onAdd: () => {
+                  setCheck(null);
+                  checkOpener.current = null;
+                  setTab('shared');
+                  setOpenImage(undescribed.first);
+                },
+              }
+            : null
+        }
+      />
+      <ImageSheet
+        media={shownMedia}
+        openId={openImage}
+        editable={pane.editable}
+        phone={phone}
+        limit={openImage ? descriptionLimit(networks, words, openImage) : null}
+        onOpen={setOpenImage}
+        onClose={() => setOpenImage(null)}
+        onDescribe={images.describe}
+        onMove={images.move}
       />
       {/* The phone layout's sheets from the foot, over the composer: where the post goes, and how it looks. */}
       <Sheet open={sheet === 'rail'} onOpenChange={(open) => setSheet(open ? 'rail' : null)}>

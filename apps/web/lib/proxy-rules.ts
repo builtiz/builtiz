@@ -48,7 +48,23 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all' };
+  | {
+      kind: 'forward';
+      path: string;
+      hasBody: boolean;
+      search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
+      /**
+       * The answers that are not JSON, each a stored file (`isStoredImage`): an image or video for its owner's screen
+       * (`image`), or a post's image for the network fetching it while the post is sent (`post-image`), which nobody keeps.
+       */
+      answers?: 'image' | 'post-image';
+    };
+
+/** The types Builtiz stores a file as (the worker converts every upload to one). Nothing else is passed back as a file: never SVG or a page. */
+const STORED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'video/mp4']);
+export function isStoredImage(contentType: string | null): boolean {
+  return contentType !== null && STORED_IMAGE_TYPES.has(contentType.trim().toLowerCase());
+}
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
@@ -63,6 +79,7 @@ export const SEARCH_NAMES = {
   'link-preview': ['url'],
   // The permission screen: the assistant's signed request to connect, as one value.
   'assistant-request': ['request'],
+  'assistant-code': ['userCode'],
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
@@ -75,6 +92,9 @@ const draftNotFound = (method: string): Plan => ({
   status: 404,
   message: method === 'GET' || method === 'HEAD' ? "Builtiz couldn't find this draft. It may have been deleted." : "Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.",
 });
+/** The API's own sentence for any miss at a post's image address (media/post-images.controller.ts). */
+const POST_IMAGE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: 'There is no image at this address.' };
+const MEDIA_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this image. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const ASSISTANT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this AI assistant. It may already be disconnected." };
 const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
@@ -89,7 +109,7 @@ const SIGN_IN_PAGE_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network
 /** What a draft can be asked to do, and the one method each takes. All have a body. */
 const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
-const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle']);
+const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle', 'post-as-planned']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
 const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP };
 const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads only JSON here, so nothing was changed. Send the body as a JSON object.' };
@@ -119,6 +139,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
   // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
   if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
+  // The editor's lists: people found for the letters after @, and the person's own tags (docs/architecture.md, "Names and tags").
+  if (area === 'name-suggestions' && rest.length === 0) return method === 'POST' ? { kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' } : NOT_FOUND;
+  if (area === 'tags' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/tags', hasBody: false, search: 'none' } : NOT_FOUND;
   if (area === 'drafts' && rest.length === 1 && rest[0] === 'schedule-many') {
     return method === 'POST' ? { kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' } : draftNotFound(method);
   }
@@ -147,6 +170,26 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
     return draftNotFound(method);
   }
+  // Images: the browser asks where to send a file, sends it straight to storage, then says it is done. The file
+  // itself comes back only to its signed-in owner.
+  if (area === 'media') {
+    const [id, action, ...more] = rest;
+    if (more.length > 0) return MEDIA_NOT_FOUND;
+    if (id === undefined) return method === 'POST' ? { kind: 'forward', path: '/api/media', hasBody: true, search: 'none' } : MEDIA_NOT_FOUND;
+    if (!UUID.test(id)) return MEDIA_NOT_FOUND;
+    if (action === undefined) return method === 'GET' || method === 'DELETE' ? { kind: 'forward', path: `/api/media/${id}`, hasBody: false, search: 'none' } : MEDIA_NOT_FOUND;
+    if (action === 'done' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/done`, hasBody: true, search: 'none' };
+    if (action === 'file' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/file`, hasBody: false, search: 'none', answers: 'image' };
+    return MEDIA_NOT_FOUND;
+  }
+  // A post's image, for the network that fetches it while the post is sent (Threads): no sign-in, the mark in the
+  // address allows it (the API's media/post-images.ts). Read only, so a HEAD is answered too.
+  if (area === 'post-images') {
+    const [postId, mediaId, mark, ...more] = rest;
+    if (more.length > 0 || !postId || !mediaId || !mark || !UUID.test(postId) || !UUID.test(mediaId) || !/^[A-Za-z0-9_-]{43}$/.test(mark)) return POST_IMAGE_NOT_FOUND;
+    if (method !== 'GET' && method !== 'HEAD') return POST_IMAGE_NOT_FOUND;
+    return { kind: 'forward', path: `/api/post-images/${postId.toLowerCase()}/${mediaId.toLowerCase()}/${mark}`, hasBody: false, search: 'none', answers: 'post-image' };
+  }
   if (area === 'posts') {
     const [id, action, ...more] = rest;
     // How many posts each list holds: one light read, with no part of the address passed on.
@@ -172,6 +215,8 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     }
     // The list: one read, with no part of the address passed on.
     if (first === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    // A picture that did not load here: read again from its network.
+    if (first === 'picture') return method === 'POST' && action === undefined ? { kind: 'forward', path: '/api/social-accounts/picture', hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     // A network's own sign-in page: Connect starts there (a call of this app's pages), and the network sends the
     // browser back to the return, a page load from that network's site. The return changes nothing without the
     // one-time start this person made, so it is passed on as a load from another site, like the sign-in's own.
@@ -190,11 +235,19 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (action === undefined) return method === 'DELETE' ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     if (action === 'test-network-posts' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts`, hasBody: true, search: 'none' };
     // The name the person gives a channel the network does not name (Discord).
+    if (action === 'choices' && method === 'GET') return { kind: 'forward', path: `/api/social-accounts/${first}/choices`, hasBody: false, search: 'none' };
     if (action === 'name' && method === 'PUT') return { kind: 'forward', path: `/api/social-accounts/${first}/name`, hasBody: true, search: 'none' };
     return SOCIAL_ACCOUNT_NOT_FOUND;
   }
   if (area === 'assistants') {
     const [id, ...more] = rest;
+    // A terminal's code (`builtiz login`): what it is, then Allow, or Not now.
+    if (id === 'code') {
+      if (more.length === 0 && method === 'GET') return { kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' };
+      if (more.length === 0 && method === 'POST') return { kind: 'forward', path: '/api/assistants/code', hasBody: true, search: 'none' };
+      if (more.length === 1 && more[0] === 'deny' && method === 'POST') return { kind: 'forward', path: '/api/assistants/code/deny', hasBody: true, search: 'none' };
+      return ASSISTANT_NOT_FOUND;
+    }
     if (more.length > 0) return ASSISTANT_NOT_FOUND;
     // Settings > AI assistants: the list, then one assistant by its id (what it may do, or Disconnect).
     if (id === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' } : ASSISTANT_NOT_FOUND;
@@ -269,7 +322,7 @@ export function planCall(call: Call): Plan {
   if (plan.kind === 'refuse') return plan;
   // A page on another site may not use this proxy. A browser names the calling site in `origin`.
   if (call.origin && call.origin !== call.ownOrigin && call.origin.replace(/^https?:\/\//, '') !== call.host) return OTHER_SITE;
-  if (call.method !== 'GET') {
+  if (call.method !== 'GET' && call.method !== 'HEAD') {
     // A call that changes something must come from this app's own pages: the browser must not call it
     // cross-site, and the page must add the header that a form on another site cannot.
     if (call.fetchSite === 'cross-site') return OTHER_SITE;
@@ -314,6 +367,20 @@ export function clientAddress(forwardedFor: string | null, trustedHops: number):
   const listed = (forwardedFor ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
   const seen = listed[listed.length - trustedHops];
   return seen && /^[0-9a-fA-F.:]{3,45}$/.test(seen) ? seen : undefined;
+}
+
+/**
+ * Whether to say so in the log when the web app starts (instrumentation.ts). With `PROXY_SECRET` set the API is reached
+ * only through this proxy, so the only caller address it ever gets is the one passed on here. With `TRUSTED_PROXY_HOPS`
+ * at 0, unset or not a whole number, none is passed on, and the API counts every sign-in guess against the web app's
+ * own address: one shared allowance, so a few wrong guesses by anyone lock everyone out for a while (audit, 13 Dec).
+ * A warning and not a refusal to start: a copy with nothing in front of the web app has no address it can believe,
+ * and still works.
+ */
+export function callersCountedTogether(env: { PROXY_SECRET?: string | undefined; TRUSTED_PROXY_HOPS?: string | undefined }): boolean {
+  if (!env.PROXY_SECRET) return false;
+  const hops = Number(env.TRUSTED_PROXY_HOPS ?? 0);
+  return !(Number.isInteger(hops) && hops >= 1);
 }
 
 /** Only JSON answers are passed back to the browser, so nothing the API or its libraries answer can run as a page on this site. */
@@ -364,7 +431,8 @@ const DESCRIPTIONS = new Set([
   // The public keys that sign assistants' tokens.
   '/api/auth/jwks',
 ]);
-const OAUTH_SERVER_CALLS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']);
+// A terminal asks for its code at `device/code` (`builtiz login`) and collects its key at the token address.
+const OAUTH_SERVER_CALLS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke', '/api/auth/device/code']);
 
 const READ_ONLY = (path: string): AssistantPlan => ({ kind: 'refuse', status: 405, message: `This address takes only ${path === '/mcp' ? 'POST' : 'GET'}. Nothing was changed.` });
 
@@ -429,4 +497,24 @@ export function authorizeAgain(search: string): string | null {
 export function notReachedLine(error: unknown): string {
   const late = error instanceof DOMException && error.name === 'TimeoutError';
   return late ? 'Builtiz did not answer in time. Try again in 1 minute.' : 'Builtiz is not answering right now. Try again in 1 minute.';
+}
+
+/**
+ * The most of a stored file one answer carries: inside the host's 4.5 MB for a function's answer, and well inside
+ * its 60 seconds.
+ */
+export const RANGE_MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * The range passed on for a stored file, or null for none. A player asks for `bytes=0-` and reads on as it plays;
+ * answered whole, a long video would be cut at the host's time limit. So an open or large range is cut to
+ * `RANGE_MAX_BYTES`, and the player asks for the next part itself (a 206 says where this one ends). A range from
+ * the end (`bytes=-500`) and anything else that is not one plain range is not passed on.
+ */
+export function cappedRange(range: string | null): string | null {
+  const asked = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
+  if (!asked) return null;
+  const start = Number(asked[1]);
+  const last = start + RANGE_MAX_BYTES - 1;
+  const end = asked[2] ? Math.min(Number(asked[2]), last) : last;
+  return end < start ? null : `bytes=${start}-${end}`;
 }

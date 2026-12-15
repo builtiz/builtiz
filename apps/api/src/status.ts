@@ -14,6 +14,8 @@ export interface Snapshot {
   workerFirstAge: number | null;
   sweepAge: number | null;
   oldestDueLate: number | null;
+  /** Posts past their time that wait for a later moment: one the sweeper gave a late post, or a back-off. They are not in `oldestDueLate`. */
+  waitingLate?: number;
   publishing: number;
   unconfirmed: number;
   /** Networks where Builtiz's own account cannot post for now (`held_networks`), and how many posts wait there. */
@@ -26,7 +28,7 @@ export interface Status {
   problems: string[];
   postingService: { lastReportedSecondsAgo: number | null };
   cleanUp: { lastRanSecondsAgo: number | null };
-  posts: { oldestWaitingSecondsLate: number; postingNow: number; checking: number };
+  posts: { oldestWaitingSecondsLate: number; waitingForALaterTry: number; postingNow: number; checking: number };
   /** Networks where Builtiz's own account cannot post for now, by name. */
   heldNetworks: string[];
 }
@@ -41,6 +43,7 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select extract(epoch from now() - min(greatest(publish_at, coalesce(not_before, publish_at))))::float8
          from posts
          where status = 'scheduled' and publish_at <= now() and (not_before is null or not_before <= now())) as oldest_due_late,
+      (select count(*)::int from posts where status = 'scheduled' and publish_at <= now() - make_interval(secs => ${POST_LATE_SECONDS}) and not_before > now()) as waiting_late,
       (select count(*)::int from posts where status = 'publishing') as publishing,
       (select count(*)::int from posts where status = 'unconfirmed') as unconfirmed,
       (select coalesce(json_agg(json_build_object('network', h.network, 'waiting',
@@ -52,6 +55,7 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
     workerFirstAge: row.worker_first_age ?? null,
     sweepAge: row.sweep_age ?? null,
     oldestDueLate: row.oldest_due_late ?? null,
+    waitingLate: row.waiting_late ?? 0,
     publishing: row.publishing ?? 0,
     unconfirmed: row.unconfirmed ?? 0,
     held: typeof row.held === 'string' ? (JSON.parse(row.held) as Snapshot['held']) : (row.held ?? []),
@@ -84,14 +88,14 @@ export function judge(s: Snapshot): Status {
   for (const { network, waiting } of s.held) {
     const name = isNetwork(network) ? RULES[network].name : network;
     const posts = waiting === 1 ? '1 post waits' : `${waiting} posts wait`;
-    problems.push(`Builtiz's own ${name} account cannot post right now, so posts to ${name} wait (${posts}). Check its credit and limits at ${name}.`);
+    problems.push(`Builtiz's own ${name} account or app cannot post right now, so posts to ${name} wait (${posts}). Check its credit, limits and settings at ${name}.`);
   }
   return {
     status: problems.length ? 'failing' : 'ok',
     problems,
     postingService: { lastReportedSecondsAgo: whole(s.workerAge) },
     cleanUp: { lastRanSecondsAgo: whole(s.sweepAge) },
-    posts: { oldestWaitingSecondsLate: whole(s.oldestDueLate) ?? 0, postingNow: s.publishing, checking: s.unconfirmed },
+    posts: { oldestWaitingSecondsLate: whole(s.oldestDueLate) ?? 0, waitingForALaterTry: s.waitingLate ?? 0, postingNow: s.publishing, checking: s.unconfirmed },
     heldNetworks: s.held.map(({ network }) => network),
   };
 }

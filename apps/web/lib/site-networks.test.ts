@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
 import { DISCORD_BOX } from './network-sign-in';
-import { shownAssistants } from './site-assistants';
-import { barLinks, checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
+import { checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, type NetworkPage } from './site-networks';
+import { siteMap } from './site-map';
 import { SITE_SEO } from './site-seo';
 import { SITE_PAGES } from './site-pages';
 
@@ -29,24 +29,33 @@ function runs(text: string): Set<string> {
 }
 
 describe('which network pages exist', () => {
-  it('has a page for every network that is live, and fails when one is missing', () => {
+  it('has a page for every network that is live or in review, and fails when one is missing', () => {
     for (const network of NETWORKS) {
-      if (HOSTED_NETWORKS[network] === 'live') expect(NETWORK_PAGES[network], `write a page for "${network}" in NETWORK_PAGES`).not.toBeNull();
+      if (HOSTED_NETWORKS[network] !== 'hidden') expect(NETWORK_PAGES[network], `write a page for "${network}" in NETWORK_PAGES`).not.toBeNull();
     }
   });
 
-  it('draws no page for a network that is not live', () => {
+  it('draws no page for a hidden network', () => {
     for (const network of NETWORKS) {
-      if (HOSTED_NETWORKS[network] !== 'live') expect(networkPage(network), network).toBeNull();
+      if (HOSTED_NETWORKS[network] === 'hidden') expect(networkPage(network), network).toBeNull();
     }
     expect(networkPage('threads')).toBeNull();
     expect(networkPage('nope')).toBeNull();
   });
 
-  it('draws the live networks in the site order: Bluesky, Mastodon, LinkedIn, Threads, then X', () => {
+  it('draws the live networks in the site order, then the ones in review, each marked (decision 1A, 14 Dec 2026)', () => {
     expect([...SITE_NETWORK_ORDER].sort()).toEqual([...NETWORKS].sort());
     const live = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live');
-    expect(networkPages().map((page) => page.slug)).toEqual(live);
+    const review = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'review');
+    expect(networkPages().map((page) => page.slug)).toEqual([...live, ...review]);
+    for (const page of networkPages()) expect(page.inReview, page.slug).toBe(review.includes(page.slug));
+    expect(networkPage('youtube')?.inReview).toBe(true);
+  });
+
+  it('says in its questions that a network in review cannot be connected yet', () => {
+    for (const page of networkPages().filter((one) => one.inReview)) {
+      expect(page.faq[0]!.a, page.slug).toContain(`only Builtiz's test accounts can connect ${page.name}`);
+    }
   });
 
   it('lives at /networks/{the registry id}, with a title and description for search', () => {
@@ -63,14 +72,14 @@ describe('which network pages exist', () => {
 describe('the list of networks', () => {
   it('is at /networks, first among the network addresses, with a row for every page in the site order', () => {
     expect(NETWORKS_HREF).toBe('/networks');
-    expect(networkPaths().map((one) => one.href)).toEqual(['/networks', ...networkPages().map((page) => page.href)]);
+    expect(siteMap().filter((one) => one.group === 'networks').map((one) => one.href)).toEqual(['/networks', ...networkPages().map((page) => page.href)]);
     expect(SITE_SEO).toHaveProperty(['/networks']);
     // Typed in the search fields, which import nothing: held to the live networks here.
     expect(SITE_SEO['/networks'].description).toContain(networksSentence(liveNetworkNames()));
   });
 
   it('has no address at all while there is no network page, so nothing links to a missing page', () => {
-    expect(networkPaths([])).toEqual([]);
+    expect(siteMap(new Date(), { networks: [] }).filter((one) => one.group === 'networks')).toEqual([]);
   });
 
   it('gives each row what Builtiz counts there, with the registry\'s number', () => {
@@ -104,11 +113,12 @@ describe('what a network page says', () => {
   });
 
   it('says what the app says before leaving for a network that words its permission broadly', () => {
-    for (const page of networkPages()) {
+    for (const page of networkPages().filter((one) => !one.inReview)) {
       const broad = RULES[page.slug].beforeLeaving;
       if (broad) expect(page.access, page.slug).toContain(broad);
     }
-    expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);
+    // YouTube's says Google's "unverified app" screen comes first: true only while Google reviews, so not on its page.
+    expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving && !page.inReview).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);
   });
 
   it('has 4 questions or more on every page, none asked twice', () => {
@@ -139,9 +149,10 @@ describe('what a network page says', () => {
   it('quotes the same labels on the network to remove Builtiz as the deletion page', () => {
     const deletion = readFileSync(join(web, 'app/(site)/site/data-deletion/page.tsx'), 'utf8');
     for (const page of networkPages()) {
-      const line = new RegExp(`<li>${page.name}: ([^<]*)</li>`).exec(deletion)?.[1];
+      // A line may hold a link (YouTube's, to Google's page) and run over several lines of the file.
+      const line = new RegExp(`<li>\\s*${page.name}: ([\\s\\S]*?)</li>`).exec(deletion)?.[1];
       expect(line, `the deletion page has no line for ${page.name}`).toBeTruthy();
-      for (const label of line!.match(/"[^"]+"/g) ?? []) expect(page.disconnect.network, page.slug).toContain(label);
+      for (const label of line!.replace(/<[^>]+>/g, '').match(/"[^"]+"/g) ?? []) expect(page.disconnect.network, page.slug).toContain(label);
     }
   });
 
@@ -181,58 +192,6 @@ describe('the pictures', () => {
   it('has every capture a page names imported for the page, so its size comes from the file', () => {
     const pictures = readFileSync(join(web, 'app/(site)/site/networks/[network]/pictures.ts'), 'utf8');
     for (const page of written) expect(pictures, page.capture).toContain(`'${page.capture}':`);
-  });
-});
-
-describe("the site bar's links", () => {
-  const site = [
-    { href: '/pricing', label: 'Pricing', group: 'builtiz' as const },
-    { href: '/privacy', label: 'Privacy policy', group: 'legal' as const },
-  ];
-
-  it('leads with Networks while a network page is drawn, then the Builtiz pages, never a legal page', () => {
-    expect(barLinks(networkPages(), site, [])).toEqual([
-      { href: NETWORKS_HREF, label: 'Networks' },
-      { href: '/pricing', label: 'Pricing' },
-    ]);
-  });
-
-  it('puts AI assistants second while an assistant is shown: Networks, AI assistants, Pricing (Register 10 Dec, 1)', () => {
-    expect(barLinks(networkPages(), site, [{}])).toEqual([
-      { href: NETWORKS_HREF, label: 'Networks' },
-      { href: '/assistants', label: 'AI assistants' },
-      { href: '/pricing', label: 'Pricing' },
-    ]);
-    expect(barLinks([], site, [{}])).toEqual([
-      { href: '/assistants', label: 'AI assistants' },
-      { href: '/pricing', label: 'Pricing' },
-    ]);
-  });
-
-  it('shows AI assistants from the assistants tested within 90 days: on 10 Dec 2026, not on 9 Mar 2027', () => {
-    expect(barLinks(networkPages(), site, shownAssistants(new Date('2026-12-10T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing']);
-    expect(barLinks(networkPages(), site, shownAssistants(new Date('2027-03-09T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
-  });
-
-  it('leaves Networks and AI assistants out when neither has a page, so no link leads to a missing page', () => {
-    expect(barLinks([], site, [])).toEqual([{ href: '/pricing', label: 'Pricing' }]);
-  });
-
-  it('leads with Networks today: six networks are live (9 Dec 2026)', () => {
-    expect(barLinks()[0]).toEqual({ href: NETWORKS_HREF, label: 'Networks' });
-  });
-
-  it('never repeats Networks, even if a Builtiz page were listed at its address', () => {
-    expect(barLinks(networkPages(), [{ href: NETWORKS_HREF, label: 'Networks', group: 'builtiz' }], [])).toEqual([{ href: NETWORKS_HREF, label: 'Networks' }]);
-  });
-
-  it('holds no legal page from the real list', () => {
-    const legal = new Set(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
-    expect(barLinks().filter((link) => legal.has(link.href))).toEqual([]);
-  });
-
-  it('links only to a page that has its route in the site', () => {
-    for (const link of barLinks()) expect(existsSync(join(web, 'app/(site)/site', link.href, 'page.tsx')), link.href).toBe(true);
   });
 });
 

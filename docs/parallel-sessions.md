@@ -1,6 +1,6 @@
 # Working beside other sessions
 
-As of 29 Nov 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
+As of 13 Dec 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
 - two pull requests both created migration 0010;
 - sessions stopped each other's demo servers to free a port;
 - two sessions pushed to one branch;
@@ -8,7 +8,7 @@ As of 29 Nov 2026. Several Claude sessions may work on this repo at once, each i
 
 These rules keep that from happening again.
 
-- **Start from `dev` as it is now.** Fetch it and list the open pull requests (`gh pr list`) before you design or write anything.
+- **Start from `dev` as it is now.** Fetch it and list the open pull requests and the files they change before you design or write anything: the `builtiz-start` skill does both.
 - **A coordination note when two or more pull requests are open.** It names, for each:
   - the branch;
   - the session that owns it;
@@ -24,4 +24,4 @@ These rules keep that from happening again.
 - **Migrations:** the number goes to whichever pull request merges first (`packages/db/CLAUDE.md`).
 - **Own ports and databases.** Each session picks free ports and its own test and demo databases, and writes them in its hand-over note. A review agent that runs the tests gets its own database too: one sharing yours empties tables mid-run (20 false failures in #46), so call a failure unrelated only after a clean run on a database of its own.
 - **Never stop a process you did not start.** If a port is taken, choose another. Stop your own servers by the port you gave them, never by a name pattern that matches other sessions' processes.
-- **Only the founder merges.** A session marks its pull request ready when CI is green and the reviews are quiet; the coordinator brings it to him with the merge order.
+- **Only the founder merges.** A session marks its pull request ready when CI is green and the reviews are quiet; the coordinator brings it to him with the merge order. Merges go one at a time, each on a head level with `dev`, after the last merge's after-deploy check is green (`docs/testing.md`, rules 1 and 2).

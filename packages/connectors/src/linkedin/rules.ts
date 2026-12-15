@@ -10,6 +10,15 @@ export const LINKEDIN_RULES: NetworkRules = {
   name: 'LinkedIn',
   text: { max: 3000, count: 'code-points' },
   linkPreview: 'builtiz',
+  // Read 14 Dec 2026 from LinkedIn's Images, MultiImage and Posts pages (docs/research/2026-12-14-media-and-networks/
+  // slice-2-images-gaps.md): one image or 2 to 20, JPG, GIF or PNG, under 36,152,320 pixels, a description up to
+  // 4,086 characters. The API names no file size; 5 MB is LinkedIn's own limit for its share box, used here to be
+  // safe. A GIF goes alone: nothing says one may sit beside photos. An upload is never used again: each try uploads.
+  // The description is capped at a draft's 4,000, inside LinkedIn's 4,086, so the composer never counts past what a
+  // draft keeps.
+  images: { max: 20, maxBytes: 5_000_000, descriptionMax: 4000, gif: 'alone' },
+  // LinkedIn processes each image before a post may name it: waited for, a minute at most (`waitUntilReady`).
+  publishWaitSeconds: 60,
   check: 'none',
   signIn: 'network-page',
   renewal: 'person',

@@ -2,6 +2,7 @@ import { connectors as realConnectors } from '@builtiz/connectors';
 import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
+import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -11,7 +12,7 @@ import { createNetworks } from '../src/networks/networks.js';
 import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 const DAY = 86_400_000;
 const MAYA = '17841400000000001';
@@ -45,11 +46,17 @@ async function threadsHarness(): Promise<Harness> {
     refreshes: () => stand.refreshes,
     // By the container, which is the post's key; a post with no container yet has nothing on Threads.
     records: ({ postKey }) => (postKey ? stand.postsOf(MAYA, { containerId: postKey.split(':')[0]! }) : 0),
+    // Threads fetches each image from Builtiz's address: its fetches are its uploads.
+    images: {
+      byAddress: true,
+      uploads: () => stand.fetches.filter((one) => one.status === 200).length,
+      descriptions: ({ postKey }) => stand.posts.find((one) => postKey && one.containerId === postKey.split(':')[0])?.images,
+    },
     close: () => stand.close(),
   };
 }
 
-describeConnector('Threads', threadsHarness);
+describeConnector('Threads', threadsHarness, { images: true });
 
 let handle: DbHandle;
 let queue: Queue;
@@ -182,6 +189,87 @@ describe('connecting Threads', () => {
   });
 });
 
+describe('a gate per account (THREADS_OFFERED=accounts)', () => {
+  const gated = (accounts: string) =>
+    createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret, THREADS_OFFERED: 'accounts', THREADS_ACCOUNTS: accounts });
+  /** The same person, signed in to a copy of Builtiz built from `built`. */
+  async function onCopy<T>(built: Networks, person: TestPerson, run: (person: TestPerson) => Promise<T>): Promise<T> {
+    const copy = await testApp(handle, queue, { networks: built });
+    try {
+      const agent = copy.browser();
+      expectStatus(await agent.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }), 200);
+      return await run({ ...person, agent });
+    } finally {
+      await copy.close();
+    }
+  }
+
+  it('offers Threads to the accounts listed, and to nobody else; Connect refuses the others with a sentence', async () => {
+    const listed = await api.person();
+    const other = await api.person();
+    // An id is read without its case: an address copied in capitals still names the account.
+    const built = gated(` ${listed.accountId.toUpperCase()} `);
+    expect(built.offered).not.toContain('threads');
+    await onCopy(built, listed, async (person) => {
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('threads');
+      const id = await connectThreads(person);
+      expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([expect.objectContaining({ id, network: 'threads', state: 'connected' })]);
+    });
+    await onCopy(built, other, async (person) => {
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).not.toContain('threads');
+      expect(expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('not set up');
+    });
+  });
+
+  it('an account taken off the list keeps posting and can reconnect, but cannot connect again once disconnected', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'Still going out after the list changed');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    const offList = gated(randomUUID());
+    // The worker of a copy whose list no longer names the account still posts what it scheduled.
+    expect(await publishPost({ ...deps, network: networkRouter(handle.db, offList, new FakeNetwork()) }, postId)).toBe('posted');
+    await onCopy(offList, person, async (signedIn) => {
+      expect((await signedIn.agent.get('/api/social-accounts')).body.offered).not.toContain('threads');
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      expect((await comeBack(signedIn, back)).searchParams.get('connected')).toBe(id);
+      expectStatus(await signedIn.agent.delete(`/api/social-accounts/${id}`), 200);
+      expect(expectStatus(await signedIn.agent.post('/api/social-accounts/threads/start').send({ socialAccountId: id }), 503).body.message).toContain('not set up');
+    });
+  });
+
+  it('a listed account can bring back a Threads account it disconnected', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    expectStatus(await person.agent.delete(`/api/social-accounts/${id}`), 200);
+    await onCopy(gated(person.accountId), person, async (signedIn) => {
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      expect((await comeBack(signedIn, back)).searchParams.get('connected')).toBe(id);
+    });
+  });
+
+  it('"on" offers every account, unset keeps Threads offered where its app values are set, and "off" offers none', () => {
+    const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret };
+    expect(createNetworks({ ...values, THREADS_OFFERED: 'on' }).offered).toContain('threads');
+    expect(createNetworks(values).offered).toContain('threads');
+    expect(createNetworks({ ...values, THREADS_OFFERED: 'off' }).offered).not.toContain('threads');
+    // Without its app values the list offers nothing, and nobody can reconnect.
+    const without = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_OFFERED: 'accounts', THREADS_ACCOUNTS: randomUUID() });
+    expect(without.offered).not.toContain('threads');
+    expect(without.reconnectable ?? []).not.toContain('threads');
+    expect(without.offeredOnlyTo?.threads).toBeUndefined();
+  });
+
+  it('a value that is not an account id, an empty list or a mistyped switch stops the start with a sentence', () => {
+    expect(() => gated('not-an-id')).toThrow(/THREADS_ACCOUNTS holds account ids/);
+    expect(() => gated(`${randomUUID()},nope`)).toThrow(/"nope" is not one/);
+    expect(() => gated(' , ')).toThrow(/THREADS_ACCOUNTS is empty/);
+    // A mistyped switch would take Threads from everyone without a word: it stops the start too. Capitals are read.
+    expect(() => createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_OFFERED: 'yes' })).toThrow(/THREADS_OFFERED is on, off or accounts/);
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', THREADS_OFFERED: 'ON' }).offered).toContain('threads');
+  });
+});
+
 describe('posting to Threads', () => {
   it('posts a scheduled post once, with its address, and keeps the container as its key', async () => {
     const person = await api.person();
@@ -251,6 +339,55 @@ describe('posting to Threads', () => {
     expect(await publishPost(deps, postId)).toBe('posted');
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.postKey).toBe(key);
     expect(stand.containerCreates).toBe(containers + 1);
+  });
+
+  it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text: 'stored, then a limit' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }), 201).body;
+    const postId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('stored_limited');
+    // Not back to Scheduled as if unsent: Checking, so nothing a person presses can send it again.
+    expect(await publishPost(deps, postId)).toBe('unconfirmed');
+    // The person chooses the same account again, then moves it to drafts and schedules again.
+    // Each is refused, and no second post row is written.
+    const picked = await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: id });
+    const moved = await person.agent.post(`/api/posts/${postId}/cancel`).send({});
+    const draft = (await person.agent.get(`/api/drafts/${made.id}`)).body;
+    const again = await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id });
+    expect([picked.status, moved.status]).toEqual([409, 409]);
+    // Schedule again answers the post that is already there, in Checking: nothing new.
+    expect(again.status).toBe(200);
+    expect(again.body.posts).toEqual([expect.objectContaining({ id: postId, state: 'checking' })]);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, made.id));
+    expect(rows.map((row) => ({ id: row.id, status: row.status }))).toEqual([{ id: postId, status: 'unconfirmed' }]);
+    // The check finds the one post Threads has.
+    expect(await checkPost(deps, postId)).toBe('posted');
+    expect(stand.postsOf(MAYA, { text: 'stored, then a limit' })).toBe(1);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'posted' });
+  });
+
+  it('a limit whose container cannot be read is checked, not sent again: once Threads says nothing was published, the post is Failed and the person schedules it again (audit, 13 Dec)', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'a limit, read limited too');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    // The limit covers the publish and, from then on, the read of the container.
+    stand.next('limited_reads_too');
+    try {
+      expect(await publishPost(deps, postId)).toBe('unconfirmed');
+      // While Threads still limits the read, the check has no answer: tried again, never failed on a guess.
+      await expect(checkPost(deps, postId)).rejects.toThrow();
+      expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'unconfirmed' });
+    } finally {
+      stand.statusLimited = false;
+    }
+    // The known cost of never guessing "unsent": it does not go out by itself an hour later.
+    expect(await checkPost(deps, postId)).toBe('failed');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    expect(stand.postsOf(MAYA, { text: 'a limit, read limited too' })).toBe(0);
   });
 
   it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {

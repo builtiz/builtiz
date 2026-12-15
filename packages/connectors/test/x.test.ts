@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { classifyXCreate, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { classifyXCreate, classifyXUpload, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, X_DEFAULTS, X_FIRST_WEEK, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
 import { startXStandIn } from '../src/testing/index.js';
 
 /**
@@ -191,6 +191,27 @@ describe("what each of X's answers to a create means", () => {
 
   it("never shows X's own words: they go in `detail` only", () => {
     expect(sent(400, { title: 'Invalid Request', detail: 'One or more parameters to your request was invalid.' })).toMatchObject({ detail: 'answered 400 Invalid Request One or more parameters to your request was invalid.' });
+  });
+});
+
+describe("what each of X's answers to an image's upload or alt text means: nothing was posted", () => {
+  const up = (status: number, json: unknown = {}, headers: Record<string, string> = {}) => classifyXUpload(answer(status, json, headers), now, 2);
+  it('names the image, renews a pass that ended, waits on a limit, and refuses a file X will not take', () => {
+    expect(up(401)).toMatchObject({ kind: 'auth', expired: true, problem: 'needs_reconnecting' });
+    expect(up(429, {}, { 'x-rate-limit-reset': String(now.getTime() / 1000 + 60) })).toMatchObject({ kind: 'limited', retryAt: new Date(now.getTime() + 61_000) });
+    for (const status of [400, 413, 415, 422]) expect(up(status, { detail: 'too big' })).toMatchObject({ kind: 'rejected', problem: 'refused', detail: `image 2: answered ${status} too big` });
+    expect(up(503)).toMatchObject({ kind: 'not_sent' });
+  });
+
+  it("Builtiz's app out of credit, capped or without access is Builtiz's, never each person's sign-in", () => {
+    expect(up(402)).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(429, { title: 'UsageCapExceeded', type: 'https://api.twitter.com/2/problems/usage-capped' })).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(403, { type: 'https://api.twitter.com/2/problems/client-forbidden' })).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(403, { detail: 'This account is suspended.' })).toMatchObject({ kind: 'auth', expired: false, problem: 'account_cannot_post' });
+    // X's anti-spam pause, as at the create: a wait.
+    expect(up(403, { detail: 'You are not permitted to perform this action.' })).toMatchObject({ kind: 'limited' });
+    // Any other 403 is refused as it is: it never asks every person to reconnect.
+    expect(up(403, { detail: 'Forbidden' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
 });
 
@@ -444,25 +465,46 @@ describe('a lost reply, looked for by its words', () => {
   });
 });
 
+/** A month the engine would pass in: here the UTC calendar month, so the cases below read plainly. The connector counts whatever month it is given. */
+const utcMonth = (at: Date) => ({ start: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)), next: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)) });
+
 describe('X before Schedule: the link allowance and the daily cap', () => {
   const limits = { linkPostsPerMonth: 25, postsPerDay: 25, postsPerDayFirstWeek: 10 };
   const account = { networkAccountId: '42', handle: 'maya', name: '', serverUrl: '' };
   // Connected long ago unless a test says otherwise: the day takes 25.
   const check = (text: string, publishAt: Date, posts: Array<{ text: string; publishAt: Date }>, connectedAt = new Date('2026-01-01T00:00:00Z')) =>
-    xScheduleCheck(limits, { account, connectedAt, text, publishAt, now, postsSince: async (since) => posts.filter((post) => post.publishAt >= since) });
+    xScheduleCheck(limits, { account, connectedAt, text, publishAt, now, month: utcMonth, postsSince: async (since) => posts.filter((post) => post.publishAt >= since) });
   const many = (count: number, text: string, at: Date) => Array.from({ length: count }, (_, i) => ({ text: `${text} ${i}`, publishAt: new Date(at.getTime() + i * 60_000) }));
 
   it('a post without a link uses nothing; one with a link says which of the 25 it is', async () => {
     expect(await check('plain words', now, [])).toEqual({ kind: 'fits' });
-    expect(await check('see builtiz.com', now, many(3, 'with builtiz.dev', new Date('2026-11-02T10:00:00Z')))).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    expect(await check('see builtiz.com', now, many(3, 'with builtiz.dev', new Date('2026-11-02T10:00:00Z')))).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 }, monthUntil: new Date('2026-12-01T00:00:00Z') });
   });
 
   it('the 26th post with a link in a month is left out until the next month; one without a link still fits', async () => {
     const used = many(25, 'link https://builtiz.com', new Date('2026-11-01T00:00:00Z'));
-    expect(await check('again https://builtiz.com', new Date('2026-11-30T23:59:00Z'), used)).toEqual({ kind: 'left_out', problem: 'allowance_used', until: new Date('2026-12-01T00:00:00Z') });
+    expect(await check('again https://builtiz.com', new Date('2026-11-30T23:59:00Z'), used)).toEqual({ kind: 'left_out', problem: 'allowance_used', from: new Date('2026-11-01T00:00:00Z'), until: new Date('2026-12-01T00:00:00Z') });
     // A minute later is December's first.
     expect(await check('again https://builtiz.com', new Date('2026-12-01T00:00:00Z'), used)).toMatchObject({ kind: 'fits', uses: { used: 1 } });
     expect(await check('no link', new Date('2026-11-30T23:59:00Z'), used.slice(0, 0))).toEqual({ kind: 'fits' });
+  });
+
+  it('a post with images counts as a post with a link, until X\'s price for one is read: in the count and as the post checked', async () => {
+    const asked = (text: string, imageCount: number, posts: Array<{ text: string; publishAt: Date; imageCount?: number }>) =>
+      xScheduleCheck(limits, { account, connectedAt: new Date('2026-01-01T00:00:00Z'), text, imageCount, publishAt: now, now, month: utcMonth, postsSince: async (since) => posts.filter((post) => post.publishAt >= since) });
+    const pictured = many(3, 'a photo', new Date('2026-11-02T10:00:00Z')).map((post) => ({ ...post, imageCount: 2 }));
+    // Three earlier posts with images and no link are three of the 25.
+    expect(await asked('see builtiz.com', 0, pictured)).toMatchObject({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    expect(await asked('a photo', 1, pictured)).toMatchObject({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    // Words alone, beside them, use nothing.
+    expect(await asked('plain words', 0, pictured)).toEqual({ kind: 'fits' });
+    const used = many(25, 'a photo', new Date('2026-11-01T00:00:00Z')).map((post) => ({ ...post, imageCount: 1 }));
+    // Left out for its images alone: said, so the fix offered is posting it without them.
+    expect(await asked('a photo', 1, used)).toMatchObject({ kind: 'left_out', problem: 'allowance_used', images: 'alone' });
+    // A link beside the images: both must go, so the answer says so.
+    expect(await asked('a photo and builtiz.com', 1, used)).toMatchObject({ kind: 'left_out', images: 'and_link' });
+    expect(await asked('builtiz.com', 0, used)).not.toHaveProperty('images');
+    expect(await asked('words alone', 0, used)).toEqual({ kind: 'fits' });
   });
 
   it('the 26th post of a day is left out until the next day; just before midnight UTC is still that day', async () => {
@@ -483,7 +525,18 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
 
   it('with the caps on (the hosted copy), the connector answers the same through beforeSchedule, with the decided numbers', async () => {
     const connector = connectors({ x: { clientId: 'cid', clientSecret: 'secret', caps: true } }).x;
-    expect(await connector.beforeSchedule!({ account, connectedAt: new Date('2026-01-01T00:00:00Z'), text: 'see builtiz.com', publishAt: now, now, postsSince: async () => [] })).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 1, of: 25 } });
+    expect(await connector.beforeSchedule!({ account, connectedAt: new Date('2026-01-01T00:00:00Z'), text: 'see builtiz.com', publishAt: now, now, month: utcMonth, postsSince: async () => [] })).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 1, of: 25 }, monthUntil: new Date('2026-12-01T00:00:00Z') });
+  });
+
+  it("counts only in the month it is given (the person's own, from the engine), never a calendar month of its own", async () => {
+    // Signed up on 14 Nov at 15:32: the engine passes months from then (Register 11 Dec 2026, 12).
+    const month = (at: Date) => (at < new Date('2026-12-14T15:32:00Z') ? { start: new Date('2026-11-14T15:32:00Z'), next: new Date('2026-12-14T15:32:00Z') } : { start: new Date('2026-12-14T15:32:00Z'), next: new Date('2027-01-14T15:32:00Z') });
+    const used = many(25, 'link https://builtiz.com', new Date('2026-11-20T00:00:00Z'));
+    const asked = (publishAt: Date) => xScheduleCheck(limits, { account, connectedAt: new Date('2026-01-01T00:00:00Z'), text: 'again https://builtiz.com', publishAt, now, month, postsSince: async (since) => used.filter((post) => post.publishAt >= since) });
+    // 13 Dec is still the month from 14 Nov; 1 Dec is not a new month.
+    expect(await asked(new Date('2026-12-13T12:00:00Z'))).toEqual({ kind: 'left_out', problem: 'allowance_used', from: new Date('2026-11-14T15:32:00Z'), until: new Date('2026-12-14T15:32:00Z') });
+    expect(await asked(new Date('2026-12-14T15:31:59.999Z'))).toMatchObject({ kind: 'left_out' });
+    expect(await asked(new Date('2026-12-14T15:32:00Z'))).toMatchObject({ kind: 'fits', uses: { used: 1 } });
   });
 
   it('with the caps off (a self-hosted copy, the default), there is no check before Schedule', () => {
@@ -504,20 +557,21 @@ describe("X before Schedule with a plan: the plan's monthly counts, across its X
       text,
       publishAt,
       now: publishAt,
+      month: utcMonth,
       postsSince: async (since) => own.filter((post) => post.publishAt >= since),
       plan: { ...plan, postsSince: async (since) => onPlan.filter((post) => post.publishAt >= since) },
     });
 
   it("says which of the plan's posts it is, and of its posts with links", async () => {
     const plan = many(10, 'other account https://builtiz.com', new Date('2026-11-02T00:00:00Z'));
-    expect(await check('plain', new Date('2026-11-20T12:00:00Z'), [], plan)).toEqual({ kind: 'fits', planUses: { used: 11, of: 150 } });
-    expect(await check('see builtiz.com', new Date('2026-11-20T12:00:00Z'), [], plan)).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 11, of: 25 }, planUses: { used: 11, of: 150 } });
+    expect(await check('plain', new Date('2026-11-20T12:00:00Z'), [], plan)).toEqual({ kind: 'fits', planUses: { used: 11, of: 150 }, monthUntil: new Date('2026-12-01T00:00:00Z') });
+    expect(await check('see builtiz.com', new Date('2026-11-20T12:00:00Z'), [], plan)).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 11, of: 25 }, planUses: { used: 11, of: 150 }, monthUntil: new Date('2026-12-01T00:00:00Z') });
   });
 
   it("the plan's 151st X post of a UTC month is left out until the next; a minute past midnight UTC fits", async () => {
     const plan = many(150, 'post', new Date('2026-11-01T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 1) + i * 4 * 3_600_000) }));
-    expect(await check('one more', new Date('2026-11-30T23:59:59Z'), [], plan)).toEqual({ kind: 'left_out', problem: 'plan_used', until: new Date('2026-12-01T00:00:00Z') });
-    expect(await check('one more', new Date('2026-12-01T00:01:00Z'), [], plan)).toEqual({ kind: 'fits', planUses: { used: 1, of: 150 } });
+    expect(await check('one more', new Date('2026-11-30T23:59:59Z'), [], plan)).toEqual({ kind: 'left_out', problem: 'plan_used', from: new Date('2026-11-01T00:00:00Z'), until: new Date('2026-12-01T00:00:00Z') });
+    expect(await check('one more', new Date('2026-12-01T00:01:00Z'), [], plan)).toEqual({ kind: 'fits', planUses: { used: 1, of: 150 }, monthUntil: new Date('2027-01-01T00:00:00Z') });
   });
 
   it("the plan's posts with links replace the 25 per account: Pro's 60th fits, its 61st does not", async () => {
@@ -527,10 +581,39 @@ describe("X before Schedule with a plan: the plan's monthly counts, across its X
     expect(await check('again https://builtiz.com', new Date('2026-11-28T00:00:00Z'), [], [...links, { text: 'x https://builtiz.com', publishAt: new Date('2026-11-03T00:00:00Z') }], pro)).toMatchObject({ kind: 'left_out', problem: 'allowance_used' });
   });
 
-  it('the daily cap stays per X account, and is said before the month', async () => {
+  it('a plan has no 25 a day: past the first week, the 26th post of a day fits (decided 11 Dec 2026)', async () => {
+    // The plan's month already bounds what X bills Builtiz, so the day's count protects nothing more.
     const day = many(25, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
-    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), day, day)).toMatchObject({ kind: 'left_out', problem: 'daily_cap' });
-    // Another X account's 25 that day do not fill this one's day.
-    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), [], day)).toMatchObject({ kind: 'fits', planUses: { used: 26 } });
+    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), day, day)).toEqual({ kind: 'fits', planUses: { used: 26, of: 150 }, monthUntil: new Date('2026-12-01T00:00:00Z') });
+    // The month is still the plan's limit on such a day.
+    const month = many(150, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
+    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), month, month)).toMatchObject({ kind: 'left_out', problem: 'plan_used' });
+  });
+
+  it("a plan keeps the first week: an X account's 11th post of a day in its first 7 days is left out, per account", async () => {
+    const young = new Date('2026-11-24T00:00:00Z');
+    const day = many(10, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
+    const inFirstWeek = (own: typeof day, at: Date) =>
+      xScheduleCheck(limits, {
+        account,
+        connectedAt: young,
+        text: 'one more',
+        publishAt: at,
+        now: at,
+        month: utcMonth,
+        postsSince: async (since) => own.filter((post) => post.publishAt >= since),
+        plan: { postsPerMonth: 150, linkPostsPerMonth: 25, postsSince: async (since) => day.filter((post) => post.publishAt >= since) },
+      });
+    expect(await inFirstWeek(day, new Date('2026-11-25T23:00:00Z'))).toEqual({ kind: 'left_out', problem: 'daily_cap', until: new Date('2026-11-26T00:00:00Z'), firstWeekPerDay: 10 });
+    // Another X account's 10 that day do not fill this one's day.
+    expect(await inFirstWeek([], new Date('2026-11-25T23:00:00Z'))).toMatchObject({ kind: 'fits', planUses: { used: 11 } });
+    // The day the first week ends, the count is gone: 7 days after connecting, to the millisecond.
+    const after = many(10, 'post', new Date('2026-12-01T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 11, 1) + i * 60_000) }));
+    expect(await inFirstWeek(after, new Date('2026-12-01T00:00:00Z'))).toMatchObject({ kind: 'fits' });
+  });
+
+  it('the first week is one number, read by the check and by the pricing page', () => {
+    expect(X_FIRST_WEEK).toEqual({ days: 7, postsPerDay: 10 });
+    expect(X_DEFAULTS.postsPerDayFirstWeek).toBe(X_FIRST_WEEK.postsPerDay);
   });
 });

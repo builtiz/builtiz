@@ -1,6 +1,6 @@
 /** Calls to the social accounts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { CONNECT_PROBLEMS, isAccountName, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type AccountName, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat } from '@builtiz/contracts';
+import { CONNECT_PROBLEMS, isAccountChoices, isAccountName, type AccountChoices, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type AccountName, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat, isPictureRead, type PictureRead } from '@builtiz/contracts';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -70,6 +70,17 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
 
 /** The account's social accounts, oldest first. */
 export const listSocialAccounts = async (account?: string | null): Promise<SocialAccounts> => readAs(await send('', {}, account), isSocialAccounts);
+
+/**
+ * A social account's picture at this address did not load here: the API reads the picture the account shows now from
+ * its network, at most once an hour per account. Safe twice: an address no longer saved reads nothing.
+ */
+export const readPictureAgain = async (avatarUrl: string, account?: string | null): Promise<PictureRead> =>
+  readAs(await send('/picture', { method: 'POST', body: { avatarUrl } }, account), isPictureRead);
+
+/** What one social account may choose for a post now, read from its network (TikTok's tab). */
+export const readAccountChoices = async (socialAccountId: string, account?: string | null): Promise<AccountChoices> =>
+  readAs(await send(`/${encodeURIComponent(socialAccountId)}/choices`, {}, account), isAccountChoices);
 
 /** What a refusal means for the form. Only the API's own codes are read; its sentences are for other readers. */
 export function refusalOf(status: number, answer: unknown): FormProblem {
@@ -179,7 +190,8 @@ export async function connectAndSettle(calls: ConnectCalls, input: { handle: str
   }
 }
 
-const isOnHold = (value: unknown): value is { onHold: number } => typeof value === 'object' && value !== null && typeof (value as { onHold?: unknown }).onHold === 'number';
+const isOnHold = (value: unknown): value is { onHold: number; accessEnded?: boolean } =>
+  typeof value === 'object' && value !== null && typeof (value as { onHold?: unknown }).onHold === 'number' && [undefined, true, false].includes((value as { accessEnded?: unknown }).accessEnded as boolean | undefined);
 const isMoved = (value: unknown): value is { moved: number } => typeof value === 'object' && value !== null && typeof (value as { moved?: unknown }).moved === 'number';
 
 /** Disconnect. Answers how many of its posts went on hold. */

@@ -3,11 +3,11 @@
  * Runs the browser tests end to end, the same way locally and in CI:
  *
  *   1. recreates the database `builtiz_e2e` (never any other) and applies the migrations;
- *   2. starts the API on port 3100, with sign-ups at their default (first person only), and reads the set-up code
+ *   2. starts a stand-in for file storage on port 3102 (images are kept in memory), then the API on port 3100, with sign-ups at their default (first person only), and reads the set-up code
  *      it writes to its log;
  *   3. builds the web app as the hosted copy is built (public pages on builtiz.com, a PostHog key and a Sentry
  *      address that the tests catch in the browser, so nothing reaches either service), and starts it on port 3101;
- *   4. runs Playwright, then stops both.
+ *   4. runs Playwright, then stops them all. The worker runs too: it checks each uploaded image, as on the hosted copy.
  *
  * It needs Postgres on localhost:5432 (`docker compose up -d`), the `psql` client on the PATH, and a build of the API
  * (`pnpm build`).
@@ -149,7 +149,8 @@ psql(`DROP DATABASE IF EXISTS ${E2E.database} WITH (FORCE)`);
 psql(`CREATE DATABASE ${E2E.database}`);
 run('node', ['dist/migrate.js'], { cwd: api, env: envWith({ DATABASE_URL: databaseUrl, DIRECT_DATABASE_URL: null }) });
 
-// 2. The API. Its secrets are made for this run only. Analytics and error reports stay off on the server.
+// 2. File storage's stand-in, then the API. Its secrets are made for this run only. Analytics and error reports stay off on the server.
+await start('storage', 'node', [join(here, 'storage-stand-in.mjs')], { cwd: here, env: {}, ready: /listening on/ });
 const tokenKeys = execFileSync('node', ['dist/keygen.js'], { cwd: api }).toString().trim().split('\n').pop();
 const apiEnv = {
   DATABASE_URL: databaseUrl,
@@ -163,24 +164,37 @@ const apiEnv = {
   SENTRY_DSN: null,
   SMTP_URL: null,
   NODE_ENV: 'production',
-  // For the pictures of the public pages only: LinkedIn, X, Telegram and Discord are offered, so their rows in Social
-  // accounts show. The values are made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
+  // Images on, against the stand-in (its keys are its own, not secrets).
+  STORAGE_ENDPOINT: E2E.storageUrl,
+  STORAGE_BUCKET: 'files',
+  STORAGE_ACCESS_KEY_ID: 'stand-in-key',
+  STORAGE_SECRET_ACCESS_KEY: 'stand-in-secret',
+  STORAGE_REGION: null,
+  STORAGE_BACKUP_BUCKET: null,
+  // For the pictures of the public pages only: LinkedIn, X, Telegram, Discord, YouTube and Instagram are offered, so their rows in
+  // Social accounts show (YouTube's and Instagram's tiles only in their own pictures: it is in review, captures.capture.ts). The values are
+  // made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
   ...(process.env.E2E_CAPTURES === '1'
-    ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'capture', DISCORD_POSTING_CLIENT_SECRET: 'capture', DISCORD_OFFERED: 'on' }
-    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null, TELEGRAM_OFFERED: null, DISCORD_POSTING_CLIENT_ID: null, DISCORD_POSTING_CLIENT_SECRET: null, DISCORD_OFFERED: null }),
+    ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'capture', DISCORD_POSTING_CLIENT_SECRET: 'capture', DISCORD_OFFERED: 'on', YOUTUBE_CLIENT_ID: 'capture', YOUTUBE_CLIENT_SECRET: 'capture', YOUTUBE_OFFERED: 'on', INSTAGRAM_APP_ID: 'capture', INSTAGRAM_APP_SECRET: 'capture', INSTAGRAM_CONFIG_ID: 'capture', INSTAGRAM_OFFERED: 'on' }
+    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null, TELEGRAM_OFFERED: null, DISCORD_POSTING_CLIENT_ID: null, DISCORD_POSTING_CLIENT_SECRET: null, DISCORD_OFFERED: null, YOUTUBE_CLIENT_ID: null, YOUTUBE_CLIENT_SECRET: null, YOUTUBE_OFFERED: null, INSTAGRAM_APP_ID: null, INSTAGRAM_APP_SECRET: null, INSTAGRAM_CONFIG_ID: null, INSTAGRAM_OFFERED: null }),
 };
 let setupCode;
-await start('api', 'node', ['dist/main.js'], {
-  cwd: api,
-  env: apiEnv,
-  ready: /listening on/,
-  // Written before "listening on".
-  onLine: (line) => {
-    const code = /enter this code: (\S+)/.exec(line);
-    if (code) setupCode = code[1];
-  },
-});
+const startApi = (env) =>
+  start('api', 'node', ['dist/main.js'], {
+    cwd: api,
+    env,
+    ready: /listening on/,
+    // Written before "listening on".
+    onLine: (line) => {
+      const code = /enter this code: (\S+)/.exec(line);
+      if (code) setupCode = code[1];
+    },
+  });
+await startApi(apiEnv);
+const firstApi = children.at(-1);
 if (!setupCode) throw new Error('The API did not write a set-up code to its log.');
+// The worker checks each uploaded image (and would post a post whose time came; the tests schedule none that near).
+await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready: /\[worker\] started/ });
 
 // 3. The web app, built as the hosted copy is: with its public pages, a PostHog key and a Sentry address.
 const webEnv = {
@@ -201,12 +215,47 @@ console.log(`[e2e] web build ${built}`);
 await start('web', next, ['start', '--port', String(E2E.webPort)], { cwd: web, env: webEnv, ready: /Ready in/ });
 await waitFor(`${E2E.appUrl}/sign-in`);
 
-// 4. The tests.
+// 4. The tests, with plans off, as the hosted copy runs today.
 const playwright = join(here, '..', 'node_modules', '.bin', 'playwright');
-const tests = spawn(playwright, ['test', '--trace', 'off', ...process.argv.slice(2)], {
-  cwd: join(here, '..'),
-  stdio: 'inherit',
-  env: { ...process.env, E2E_SETUP_CODE: setupCode, E2E_DATABASE_URL: databaseUrl },
+const asked = process.argv.slice(2);
+const tests = (args, env = {}) =>
+  new Promise((resolve) => {
+    const child = spawn(playwright, ['test', '--trace', 'off', ...args], {
+      cwd: join(here, '..'),
+      stdio: 'inherit',
+      env: { ...process.env, E2E_SETUP_CODE: setupCode, E2E_DATABASE_URL: databaseUrl, ...env },
+    });
+    children.push(child);
+    child.on('exit', (code) => resolve(code ?? 1));
+  });
+// The tests with plans on (*.billing.ts) run after the others, alone or with the whole run: never with a filter that
+// names other tests, and never with the captures.
+const onlyBilling = asked.includes('--project=billing');
+const withBilling = process.env.E2E_CAPTURES !== '1' && (asked.length === 0 || onlyBilling);
+const first = await tests(onlyBilling ? ['--project=set-up'] : asked);
+if (first !== 0 || !withBilling) process.exit(first);
+
+// 5. The tests with plans on. Plans are read when the API starts and, on the sandbox, name their accounts by id, so
+// the API starts again once the first account exists: that account is on Free, and nothing else changes.
+const account = execFileSync('psql', ['-X', databaseUrl, '-At', '-v', 'ON_ERROR_STOP=1', '-c', 'select id from accounts order by created_at limit 1']).toString().trim();
+if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The tests with plans on need the first account, and the database has none.');
+const stopped = new Promise((resolve) => firstApi.once('exit', resolve));
+firstApi.kill('SIGTERM');
+await stopped;
+// The payment provider's settings are made up for this run, in the shapes the API checks at start-up. Nothing here
+// calls the provider: no webhook arrives, and the worker, which runs billing's jobs, is not started.
+const madeUp = (length) => randomBytes(length).toString('hex').slice(0, length);
+await startApi({
+  ...apiEnv,
+  BILLING: 'sandbox',
+  BILLING_ACCOUNTS: `${account}=free`,
+  X_POST_CAPS: 'on',
+  PADDLE_API_KEY: `pdl_sdbx_apikey_${madeUp(40)}`,
+  PADDLE_WEBHOOK_SECRETS: madeUp(40),
+  PADDLE_PRICE_BUILDER_MONTH: `pri_${madeUp(26)}`,
+  PADDLE_PRICE_BUILDER_YEAR: `pri_${madeUp(26)}`,
+  PADDLE_PRICE_PRO_MONTH: `pri_${madeUp(26)}`,
+  PADDLE_PRICE_PRO_YEAR: `pri_${madeUp(26)}`,
 });
-children.push(tests);
-tests.on('exit', (code) => process.exit(code ?? 1));
+await waitFor(`${E2E.appUrl}/sign-in`);
+process.exit(await tests(['--project=billing'], { E2E_BILLING: '1' }));

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantMark } from '@/components/assistant-mark';
+import { commandWords, wordsWithCode } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -27,6 +28,7 @@ import {
   ASSISTANTS_PROMISE,
   changeAssistant,
   changeLine,
+  choicesFor,
   connectedLine,
   disconnectAssistant,
   disconnectWords,
@@ -48,7 +50,7 @@ import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
-import { stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { downloadLabel, stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -195,7 +197,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {disconnectWords(asking.name)}
+                  {disconnectWords(asking.name, asking.address)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -280,7 +282,17 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
       {choice && step ? (
         <div className="flex flex-col gap-2.5">
           {/* Numbered like the steps under "More steps", which go on from 2. */}
-          <p className="text-body text-ink-secondary">{more.length > 0 ? `1. ${step.words}` : step.words}</p>
+          <p className="text-body text-ink-secondary">{more.length > 0 ? <>1. {wordsWithCode(step.words)}</> : wordsWithCode(step.words)}</p>
+          {/* A file the step asks for, saved before the assistant's form is open (ChatGPT's icon); the same file as the page's. */}
+          {step.download ? (
+            <a
+              href={step.download}
+              download
+              className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+            >
+              {downloadLabel(step.download)}
+            </a>
+          ) : null}
           {step.copy ? <CopyLine text={step.copy} what={step.copy === address ? 'the address' : 'this step'} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
           {more.length > 0 ? (
             <details className="group">
@@ -288,8 +300,8 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
               <ol className="mt-2 flex flex-col gap-2">
                 {more.map((one, index) => (
                   <li key={one.words} className="flex flex-col gap-1">
-                    <p className="text-body text-ink-secondary">{`${index + 2}. ${one.words}`}</p>
-                    {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{one.copy}</code> : null}
+                    <p className="text-body text-ink-secondary">{`${index + 2}. `}{wordsWithCode(one.words)}</p>
+                    {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(one.copy)}</code> : null}
                   </li>
                 ))}
               </ol>
@@ -314,7 +326,7 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
 function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: () => void }) {
   return (
     <div className="flex min-w-0 items-start gap-2">
-      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</code>
+      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(text)}</code>
       <Button variant="secondary" onClick={onCopy}>
         <Copy className="size-4" aria-hidden="true" />
         Copy<span className="sr-only">{` ${what}`}</span>
@@ -448,7 +460,7 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
             void save();
           }}
         >
-          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} />
+          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(assistant)} />
           {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>

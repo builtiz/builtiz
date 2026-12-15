@@ -2,12 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { NetworkIcon } from '@/components/network-mark';
 import { MastodonLookup } from '@/components/site/mastodon-lookup';
-import { EARLY_ACCESS_ID } from '@/components/site/early-access-form';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { networkPage } from '@/lib/site-networks';
-import { pageMetadata } from '@/lib/site-seo';
+import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, toolStructuredData } from '@/lib/site-structured-data';
 import { dayWords, exampleOf, MASTODON_TOOL_HREF, MASTODON_TOOL_WORDS as WORDS, readListedServers } from '@/lib/site-tools';
 

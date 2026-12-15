@@ -5,7 +5,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
-import { planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
+import { offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
  * The sign-in round trip, for a network that signs people in on its own page
@@ -81,8 +81,10 @@ export async function startConnect(
   const keys = networks.keys;
   if (!keys) return { kind: 'turned_off' };
   const connector = networks.connectors[network];
-  // A network not offered yet (Discord before its live check) still reconnects an account already here.
-  const mayStart = networks.offered.includes(network) || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
+  // A network not offered yet (Discord before its live check), or offered only to listed accounts, still reconnects an
+  // account already here.
+  const offered = offeredTo(networks, accountId).includes(network);
+  const mayStart = offered || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
   if (!connector.signInAddress || !mayStart) return { kind: 'not_offered' };
   // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
   // asks again (`saveConnection`), so this is never the only check. Before the network's page Builtiz cannot know
@@ -103,7 +105,7 @@ export async function startConnect(
     if (!row) return { kind: 'not_found' };
     // Not offered yet (Discord before its live check): only an account still here reconnects; a disconnected one would
     // be a new connect.
-    if (!networks.offered.includes(network) && row.status === 'disconnected') return { kind: 'not_offered' };
+    if (!offered && row.status === 'disconnected') return { kind: 'not_offered' };
     serverUrl = row.serverUrl;
     // A reconnect by address signs in as the account asked about: its own address (`name@server`) goes to the
     // server's page, which then asks for that person, not whoever is signed in there.
@@ -211,7 +213,17 @@ export async function finishConnect(
   if (start.serverUrl && !app) return refused('network_unreachable', back);
   let connection: Connection;
   try {
-    connection = await connector.finishConnect({ code: query.code, returnTo, codeVerifier, app }, networks.base);
+    // An account on this network already here (a reconnect, or Connect pressed again): the network's grant may be its own.
+    // Their network ids and the one a reconnect was started for let a network that hands back several accounts pick one.
+    const here = await db
+      .select({ id: socialAccounts.id, networkAccountId: socialAccounts.networkAccountId, status: socialAccounts.status })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
+    const reconnecting = start.socialAccountId ? here.find((one) => one.id === start.socialAccountId)?.networkAccountId : undefined;
+    connection = await connector.finishConnect(
+      { code: query.code, returnTo, codeVerifier, app, alreadyHere: here.length > 0, accountsHere: here.filter((one) => one.status === 'connected').map((one) => one.networkAccountId), reconnecting },
+      networks.base,
+    );
   } catch (error) {
     if (error instanceof ConnectRefused) {
       console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${logLine(error.message)})`);

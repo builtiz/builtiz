@@ -24,3 +24,15 @@ export function newTid(now = Date.now()): string {
 export function isTid(value: string): boolean {
   return /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(value);
 }
+
+/**
+ * The smallest key `newTid` could have made at `time`: every key made at or after it sorts at or after this one, as
+ * text. A read of an account's records, newest key first, has passed every post made since `time` once it reaches a
+ * key below it.
+ */
+export function tidFloor(time: number): string {
+  const value = (BigInt(time) * 1000n) << 10n;
+  let out = '';
+  for (let i = 12; i >= 0; i -= 1) out += ALPHABET[Number((value >> (5n * BigInt(i))) & 31n)];
+  return out;
+}

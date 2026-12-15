@@ -12,6 +12,7 @@ import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { readServerApp } from '../src/networks/server-apps.js';
 import { freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { changeSocialAccount } from '../src/posts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -76,7 +77,7 @@ describe('which networks are offered', () => {
   it('never offers a network that is not built, whatever the environment holds', () => {
     // Every network's app values set: each built network is offered, and none that is not built. Named by no
     // network, so a network's own pull request never edits this test.
-    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'id', DISCORD_POSTING_CLIENT_SECRET: 'secret', DISCORD_OFFERED: 'on' });
+    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'id', DISCORD_POSTING_CLIENT_SECRET: 'secret', DISCORD_OFFERED: 'on', YOUTUBE_CLIENT_ID: 'id', YOUTUBE_CLIENT_SECRET: 'secret', YOUTUBE_OFFERED: 'on', TIKTOK_CLIENT_KEY: 'key', TIKTOK_CLIENT_SECRET: 'secret', TIKTOK_OFFERED: 'on', INSTAGRAM_APP_ID: 'id', INSTAGRAM_APP_SECRET: 'secret', INSTAGRAM_CONFIG_ID: 'config', INSTAGRAM_OFFERED: 'on' });
     expect(built.offered).toEqual(NETWORKS.filter((network) => !built.connectors[network].notBuilt));
     for (const network of built.offered) expect(built.connectors[network].notBuilt, network).toBeUndefined();
     const stubbed = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
@@ -532,7 +533,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const saved = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'Now with https://example.com', revision: made.revision }), 200);
       for (const path of [`/api/posts/${post.id}/update`, `/api/drafts/${made.id}/update`]) {
         const refused = expectStatus(await person.agent.post(path).send({ revision: saved.body.revision }), 400);
-        expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. The post was not changed. Remove the link to post it on Mastodon, or schedule it for next month.');
+        expect(refused.body.message).toBe('You used all your Mastodon posts with links for this post\'s month. The post was not changed. Remove the link to post it on Mastodon, or choose a later time.');
       }
       const [kept] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
       expect(kept!.text).toBe('No link yet');
@@ -543,7 +544,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
       const test = await seedPost(handle, { text: 'see https://example.com', publishAt: dayAhead(), accountId: person.accountId });
       const refused = expectStatus(await person.agent.post(`/api/social-accounts/${account.id}/test-network-posts`).send({}), 400);
-      expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. Nothing was moved. Remove the link to post it on Mastodon, or schedule it for next month.');
+      expect(refused.body.message).toBe('You used all your Mastodon posts with links for this post\'s month. Nothing was moved. Remove the link to post it on Mastodon, or choose a later time.');
       const [still] = await handle.db.select().from(posts).where(eq(posts.id, test.id));
       expect(still!.socialAccountId).toBeNull();
     });
@@ -833,7 +834,7 @@ describe('the engine, for what the three networks need', () => {
     const status = judge(await readSnapshot(handle.db));
     expect(status.status).toBe('failing');
     expect(status.heldNetworks).toEqual(['bluesky']);
-    expect(status.problems).toContain("Builtiz's own Bluesky account cannot post right now, so posts to Bluesky wait (2 posts wait). Check its credit and limits at Bluesky.");
+    expect(status.problems).toContain("Builtiz's own Bluesky account or app cannot post right now, so posts to Bluesky wait (2 posts wait). Check its credit, limits and settings at Bluesky.");
     // Once a post goes out there again, the hold ends: the status is quiet, and a later hold tells the owner again.
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, one));
     expect(await publishPost(deps, one)).toBe('posted');
@@ -953,10 +954,25 @@ describe('the engine, for what the three networks need', () => {
     expect(await read(id)).toMatchObject({ status: 'posted', text: 'the earlier words' });
   });
 
+  it('choosing the same social account again keeps the post\'s key, so an earlier try that reached the network is still found (audit, 13 Dec)', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('stored_limited');
+    const id = await newPost(row);
+    expect(await publishPost(deps, id)).toBe('limited');
+    const key = (await read(id)).postKey;
+    expect(await changeSocialAccount(handle.db, queue, row.accountId, id, row.id)).toMatchObject({ kind: 'done' });
+    expect((await read(id)).postKey).toBe(key);
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(1);
+  });
+
   it('a post the network holds under earlier words is recorded with them, and the check is told when it was sent', async () => {
     const row = await connected(new FakeConnector('exact', { networkKey: true }));
     fake.next('lost_reply');
     const id = await newPost(row, 'the new words', new Date(Date.now() - 3_600_000));
+    // An hour late: it goes at the moment the sweeper gave it (late-posts.test.ts), not at its job's old time.
+    await handle.db.update(posts).set({ notBefore: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     fake.foundAs = 'the earlier words';
     expect(await checkPost(deps, id)).toBe('posted');

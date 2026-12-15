@@ -16,24 +16,32 @@
  */
 
 import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
-import { overLimit, RULES } from '@builtiz/connectors/rules';
-import { article, counters, limitsOf, wordsFor } from './network-words';
+import { overLimit, RULES, type ImageProblem } from '@builtiz/connectors/rules';
+import { imageFixesFor, imageFixWords, imageTag, type ImageFix } from './draft-images';
+import { article, counters, formattedFor, limitsOf, wordsFor } from './network-words';
 import type { ChipState } from './post-targets';
-import { whatFits, WRITE_FIRST, type TargetAccount } from './schedule-actions';
+import { whatFits, WRITE_FIRST, type FitDraft, type TargetAccount } from './schedule-actions';
 import { shownName } from './shown-name';
 
-type Words = { text: string; versions: DraftVersions };
+type Words = FitDraft;
 type RailAccount = TargetAccount & Pick<SocialAccount, 'state'>;
 type RailPost = Pick<Post, 'state' | 'socialAccount'>;
 
 /** Why a chosen network will not take the post as it is: `over` and `empty` leave it out; `reconnect` waits on hold. */
 export interface NetworkProblem {
   /** `counted`: the network's own count of the account's posts leaves it out (X's allowance or daily cap). */
-  kind: 'over' | 'empty' | 'reconnect' | 'counted';
+  /** `images`: the network's image rules leave it out (`image` says which). */
+  kind: 'over' | 'empty' | 'reconnect' | 'counted' | 'images';
+  /** For `images`: the rule that stops it, which decides the fixes. */
+  image?: ImageProblem;
   /** Characters over, for `over`. */
   by: number;
   /** For `counted`: the posts with links are used up, not the day's posts, so words without the link would go. */
   links?: boolean;
+  /** For `counted`: the posts with links are used up and this one has images, which count as a link: it goes without them (and without its link, with `links`). */
+  withImages?: boolean;
+  /** `counted` by the person's plan, not by the account's own count: said in the plan's words. */
+  plan?: boolean;
   /** True when the post will not go there (the count leaves it out). */
   leftOut: boolean;
   /** The whole sentence, as the main button and the left-out list say it. */
@@ -64,7 +72,7 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   left: number;
   /** Its state in words, after its name: for screen readers and the hint line under the marks. */
   state: string;
-  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links this month."). */
+  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links. The count starts again …"). */
   uses: string | null;
 }
 
@@ -86,11 +94,13 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
     const accounts = left.map((row) => row.account.id);
     const own = typeof draft.versions[network] === 'string';
     // The tag is of the first account left out, the same one the first sentence is about.
-    const by = overLimit(network, wordsFor(network, draft), first.account.textMax);
+    const by = overLimit(network, wordsFor(network, draft), first.account.textMax, formattedFor(network, draft));
     // Each account left out for a reason of its own says it: one sentence per reason.
     const sentence = [...new Set(left.map((row) => row.reason))].join(' ');
+    // The words fit and the images do not: the fixes are about the images.
+    if (first.image) return { kind: 'images', image: first.image, by: first.image.kind === 'text_too_long' ? first.image.length - first.image.max : 0, leftOut: true, sentence, accounts };
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}) };
+    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutImages ? { withImages: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -103,7 +113,9 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   over: (problem) => `${number(problem.by)} over`,
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
-  counted: (problem) => (problem.links ? 'No posts with links left' : 'No posts left'),
+  // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
+  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'No posts with links left' : 'No posts left'),
+  images: (problem) => imageTag(problem.image!),
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
@@ -121,7 +133,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
     const own = typeof draft.versions[network] === 'string';
     // Counted to the shortest limit of the pressed accounts that get the post (each Mastodon server sets its own), else the network's.
     const goes = pressed.filter((chip) => !problem?.accounts.includes(chip.account.id)).map((chip) => chip.account);
-    const [count] = counters([network], draft, limitsOf(goes.length > 0 ? goes : pressed.map((chip) => chip.account)));
+    const [count] = counters([network], draft, limitsOf(goes.length > 0 ? goes : pressed.map((chip) => chip.account), draft));
     const left = count!.over > 0 ? -count!.over : count!.limit - count!.used;
     // What the post uses of an allowance there, said where it is spent (X's posts with links).
     const uses = goes.map((account) => account.uses).find(Boolean) ?? null;
@@ -136,7 +148,8 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 }
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.links ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
+  if (problem?.kind === 'images') return imageTag(problem.image!).toLowerCase();
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links || problem.withImages ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 
@@ -168,13 +181,22 @@ export function leftOutWords(count: number, open: boolean): { words: string; lab
 }
 
 /** What fixes a left-out network, one press each. `write` is offered only when another chosen network shares the words. */
-export type Fix = 'write' | 'edit' | 'shared';
+export type Fix = 'write' | 'edit' | 'shared' | ImageFix;
 
 export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetworks: number): Fix[] {
   if (!one.problem?.leftOut) return [];
   // A full day is fixed by another time, said in the sentence. Used-up link posts are fixed by words without the
   // link: with another network chosen, an X version drops it there alone.
-  if (one.problem.kind === 'counted') return one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
+  // Images count as a link on X: going without them fixes it, with the link gone too when it has one.
+  if (one.problem.kind === 'counted') {
+    const words: Fix[] = one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
+    return one.problem.withImages ? ['no_images', ...words] : words;
+  }
+  if (one.problem.kind === 'images') {
+    const fixes: Fix[] = imageFixesFor(one.problem.image!);
+    // Words too long only with images (Telegram's caption): its own shorter words fix it too.
+    return one.problem.image!.kind === 'text_too_long' ? [one.own ? 'edit' : 'write', ...fixes] : fixes;
+  }
   if (one.problem.kind === 'empty') return ['shared'];
   if (one.own) return ['edit'];
   return chosenNetworks > 1 ? ['write'] : [];
@@ -185,6 +207,7 @@ export function fixWords(fix: Fix, network: SocialNetwork): string {
   const name = RULES[network].name;
   if (fix === 'write') return `Write ${article(name)} ${name} version`;
   if (fix === 'edit') return `Edit the ${name} version`;
+  if (fix === 'no_images' || fix === 'no_video' || fix === 'shorten' || fix === 'choose') return imageFixWords(fix, network);
   return 'Use the shared words again';
 }
 

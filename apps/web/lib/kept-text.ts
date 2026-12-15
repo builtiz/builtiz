@@ -8,7 +8,7 @@
  * someone else has signed in on the browser since.
  */
 
-import { SOCIAL_NETWORKS, type DraftVersions } from '@builtiz/contracts';
+import { isAttachedMedia, isMediaChoices, SOCIAL_NETWORKS, type DraftVersions } from '@builtiz/contracts';
 import type { KeptText } from './draft-saver';
 import { ACCOUNT_KEY, KEPT_PREFIX, NOBODY } from './browser-keys';
 
@@ -62,6 +62,11 @@ export function keptStore(account: string | null, storage: Storage | null, still
           text: value.text,
           // Kept before a network could have words of its own: it says nothing about them, so the saved ones stay.
           versions: value.versions === undefined ? undefined : keptVersions(value.versions),
+          // Kept before a draft could have images, or in a shape this code does not know: it says nothing about them.
+          ...(Array.isArray(value.media) && value.media.every(isAttachedMedia) ? { media: value.media } : {}),
+          ...(isMediaChoices(value.mediaChoices) ? { mediaChoices: value.mediaChoices } : {}),
+          // Kept before a network had details of its own: it says nothing about them.
+          ...(typeof value.networkDetails === 'object' && value.networkDetails !== null && !Array.isArray(value.networkDetails) ? { networkDetails: value.networkDetails } : {}),
           revision: typeof value.revision === 'number' ? value.revision : null,
         };
       } catch {

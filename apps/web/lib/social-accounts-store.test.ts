@@ -1,10 +1,12 @@
-import type { PostSummary, SocialAccount, SocialAccounts } from '@builtiz/contracts';
+import type { PictureRead, PostSummary, SocialAccount, SocialAccounts } from '@builtiz/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls: Array<{ account: string | null | undefined; answer: (list: SocialAccounts) => void; fail: () => void }> = [];
 let signedIn: string | null = 'acc-1';
 
+const pictureReads: Array<{ avatarUrl: string; answer: (read: PictureRead) => void }> = [];
 vi.mock('./social-accounts-api', () => ({
+  readPictureAgain: (avatarUrl: string) => new Promise<PictureRead>((resolve) => pictureReads.push({ avatarUrl, answer: resolve })),
   listSocialAccounts: (account?: string | null) =>
     new Promise<SocialAccounts>((resolve, reject) => {
       calls.push({ account, answer: resolve, fail: () => reject(new Error('offline')) });
@@ -14,6 +16,7 @@ vi.mock('./current-account', () => ({ currentAccount: () => signedIn }));
 
 const store = await import('./social-accounts-store');
 const { postsSeen } = await import('./posts-seen');
+const { forgetFailedPictures, pictureFailed, usablePicture } = await import('./account-picture');
 
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
@@ -72,9 +75,16 @@ describe('the social accounts in the browser', () => {
     expect(calls[0]!.account).toBe('acc-1');
     calls[0]!.answer(answerOf([account()], { onTestNetwork: 2 }));
     await tick();
-    expect(store.readForTest()).toMatchObject({ owner: 'acc-1', status: 'ready', turnedOn: true, onTestNetwork: 2 });
+    expect(store.readForTest()).toMatchObject({ owner: 'acc-1', status: 'ready', turnedOn: true, onTestNetwork: 2, privateOnly: [] });
     store.subscribeForTest(() => undefined);
     expect(calls).toHaveLength(1);
+  });
+
+  it('keep the networks that post privately until they approve Builtiz (TikTok)', async () => {
+    store.subscribeForTest(() => undefined);
+    calls[0]!.answer(answerOf([], { privateOnly: ['tiktok'] }));
+    await tick();
+    expect(store.readForTest()).toMatchObject({ status: 'ready', privateOnly: ['tiktok'] });
   });
 
   it('say so when they could not be read, and are read again on Try again', async () => {
@@ -257,5 +267,60 @@ describe('everything kept in the browser belongs to an account', () => {
     signedIn = 'acc-2';
     postsSeen([heldPost('sa-1', 'needs_reconnecting')]);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('a picture that did not load', () => {
+  const OLD = 'https://cdn.example.test/old.png';
+  const NEW = 'https://cdn.example.test/new.png';
+  beforeEach(() => {
+    pictureReads.length = 0;
+    forgetFailedPictures();
+  });
+
+  it("asks for the account's picture to be read again, once, and the row shows the new one at once", async () => {
+    const stop = await open(answerOf([account({ avatarUrl: OLD })]));
+    pictureFailed(OLD);
+    pictureFailed(OLD);
+    expect(pictureReads.map((read) => read.avatarUrl)).toEqual([OLD]);
+    pictureReads[0]!.answer({ socialAccount: { id: 'sa-1', avatarUrl: NEW } });
+    await tick();
+    expect(store.readForTest().accounts[0]!.avatarUrl).toBe(NEW);
+    stop();
+  });
+
+  it("never asks about an address that is no social account's here (a page's sample, another person's)", async () => {
+    const stop = await open(answerOf([account({ avatarUrl: OLD })]));
+    pictureFailed('https://cdn.example.test/someone-else.png');
+    expect(pictureReads).toHaveLength(0);
+    stop();
+  });
+
+  it('asks about a picture that failed before the list was read, once the list is here', async () => {
+    store.resetSocialAccountsStore();
+    const stop = store.subscribeForTest(() => undefined);
+    pictureFailed(OLD);
+    expect(pictureReads).toHaveLength(0);
+    calls.at(-1)!.answer(answerOf([account({ avatarUrl: OLD })]));
+    await tick();
+    expect(pictureReads.map((read) => read.avatarUrl)).toEqual([OLD]);
+    stop();
+  });
+
+  it('sends the address as saved, though the picture shown is that address read as a URL', async () => {
+    const saved = 'https://CDN.example.test/old.png';
+    const stop = await open(answerOf([account({ avatarUrl: saved })]));
+    pictureFailed(usablePicture(saved)!);
+    expect(pictureReads.map((read) => read.avatarUrl)).toEqual([saved]);
+    stop();
+  });
+
+  it('changes nothing when nothing was read', async () => {
+    const stop = await open(answerOf([account({ avatarUrl: OLD })]));
+    pictureFailed(OLD);
+    pictureReads[0]!.answer({ socialAccount: null });
+    await tick();
+    expect(store.readForTest().accounts[0]!.avatarUrl).toBe(OLD);
+    stop();
   });
 });

@@ -190,6 +190,90 @@
       "when": 1796883379786,
       "tag": "0026_mastodon_server_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797040750634,
+      "tag": "0027_plan_months",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797179355373,
+      "tag": "0028_restore_settle",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797193841561,
+      "tag": "0029_call_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797215228642,
+      "tag": "0030_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797231840303,
+      "tag": "0031_server_app_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797239217201,
+      "tag": "0032_device_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797240685580,
+      "tag": "0033_formatted",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797247980018,
+      "tag": "0034_video",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797251725385,
+      "tag": "0035_youtube",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797269027619,
+      "tag": "0036_tiktok_network",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797313490693,
+      "tag": "0037_youtube_profile_read_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797344977420,
+      "tag": "0038_instagram_network",
+      "breakpoints": true
     }
   ]
 }

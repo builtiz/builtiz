@@ -20,7 +20,7 @@ export function scopesFor(canPost: boolean): string[] {
  * token, registering itself, and handing a token back. Each is protected by what the OAuth rules ask (PKCE, the
  * code being single use, the token's audience), not by `origin`.
  */
-export const ASSISTANT_SERVER_PATHS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']);
+export const ASSISTANT_SERVER_PATHS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke', '/api/auth/device/code']);
 
 /** The public signing keys, read by an assistant's server with no cookie. */
 export const SIGNING_KEYS_PATH = '/api/auth/jwks';
@@ -54,6 +54,13 @@ export const CLOSED_ASSISTANT_PATHS = [
   '/oauth2/get-consents',
   '/oauth2/update-consent',
   '/oauth2/delete-consent',
+  // A terminal's code (`builtiz login`) is asked for at `/device/code` and collected at `/oauth2/token`. The library's
+  // own screens for it are closed: Builtiz's Allow (assistants.controller.ts) writes the assistant's row with the yes.
+  // `/device/token` would give a full sign-in, which no assistant ever holds.
+  '/device',
+  '/device/approve',
+  '/device/deny',
+  '/device/token',
 ];
 
 /**
@@ -66,4 +73,19 @@ export const ASSISTANT_TOKEN_ROUTES = {
   '/oauth2/register': { window: 60, max: 10 },
   '/oauth2/revoke': { window: 60, max: 120 },
   '/oauth2/authorize': { window: 60, max: 60 },
+  // A terminal asks for one code per sign-in; a script asking for many would fill the table.
+  '/device/code': { window: 60, max: 10 },
 };
+
+/**
+ * Builtiz's own command-line tool (`builtiz login`), one app Builtiz makes itself rather than one that registers:
+ * a terminal's code has no return address to show beside a name, so only this app may sign in with a code.
+ */
+export const COMMAND_LINE_CLIENT_ID = 'builtiz-command-line';
+
+/** The grant a terminal collects its key with, once the person allowed its code (RFC 8628). */
+export const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+/** How long a terminal's code can be allowed, and how often the command line may ask whether it was. */
+export const DEVICE_CODE_MINUTES = 10;
+export const DEVICE_CODE_POLL_SECONDS = 5;

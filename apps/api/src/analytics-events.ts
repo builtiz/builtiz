@@ -32,10 +32,11 @@ export function countedNetwork(network: string | null | undefined): SocialNetwor
 
 /**
  * Whether the person can try a failed post again as it is. Words a network refused as too long or a duplicate,
- * and an account that cannot post, need a change first.
+ * an account that cannot post, and an image problem (too large, more than the network takes, changed or gone) need a
+ * change first.
  */
 export function retryable(problem: Problem): boolean {
-  return !(['too_long', 'duplicate', 'account_cannot_post'] as Problem[]).includes(problem);
+  return !(['too_long', 'duplicate', 'account_cannot_post', 'image_too_large', 'images_not_taken', 'image_changed', 'image_refused', 'video_refused'] as Problem[]).includes(problem);
 }
 
 /** One post written by Schedule, an assistant's schedule or Approve all. */

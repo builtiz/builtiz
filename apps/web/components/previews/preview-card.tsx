@@ -1,11 +1,11 @@
 'use client';
 
 import type { SocialAccount } from '@builtiz/contracts';
-import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { readMarks, RULES, type MarkEntity, type PostNetwork } from '@builtiz/connectors/rules';
 import { cn } from '@/lib/utils';
 import type { ReactNode } from 'react';
 import { previewOf } from '../../lib/network-words';
-import { markedParts } from '../../lib/posted-text';
+import { styledParts } from '../../lib/styled-text';
 import { shownName } from '../../lib/shown-name';
 import { AccountPicture } from '../account-picture';
 
@@ -20,21 +20,26 @@ export interface PreviewItem {
   account: (Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> & { id?: string; textMax?: number | null; senderName?: string | null }) | null;
   /** The words this network posts (its own, else the shared words; once posted, the words that went). */
   words: string;
+  /** Bold or Italic was used in `words`: Telegram shows them bold and italic, without the marks. */
+  formatted?: boolean;
+  /** YouTube's title for the video, from the post's YouTube details. */
+  videoTitle?: string;
 }
 
-/** Words as a network shows them: links and hashtags marked, as in the editor. */
-function Marked({ text }: { text: string }) {
+/** Words as a network shows them: links and hashtags marked, as in the editor, and bold and italic where it shows them. */
+export function Marked({ text, entities = [] }: { text: string; entities?: readonly MarkEntity[] }) {
   return (
     <>
-      {markedParts(text).map((part, index) =>
-        part.mark ? (
-          <span key={index} className={part.mark === 'link' ? 'text-link underline underline-offset-2' : 'text-link'}>
+      {styledParts(text, entities).map((part, index) => {
+        const style = cn(part.mark === 'link' && 'text-link underline underline-offset-2', part.mark === 'hashtag' && 'text-link', part.bold && 'font-semibold', part.italic && 'italic');
+        return style ? (
+          <span key={index} className={style}>
             {part.text}
           </span>
         ) : (
           part.text
-        ),
-      )}
+        );
+      })}
     </>
   );
 }
@@ -47,6 +52,8 @@ function Marked({ text }: { text: string }) {
 export function PreviewCard({ item, extra, className }: { item: PreviewItem; extra?: ReactNode; className?: string }) {
   const preview = previewOf(item.network, item.words, item.account?.textMax);
   const network = RULES[item.network].name;
+  // A network that reads the marks itself (Discord) shows them as bold and italic, as typed or not.
+  const shown = RULES[item.network].marks === 'kept' ? readMarks(preview.shown) : { text: preview.shown, entities: [] };
   return (
     <article aria-label={`${network} preview`} className={cn('flex min-w-0 gap-3 rounded-[10px] border bg-card p-3', className)}>
       <AccountPicture network={item.network} avatarUrl={item.account?.avatarUrl} size="row" />
@@ -59,7 +66,7 @@ export function PreviewCard({ item, extra, className }: { item: PreviewItem; ext
           <p className="text-muted-foreground">The words show here as you write.</p>
         ) : (
           <p className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
-            <Marked text={preview.shown} />
+            <Marked text={shown.text} entities={shown.entities} />
             {preview.folded ? <span className="text-ink-secondary">…see more</span> : null}
             {preview.cut ? (
               <>

@@ -1,5 +1,5 @@
 import { onThisMachine } from '../networks/networks.js';
-import type { BillingInterval, BillingProvider, PaidPlan, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SubscriptionStatus } from './provider.js';
+import type { AdjustmentFacts, BillingInterval, BillingProvider, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SubscriptionStatus } from './provider.js';
 import { ProviderError } from './provider.js';
 
 /**
@@ -100,12 +100,25 @@ export function readSubscription(data: unknown, prices: PaddleConfig['prices']):
     accountId,
     status,
     priceId,
+    currentPeriodStartsAt: date(record(sub.current_billing_period).starts_at),
     currentPeriodEndsAt: date(record(sub.current_billing_period).ends_at),
+    stoppedAt: status === 'paused' || status === 'canceled' ? stopOf(date(sub.paused_at), date(sub.canceled_at), updatedAt) : null,
     endsAt,
     discountId: text(record(sub.discount).id),
     discountEndsAt: date(record(sub.discount).ends_at),
     updatedAt,
   };
+}
+
+/**
+ * When an ended plan stopped: the earlier of the pause and the cancel (paused, then canceled while paused, stopped at
+ * the pause, as the job keeps it), else the state's own time. Paddle's docs say `paused_at` is null when not paused,
+ * but not whether a resume empties it, so only an ended plan has a stop, and the job treats a pause older than a
+ * running row's stored state as stale (paused, resumed, then canceled: `applyState`).
+ */
+function stopOf(pausedAt: Date | null, canceledAt: Date | null, updatedAt: Date): Date {
+  if (pausedAt && canceledAt) return pausedAt < canceledAt ? pausedAt : canceledAt;
+  return canceledAt ?? pausedAt ?? updatedAt;
 }
 
 const AMOUNT = /^\d{1,18}$/;
@@ -137,6 +150,37 @@ export function readTransaction(data: unknown): ProviderTransaction {
     paid,
     refunded,
   };
+}
+
+/** Paddle's adjustment entity in Builtiz's words: the same reading for a webhook's and for a listed one. */
+export function readAdjustment(data: Record<string, unknown>): AdjustmentFacts {
+  const subscriptionId = text(data.subscription_id);
+  const transactionId = text(data.transaction_id);
+  return {
+    subscriptionId: subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) ? subscriptionId : null,
+    action: (ADJUSTMENT_ACTIONS as readonly string[]).includes(String(data.action)) ? (data.action as (typeof ADJUSTMENT_ACTIONS)[number]) : 'other',
+    status: (ADJUSTMENT_STATUSES as readonly string[]).includes(String(data.status)) ? (data.status as (typeof ADJUSTMENT_STATUSES)[number]) : 'other',
+    type: data.type === 'full' || data.type === 'partial' ? data.type : null,
+    transactionId: transactionId && TRANSACTION_ID.test(transactionId) ? transactionId : null,
+  };
+}
+
+/**
+ * A subscription's approved refunds and chargebacks from `GET /adjustments` (its filters and its most per answer, 50:
+ * developer.paddle.com/api-reference/adjustments/list-adjustments, read 13 Dec 2026). The filters are asked for and
+ * never trusted: only an item that itself names the subscription, an action and a status asked for is kept.
+ */
+export function readAdjustments(data: unknown, subscriptionId: string): ProviderAdjustment[] {
+  if (!Array.isArray(data)) throw new ProviderError('refused', 'adjustments not in Paddle\'s shape');
+  const kept: ProviderAdjustment[] = [];
+  for (const one of data.map(record)) {
+    const facts = readAdjustment(one);
+    if (facts.subscriptionId !== subscriptionId || facts.status !== 'approved' || (facts.action !== 'refund' && facts.action !== 'chargeback')) continue;
+    const at = date(one.updated_at) ?? date(one.created_at);
+    if (!at) throw new ProviderError('refused', 'an adjustment not in Paddle\'s shape');
+    kept.push({ ...facts, at });
+  }
+  return kept;
 }
 
 /** A real event's id: `evt_` and 26 characters. */
@@ -174,19 +218,7 @@ export function readPaddleEnvelope(rawBody: Buffer, env: ProviderEnv): ReadEnvel
     const id = text(data.id);
     event = id && SUBSCRIPTION_ID.test(id) ? { kind: 'subscription', subscriptionId: id } : { kind: 'ignored' };
   } else if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
-    const subscriptionId = text(data.subscription_id);
-    const action = (ADJUSTMENT_ACTIONS as readonly string[]).includes(String(data.action)) ? (data.action as (typeof ADJUSTMENT_ACTIONS)[number]) : 'other';
-    const status = (ADJUSTMENT_STATUSES as readonly string[]).includes(String(data.status)) ? (data.status as (typeof ADJUSTMENT_STATUSES)[number]) : 'other';
-    const type = data.type === 'full' || data.type === 'partial' ? data.type : null;
-    const transactionId = text(data.transaction_id);
-    event = {
-      kind: 'adjustment',
-      subscriptionId: subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) ? subscriptionId : null,
-      action,
-      status,
-      type,
-      transactionId: transactionId && TRANSACTION_ID.test(transactionId) ? transactionId : null,
-    };
+    event = { kind: 'adjustment', ...readAdjustment(data) };
   }
   return { ok: true, envelope: { eventId, eventType, occurredAt, event, simulated } };
 }
@@ -253,6 +285,11 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
     },
     async transaction(id) {
       return readTransaction(await call('GET', `/transactions/${checkedId(id, TRANSACTION_ID)}?include=adjustments`));
+    },
+    async adjustments(subscriptionId) {
+      const id = checkedId(subscriptionId);
+      const query = new URLSearchParams({ subscription_id: id, action: 'refund,chargeback', status: 'approved', per_page: '50' });
+      return readAdjustments(await call('GET', `/adjustments?${query.toString()}`), id);
     },
     priceOf(priceId) {
       return config.prices[priceId] ?? null;

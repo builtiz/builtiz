@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -34,6 +34,8 @@ export const posts = pgTable(
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
+    /** Copied with the words at approval: Bold or Italic was used in them, so Telegram is sent them without the marks, as entities. */
+    formatted: boolean('formatted').notNull().default(false),
     /** The network's name: `bluesky`, or `fake` for Builtiz's own test network (a post with no social account). */
     network: text('network').notNull().default('fake'),
     /** The social account the post goes to. Empty means the test network: nothing appears anywhere. */
@@ -43,6 +45,12 @@ export const posts = pgTable(
      * reply was lost is found again by exactly this key. Bluesky: the record key.
      */
     postKey: text('post_key'),
+    /**
+     * When a read made after nothing of this post could still land (`LATE_SUCCESS_MINUTES` after its last try) found
+     * it absent from the network: it can never appear there, so a post that replaces it (Schedule again) does not read
+     * for it again. Empty: never read so, or read while a late answer was still possible.
+     */
+    foundAbsentAt: timestamp('found_absent_at', { withTimezone: true, precision: 3 }),
     /** The address of the post on the network, once it is posted. */
     url: text('url'),
     /** Why the post failed or is on hold, as one of our own codes (`PROBLEMS` in packages/connectors). The person sees our sentence for it. */
@@ -69,6 +77,25 @@ export const posts = pgTable(
      * Disconnect (the row stays), so the post still says who scheduled it.
      */
     assistantId: uuid('assistant_id').references((): AnyPgColumn => assistants.id, { onDelete: 'set null' }),
+    /**
+     * When the settle step of a restore from a backup marked this post (`restore-settle`, docs/backup-and-restore.md).
+     * A backup is a moment in the past: what the row says was not sent may have been sent after it. While set, a post
+     * with no key is looked for on its network by its words, and one not found waits for the person; it is never
+     * sent again unasked. Empty on every post no restore touched.
+     */
+    restoredAt: timestamp('restored_at', { withTimezone: true, precision: 3 }),
+    /**
+     * A network's own choices for this post, copied from the draft at approval as `text` is (`draft_network_details`):
+     * on YouTube the video's title, who can see it, made for kids and made with AI. Empty for a network that has none.
+     */
+    networkDetails: jsonb('network_details').$type<Record<string, unknown>>(),
+    /**
+     * Where the network takes this post's file in parts (YouTube's resumable upload session), saved before the first
+     * byte, encrypted with the sign-in keys: anyone holding it can send bytes into that upload, so it is never logged
+     * or answered. A lost answer is settled by asking this address; never a second upload while it may still finish.
+     * Cleared once the post is settled.
+     */
+    uploadSessionUrl: text('upload_session_url'),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
@@ -297,7 +324,7 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 /** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
 export const SIGN_IN_REMINDERS = ['week', 'day'] as const;
@@ -347,6 +374,12 @@ export const socialAccounts = pgTable(
      */
     textMax: integer('text_max'),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
+    /**
+     * When Builtiz last read the account's name, handle and picture from the network: at connect, and at each renewal
+     * where the network's connector reads them again (YouTube). A network with `profileDays` in its rules has them
+     * deleted once this is older (YouTube's Developer Policies, III.E.4).
+     */
+    profileReadAt: timestamp('profile_read_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [
@@ -436,6 +469,12 @@ export const serverApps = pgTable(
      * address changes, the app is registered again with the new one.
      */
     returnTo: text('return_to').notNull(),
+    /**
+     * The scopes the app was registered with, as sent (space between them). A server lets the app ask only for these,
+     * so when Builtiz asks for others (`write:media` for images, 13 Dec 2026) the app is registered again. Empty: an
+     * app registered before the scopes were kept, registered again at the next connect there.
+     */
+    scopes: text('scopes'),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [
@@ -562,6 +601,8 @@ export const draftTexts = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     networkFamily: text('network_family').$type<NetworkFamily>().notNull().default('short'),
     text: text('text').notNull().default(''),
+    /** The person used Bold or Italic in these words, so `**` and `*` are marks (Telegram is sent them as entities). Set on the first press; false: every star is a star. */
+    formatted: boolean('formatted').notNull().default(false),
   },
   (t) => [
     check('draft_texts_network_family_check', sql`${t.networkFamily} in (${oneOf(NETWORK_FAMILIES)})`),
@@ -584,6 +625,8 @@ export const draftVersions = pgTable(
       .references(() => drafts.id, { onDelete: 'cascade' }),
     network: text('network').$type<SocialNetwork>().notNull(),
     text: text('text').notNull(),
+    /** The person used Bold or Italic in these words, so `**` and `*` are marks (Telegram is sent them as entities). Set on the first press; false: every star is a star. */
+    formatted: boolean('formatted').notNull().default(false),
   },
   (t) => [
     check('draft_versions_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
@@ -613,6 +656,221 @@ export const draftSocialAccounts = pgTable(
     index('draft_social_accounts_social_account_idx').on(t.socialAccountId),
   ],
 ).enableRLS();
+
+/**
+ * A draft's own choices for one network that are not words or files (the editor design, 14 Dec 2026): on YouTube
+ * the video's title, who can see it (`public`, `unlisted`, `private`), made for kids and made with AI. The shape of
+ * `details` is the network's own, checked by the API. Copied to `posts.network_details` at approval. Not words, so
+ * not part of the draft's revision. Reached only through its draft, which carries the account.
+ */
+export const draftNetworkDetails = pgTable(
+  'draft_network_details',
+  {
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull(),
+    /** When the person last chose them. */
+    chosenAt: timestamp('chosen_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.draftId, t.network] }), check('draft_network_details_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`)],
+).enableRLS();
+
+/** What a stored file is: an image, or a video (the video base, 14 Dec 2026). */
+export const MEDIA_KINDS = ['image', 'video'] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+/** The longest description (a network's "alt text") Builtiz keeps for one image. The API refuses longer ones in words. */
+export const MEDIA_DESCRIPTION_MAX = 4000;
+
+/**
+ * One file a person uploaded. The browser sends the file straight to storage, under `uploads/<id>`; the worker then
+ * reads it, refuses it (`problem`) or turns it into the one file Builtiz stores (`storage_key`), and removes the
+ * upload. Three states, read from the columns: open (`received_at` empty: the browser has not said the file is
+ * there), being checked (`received_at` set, `uploaded_at` and `problem` empty), then ready (`uploaded_at`) or
+ * refused (`problem`). `content_type`, `bytes`, `width`, `height` and `etag` describe the stored file, never what
+ * the browser claimed. A deleted file keeps its row (`deleted_at`) until its account goes.
+ */
+export const media = pgTable(
+  'media',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Whose file it is. Deleted with its account; the stored files go through `storage_deletions`. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<MediaKind>().notNull().default('image'),
+    /** The stored file's type, read from its own first bytes. */
+    contentType: text('content_type'),
+    bytes: bigint('bytes', { mode: 'number' }),
+    width: integer('width'),
+    height: integer('height'),
+    /** A video's length in milliseconds, read from the stored file. Empty for an image. */
+    durationMs: integer('duration_ms'),
+    /**
+     * A video goes to storage in parts: storage's id for that upload while it is open, so Builtiz can finish it with
+     * the parts that arrived, or stop it. Empty for an image, and once the upload is finished or stopped.
+     */
+    uploadId: text('upload_id'),
+    /** Storage's own mark for the stored file's bytes. The worker compares it before a post sends the file. */
+    etag: text('etag'),
+    /** Where the stored file is. Empty until the upload was checked. */
+    storageKey: text('storage_key'),
+    /** When the browser said the upload was in storage and its check was queued. */
+    receivedAt: timestamp('received_at', { withTimezone: true, precision: 3 }),
+    /** When the worker first began converting a video; empty for an image. A video still not ready 4 hours later is refused. */
+    convertStartedAt: timestamp('convert_started_at', { withTimezone: true, precision: 3 }),
+    /** When the upload was checked and stored: from then on a draft can carry it. */
+    uploadedAt: timestamp('uploaded_at', { withTimezone: true, precision: 3 }),
+    /** Why the file was refused, as one of our own codes (`MEDIA_PROBLEMS` in packages/contracts). */
+    problem: text('problem'),
+    /** When the nightly copy last put this file in the backup bucket. */
+    backedUpAt: timestamp('backed_up_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    check('media_kind_check', sql`${t.kind} in (${oneOf(MEDIA_KINDS)})`),
+    index('media_account_idx').on(t.accountId, t.createdAt),
+    // The sweep: uploads never finished, and files not deleted yet, oldest first.
+    index('media_open_idx').on(t.createdAt).where(sql`${t.uploadedAt} is null and ${t.deletedAt} is null`),
+    index('media_kept_idx').on(t.uploadedAt).where(sql`${t.uploadedAt} is not null and ${t.deletedAt} is null`),
+    // The sweep: video uploads in parts still open in storage (few at any time).
+    index('media_open_parts_idx').on(t.id).where(sql`${t.uploadId} is not null`),
+    // The nightly copy: kept files not yet in the backup bucket, oldest first.
+    index('media_not_backed_up_idx')
+      .on(t.uploadedAt, t.id)
+      .where(sql`${t.uploadedAt} is not null and ${t.deletedAt} is null and ${t.backedUpAt} is null`),
+  ],
+).enableRLS();
+
+/**
+ * The files a draft carries, in order, each with its description (shown to people who cannot see the image; a
+ * network's "alt text"). Part of what posts, so a change counts in the draft's `revision`. Reached only through its
+ * draft, which carries the account. The row keeps its id while the image stays on the draft.
+ */
+export const draftMedia = pgTable(
+  'draft_media',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    mediaId: uuid('media_id')
+      .notNull()
+      .references(() => media.id, { onDelete: 'cascade' }),
+    /** Its place in the draft's order, from 0. */
+    position: integer('position').notNull(),
+    description: text('description').notNull().default(''),
+  },
+  (t) => [
+    check('draft_media_description_length_check', sql`char_length(${t.description}) <= ${sql.raw(String(MEDIA_DESCRIPTION_MAX))}`),
+    // A constraint, not only an index: `draft_media_networks` points at this pair.
+    unique('draft_media_draft_media_key').on(t.draftId, t.mediaId),
+    // Whether a file is still used, without reading the whole table.
+    index('draft_media_media_idx').on(t.mediaId),
+  ],
+).enableRLS();
+
+/** How one network takes a draft's files when it is not the default. Later: `images`, `video`. */
+/** `first`: the first images the network takes, which is also what no row means; `chosen`: the ticked ones; `none`: the words alone. */
+export const MEDIA_CHOICE_MODES = ['first', 'chosen', 'none'] as const;
+export type MediaChoiceMode = (typeof MEDIA_CHOICE_MODES)[number];
+
+/**
+ * How one network takes this draft's files when it is not the default. No row: the first ones the network can take.
+ * `chosen`: the ticked rows of `draft_media_networks`. `none`: the words alone. Reached only through its draft.
+ */
+export const draftMediaChoices = pgTable(
+  'draft_media_choices',
+  {
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    mode: text('mode').$type<MediaChoiceMode>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.draftId, t.network] }),
+    check('draft_media_choices_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    check('draft_media_choices_mode_check', sql`${t.mode} in (${oneOf(MEDIA_CHOICE_MODES)})`),
+  ],
+).enableRLS();
+
+/**
+ * The files a person ticked for one network, read only when that network's choice is `chosen`. A tick goes when its
+ * image leaves the draft. Reached only through its draft.
+ */
+export const draftMediaNetworks = pgTable(
+  'draft_media_networks',
+  {
+    draftId: uuid('draft_id').notNull(),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    mediaId: uuid('media_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.draftId, t.network, t.mediaId] }),
+    check('draft_media_networks_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    foreignKey({ name: 'draft_media_networks_draft_media_fk', columns: [t.draftId, t.mediaId], foreignColumns: [draftMedia.draftId, draftMedia.mediaId] }).onDelete('cascade'),
+    foreignKey({ name: 'draft_media_networks_choice_fk', columns: [t.draftId, t.network], foreignColumns: [draftMediaChoices.draftId, draftMediaChoices.network] }).onDelete('cascade'),
+  ],
+).enableRLS();
+
+/**
+ * The files a post goes out with, copied at approval as `posts.text` is: later changes to the draft reach the post
+ * only when the person presses Update post. Reached only through its post, which carries the account.
+ */
+export const postMedia = pgTable(
+  'post_media',
+  {
+    postId: uuid('post_id')
+      .notNull()
+      .references(() => posts.id, { onDelete: 'cascade' }),
+    mediaId: uuid('media_id')
+      .notNull()
+      .references(() => media.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    description: text('description').notNull().default(''),
+    /**
+     * What the network called its copy of the file (X's media id, LinkedIn's image URN), saved before the create, as
+     * `posts.post_key` is: a retry within the network's stated lifetime sends the same upload again instead of a
+     * new one. Cleared when the network says it no longer knows it, and when the post moves to another account.
+     */
+    networkMediaId: text('network_media_id'),
+    networkMediaSavedAt: timestamp('network_media_saved_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.postId, t.mediaId] }),
+    check('post_media_description_length_check', sql`char_length(${t.description}) <= ${sql.raw(String(MEDIA_DESCRIPTION_MAX))}`),
+    index('post_media_media_idx').on(t.mediaId),
+  ],
+).enableRLS();
+
+/**
+ * Stored files that must be removed from storage: written in the same transaction that stopped pointing at them (a
+ * deleted file, a deleted account), and removed by the sweep once that has committed. Holds a key and nothing of
+ * a person. A row goes when its object is gone. With a backup bucket set, the row stays after the file is removed
+ * (`removed_at`) until its copy in the backup bucket is removed too, 7 days later.
+ */
+export const storageDeletions = pgTable(
+  'storage_deletions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    storageKey: text('storage_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /** When the file was removed from the main bucket. Empty: it is still to remove. */
+    removedAt: timestamp('removed_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    // The sweep: files still to remove, oldest first; and backup copies whose 7 days may have ended, oldest first.
+    index('storage_deletions_to_remove_idx').on(t.createdAt).where(sql`${t.removedAt} is null`),
+    index('storage_deletions_removed_idx').on(t.removedAt).where(sql`${t.removedAt} is not null`),
+  ],
+).enableRLS();
+
+export type MediaRow = typeof media.$inferSelect;
+export type PostMediaRow = typeof postMedia.$inferSelect;
 
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
@@ -673,6 +931,23 @@ export const earlyAccessSignups = pgTable(
     notifiedAt: timestamp('notified_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [check('early_access_signups_email_check', sql`${t.email} = lower(${t.email}) and char_length(${t.email}) between 3 and 254`)],
+).enableRLS();
+
+/**
+ * How many calls one caller made in the window that is open now, so a script cannot flood Builtiz and so the count
+ * outlives a restart and is shared by every copy of the API and the worker (`apps/api/src/call-limit.ts`). `key`
+ * names what is limited and for whom: an account's or an assistant's id, a keyed hash of a caller's address (never
+ * the address itself), or one word for everyone together. A row whose window has passed is started again by the
+ * next call, and rows untouched for two days are deleted.
+ */
+export const callLimits = pgTable(
+  'call_limits',
+  {
+    key: text('key').primaryKey(),
+    windowStartedAt: timestamp('window_started_at', { withTimezone: true, precision: 3 }).notNull(),
+    calls: integer('calls').notNull(),
+  },
+  (t) => [index('call_limits_window_started_at_idx').on(t.windowStartedAt)],
 ).enableRLS();
 
 /**
@@ -904,6 +1179,35 @@ export const authOauthClientAssertions = pgTable('auth_oauth_client_assertions',
   expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
 }).enableRLS();
 
+/**
+ * A sign-in started in a terminal (`builtiz login`, RFC 8628): the code the person compares on Builtiz's screen
+ * (`user_code`) and the secret one the command line collects its key with (`device_code`). Lives 10 minutes; once
+ * the person allows it the command line collects its key once and the row is gone. Only Builtiz's own command line
+ * client may start one. Read and written by the sign-in library by property name, and by Builtiz's Allow.
+ */
+export const authDeviceCodes = pgTable(
+  'auth_device_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    deviceCode: text('device_code').notNull(),
+    userCode: text('user_code').notNull(),
+    /** The person who allowed it, set at Allow. */
+    userId: uuid('user_id').references(() => authUsers.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+    /** `pending`, `approved` or `denied`. */
+    status: text('status').notNull(),
+    lastPolledAt: timestamp('last_polled_at', { withTimezone: true, precision: 3 }),
+    pollingInterval: integer('polling_interval_ms'),
+    clientId: text('client_id'),
+    /** The scopes asked for, narrowed at Allow to what the person chose. */
+    scope: text('scopes'),
+    oauthClientId: text('oauth_client_id').references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    /** The MCP server's address: the one place its key is for. */
+    resources: text('resources').array(),
+  },
+  (t) => [uniqueIndex('auth_device_codes_device_code_unique').on(t.deviceCode), uniqueIndex('auth_device_codes_user_code_unique').on(t.userCode), index('auth_device_codes_expires_at_idx').on(t.expiresAt)],
+).enableRLS();
+
 /** The keys that sign assistants' access tokens. The private half is stored encrypted with the sign-in secret. */
 export const authSigningKeys = pgTable('auth_signing_keys', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -1083,10 +1387,20 @@ export const subscriptions = pgTable(
     plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
     billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
     status: text('status').$type<(typeof SUBSCRIPTION_STATUSES)[number]>().notNull(),
+    /**
+     * When the time paid for now started (the provider's billing period): the plan's months are counted from it
+     * (11 Dec 2026). Empty while paused or canceled, and on rows written before it was kept (migration 0027).
+     */
+    currentPeriodStartsAt: timestamp('current_period_starts_at', { withTimezone: true, precision: 3 }),
     /** When the time paid for ends (the next renewal). Empty while paused or canceled. */
     currentPeriodEndsAt: timestamp('current_period_ends_at', { withTimezone: true, precision: 3 }),
     /** A cancel the person scheduled for this time; the plan runs until then. Empty if none. */
     endsAt: timestamp('ends_at', { withTimezone: true, precision: 3 }),
+    /**
+     * When the plan stopped being paid for (a cancel or a pause): Free's month starts then. Set once when the row ends,
+     * kept while it stays ended, and emptied when it runs again (a resume). Empty while the plan runs.
+     */
+    stoppedAt: timestamp('stopped_at', { withTimezone: true, precision: 3 }),
     /** When a payment first failed in this spell of `past_due`: X keeps the plan for 7 days from it (8 Dec 2026). */
     pastDueSince: timestamp('past_due_since', { withTimezone: true, precision: 3 }),
     /** The founding-member discount applies. */

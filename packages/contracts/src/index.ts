@@ -16,6 +16,14 @@ export interface Draft {
   text: string;
   /** A network's own words, only for networks that have them (a version, in the glossary's sense). Saved with `text`, at the same revision. */
   versions: DraftVersions;
+  /**
+   * The person used Bold or Italic in the shared words, so `**` and `*` in them are marks: Telegram is sent them as
+   * bold and italic, the Preview hides them. Set by a save that sends `formatted: true`; never unset. Missing from an
+   * API older than the web app: read as false.
+   */
+  formatted?: boolean;
+  /** The networks whose own words (`versions`) are formatted the same way. Missing: none. */
+  formattedVersions?: SocialNetwork[];
   /** The social accounts the draft is set to post to, oldest choice first. Not part of the revision. */
   socialAccountIds: string[];
   /** Goes up by one on every save. A save names the revision it changes. */
@@ -24,6 +32,195 @@ export interface Draft {
   updatedAt: string;
   /** The posts approved from this draft that are not canceled, one per social account, oldest first. Empty for a draft that is not scheduled. */
   posts: Post[];
+  /** The draft's images, in order, each with its description. Part of the revision. Missing from an API older than the web app (they deploy apart): read as none. */
+  media?: AttachedMedia[];
+  /** How a network takes the images when it is not the default (the first ones it can take). Part of the revision. */
+  mediaChoices?: MediaChoices;
+  /**
+   * What a network asks of a post besides its words: for YouTube the video's title, who can watch it, made for kids
+   * and made with AI; for TikTok who can see it, its interactions and disclosure. Part of the revision. Missing: none chosen.
+   */
+  networkDetails?: NetworkDetails;
+}
+
+/** A network's own choices for a post, as the draft holds them: each field may still be unchosen. */
+export interface NetworkDetails {
+  youtube?: { videoTitle?: string; visibility?: 'public' | 'unlisted' | 'private'; madeForKids?: boolean; madeWithAi?: boolean };
+  /** TikTok's choices (`tiktokDetailsProblem` in `@builtiz/connectors/rules` says what is still missing). */
+  tiktok?: {
+    visibility?: 'PUBLIC_TO_EVERYONE' | 'MUTUAL_FOLLOW_FRIENDS' | 'FOLLOWER_OF_CREATOR' | 'SELF_ONLY';
+    allowComments?: boolean;
+    allowDuet?: boolean;
+    allowStitch?: boolean;
+    discloseYourBrand?: boolean;
+    discloseBranded?: boolean;
+    madeWithAi?: boolean;
+    photoTitle?: string;
+    nicknameSeen?: string;
+    /** Disclose this post is on: Your brand or Branded content must then be ticked. */
+    disclose?: boolean;
+    /** The TikTok accounts (social account ids) the tab read these choices for. */
+    seenFor?: string[];
+  };
+}
+
+/**
+ * What one social account may choose for a post now, read from its network (TikTok's `creator_info`, for TikTok's
+ * tab): its nickname, the choices of who can see it Builtiz offers, the interactions the account turned off, its
+ * longest video, and whether the account must turn private before TikTok takes its posts.
+ */
+export interface AccountChoices {
+  nickname: string;
+  visibilities: string[];
+  commentsOff: boolean;
+  duetOff: boolean;
+  stitchOff: boolean;
+  maxVideoSeconds: number;
+  mustBePrivate: boolean;
+}
+
+export function isAccountChoices(value: unknown): value is AccountChoices {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.nickname === 'string' &&
+    Array.isArray(v.visibilities) &&
+    v.visibilities.every((one) => typeof one === 'string') &&
+    typeof v.commentsOff === 'boolean' &&
+    typeof v.duetOff === 'boolean' &&
+    typeof v.stitchOff === 'boolean' &&
+    typeof v.maxVideoSeconds === 'number' &&
+    typeof v.mustBePrivate === 'boolean'
+  );
+}
+
+/** The networks that ask for details of their own. */
+export const DETAILED_NETWORKS = ['youtube', 'tiktok'] as const;
+
+function isNetworkDetails(value: unknown): value is NetworkDetails {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return Object.entries(value).every(([network, details]) => (DETAILED_NETWORKS as readonly string[]).includes(network) && typeof details === 'object' && details !== null && !Array.isArray(details));
+}
+
+/** The most images one draft carries, and the longest description of one. */
+export const DRAFT_MEDIA_MAX = 10;
+export const MEDIA_DESCRIPTION_MAX = 4000;
+
+/** One image on a draft or a post. `url` is the API's own address for the file, answered only to its signed-in owner. */
+export interface AttachedMedia {
+  id: string;
+  kind: MediaKind;
+  url: string;
+  /** What the image shows, for people who cannot see it (a network's "alt text"). Empty when none was written. */
+  description: string;
+  contentType: string;
+  width: number;
+  height: number;
+  bytes: number;
+  /** A video's length in milliseconds; absent for an image. */
+  durationMs?: number;
+}
+
+/**
+ * `chosen`: only these images, in the draft's order. `none`: the words alone. `first`: the first images the network
+ * takes, which is what a network with no choice does; it can be sent to clear a choice, and is never answered.
+ */
+export type MediaChoice = { mode: 'chosen'; mediaIds: string[] } | { mode: 'none' } | { mode: 'first' };
+export type MediaChoices = Partial<Record<SocialNetwork, MediaChoice>>;
+
+export const MEDIA_KINDS = ['image', 'video'] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+/** Where an uploaded file is: the browser is still sending it, Builtiz is checking it, it can be used, or it was refused. */
+export const MEDIA_STATES = ['uploading', 'checking', 'ready', 'refused'] as const;
+export type MediaState = (typeof MEDIA_STATES)[number];
+
+/** Why a file was refused. The web app has a sentence for each (docs/ui-copy.md). */
+export const MEDIA_PROBLEMS = ['not_an_image', 'too_large', 'heic_too_many_pixels', 'too_many_pixels', 'upload_missing', 'not_a_video', 'video_too_long', 'video_too_short', 'video_too_slow', 'account_full'] as const;
+export type MediaProblem = (typeof MEDIA_PROBLEMS)[number];
+
+/** The types a browser may upload. What Builtiz stores is a JPEG, a PNG or a GIF. */
+export const UPLOAD_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif', 'image/heic', 'image/heif'] as const;
+export type UploadContentType = (typeof UPLOAD_CONTENT_TYPES)[number];
+export const IMAGE_UPLOAD_MAX_BYTES = 25_000_000;
+
+/**
+ * Videos a browser may upload (the video base, docs/research/2026-12-14-media-and-networks/7-video-base.md). What is
+ * stored is always one MP4 (H.264 and AAC), converted by the worker; the upload itself is removed once checked.
+ */
+export const VIDEO_UPLOAD_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'] as const;
+export type VideoUploadContentType = (typeof VIDEO_UPLOAD_CONTENT_TYPES)[number];
+/** The largest video upload Builtiz takes, and the longest and shortest video it keeps. */
+export const VIDEO_UPLOAD_MAX_BYTES = 1_000_000_000;
+export const VIDEO_MAX_DURATION_MS = 10 * 60_000;
+export const VIDEO_MIN_DURATION_MS = 1000;
+/** The size of each part of a video upload but the last (R2: all the same size, at least 5 MiB). */
+export const VIDEO_PART_BYTES = 16 * 1024 * 1024;
+
+/** One part of a video upload: where the browser PUTs exactly `bytes` bytes of the file, starting at `start`. */
+export interface UploadPart {
+  number: number;
+  start: number;
+  bytes: number;
+  url: string;
+}
+
+/** One uploaded file as the API answers it. The stored file's facts are null until it is ready. */
+export interface Media {
+  id: string;
+  kind: MediaKind;
+  state: MediaState;
+  problem: MediaProblem | null;
+  url: string | null;
+  contentType: string | null;
+  width: number | null;
+  height: number | null;
+  bytes: number | null;
+  /** A video's length in milliseconds, once it is ready; null for an image. */
+  durationMs?: number | null;
+}
+
+/**
+ * The answer to starting an upload, before `expiresAt`. An image: one address (`uploadUrl`) to PUT the whole file
+ * to, with exactly this content type. A video: one address per part (`parts`), each for its exact bytes; the
+ * browser then says it is done, and Builtiz finishes the upload with the parts storage holds.
+ */
+export interface MediaUpload {
+  media: Media;
+  uploadUrl: string | null;
+  parts?: UploadPart[];
+  contentType: UploadContentType | VideoUploadContentType;
+  expiresAt: string;
+}
+
+export function isAttachedMedia(value: unknown): value is AttachedMedia {
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number' && (value.durationMs === undefined || typeof value.durationMs === 'number');
+}
+
+export function isMediaChoices(value: unknown): value is MediaChoices {
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([network, choice]) => isOneOf(SOCIAL_NETWORKS, network) && isRecord(choice) && (choice.mode === 'none' || choice.mode === 'first' || (choice.mode === 'chosen' && Array.isArray(choice.mediaIds) && choice.mediaIds.every(isText))),
+    )
+  );
+}
+
+export function isMedia(value: unknown): value is Media {
+  const optional = (field: unknown, type: 'string' | 'number') => field === null || typeof field === type;
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number') && (value.durationMs === undefined || optional(value.durationMs, 'number'));
+}
+
+const isUploadPart = (value: unknown): value is UploadPart => isRecord(value) && typeof value.number === 'number' && typeof value.start === 'number' && typeof value.bytes === 'number' && isText(value.url);
+
+export function isMediaUpload(value: unknown): value is MediaUpload {
+  return (
+    isRecord(value) &&
+    isMedia(value.media) &&
+    (isText(value.uploadUrl) || (value.uploadUrl === null && Array.isArray(value.parts) && value.parts.length > 0 && value.parts.every(isUploadPart))) &&
+    (isOneOf(UPLOAD_CONTENT_TYPES, value.contentType) || isOneOf(VIDEO_UPLOAD_CONTENT_TYPES, value.contentType)) &&
+    isText(value.expiresAt)
+  );
 }
 
 /** A draft's own words per network. A network missing here posts the shared words. */
@@ -35,8 +232,14 @@ export interface ScheduleLeftOut {
   /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
   problem: ScheduleProblem;
   until: string | null;
+  /** For a monthly count: when the full month started (the person's own month), so its words can name it. */
+  from?: string;
   /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
   firstWeekPerDay?: number;
+  /** `allowance_used` counted by the person's plan (billing on), not by the account's own count. */
+  planCount?: boolean;
+  /** `allowance_used` for a post with images (X counts one as a post with a link): `alone` with no link in its words, else `and_link`. */
+  images?: 'alone' | 'and_link';
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -49,6 +252,15 @@ export interface Scheduled {
   posts: Post[];
   /** Missing from an API older than the web app (they deploy apart): read as none. */
   leftOut?: ScheduleLeftOut[];
+  /** As `Post.alsoChanged`: the account's other posts the plan's settle changed (Schedule again can free a place). */
+  alsoChanged?: Post[];
+}
+
+/** The answer to Move to drafts for one post: the draft it came from. */
+export interface MovedPostToDrafts {
+  draftId: string;
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
@@ -62,6 +274,8 @@ export interface MovedToDrafts {
    * lost could still turn out posted; on hold, only in that same case.
    */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
@@ -69,6 +283,8 @@ export interface UpdatedPosts {
   updated: Post[];
   /** Posts that had started or posted, so kept their words. */
   kept: Post[];
+  /** As `Post.alsoChanged`. */
+  alsoChanged?: Post[];
 }
 
 /** A draft as a row in a list. */
@@ -122,6 +338,8 @@ export interface Post {
   title: string;
   /** The words as approved. Edits to the draft change them only with Update post. */
   text: string;
+  /** Bold or Italic was used in `text`, so its `**` and `*` are marks (`Draft.formatted`). Missing: false. */
+  formatted?: boolean;
   state: PostState;
   publishAt: string;
   postedAt: string | null;
@@ -133,14 +351,30 @@ export interface Post {
   url: string | null;
   /** Why the post failed, is on hold, or waits: one of our own codes. The web app has a sentence for each. */
   problem: PostProblem | null;
-  /** True when the draft's words differ from the post's: the person has changes they have not approved yet. */
+  /** True when the draft's words or images differ from the post's: the person has changes they have not approved yet. */
   changed: boolean;
   /** The name of the AI assistant that scheduled it ("Scheduled by Claude"), or null when the person did. */
   scheduledBy: string | null;
+  /** The images the post goes out with, in order, as approved. Answered with one post or a draft's posts, not in lists; missing reads as none. */
+  media?: AttachedMedia[];
+  /**
+   * Only on a post on hold because the plan did not cover it (`needs_plan`), with billing on: when the plan's month
+   * that holds its time ends, so the screen can name the day the count starts again (each person's own month, 11 Dec
+   * 2026). Absent otherwise, and from an API older than the web app.
+   */
+  planUntil?: string;
+  /**
+   * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
+   * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
+   * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app. Only
+   * these answers carry it: a new time, Undo, Post as planned, new words, and Move to drafts for a post or a whole
+   * post. After any other change (Schedule, Approve all's Undo, an assistant's change) the lists say it when next read.
+   */
+  alsoChanged?: Post[];
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -156,7 +390,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken', 'image_refused', 'network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', 'video_refused', 'fetch_failed'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -201,6 +435,20 @@ export function isAccountName(value: unknown): value is AccountName {
   return isRecord(value) && isText(value.id) && isText(value.name);
 }
 
+/**
+ * What reading a social account's picture again changed (`POST /social-accounts/picture`): the account and its picture
+ * now (null: it shows none), or null when nothing was read.
+ */
+export interface PictureRead {
+  socialAccount: { id: string; avatarUrl: string | null } | null;
+}
+
+export function isPictureRead(value: unknown): value is PictureRead {
+  if (!isRecord(value)) return false;
+  const account = value.socialAccount;
+  return account === null || (isRecord(account) && isText(account.id) && (account.avatarUrl === null || isText(account.avatarUrl)));
+}
+
 export interface SocialAccounts {
   accounts: SocialAccount[];
   /** False on a copy of Builtiz that is not set up to keep sign-ins: nothing can be connected there. */
@@ -211,6 +459,12 @@ export interface SocialAccounts {
   onTestNetwork: number;
   /** The networks that count an account's posts before Schedule (X's allowance and daily cap): the rail asks first. */
   counted: SocialNetwork[];
+  /** True on a copy of Builtiz set up to keep images (its storage values). Missing: it runs text only, and the composer offers no images. */
+  images?: boolean;
+  /** Set when videos can be added too (storage, and VIDEO_OFFERED on). */
+  videos?: boolean;
+  /** Networks that post only from a private account, seen only by the person, until they approve Builtiz (TikTok before its audit). */
+  privateOnly?: SocialNetwork[];
 }
 
 /** The answer to Connect and Reconnect. */
@@ -245,6 +499,12 @@ export const CONNECT_PROBLEMS = [
   'chat_not_found',
   'bot_cannot_post',
   'bot_in_use',
+  /** Instagram: no professional (business or creator) account was shared on Meta's page. */
+  'no_professional_account',
+  /** Instagram: more than one account was shared; each is connected on its own. */
+  'several_accounts',
+  /** Instagram: every account Meta handed back is connected already. */
+  'already_connected',
   /** The plan in force has no X (Free): X needs a plan. */
   'needs_plan',
   /** The plan's social accounts on this network are all connected. */
@@ -296,14 +556,19 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
-  leftOut: { problem: ScheduleProblem; until: string | null; firstWeekPerDay?: number } | null;
-  /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
-  uses: { kind: AllowanceKind; used: number; of: number } | null;
+  /** `from`: for a monthly count, when the full month started (the person's own month). */
+  /** `images`: a post with images counted among X's posts with links: `alone` (posting it without them fixes it) or `and_link` (the link must go too). */
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean; images?: 'alone' | 'and_link' } | null;
+  /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
+  /** `images`: counted among X's posts with links for its images alone. */
+  uses: { kind: AllowanceKind; used: number; of: number; images?: boolean } | null;
   /**
-   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts
-   * this month"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
+   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts.
+   * The count starts again …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
    */
   planUses?: { used: number; of: number } | null;
+  /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words name it. */
+  monthUntil?: string;
 }
 
 export interface ScheduleCheckAnswer {
@@ -318,9 +583,10 @@ export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAns
       (place: unknown) =>
         isRecord(place) &&
         isText(place.socialAccountId) &&
-        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)))) &&
+        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)) && (place.leftOut.from === undefined || isText(place.leftOut.from)))) &&
         (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')) &&
-        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')),
+        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')) &&
+        (place.monthUntil === undefined || isText(place.monthUntil)),
     )
   );
 }
@@ -342,6 +608,8 @@ export interface PostSummary {
   changed: boolean;
   /** The name of the AI assistant that scheduled it, or null when the person did. */
   scheduledBy: string | null;
+  /** As `Post.planUntil`: on a row held for a plan, the day its plan month ends. */
+  planUntil?: string;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -372,7 +640,12 @@ export function isDraft(value: unknown): value is Draft {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     Array.isArray(value.posts) &&
-    value.posts.every(isPost)
+    value.posts.every(isPost) &&
+    (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
+    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices)) &&
+    (value.networkDetails === undefined || isNetworkDetails(value.networkDetails)) &&
+    (value.formatted === undefined || typeof value.formatted === 'boolean') &&
+    (value.formattedVersions === undefined || (Array.isArray(value.formattedVersions) && value.formattedVersions.every((network) => isOneOf(SOCIAL_NETWORKS, network))))
   );
 }
 
@@ -381,7 +654,7 @@ function isVersions(value: unknown): value is DraftVersions {
 }
 
 function isScheduleLeftOut(left: unknown): left is ScheduleLeftOut {
-  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && typeof left.reason === 'string';
+  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && (left.from === undefined || isText(left.from)) && typeof left.reason === 'string';
 }
 
 export function isScheduled(value: unknown): value is Scheduled {
@@ -389,16 +662,21 @@ export function isScheduled(value: unknown): value is Scheduled {
     isRecord(value) &&
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
-    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
+    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut))) &&
+    hasAlsoChanged(value)
   );
 }
 
+export function isMovedPostToDrafts(value: unknown): value is MovedPostToDrafts {
+  return isRecord(value) && isText(value.draftId) && hasAlsoChanged(value);
+}
+
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {
-  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 export function isUpdatedPosts(value: unknown): value is UpdatedPosts {
-  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost);
+  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost) && hasAlsoChanged(value);
 }
 
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
@@ -453,7 +731,7 @@ export function isSocialAccounts(value: unknown): value is SocialAccounts {
   if (!isRecord(value)) return false;
   // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
   if (value.counted === undefined) value.counted = [];
-  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && (value.images === undefined || typeof value.images === 'boolean') && (value.videos === undefined || typeof value.videos === 'boolean') && (value.privateOnly === undefined || (Array.isArray(value.privateOnly) && value.privateOnly.every((n) => isOneOf(SOCIAL_NETWORKS, n))));
 }
 
 export function isConnected(value: unknown): value is Connected {
@@ -469,6 +747,10 @@ export function isConnected(value: unknown): value is Connected {
 const isState = (value: unknown): value is PostState => typeof value === 'string' && (POST_STATES as readonly string[]).includes(value);
 const isTimeOrNull = (value: unknown) => value === null || typeof value === 'string';
 
+/** `alsoChanged`, when there: posts, none of which carries one of its own. */
+const hasAlsoChanged = (value: Record<string, unknown>): boolean =>
+  value.alsoChanged === undefined || (Array.isArray(value.alsoChanged) && value.alsoChanged.every((one) => isPost(one) && one.alsoChanged === undefined));
+
 export function isPost(value: unknown): value is Post {
   return (
     isRecord(value) &&
@@ -476,12 +758,15 @@ export function isPost(value: unknown): value is Post {
     isText(value.draftId) &&
     isText(value.title) &&
     isText(value.text) &&
+    (value.formatted === undefined || typeof value.formatted === 'boolean') &&
     isState(value.state) &&
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil)) &&
+    hasAlsoChanged(value)
   );
 }
 
@@ -497,7 +782,8 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
-    (value.scheduledBy === null || isText(value.scheduledBy))
+    (value.scheduledBy === null || isText(value.scheduledBy)) &&
+    (value.planUntil === undefined || isText(value.planUntil))
   );
 }
 
@@ -935,8 +1221,12 @@ export interface ApprovalDraft {
   revision: number;
   /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
   socialAccountIds: string[];
+  /** The draft's images, in the order they post, each with its description: Approve all posts them too, so the row shows them. Missing from an API older than the web app: read as none. */
+  images?: Array<{ id: string; url: string; description: string }>;
   /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
   proposedPublishAt: string | null;
+  /** YouTube's own choices (title, who can see it), where the draft has any: Approve all posts them too, so the row shows them. Missing from an older API: read as none. */
+  youtube?: NetworkDetails['youtube'] | null;
   /** The name of the assistant that wrote it, as the person saw it when allowing it. */
   writtenBy: string;
   createdAt: string;
@@ -960,6 +1250,8 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     typeof value.revision === 'number' &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
+    (value.images === undefined || (Array.isArray(value.images) && value.images.every((one) => isRecord(one) && isText(one.id) && isText(one.url) && typeof one.description === 'string'))) &&
+    (value.youtube === undefined || value.youtube === null || isNetworkDetails({ youtube: value.youtube })) &&
     (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
     isText(value.writtenBy) &&
     isText(value.createdAt)
@@ -1052,14 +1344,15 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   );
 }
 
-/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). The prices live at the payment provider. */
+/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). Each country's price lives at the payment provider; the US dollar prices are `PLAN_PRICES_USD`. */
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
 
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
- * own time in the UTC month (8 Dec 2026, question 5). X's two monthly counts are the plan's, across all the
- * account's X accounts; X's daily cap stays per X account (`docs/connectors.md`).
+ * own time in the person's own month: Free's from the sign-up, a paid plan's by its billing period (Register 11 Dec
+ * 2026, 8; it replaced the UTC month of 8 Dec). X's two monthly counts are the plan's, across all the
+ * account's X accounts. A plan has no X posts a day, except in an X account's first week (11 Dec 2026, `docs/connectors.md`).
  */
 export interface PlanLimits {
   /** X posts a month across the plan. 0: the plan has no X. */
@@ -1080,6 +1373,16 @@ export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
 };
 
 /**
+ * What a paid plan costs in US dollars, before tax, by how often it is paid (the Register's "Pricing (2 Dec, 7)" row; Pro went from $59 to $49 on 12 Dec 2026).
+ * The pricing page reads these; the payment provider holds the same amounts, and each country's own price, and is
+ * what a person is charged. Whole dollars. A change here is a change at the provider too.
+ */
+export const PLAN_PRICES_USD: Readonly<Record<Exclude<PlanName, 'free'>, Readonly<{ month: number; year: number }>>> = {
+  builder: { month: 29, year: 290 },
+  pro: { month: 49, year: 490 },
+};
+
+/**
  * The commit a deploy runs, as its host names it (`RENDER_GIT_COMMIT` for the API, `VERCEL_GIT_COMMIT_SHA` for the web
  * app), so a merge can be checked live: `GET /api/healthz` answers the API's, and the web app adds its own as the header
  * `x-builtiz-web-commit`. Only a commit's lowercase hex, 7 to 40 characters; anything else, or unset, is `null`.
@@ -1087,3 +1390,6 @@ export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
 export function commitOf(value: string | undefined): string | null {
   return value !== undefined && /^[0-9a-f]{7,40}$/.test(value) ? value : null;
 }
+
+/** Suggestions while a person writes: names after @ and their own tags after #. */
+export * from './suggestions.ts';

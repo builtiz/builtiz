@@ -48,6 +48,21 @@ export const DISCORD_BOX = {
  */
 export const CONNECT_NOTE = "A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads at most your profile and newest posts.";
 
+/**
+ * Said under the networks to connect, for one that posts only privately until it approves Builtiz (TikTok before its
+ * audit, `TIKTOK_AUDITED`): the API says which, so the words go away the day it does.
+ */
+export function privateOnlyNote(network: PostNetwork): string {
+  const { name } = RULES[network];
+  return `Until ${name} approves Builtiz, your ${name} account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the ${name} app.`;
+}
+
+/**
+ * Said under the networks to connect while Instagram is among them: it posts only from a professional account, and
+ * Meta's page asks for a business portfolio first, which surprises a person who has never had one.
+ */
+export const INSTAGRAM_NOTE = "Instagram posts only from business and creator accounts. Switching is free in the Instagram app, under Settings, then \"Account type and tools\". On Meta's page, pick your business portfolio, then your account.";
+
 /** A network's connect button, by what it adds: the first account, another account, or another place (a Discord channel). */
 export function connectButtonName(network: PostNetwork, hasOne: boolean): string {
   const { name, place } = RULES[network];
@@ -99,7 +114,7 @@ export function readReturn(search: string): Returned | null {
   if (connected && known && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
   if (network && network in RULES && network !== 'test' && problem) {
-    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used'];
+    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used', 'no_professional_account', 'several_accounts', 'already_connected'];
     return { kind: 'refused', network: network as PostNetwork, problem: (known as string[]).includes(problem) ? (problem as ConnectProblem) : 'other' };
   }
   return null;
@@ -151,6 +166,12 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
     }
     case 'limited':
       return { words: `${name} asked Builtiz to wait. Nothing was connected. Try again in ${RULES[network].signInWaitMinutes ?? 10} minutes.`, tryAgain: false };
+    case 'no_professional_account':
+      return { words: `${name} didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In ${possessive(name)} settings, choose \"Account type and tools\" to switch, then try again.`, tryAgain: true };
+    case 'several_accounts':
+      return { words: `You shared more than one ${name} account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`, tryAgain: true };
+    case 'already_connected':
+      return { words: `The ${name} account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`, tryAgain: true };
     case 'needs_plan':
       return { words: `${name} needs a plan. Nothing was connected.`, tryAgain: false };
     case 'plan_accounts_used':

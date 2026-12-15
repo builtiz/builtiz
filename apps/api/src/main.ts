@@ -1,17 +1,21 @@
 import { analyticsFromEnv, analyticsOn, deleterFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
+import { mediaHostFromEnv } from './media/media-host.js';
 import { createApp } from './app.module.js';
 import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
-import { closeErrorReports, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, reportError, startErrorReports } from './error-reports.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
+import { liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
-import { memoryMailer, smtpMailer } from './sign-in/mailer.js';
+import { callLimitsOf } from './call-limit.js';
+import { cappedMailer, emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
+import { storageFromEnv } from './media/storage.js';
 
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
@@ -22,6 +26,10 @@ async function main(): Promise<void> {
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const signInConfig = readSignInConfig(process.env);
   const networks = await loadNetworks();
+  // Where uploaded images are kept; none set: this copy runs text only.
+  const storage = storageFromEnv();
+  // Live billing's alarms reach a person only through error reports: no start without them.
+  liveNeedsErrorReports(networks.billing, errorReportsOn());
   // What accounts do, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
   useAnalytics(analyticsFromEnv());
   // A person is waiting on the API, so it gives up sooner than the worker does.
@@ -30,13 +38,18 @@ async function main(): Promise<void> {
   const { connectionString, ssl } = connectionSettings(databaseUrl);
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
-  const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
+  // At most so many emails an hour and a day, the worker's included; one over is logged and reported, never lost in silence.
+  const mailer = signInConfig.mail
+    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to, kind) => recipientKey(to, signInConfig.secret, kind))
+    : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.
   const deleter = deleterFromEnv(process.env);
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);
+  // The media address's host (media/media-host.ts): set only where a network fetches files from this API.
+  const mediaHost = mediaHostFromEnv(process.env.MEDIA_HOST);
   const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
-  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}) });
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

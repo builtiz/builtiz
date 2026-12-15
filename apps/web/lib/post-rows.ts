@@ -8,13 +8,14 @@ import type { DraftVersions, MovedToDrafts, Post, UpdatedPosts } from '@builtiz/
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
-import { refuseTime } from './schedule-times';
+import { canChangeTime, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
+import { imagesDiffer, type Pictured } from './draft-images';
 import { wordsFor } from './network-words';
-import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
+import { fixFirst, heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
-export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | null;
+export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'as_planned'; label: string } | null;
 
 export interface AccountRow {
   /** The post's id. */
@@ -79,8 +80,11 @@ const notPosted = (post: Pick<Post, 'state'>) => post.state === 'failed' || post
  * True when a row offers "Try again": a failed post, or one on hold whose account is connected again. Never on a
  * post with no social account (the test network): there is no account to post it on.
  */
-// Not for a duplicate: the same words would be refused again, so the person edits them first.
-const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem'>) => post.socialAccount !== null && ((post.state === 'failed' && post.problem !== 'duplicate') || heldPastItsTime(post));
+// Not for a duplicate: the same words would be refused again, so the person edits them first. Nor for a post Builtiz
+// paused after it went back to a copy of its data: it may be on its network, so the person looks there, then picks a
+// time in the bar below; one press here would post it at once.
+const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem' | 'publishAt'>, now?: number) =>
+  post.socialAccount !== null && post.problem !== 'posting_paused' && ((post.state === 'failed' && post.problem !== 'duplicate') || (heldPastItsTime(post, now) && !fixFirst(post)));
 
 /** One row per live post of the draft, oldest first, as the API answers them. */
 export function postRows(posts: readonly Post[], when?: { zone: string; now: number }): AccountRow[] {
@@ -88,7 +92,8 @@ export function postRows(posts: readonly Post[], when?: { zone: string; now: num
   return posts.map((post) => {
     const line = postLine(post, when);
     let next: RowNext = null;
-    if (offersTryAgain(post)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
+    if (line.asPlanned) next = { kind: 'as_planned', label: line.asPlanned };
+    else if (offersTryAgain(post, when?.now)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
     else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
     const started = next?.kind === 'try_again' ? posts.filter((other) => other.id !== post.id && hasStarted(other)) : [];
     const note = started.length === 0 ? null : accountCount(started) === 1 ? `The ${accountNames(started, posts)} post will not be posted again.` : `The ${accountNames(started, posts)} posts will not be posted again.`;
@@ -234,15 +239,16 @@ export interface RefusedPost<T> {
  * stay, and are named by why (`keptWords`); accounts the API refused are kept apart, with its sentence
  * (`refusedWords`). `problem`: the first refusal's sentence, for when nothing moved. Undo is per post (`undoWholeTime`).
  */
-export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'>>(
+export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'> & Partial<Pick<Post, 'problem' | 'planUntil'>>>(
   deps: WholePostDeps,
   posts: readonly T[],
   at: number,
 ): Promise<{ moved: MovedPost[]; stayed: T[]; refused: RefusedPost<T>[]; problem: string | null }> {
   const time = refuseTime(at, deps.now());
   if (time) return { moved: [], stayed: [], refused: [], problem: time };
-  const waiting = posts.filter((post) => post.state === 'scheduled');
-  const stayed = posts.filter((post) => post.state !== 'scheduled');
+  // Waiting for its time, or for the plan ahead of its time (`canChangeTime`).
+  const waiting = posts.filter((post) => canChangeTime(post, deps.now()));
+  const stayed = posts.filter((post) => !waiting.includes(post));
   const publishAt = new Date(at).toISOString();
   const answers = await Promise.allSettled(waiting.map((post) => deps.api.changeTime(post.id, publishAt, post.publishAt)));
   const moved: MovedPost[] = [];
@@ -284,7 +290,7 @@ export async function undoWholeTime(deps: WholePostDeps, moved: readonly MovedPo
 // ---------------------------------------------------------------------------------------------------------
 
 /** The open draft's words and posts, as the pane reads them. */
-export interface PaneDraft {
+export interface PaneDraft extends Pictured {
   text: string;
   versions: DraftVersions;
   posts: readonly Post[];
@@ -322,14 +328,14 @@ const canAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem'>) => po
 export function wholePane(draft: PaneDraft): WholePane {
   const { posts } = draft;
   const waiting = posts.filter((post) => post.state === 'scheduled');
-  const changed = waiting.some((post) => post.text !== wordsFor(post.network, draft));
+  const changed = waiting.some((post) => post.text !== wordsFor(post.network, draft) || imagesDiffer(post, draft));
   const publishAt = waiting[0]?.publishAt ?? null;
   const live = posts.some((post) => post.state !== 'failed' && post.state !== 'on_hold');
   const mode = waiting.length > 0 ? 'update' : live ? 'none' : 'schedule';
   const editable = posts.length === 0 || waiting.length > 0 || posts.some(canAgain);
   if (editable) return { mode, editable, text: draft.text, unposted: null, copy: false, waiting, changed, publishAt };
   const first = posts[0]!;
-  const differs = posts.some((post) => post.text !== wordsFor(post.network, draft));
+  const differs = posts.some((post) => post.text !== wordsFor(post.network, draft) || imagesDiffer(post, draft));
   const unposted = !differs
     ? null
     : posts.some((post) => post.state === 'on_hold')

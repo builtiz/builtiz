@@ -100,7 +100,7 @@ async function endPlans(db: Database, accountId: string, options: DeletionOption
 
 /** The settings billing reads (`readBilling`, `readPaddle`), named from the code. */
 export const BILLING_SETTINGS = (world?: string) =>
-  `${world ? `BILLING=${world}` : 'BILLING'}, X_POST_CAPS=on, PADDLE_API_KEY, PADDLE_WEBHOOK_SECRETS, PADDLE_PRICE_BUILDER_MONTH, PADDLE_PRICE_BUILDER_YEAR, PADDLE_PRICE_PRO_MONTH and PADDLE_PRICE_PRO_YEAR`;
+  `${world ? `BILLING=${world}` : 'BILLING'}, X_POST_CAPS=on, ${world === 'live' ? 'SENTRY_DSN, ' : ''}PADDLE_API_KEY, PADDLE_WEBHOOK_SECRETS, PADDLE_PRICE_BUILDER_MONTH, PADDLE_PRICE_BUILDER_YEAR, PADDLE_PRICE_PRO_MONTH and PADDLE_PRICE_PRO_YEAR`;
 
 /** Why a paying account was not deleted, and what to do: deletion has a legal deadline, so the line names each setting. */
 export const planNotEnded = (report: Extract<DeletionReport, { kind: 'plan_not_ended' }>) =>
@@ -308,6 +308,12 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from draft_texts t join drafts d on d.id = t.draft_id where d.account_id = ${accountId}) as draft_texts,
         (select count(*) from draft_versions v join drafts d on d.id = v.draft_id where d.account_id = ${accountId}) as draft_versions,
         (select count(*) from draft_social_accounts x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_social_accounts,
+        (select count(*) from draft_media x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_media,
+        (select count(*) from draft_media_choices x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_media_choices,
+        (select count(*) from draft_media_networks x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_media_networks,
+        (select count(*) from draft_network_details x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_network_details,
+        (select count(*) from media where account_id = ${accountId}) as media,
+        (select count(*) from post_media x join posts p on p.id = x.post_id where p.account_id = ${accountId}) as post_media,
         (select count(*) from posts where account_id = ${accountId}) as posts,
         (select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = ${accountId}) as publish_attempts,
         (select count(*) from social_accounts where account_id = ${accountId}) as social_accounts,
@@ -335,7 +341,8 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from auth_sign_in_methods where user_id in (${ids})) as auth_sign_in_methods,
         (select count(*) from auth_oauth_refresh_tokens where user_id in (${ids})) as auth_oauth_refresh_tokens,
         (select count(*) from auth_oauth_access_tokens where user_id in (${ids})) as auth_oauth_access_tokens,
-        (select count(*) from auth_oauth_consents where user_id in (${ids})) as auth_oauth_consents`);
+        (select count(*) from auth_oauth_consents where user_id in (${ids})) as auth_oauth_consents,
+        (select count(*) from auth_device_codes where user_id in (${ids})) as auth_device_codes`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
     // A waiting password-reset link keeps whose it is as the person's id (its purpose is stored hashed).
     // An AI assistant's sign-in code that waits to be exchanged (10 minutes) keeps the person's id inside its value.
@@ -352,6 +359,14 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   }
 
   if (accountId) {
+    // The account's stored files (images) are written down as "to delete" before the cascade removes the rows that
+    // name them: the sweep then removes each from storage (media/media.ts, `removeDeletedFiles`), and its copy in
+    // the backup bucket 7 days later (media/backup.ts, `removeOldBackups`). In this transaction, so a deletion that is undone leaves no file marked.
+    await tx.execute(sql`
+      insert into storage_deletions (storage_key)
+      select 'uploads/' || id::text from media where account_id = ${accountId}
+      union all
+      select storage_key from media where account_id = ${accountId} and storage_key is not null`);
     // The cascade takes everything that hangs on the account.
     count(removed, 'accounts', await tx.execute(sql`delete from accounts where id = ${accountId}`));
     // The time is the deletion's end by the database clock (`clock_timestamp()`, not the transaction's start), since

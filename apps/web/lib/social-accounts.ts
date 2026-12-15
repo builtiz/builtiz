@@ -10,7 +10,7 @@ import { countText, overLimit, RULES, type CountFunction, type PostNetwork } fro
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { usableLink } from './account-picture';
 import { shownName } from './shown-name';
-import { timeWords } from './schedule-times';
+import { rowWords as timeRowWords, timeWords } from './schedule-times';
 import { possessive } from './possessive';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
@@ -323,9 +323,24 @@ export function disconnectQuestion(
 }
 
 /** The message after a disconnect. `handle`: the account as it is shown (`shownName`). */
-export function disconnectedWords(handle: string, onHold: number): string {
-  if (onHold <= 0) return `Disconnected ${handle}.`;
-  return onHold === 1 ? `Disconnected ${handle}. 1 post is on hold.` : `Disconnected ${handle}. ${onHold} posts are on hold.`;
+export function disconnectedWords(handle: string, onHold: number, network?: SocialAccount['network'], accessEnded = true): string {
+  const done = onHold <= 0 ? `Disconnected ${handle}.` : onHold === 1 ? `Disconnected ${handle}. 1 post is on hold.` : `Disconnected ${handle}. ${onHold} posts are on hold.`;
+  if (!network || !disconnectedAction(network, accessEnded)) return done;
+  const owner = accessOwner(network);
+  return `${done} ${owner} did not confirm that Builtiz's access ended. Remove Builtiz at ${owner} too.`;
+}
+
+/** Who holds the page where Builtiz's access is removed: Google for YouTube, otherwise the network itself. */
+const accessOwner = (network: SocialAccount['network']): string => (network === 'youtube' ? 'Google' : RULES[network].name);
+
+/**
+ * The button after a disconnect the network did not confirm (a revoke at Google still failing): its own page where the
+ * person removes Builtiz (`removeAccessAt`). Null when the access ended, or the network names no such page.
+ */
+export function disconnectedAction(network: SocialAccount['network'], accessEnded: boolean): { label: string; href: string } | null {
+  const href = RULES[network].removeAccessAt;
+  if (accessEnded || !href) return null;
+  return { label: `Remove Builtiz at ${accessOwner(network)}`, href };
 }
 
 /**
@@ -466,6 +481,10 @@ export const PLACE_CHANGED_NOW = 'Your social accounts changed. Nothing was post
 // ---------------------------------------------------------------------------------------------------------
 
 /** The line over a failed post's date and time when no reason is known: what happened, whether anything was posted, what to do. */
+/** A post with more images than the network takes (Builtiz's backstop). */
+export const tooManyImages = (name: string, max: number) =>
+  `${name} takes up to ${max} ${max === 1 ? 'image' : 'images'} in a post. Nothing was posted. Remove some, then schedule it again.`;
+
 export const FAILED_LINE = 'This post failed, so nothing was posted. Pick a time and schedule it again.';
 
 export interface PostLineWords {
@@ -477,12 +496,27 @@ export interface PostLineWords {
   link: { label: string; href: string } | null;
   /** The two answers to "did it reach the network?", when only the person can tell (LinkedIn cannot be asked). */
   settle?: { yes: string; no: string } | null;
+  /** The button that sends a post Builtiz paused at its own time, while that time is ahead. */
+  asPlanned?: string;
 }
 
-type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt'>>;
+type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
 
-/** A month's name, in universal time: a plan counts posts by the UTC month. */
-const monthOf = (at: number) => new Date(at).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+/**
+ * What every sentence about a post waiting for the plan promises, and no more. It names no way the plan comes to
+ * cover it (an earlier post moved, a bigger plan): each can be untrue for the post at hand, and the steps the person
+ * can take follow it as actions.
+ */
+export const POSTS_IF_COVERED = 'Builtiz posts it at its time if your plan covers it by then.';
+
+/**
+ * When the plan month a held post was counted in ends, in the person's zone ("Mon, Dec 14, 9:30 AM"): the month is
+ * the person's own (Register 11 Dec 2026, 8), which only the API knows (`Post.planUntil`). Null without it.
+ */
+export function planEnd(post: Pick<LinePost, 'planUntil'>, when: { zone: string; now: number } | undefined): string | null {
+  const at = post.planUntil ? Date.parse(post.planUntil) : NaN;
+  return when && Number.isFinite(at) ? timeRowWords(at, when.zone, when.now).replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase()) : null;
+}
 
 /** How long after a send its result may still arrive at the network (the API's own wait, `LATE_SUCCESS_MINUTES`). */
 const LATE_MS = 15 * 60_000;
@@ -492,13 +526,22 @@ const LATE_MS = 15 * 60_000;
  * scheduled again like a failed one (Try again, and "Give them new times"). Never a post held for a plan: a new time
  * does not help it, and on a plan with no X Schedule again is refused by the same plan, so it is moved to drafts.
  */
-export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'problem'>): boolean {
-  return post.state === 'on_hold' && post.problem !== 'needs_plan' && post.socialAccount?.state === 'connected';
+export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'problem'> & Partial<Pick<Post, 'publishAt'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem !== 'needs_plan' && post.socialAccount?.state === 'connected' && !pausedAhead(post, now);
 }
 
 /**
- * A post on another network than X held ahead of its time because a refund or a chargeback ended the plan (decided
- * 8 Dec 2026: then every network is limited to Free). Scheduling it again would be refused the same way: the person
+ * A post Builtiz paused after it went back to a copy of its data (a restore from a backup; Register 13 Dec 2026, 17),
+ * while its time is still ahead: the person may have changed it since, so only their "Post as planned" sends it. Once
+ * its time has passed it is scheduled again like any post that missed its time.
+ */
+export function pausedAhead(post: Partial<Pick<Post, 'state' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem === 'posting_paused' && post.publishAt !== undefined && Date.parse(post.publishAt) > now;
+}
+
+/**
+ * A post on another network than X held ahead of its time because the plan ended (decided 8 Dec 2026 for a refund or
+ * a chargeback, 11 Dec for every end: then every network is limited to Free). Scheduling it again would be refused the same way: the person
  * moves it to drafts, or chooses a plan, which sends it at its time.
  */
 export function heldAheadForPlan(post: Partial<Pick<Post, 'state' | 'network' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
@@ -509,9 +552,10 @@ export function heldAheadForPlan(post: Partial<Pick<Post, 'state' | 'network' | 
  * Two kinds of waiting never look the same. A post on hold past its time waits for the person, who must pick a
  * new time: its badge says "Needs you". A post on hold for a reconnect says "On hold".
  */
-export function needsYou(post: Pick<Post, 'state' | 'socialAccount' | 'problem'>): boolean {
+export function needsYou(post: Pick<Post, 'state' | 'socialAccount' | 'problem'> & Partial<Pick<Post, 'publishAt'>>, now = Date.now()): boolean {
   // Held for a plan: only the person can act (a plan, or moving it to drafts), whatever its account's state.
-  return heldPastItsTime(post) || unclear(post) || (post.state === 'on_hold' && post.problem === 'needs_plan');
+  // Paused by Builtiz: only the person's yes, or a new time, sends it, whatever its account's state.
+  return heldPastItsTime(post, now) || unclear(post) || (post.state === 'on_hold' && (post.problem === 'needs_plan' || post.problem === 'posting_paused'));
 }
 
 /** A post whose answer was lost on a network that cannot be asked: only the person can say whether it is there. */
@@ -525,6 +569,12 @@ export function unclear(post: Partial<Pick<Post, 'state' | 'problem'>>): boolean
  */
 export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): boolean {
   return post?.state === 'scheduled' && (post.problem === 'limited' || post.problem === 'held_by_builtiz');
+}
+
+/** Where a person sees their own posts on a network; an address made from the @name only when there is one. */
+function ownPostsHref(network: Post['network'], handle: string): string | undefined {
+  const pattern = RULES[network].ownPosts;
+  return pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
 }
 
 /**
@@ -542,15 +592,64 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     // says what is true on every plan, names the month that was counted, and offers what always works: never Schedule
     // again or Connect again (refused on a plan with no X), never "choose a plan" (wrong on a paid plan whose month is
     // full). The API, which knows the plan, says more when an edit is refused (posts.controller.ts). The exception: a
-    // post on another network than X held ahead of its time, which only a refund or a chargeback does, so the account
-    // is on Free (decided 8 Dec 2026).
-    if (account.state === 'connected' && heldAheadForPlan(post, when?.now)) {
-      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${monthOf(Date.parse(post.publishAt!))}, so it will not be posted. Move it to drafts, or choose a plan.` };
+    // post on another network than X held ahead of its time, which only the end of a plan does, so the account is on
+    // Free (decided 8 Dec 2026, every end 11 Dec).
+    // Whatever its account's state: a plan sends it at its time, and a reconnect after that if it needs one.
+    if (heldAheadForPlan(post, when?.now)) {
+      const end = planEnd(post, when);
+      const month = end ? `the month ending ${end}` : 'its month';
+      // Change time is offered only with the month's end from the API (lib/schedule-times.ts `canChangeTime`), so only then is it named.
+      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. It does not cover this ${name} post in ${month}. ${POSTS_IF_COVERED} ${post.planUntil ? 'You can change its time, move it to drafts, or choose a plan.' : 'You can move it to drafts, or choose a plan.'}` };
+    }
+    // An X post held ahead of its time, in a month the plan has posts in (the API sends the month's end): it comes
+    // after the ones the plan covers, and posts if the plan covers it by its time (a post moved to drafts or to another
+    // month, a bigger plan). Present tense: nothing has happened to it yet.
+    if (post.problem === 'needs_plan' && post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > (when?.now ?? Date.now())) {
+      const end = planEnd(post, when);
+      return { ...none, words: `Your plan does not cover this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.` };
     }
     if (post.problem === 'needs_plan') {
-      const month = post.publishAt ? ` for ${monthOf(Date.parse(post.publishAt))} (in universal time)` : ' at its time';
-      return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
+      // Still ahead of its time with no month from the API (an X post on a plan with no X): nothing would make the
+      // plan cover it, and its time has not come, so "at its time" is not said. As its toast says it (`planHoldWhy`).
+      if (!post.planUntil && post.publishAt !== undefined && Date.parse(post.publishAt) > (when?.now ?? Date.now())) {
+        return { ...none, words: `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts${post.network === 'x' ? ', or choose a plan' : ''}.` };
+      }
+      const end = planEnd(post, when);
+      // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.
+      const month = end ? ` in the month ending ${end}` : ' at its time';
+      return { ...none, words: `Your plan did not cover this ${name} post${month}. Nothing was posted. Move it to drafts.` };
     }
+    // Paused after Builtiz went back to a copy of its data: said before anything about its account, since only the
+    // person's yes sends it. Ahead of its time, one button; past it, they look on the network first, because the
+    // post may have gone out before the copy was made current, and then pick a time.
+    if (post.problem === 'posting_paused') {
+      const fact = 'Builtiz paused posting after it went back to a copy of its data';
+      // The post may be on its network either way (posted by hand since the copy was made, or sent before Builtiz
+      // went back to it), so the line never says "Nothing was posted", and links to where the person can look.
+      const ownPosts = ownPostsHref(post.network, account.handle);
+      const link = ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null;
+      if (pausedAhead(post, when?.now)) {
+        return { ...none, link, words: `${fact}. You may have changed or posted this post since. If it is still right and not on ${name} yet, post it as planned.`, asPlanned: 'Post as planned' };
+      }
+      const look = `${fact}, and this post's time passed. Look for it on ${name}. If it is not there,`;
+      if (account.state === 'connected') return { ...none, link, words: `${look} pick a time and schedule it again.` };
+      // Schedule does nothing until the account can post, so the line names that step and offers it.
+      return account.state === 'disconnected'
+        ? { ...none, link, words: `${look} connect ${name} again, then pick a time and schedule it again.`, action: { label: 'Connect again', accountId: account.id } }
+        : { ...none, link, words: `${look} reconnect ${name}, then pick a time and schedule it again.`, action: { label: 'Reconnect', accountId: account.id } };
+    }
+    // Held by the network before anything was sent (TikTok): the line says what the network wants, whatever the
+    // account's state, and Schedule again sends it once that is fixed. An account that needs reconnecting too says so
+    // after, with its button: a reconnect alone never sends a post held at its time.
+    const heldWords = networkHoldWords(post.problem, name);
+    if (heldWords) {
+      if (account.state === 'connected') return { ...none, words: heldWords };
+      return account.state === 'disconnected'
+        ? { ...none, words: `${heldWords} Before that, connect ${name} again.`, action: { label: 'Connect again', accountId: account.id } }
+        : { ...none, words: `${heldWords} Before that, reconnect ${name}.`, action: { label: 'Reconnect', accountId: account.id } };
+    }
+    if (post.problem === 'limited_too_late' && account.state === 'connected') return { ...none, words: `Builtiz could not post this for 24 hours. ${name} was still asking Builtiz to wait, so Builtiz stopped trying. Nothing was posted. Pick a time and schedule it again.` };
+    if (post.problem === 'too_late' && account.state === 'connected') return { ...none, words: 'Builtiz was more than 24 hours late with this post. Nothing was posted. Pick a time and schedule it again.' };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {
       return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
@@ -569,6 +668,16 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       const wait = when && when.now < from ? ` You can schedule it again from ${timeWords(from, when.zone)}.` : ' Pick a time and schedule it again.';
       return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
     }
+    if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
+    if (post.problem === 'image_changed') return { ...none, words: 'An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.' };
+    if (post.problem === 'image_too_large') return { ...none, words: `Builtiz couldn't make an image small enough for ${name}. Nothing was posted. Use a smaller image, then schedule it again.` };
+    if (post.problem === 'image_refused') return { ...none, words: `${name} can't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again.` };
+    if (post.problem === 'images_not_taken') {
+      const takes = RULES[post.network as PostNetwork]?.images;
+      return { ...none, words: takes ? tooManyImages(name, takes.max) : `Builtiz can't post images on ${name} yet. Nothing was posted. Remove the images, then schedule it again.` };
+    }
+    if (post.problem === 'video_refused') return { ...none, words: `${name} couldn't use a file in this post. Nothing was posted. Change the video or images, then schedule it again.` };
+    if (post.problem === 'fetch_failed') return { ...none, words: `${name} couldn't get this post's video or images. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
@@ -578,10 +687,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` } : none;
   }
   if (unclear(post)) {
-    const handle = account?.handle ?? '';
-    const pattern = RULES[post.network].ownPosts;
-    // An address made from the @name only when there is one.
-    const ownPosts = pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
+    const ownPosts = ownPostsHref(post.network, account?.handle ?? '');
     return {
       ...none,
       words: ownPosts
@@ -594,6 +700,9 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     };
   }
   if (post.state === 'checking') {
+    // TikTok takes a post, then processes it before it shows: a few minutes of Checking is usual there. A lost answer
+    // reaches Checking too, so the line never says TikTok has the post.
+    if (post.network === 'tiktok') return { ...none, words: `We don't know yet. We are checking with ${name}. ${name} can take a few minutes to process a post.` };
     return { ...none, words: post.network === 'test' ? "We don't know yet. We are checking with the test network." : `We don't know yet. We are checking with ${name}.` };
   }
   if (post.state === 'posted') {
@@ -602,6 +711,23 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return { ...none, words: `Posted on ${name}.`, link: href ? { label: `View on ${name}`, href } : null };
   }
   return none;
+}
+
+/** What a network wants before it takes a post it held before anything was sent (TikTok). Null for any other hold. */
+function networkHoldWords(problem: Post['problem'], name: string): string | null {
+  if (problem === 'network_choice_changed') return `This post's ${name} choices are missing or don't fit what ${name} allows for this account now. Nothing was posted. Change its ${name} choices, then schedule it again.`;
+  if (problem === 'video_too_long') return `This video is longer than ${name} lets this account post. Nothing was posted. Use a shorter video, then schedule it again.`;
+  if (problem === 'account_not_private') return `Until ${name} approves Builtiz, Builtiz can post only to a private ${name} account. Nothing was posted. Turn on "Private account" in the ${name} app, then schedule it again.`;
+  if (problem === 'cannot_post_now') return `${name} isn't taking more posts from this account right now. Nothing was posted. Pick a later time and schedule it again.`;
+  return null;
+}
+
+/**
+ * A post the network held until the person changes something (its choices, its video, the account's privacy): a new
+ * time alone would be held again, so no Try again and no "Give them new times". It still needs them.
+ */
+export function fixFirst(post: Pick<Post, 'state' | 'problem'>): boolean {
+  return post.state === 'on_hold' && (post.problem === 'network_choice_changed' || post.problem === 'video_too_long' || post.problem === 'account_not_private');
 }
 
 /** A post on hold whose social account no longer exists. The "On hold" badge sits beside it. */
@@ -617,6 +743,11 @@ export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAcc
   const account = post.socialAccount;
   if (!account) return 'Nothing was posted.';
   if (post.problem === 'needs_plan') return 'Not covered by your plan';
+  if (post.problem === 'posting_paused') return 'Builtiz paused posting';
+  if (post.problem === 'network_choice_changed') return `Check ${RULES[post.network].name} choices`;
+  if (post.problem === 'video_too_long') return `Video too long for ${RULES[post.network].name}`;
+  if (post.problem === 'account_not_private') return `Your ${RULES[post.network].name} account must be private`;
+  if (post.problem === 'cannot_post_now') return `${RULES[post.network].name} isn't taking posts now`;
   if (account.state === 'connected') return 'Its time passed. Nothing was posted.';
   if (account.state === 'disconnected' || post.problem === 'disconnected') return `${shownName(account)} is disconnected.`;
   return `${RULES[post.network].name} needs reconnecting.`;

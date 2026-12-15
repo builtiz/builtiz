@@ -5,10 +5,13 @@ import {
   PassExpired,
   SignInEnded,
   type BaseContext,
+  type CallContext,
   type Connection,
+  type ContentMedia,
   type Connector,
   type HttpAnswer,
   type Outcome,
+  type SavedUpload,
   type Secrets,
 } from '../contract.js';
 import { MASTODON_RULES } from './rules.js';
@@ -38,9 +41,11 @@ export const MASTODON_DEFAULTS: MastodonConfig = {};
  * One set for every server, since the app is registered with the scopes it may ask for. `read:accounts`: the
  * person's name and picture (`verify_credentials`; `profile` would do on 4.3 and later, but an older server refuses
  * it). `write:statuses`: post. `read:statuses`: read the person's own posts back, followers-only ones included, so a
- * lost reply is found whatever the post's visibility.
+ * lost reply is found whatever the post's visibility. `write:media`: upload the images of a post (13 Dec 2026). A
+ * server registered with other scopes is registered again (`appScopes`, `server_apps.scopes`); a sign-in from before
+ * `write:media` still posts words, and its first post with images asks the person to connect again.
  */
-export const MASTODON_SCOPES = 'read:accounts read:statuses write:statuses';
+export const MASTODON_SCOPES = 'read:accounts read:statuses write:statuses write:media';
 
 const CALL_MS = 10_000;
 const CREATE_MS = 20_000;
@@ -247,6 +252,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
   const connector: Connector = {
     network: 'mastodon',
     rules: MASTODON_RULES,
+    appScopes: MASTODON_SCOPES,
     newPostKey: () => randomUUID(),
 
     async findServer(address, ctx) {
@@ -378,6 +384,12 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       return { ...secrets, checkedAt: ctx.now().toISOString() };
     },
 
+    async readPicture(ctx) {
+      const me = await whoAmI(ctx, ctx.account.serverUrl, ctx.secrets.token ?? '');
+      if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
+      return usableAvatar(body(me).avatar);
+    },
+
     async signOut(account, secrets, ctx) {
       if (!secrets.token || !ctx.app) return;
       try {
@@ -387,9 +399,26 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       }
     },
 
-    async prepare(_ctx, content) {
-      // The server makes the link card itself, after the post: nothing to build.
-      return { prepared: { text: content.text } };
+    async prepare(ctx, content, _signal, _postKey, uploadSignal) {
+      // The server makes the link card itself, after the post: nothing to build. Each image is uploaded here, before
+      // the create (`POST /api/v2/media`, with its description); one that does not go up stops the post, which is
+      // never sent without an image the person approved. An upload saved by an earlier try is used again while the
+      // server still keeps it (`networkMediaId`).
+      const mediaIds: string[] = [];
+      const uploads: SavedUpload[] = [];
+      for (const [at, image] of (content.media ?? []).entries()) {
+        if (image.networkMediaId) {
+          mediaIds.push(image.networkMediaId);
+          continue;
+        }
+        if (!image.bytes) return { kind: 'not_sent', detail: `image ${at + 1} came without its bytes` };
+        const uploaded = await uploadImage(ctx, image, at + 1, uploadSignal);
+        if (typeof uploaded !== 'string') return uploaded;
+        mediaIds.push(uploaded);
+        uploads.push({ id: image.id, networkMediaId: uploaded });
+      }
+      const reused = mediaIds.length > uploads.length;
+      return { prepared: { text: content.text, ...(mediaIds.length > 0 ? { mediaIds } : {}), ...(reused ? { reused: true } : {}) }, ...(uploads.length > 0 ? { uploads } : {}) };
     },
 
     async publish(ctx, prepared, postKey, signal): Promise<Outcome> {
@@ -403,14 +432,24 @@ export function mastodonConnector(config: MastodonConfig): Connector {
           headers: { accept: 'application/json', authorization: `Bearer ${ctx.secrets.token ?? ''}`, 'idempotency-key': postKey },
           // No visibility: the server uses the person's own default. The live check alone sends `direct`, so only the
           // person sees its post.
-          json: { status: String(prepared.text ?? ''), ...(prepared.visibility === 'direct' ? { visibility: 'direct' } : {}) },
+          json: {
+            status: String(prepared.text ?? ''),
+            ...(Array.isArray(prepared.mediaIds) && prepared.mediaIds.length > 0 ? { media_ids: prepared.mediaIds } : {}),
+            ...(prepared.visibility === 'direct' ? { visibility: 'direct' } : {}),
+          },
           ...(signal ? { signal } : {}),
         });
       } catch (error) {
         if (error instanceof HttpFailure && !error.sent) return { kind: 'not_sent', detail: error.message };
         return { kind: 'unknown', detail: failure(error) };
       }
-      return mastodonOutcome(answer, ctx.now(), ownHosts(hostOf(ctx.account.serverUrl), ctx.account.handle));
+      const outcome = mastodonOutcome(answer, ctx.now(), ownHosts(hostOf(ctx.account.serverUrl), ctx.account.handle));
+      // "Not found or already attached" (4.3 and later) for an upload saved by an earlier try: Builtiz reuses one for
+      // 50 minutes, inside the key's hour, so this comes only when the server lost the key (a restart), and an earlier
+      // create of ours likely holds the upload. That create may be up (the words read before this try can miss a post
+      // the person edited): never "not sent", which would upload again and post a second time.
+      if (outcome.kind === 'not_sent' && outcome.staleMedia && prepared.reused === true) return { kind: 'unknown', detail: `${outcome.detail} (an upload saved by an earlier try)` };
+      return outcome;
     },
 
     async deletePost(ctx, id) {
@@ -418,7 +457,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       if (answer.status !== 200 && answer.status !== 404) throw new Error(`delete ${said(answer)}`);
     },
 
-    async findPost(ctx, { text, sentAfter }) {
+    async findPost(ctx, { text, sentAfter, imageCount }) {
       const since = sentAfter.getTime() - CLOCK_SLACK_MS;
       const token = ctx.secrets.token ?? '';
       const base = `${ctx.account.serverUrl}/api/v1/accounts/${encodeURIComponent(localId(ctx.account.networkAccountId))}/statuses?limit=40&exclude_reblogs=true`;
@@ -455,7 +494,16 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       // First by the letters and digits of the words as the server shows them (HTML: a mention without its server,
       // a link split in parts), loose enough that the server's formatting never hides the post.
       const wanted = letters(withoutServers(text));
-      const likely = candidates.filter((status) => letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
+      // Only a post holding as many images as ours is compared. The same words with another number of images may be
+      // ours with an image removed on Mastodon since, or the person's own post: that one goes to the person.
+      const images = (status: Record<string, unknown>) => (Array.isArray(status.media_attachments) ? status.media_attachments.length : 0);
+      const sameWords = candidates.filter((status) => letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
+      const likely = sameWords.filter((status) => images(status) === (imageCount ?? 0));
+      const otherImages = sameWords.length > likely.length;
+      // A post of images with no words cannot be told from one the person posted by hand, and one with other images
+      // or none may be ours with an image removed since: with any post of no words since the post's time, the person
+      // is asked; with none, it is clearly not there.
+      if (text.trim() === '' && (imageCount ?? 0) > 0) return sameWords.length > 0 ? 'cannot_check' : 'absent';
       if (likely.length > CHECK_SOURCES) throw new Error(`${likely.length} posts with the same words since the post's time: too many to compare`);
       // Then by the post's own words where the server keeps them (`/source`, 3.5 and later).
       const unsure: string[] = [];
@@ -479,10 +527,88 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       // Neither "found" nor "absent" can be said: the check is tried again later. Never "absent", which would fail a
       // post that may be up, or send it twice.
       if (unsure.length > 0) throw new Error(`posts ${unsure.join(', ')} have the same letters, but their source cannot be read`);
-      return 'absent';
+      return otherImages ? 'cannot_check' : 'absent';
     },
   };
   return connector;
+}
+
+/** One image of up to 10 MB, on a slow line. */
+const UPLOAD_MS = 60_000;
+/** Between two asks whether an upload the server processes later (a GIF) is ready. */
+const PROCESSING_POLL_MS = 1_000;
+/** The most asks: the job's images clock stops it sooner. */
+const PROCESSING_POLLS = 120;
+
+const EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
+
+/** A form with the image's description and its file, as `POST /api/v2/media` takes it. */
+function mediaForm(image: ContentMedia): { body: Uint8Array; contentType: string } {
+  const boundary = `builtiz-${randomUUID()}`;
+  const field = (name: string, value: string) => `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+  const head = `${field('description', image.description)}--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="image.${EXTENSIONS[image.contentType] ?? 'jpg'}"\r\nContent-Type: ${image.contentType}\r\n\r\n`;
+  const body = Buffer.concat([Buffer.from(head, 'utf8'), Buffer.from(image.bytes ?? new Uint8Array()), Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8')]);
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('stopped'));
+    const stop = () => (clearTimeout(timer), reject(new Error('stopped')));
+    const timer = setTimeout(() => (signal?.removeEventListener('abort', stop), resolve()), ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+
+/**
+ * Uploads one image with its description. Answers Mastodon's id for it, or why the post cannot go now. An upload makes
+ * no post, so nothing here is ever "maybe sent". An upload the server processes after its answer (202: a moving GIF
+ * it makes a video, on some servers) is asked about until it is ready, on the job's own clock.
+ */
+async function uploadImage(ctx: CallContext, image: ContentMedia, position: number, signal?: AbortSignal): Promise<string | Exclude<Outcome, { kind: 'posted' }>> {
+  const form = mediaForm(image);
+  const headers = { accept: 'application/json', authorization: `Bearer ${ctx.secrets.token ?? ''}` };
+  let answer: HttpAnswer;
+  try {
+    answer = await ctx.http.request({ method: 'POST', url: `${ctx.account.serverUrl}/api/v2/media`, headers: { ...headers, 'content-type': form.contentType }, bytes: form.body, timeoutMs: UPLOAD_MS, maxBytes: MAX_BYTES, ...(signal ? { signal } : {}) });
+  } catch (error) {
+    return { kind: 'not_sent', detail: `upload of image ${position}: ${failure(error)}` };
+  }
+  const id = body(answer).id;
+  if ((answer.status !== 200 && answer.status !== 202) || typeof id !== 'string' || !ID.test(id)) return classifyMastodonUpload(answer, ctx.now(), position);
+  if (answer.status === 200) return id;
+  for (let ask = 0; ask < PROCESSING_POLLS; ask += 1) {
+    try {
+      await pause(PROCESSING_POLL_MS, signal);
+      answer = await ctx.http.request({ method: 'GET', url: `${ctx.account.serverUrl}/api/v1/media/${encodeURIComponent(id)}`, headers, timeoutMs: CALL_MS, maxBytes: MAX_BYTES, ...(signal ? { signal } : {}) });
+    } catch (error) {
+      return { kind: 'not_sent', detail: `processing of image ${position}: ${failure(error)}` };
+    }
+    if (answer.status === 200) return id;
+    if (answer.status !== 206) return classifyMastodonUpload(answer, ctx.now(), position);
+  }
+  return { kind: 'not_sent', detail: `image ${position} was still processing` };
+}
+
+/**
+ * What an answer to an upload (or to asking about one) that gave no ready image means for the post. A limit waits, a
+ * refused sign-in is the account's (a sign-in from before images, without `write:media`, answers "outside the
+ * authorized scopes": the person connects again), a file the server refuses fails the post, and anything else (a
+ * server error, an answer that is no upload) is tried again.
+ */
+export function classifyMastodonUpload(answer: HttpAnswer, now: Date, position: number): Exclude<Outcome, { kind: 'posted' }> {
+  const detail = `image ${position}: ${said(answer)}`;
+  if (answer.status === 401) return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail };
+  if (answer.status === 403) {
+    if (/outside the authorized scopes/i.test(detail)) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail };
+    return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail };
+  }
+  if (answer.status === 429) {
+    const reset = Date.parse(answer.headers['x-ratelimit-reset'] ?? '');
+    return { kind: 'limited', retryAt: new Date(Number.isFinite(reset) ? Math.max(reset, now.getTime() + 60_000) : now.getTime() + DEFAULT_WAIT_MS), detail };
+  }
+  // The file's type or size, or processing that failed: the same file would fail the same way.
+  if (answer.status === 422 || answer.status === 413 || answer.status === 415) return { kind: 'rejected', problem: 'refused', detail };
+  return { kind: 'not_sent', detail };
 }
 
 /** What one create call's answer means. One row per answer in `docs/connectors.md`, with a test each. */
@@ -504,7 +630,15 @@ export function mastodonOutcome(answer: HttpAnswer, now: Date, own: OwnHosts): O
     // The account is disabled, suspended, its email unconfirmed or waiting for approval.
     return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail };
   }
-  if (answer.status === 422) return { kind: 'rejected', problem: /character limit/i.test(detail) ? 'too_long' : 'refused', detail };
+  if (answer.status === 422) {
+    // An upload this post names is gone (the server deletes one no post uses after a day) or attached elsewhere.
+    // Nothing was written: the next try uploads again. For uploads made in this same try; a create naming one saved
+    // by an earlier try is read for instead (`publish`, slice-2-images-gaps.md).
+    if (/not found or already attached/i.test(detail)) return { kind: 'not_sent', detail, staleMedia: true };
+    // A GIF the server is still making into a video: tried again in a moment, with the same uploads.
+    if (/not finished processing/i.test(detail)) return { kind: 'not_sent', detail };
+    return { kind: 'rejected', problem: /character limit/i.test(detail) ? 'too_long' : 'refused', detail };
+  }
   if (answer.status === 429) {
     const reset = Date.parse(answer.headers['x-ratelimit-reset'] ?? '');
     return { kind: 'limited', retryAt: new Date(Number.isFinite(reset) ? Math.max(reset, now.getTime() + 60_000) : now.getTime() + DEFAULT_WAIT_MS), detail };

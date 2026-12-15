@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Draft, DraftVersions, Post } from '@builtiz/contracts';
-import { chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, type KeptText, type SaverDeps } from './draft-saver';
+import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, Post, SocialNetwork } from '@builtiz/contracts';
+import { choiceChange, choicesFor, chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, formattedChange, sameChoices, sameMedia, type KeptText, type SaverDeps } from './draft-saver';
+
+/** A checked image, as the API answers one on a draft. */
+const image = (id: string, description = ''): AttachedMedia => ({ id, kind: 'image', url: `/api/media/${id}/file`, description, contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000 });
 
 class Problem extends Error {
   constructor(readonly status: number) {
@@ -13,7 +16,7 @@ function fakeApi() {
   const drafts = new Map<string, Draft>();
   const calls: string[] = [];
   /** What each save sent. */
-  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; revision: number }> = [];
+  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; networkDetails?: Record<string, unknown>; revision: number }> = [];
   let failNext: { status: number; call?: string } | null = null;
   let hold: Promise<void> | null = null;
   let loseAnswer = false;
@@ -81,7 +84,7 @@ function fakeApi() {
         }
         return { draft: { ...draft }, existed: false };
       },
-      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; revision: number }) {
+      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; media?: Array<{ id: string; description: string }>; mediaChoices?: Partial<Record<SocialNetwork, MediaChoice | null>>; networkDetails?: Record<string, Record<string, unknown> | null>; formatted?: true; formattedVersions?: SocialNetwork[]; revision: number }) {
         calls.push(`save ${id} r${change.revision}`);
         sent.push(change);
         await maybeHold();
@@ -94,7 +97,20 @@ function fakeApi() {
           if (words === null) delete versions[network];
           else versions[network] = words;
         }
-        const next = { ...draft, title: change.title, text: change.text, versions, revision: draft.revision + 1, updatedAt: stamp() };
+        const media = change.media ? change.media.map((one) => image(one.id, one.description)) : draft.media ?? [];
+        const mediaChoices: MediaChoices = { ...(draft.mediaChoices ?? {}) };
+        for (const [network, choice] of Object.entries(change.mediaChoices ?? {}) as Array<[SocialNetwork, MediaChoice | null]>) {
+          if (choice === null) delete mediaChoices[network];
+          else mediaChoices[network] = choice;
+        }
+        const networkDetails: Record<string, unknown> = { ...(draft.networkDetails ?? {}) };
+        for (const [network, details] of Object.entries(change.networkDetails ?? {})) {
+          if (details === null) delete networkDetails[network];
+          else networkDetails[network] = details;
+        }
+        // As the API: a flag is only ever added, and a network's goes with its own words.
+        const formattedVersions = [...new Set([...(draft.formattedVersions ?? []), ...(change.formattedVersions ?? [])])].filter((network) => typeof versions[network] === 'string');
+        const next = { ...draft, title: change.title, text: change.text, versions, media, mediaChoices, networkDetails, formatted: draft.formatted === true || change.formatted === true, formattedVersions, revision: draft.revision + 1, updatedAt: stamp() };
         drafts.set(id, next);
         return { ...next };
       },
@@ -1018,5 +1034,247 @@ describe('a draft opened again from what this tab remembers', () => {
     chosenAccountsSaved('d3', ['a', 'b']);
     const again = createDraftSaver({ api: first.server.api, kept: { read: () => null, write: () => undefined, clear: () => undefined }, newId: () => 'x', isNotFound: () => false, isConflict: () => false, storable: (t) => t, storedLength: (t) => t.length, textMax: 50 }, 'd3');
     expect(again.snapshot().socialAccountIds).toEqual(['a', 'b']);
+  });
+});
+
+describe("a draft's images are part of what posts", () => {
+  it('an image added is kept in the browser, saved after the pause as the whole list, and judged saved', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ media: [image('m1')] });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'unsaved', media: [{ id: 'm1' }] });
+    expect(kept.get('a')).toMatchObject({ media: [{ id: 'm1' }], revision: 1 });
+    await settle(800);
+    expect(server.sent).toEqual([{ title: '', text: 'shared', media: [{ id: 'm1', description: '' }], revision: 1 }]);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', revision: 2, media: [{ id: 'm1' }] });
+    expect(kept.size).toBe(0);
+  });
+
+  it('a save that changes no image sends no images, and a description or a new order sends them all', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1'), image('m2')] });
+    await saver.open('a');
+    saver.change({ text: 'shared, more' });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared, more', revision: 1 });
+    saver.change({ media: [image('m1', 'A chart'), image('m2')] });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared, more', media: [{ id: 'm1', description: 'A chart' }, { id: 'm2', description: '' }], revision: 2 });
+    saver.change({ media: [image('m2'), image('m1', 'A chart')] });
+    await settle(800);
+    expect(server.sent.at(-1)?.media?.map((one) => one.id)).toEqual(['m2', 'm1']);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', revision: 4 });
+  });
+
+  it('a new draft with an image and no words is made first, then takes its image', async () => {
+    const { saver, server } = setup();
+    saver.change({ media: [image('m1')] });
+    await settle(800);
+    expect(server.calls).toEqual(['create id-1', 'save id-1 r1']);
+    expect(server.drafts.get('id-1')).toMatchObject({ text: '', media: [{ id: 'm1' }], revision: 2 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', exists: true });
+  });
+
+  it("a network's choice is sent alone when it changes, and as null when it goes back to the first images", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1'), image('m2')] });
+    await saver.open('a');
+    saver.change({ mediaChoices: { x: { mode: 'none' }, bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', mediaChoices: { x: { mode: 'none' }, bluesky: { mode: 'chosen', mediaIds: ['m2'] } }, revision: 1 });
+    saver.change({ mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', mediaChoices: { x: null }, revision: 2 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] } } });
+  });
+
+  it("YouTube's details alone are a change: a title typed is saved, and only the details are sent", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week 12' } } });
+    expect(saver.snapshot().saveState).not.toBe('saved');
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', networkDetails: { youtube: { videoTitle: 'Week 12' } }, revision: 1 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', networkDetails: { youtube: { videoTitle: 'Week 12' } } });
+    saver.change({ networkDetails: {} });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', networkDetails: { youtube: null }, revision: 2 });
+  });
+
+  it('a YouTube title is sent as the API stores it, so a pasted NUL never stops the words from saving', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week\u000012' } } });
+    await settle(800);
+    expect(server.sent.at(-1)).toMatchObject({ networkDetails: { youtube: { videoTitle: 'Week12' } } });
+    saver.change({ text: 'shared, changed' });
+    await settle(800);
+    expect(server.drafts.get('a')!.text).toBe('shared, changed');
+    expect(saver.snapshot().saveState).toBe('saved');
+  });
+
+  it("a new draft with only YouTube's details is unsaved, and is created", async () => {
+    const { saver, server } = setup();
+    await saver.open(null);
+    saver.change({ networkDetails: { youtube: { madeForKids: false } } });
+    expect(saver.snapshot().saveState).toBe('unsaved');
+    await settle(800);
+    // Made with its words first, then its details, as with images and versions.
+    expect(server.calls).toEqual(['create id-1', 'save id-1 r1']);
+    expect(server.drafts.get('id-1')!.networkDetails).toEqual({ youtube: { madeForKids: false } });
+  });
+
+  it("a save's answer arriving while the YouTube title is typed keeps what was typed", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    const release = server.holdNext();
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week' } } });
+    await settle(800);
+    saver.change({ networkDetails: { youtube: { videoTitle: 'Week 12' } } });
+    release();
+    await settle(800);
+    expect(saver.snapshot().networkDetails).toEqual({ youtube: { videoTitle: 'Week 12' } });
+    expect(server.drafts.get('a')!.networkDetails).toEqual({ youtube: { videoTitle: 'Week 12' } });
+    expect(saver.snapshot().saveState).toBe('saved');
+  });
+
+  it('removing an image unticks it, and a network with no tick left takes the first images again', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1'), image('m2')], mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['m2'] }, x: { mode: 'none' } } });
+    await saver.open('a');
+    saver.change({ media: [image('m1')] });
+    expect(saver.snapshot().mediaChoices).toEqual({ x: { mode: 'none' } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', media: [{ id: 'm1', description: '' }], mediaChoices: { bluesky: null }, revision: 1 });
+    expect(saver.snapshot().saveState).toBe('saved');
+  });
+
+  it('images typed on top of an older save are judged by the API, and kept images differ from the draft read', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1')], revision: 3 });
+    kept.set('a', { id: 'a', title: '', text: 'shared', versions: {}, media: [image('m1', 'Described offline')], mediaChoices: {}, revision: 3 });
+    await saver.open('a');
+    expect(server.sent).toEqual([{ title: '', text: 'shared', media: [{ id: 'm1', description: 'Described offline' }], revision: 3 }]);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', media: [{ description: 'Described offline' }] });
+  });
+
+  it('text kept before images existed says nothing about them: the saved images stay', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1')], revision: 3 });
+    kept.set('a', { id: 'a', title: '', text: 'typed offline', revision: 3 });
+    await saver.open('a');
+    expect(server.sent).toEqual([{ title: '', text: 'typed offline', revision: 3 }]);
+    expect(saver.snapshot().media.map((one) => one.id)).toEqual(['m1']);
+  });
+
+  it('a draft saved elsewhere with other images is not replaced silently', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', media: [image('m1')] });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'shared', media: [image('m9')], revision: 2 });
+    saver.change({ media: [image('m1'), image('m2')] });
+    await settle(800);
+    expect(saver.snapshot().saveState).toBe('changed_elsewhere');
+    expect(saver.snapshot().media.map((one) => one.id)).toEqual(['m1', 'm2']);
+    await saver.settle('theirs');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', media: [{ id: 'm9' }] });
+  });
+});
+
+describe('comparing images and choices', () => {
+  it('sameMedia reads order and descriptions; sameChoices reads no choice and `first` as one, and ticks in any order', () => {
+    expect(sameMedia([image('a'), image('b')], [image('a'), image('b')])).toBe(true);
+    expect(sameMedia([image('a'), image('b')], [image('b'), image('a')])).toBe(false);
+    expect(sameMedia([image('a', 'x')], [image('a')])).toBe(false);
+    expect(sameChoices({}, { x: { mode: 'first' } })).toBe(true);
+    expect(sameChoices({ x: { mode: 'chosen', mediaIds: ['a', 'b'] } }, { x: { mode: 'chosen', mediaIds: ['b', 'a'] } })).toBe(true);
+    expect(sameChoices({ x: { mode: 'none' } }, {})).toBe(false);
+  });
+
+  it('choiceChange names only what changed; choicesFor drops ticks of images that are gone', () => {
+    expect(choiceChange({ x: { mode: 'none' } }, { x: { mode: 'none' } })).toBeNull();
+    expect(choiceChange({ x: { mode: 'none' } }, { bluesky: { mode: 'chosen', mediaIds: ['a'] } })).toEqual({ x: null, bluesky: { mode: 'chosen', mediaIds: ['a'] } });
+    expect(choicesFor({ bluesky: { mode: 'chosen', mediaIds: ['a', 'gone'] }, x: { mode: 'chosen', mediaIds: ['gone'] }, mastodon: { mode: 'none' } }, [image('a')])).toEqual({ bluesky: { mode: 'chosen', mediaIds: ['a'] }, mastodon: { mode: 'none' } });
+  });
+});
+
+describe('words the person used Bold or Italic in (Register 13 Dec, 51)', () => {
+  it('sends the flag once, with the next save after the draft exists, and never again', async () => {
+    const { saver, server } = setup();
+    await saver.open(null);
+    saver.change({ text: '**Big** news', formattedWords: ['shared'] });
+    await settle(800);
+    // The first save makes the draft from its words; the flag follows in the next save.
+    await settle(800);
+    expect(server.sent).toEqual([{ title: '', text: '**Big** news', formatted: true, revision: 1 }]);
+    expect(server.drafts.get('id-1')?.formatted).toBe(true);
+    saver.change({ text: '**Big** news today' });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: '**Big** news today', revision: 2 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', formattedWords: ['shared'] });
+  });
+
+  it("names a network's own words, and its flag goes when its words go", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', revision: 3 });
+    await saver.open('a');
+    saver.change({ versions: { telegram: 'own **words**' }, formattedWords: ['telegram'] });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', versions: { telegram: 'own **words**' }, formattedVersions: ['telegram'], revision: 3 });
+    saver.change({ versions: {} });
+    await settle(800);
+    expect(server.drafts.get('a')?.formattedVersions).toEqual([]);
+    expect(saver.snapshot().saveState).toBe('saved');
+    // Its words written again start without the flag: the next press sets it again.
+    saver.change({ versions: { telegram: 'plain *star' } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', versions: { telegram: 'plain *star' }, revision: 5 });
+  });
+
+  it("a network's formatted words taken away are saved at once, so words written again there are never read as formatted (review, 13 Dec)", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', versions: { telegram: '**b**' }, formattedVersions: ['telegram'], revision: 3 });
+    await saver.open('a');
+    // Taken away and written again faster than a save would wait.
+    saver.change({ versions: {} });
+    await settle(0);
+    saver.change({ versions: { telegram: 'plain *star' } });
+    await settle(800);
+    expect(server.drafts.get('a')?.versions).toEqual({ telegram: 'plain *star' });
+    expect(server.drafts.get('a')?.formattedVersions).toEqual([]);
+    // Undo of "Use the shared words again" puts formatted words back with their flag.
+    saver.change({ versions: {} });
+    await settle(0);
+    saver.change({ versions: { telegram: '**b**' }, formattedWords: ['telegram'] });
+    await settle(800);
+    expect(server.drafts.get('a')?.formattedVersions).toEqual(['telegram']);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', formattedWords: ['telegram'] });
+  });
+
+  it('keeps the flag in the browser with unsaved words, and sends it after a reload', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared', revision: 3 });
+    kept.set('a', { id: 'a', title: '', text: '*typed* offline', versions: {}, formattedWords: ['shared'], revision: 3 });
+    await saver.open('a');
+    expect(server.sent).toEqual([{ title: '', text: '*typed* offline', formatted: true, revision: 3 }]);
+  });
+
+  it('opens a draft with its flags as the API answers them', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: '*a*', versions: { telegram: '**b**', discord: 'c' }, formatted: true, formattedVersions: ['telegram'], revision: 2 });
+    await saver.open('a');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', formattedWords: ['shared', 'telegram'] });
+    expect(server.sent).toEqual([]);
+  });
+
+  it('formattedChange adds only what the API lacks, and only for words that exist', () => {
+    expect(formattedChange({ formattedWords: [], versions: {} }, { formattedWords: ['shared'], versions: {} })).toEqual({ formatted: true });
+    expect(formattedChange({ formattedWords: ['shared'], versions: {} }, { formattedWords: ['shared'], versions: {} })).toBeNull();
+    expect(formattedChange({ formattedWords: [], versions: {} }, { formattedWords: ['telegram'], versions: {} })).toBeNull();
+    expect(formattedChange({ formattedWords: ['telegram'], versions: {} }, { formattedWords: ['telegram'], versions: { telegram: 'x' } })).toEqual({ formattedVersions: ['telegram'] });
   });
 });

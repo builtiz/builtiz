@@ -12,7 +12,7 @@ Each rule here is a mistake already made once. `docs/slice-recipe.md` says when 
 6. **Prefer Undo to a question.** If an action can be undone, do it at once and offer Undo. Ask first only when it truly cannot be undone.
 7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked. Use real input (the browser tool's own click, type and drag), and do it yourself even when a builder agent says it did.
 8. **Measure speed; do not assume it.** Every list and search query is checked with `EXPLAIN` on thousands of rows: it must walk an index and read only the rows it shows (an index whose sort order differs from the query's is not used for sorting). No request per keystroke, and no reading a whole list again after one change. The heaviest code of a screen loads after the page. Put the numbers in the pull request: query times, and the first JavaScript of each screen from a production build.
-9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking the founder to look.
+9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (the `code-reviewer` agent, given the branch and not your conclusions). A public page gets the `site-auditor` agent, whose counts go in the pull request. Fix what they call must-fix before asking the founder to look.
 
 ## Traps already hit here
 
@@ -23,12 +23,13 @@ Each rule here is a mistake already made once. `docs/slice-recipe.md` says when 
 - **Anything that outlives the screen belongs to an account.** A saver retries, saves on leaving and saves when a sign-in comes back; by then another person may be signed in. Bind it to the account it was made for (`lib/owned-work.ts`), and never ask "who is signed in now" when writing something that was typed earlier.
 - **"Unsaved" is more than the open draft.** Another draft, or another tab, may hold text only the browser has. Before deleting anything kept in the browser, look at all of it.
 - **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
-- **`pnpm check:copy` reads text in JSX, API exceptions, and sentences in `lib/` and the API's emails and controllers** (3 words or more, a capital first, a full stop last). A shorter label, a fragment built in pieces, or text in another folder is still yours to check.
+- **`pnpm check:copy` reads text in JSX (words in braces, a `q` and this repo's word props too: `caption`, `legend`, `hint`, `what`, `waitingWords`, `showLabel`), API exceptions, and sentences in `lib/` and the API's emails and controllers** (3 words or more, a capital first, a full stop last); in `lib/`, every word of `HOME_WORDS` and the labels in `site-map.ts` are read whatever their shape. A shorter label, a fragment built in pieces, or text in another folder is still yours to check.
 - **A drag fired from a script proves nothing.** The browser's own drag and drop started a drag but never delivered the drop, and scripted events hid it. Dragging here is built on pointer events (`lib/pointer-drag.ts`); check it with a real pointer drag, and check every path the way a person uses it.
 - **CI also runs `pnpm check:captures`:** the site pictures hash every file that draws them, `lib/` included, so after changing one, run it before pushing and retake them with `pnpm --filter @builtiz/e2e captures` (#120).
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
 - **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
 - **In `proxy.ts`, Next 16 has already taken off its own `rsc` and prefetch headers.** To tell a whole page load from the app's own requests, read `sec-fetch-dest: document` (and `accept: text/html` where a browser sends no fetch headers), as `lib/signed-out.ts` does.
+- **A pixel breakpoint ignores the browser's font size; a rem one follows it.** At a 20 px browser font the site bar and pricing's switch pushed a 320 px page sideways while every `max-[359px]` rule stayed off; write a breakpoint that answers text size in rem (`max-[20rem]`), and check with Chrome's `--blink-settings=defaultFontSize=20` (13 Dec).
 - **Time a page in a clean headless browser on a production build, never in a background tab.** A hidden tab puts off painting: one read 2 s for a page that takes 0.3 s.
 
 ## Commands here
