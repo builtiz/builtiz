@@ -66,6 +66,10 @@ export default function PrivacyPage() {
           <H3>What you write</H3>
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
+          <P>
+            The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It sends an
+            image only to the networks you post it on.
+          </P>
           {bluesky || mastodon ? (
             <P>
               {bluesky && mastodon
@@ -315,6 +319,7 @@ export default function PrivacyPage() {
               ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and a location near you'],
               ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
+              ['Cloudflare', 'Stores the images you add', 'Western North America'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
               ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
@@ -340,6 +345,10 @@ export default function PrivacyPage() {
       body: (
         <List>
           <li>Your account and your work: until you delete your account.</li>
+          <li>
+            An image you add: while a draft or a waiting post uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
+            finished: 1 day.
+          </li>
           <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
             delete your account.
@@ -446,7 +455,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-14"
+      effective="2026-12-15"
       summary={{
         title: 'In short',
         body: (
