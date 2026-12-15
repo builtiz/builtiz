@@ -29,6 +29,8 @@ export interface StandInAccount {
   did: string;
   appPassword: string;
   name: string;
+  /** The picture its profile shows; null: none. Change it to stand for a person who changed their picture. */
+  avatar: string | null;
 }
 
 export interface BlueskyStandIn {
@@ -112,7 +114,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
     forgetBlobs: () => stand.blobs.clear(),
     headerNames: [],
     addAccount(handle, appPassword = 'abcd-efgh-ijkl-mnop', name = '') {
-      const account = { handle, did: didFor(handle), appPassword, name };
+      const account = { handle, did: didFor(handle), appPassword, name, avatar: 'https://cdn.example.test/avatar.png' as string | null };
       accounts.set(handle, account);
       return account;
     },
@@ -212,8 +214,10 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           return send(res, 200, { actors });
         }
         case 'app.bsky.actor.getProfile': {
+          // A pass that is sent must still work, as at Bluesky; a read with none is the public one.
+          if (req.headers.authorization && !bearer(req, 'access')) return send(res, 400, { error: 'ExpiredToken', message: 'Token has expired' });
           const account = byDid(url.searchParams.get('actor') ?? '');
-          return account ? send(res, 200, { did: account.did, handle: account.handle, displayName: account.name, avatar: 'https://cdn.example.test/avatar.png' }) : send(res, 400, { error: 'InvalidRequest', message: 'Profile not found' });
+          return account ? send(res, 200, { did: account.did, handle: account.handle, displayName: account.name, ...(account.avatar ? { avatar: account.avatar } : {}) }) : send(res, 400, { error: 'InvalidRequest', message: 'Profile not found' });
         }
         case 'com.atproto.repo.uploadBlob': {
           if (!bearer(req, 'access')) return send(res, 400, { error: 'ExpiredToken', message: 'Token has expired' });

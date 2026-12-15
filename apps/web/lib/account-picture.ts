@@ -45,9 +45,19 @@ function usableAddress(address: string | null | undefined): string | null {
 
 /**
  * The addresses that did not load in this tab. A picture that failed once is not asked for again, so the mark
- * shows at once the next time and nothing moves.
+ * shows at once the next time and nothing moves. Who listens (the list of social accounts) hears of each address
+ * once, and asks the network for the picture the account shows now: a saved address can stop working.
  */
 const failed = new Set<string>();
-export const pictureFailed = (address: string): void => void failed.add(address);
+const listeners = new Set<(address: string) => void>();
+export function pictureFailed(address: string): void {
+  if (failed.has(address)) return;
+  failed.add(address);
+  for (const listener of listeners) listener(address);
+}
+export function whenPictureFails(listener: (address: string) => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
 export const pictureKnownToFail = (address: string): boolean => failed.has(address);
 export const forgetFailedPictures = (): void => failed.clear();
