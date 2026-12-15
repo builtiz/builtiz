@@ -53,6 +53,10 @@ export const YOUTUBE_DEFAULTS: Omit<YoutubeConfig, 'clientId' | 'clientSecret'> 
 export const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'] as const;
 
 const CALL_TIMEOUT_MS = 15_000;
+/** A revoke at Disconnect: asked at most 3 times, 5 seconds each, 0.5 then 1 second apart, so Disconnect waits under 17 seconds. */
+const REVOKE_TRIES = 3;
+const REVOKE_TIMEOUT_MS = 5_000;
+const REVOKE_WAIT_MS = 500;
 /** A whole video's bytes in one PUT, up to the post's job clock: the job's own signal ends it first. */
 const UPLOAD_TIMEOUT_MS = 290_000;
 /** Renewed when less than this is left of the hour an access token lasts. */
@@ -393,16 +397,28 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
     async signOut(_account, secrets, ctx) {
       const token = secrets.refreshToken || secrets.accessToken;
       if (!token) return;
-      const answer = await ctx.http.request({
-        method: 'POST',
-        url: `${config.tokenUrl}/revoke`,
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        bytes: Buffer.from(new URLSearchParams({ token }).toString()),
-        timeoutMs: CALL_TIMEOUT_MS,
-        maxBytes: 10_000,
-      });
-      // 400: Google no longer knows the token (already removed by the person): nothing is left to end.
-      if (answer.status !== 200 && answer.status !== 400) throw new Error(detail('the revoke', answer));
+      // YouTube's Developer Policies (III.D.2) ask that access be revoked: a busy or unreachable Google (a 429, a 5xx,
+      // no answer) is asked again twice, a moment apart, inside Disconnect; any other answer is final.
+      for (let tries = 1; ; tries += 1) {
+        let answer: HttpAnswer | undefined;
+        try {
+          answer = await ctx.http.request({
+            method: 'POST',
+            url: `${config.tokenUrl}/revoke`,
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            bytes: Buffer.from(new URLSearchParams({ token }).toString()),
+            timeoutMs: REVOKE_TIMEOUT_MS,
+            maxBytes: 10_000,
+          });
+        } catch (error) {
+          if (tries >= REVOKE_TRIES) throw error;
+        }
+        // 400: Google no longer knows the token (already removed by the person): nothing is left to end.
+        if (answer && (answer.status === 200 || answer.status === 400)) return;
+        if (answer && answer.status !== 429 && answer.status < 500) throw new Error(detail('the revoke', answer));
+        if (tries >= REVOKE_TRIES) throw new Error(answer ? detail('the revoke', answer) : 'the revoke had no answer');
+        await new Promise((resolve) => setTimeout(resolve, REVOKE_WAIT_MS * tries));
+      }
     },
 
     async prepare(ctx, content, signal) {

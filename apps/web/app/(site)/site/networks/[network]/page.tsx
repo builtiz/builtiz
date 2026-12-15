@@ -97,7 +97,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         </section>
 
         <Block id="limits" title={`What a post holds on ${page.name}`} lines={page.limits} link={page.tool} />
-        <Block id="access" title="What Builtiz can do" lines={page.access} />
+        <Block id="access" title="What Builtiz can do" lines={page.access} link={page.accessLink} />
         <Block id="not-done" title={`What Builtiz does not do`} lines={page.notDone} />
         <Block id="disconnect" title="How to disconnect" lines={[page.disconnect.builtiz, page.disconnect.network]} />
 

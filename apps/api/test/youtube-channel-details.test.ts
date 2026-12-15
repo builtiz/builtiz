@@ -5,6 +5,7 @@ import { accounts, socialAccounts, socialAccountSecrets, type DbHandle, type Soc
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Billing, PlanInForce } from '../src/billing/plans.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { newTokenKey, readTokenKeys } from '../src/networks/secrets.js';
 import { disconnect, forgetOldProfiles, forgottenId, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
@@ -118,6 +119,21 @@ describe("a YouTube channel's name and picture", () => {
     expect(await row()).toMatchObject({ status: 'connected', name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id });
   });
 
+  it('are ended at Google even when its revoke fails twice: Disconnect asks again before giving up', async () => {
+    yt.nextRevokes(503, 429);
+    expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
+    // Asked three times: the third ended the token at Google, which no longer knows it.
+    expect(yt.revokes).toBe(3);
+    expect(yt.knowsToken()).toBe(false);
+  });
+
+  it('are not asked again at Google for a refusal that will not change, and Disconnect still ends at Builtiz', async () => {
+    yt.nextRevokes(401);
+    expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
+    expect(yt.revokes).toBe(1);
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
+  });
+
   it("keep the ID as a code only Builtiz's keys make, which still matches after the keys change", async () => {
     await disconnect(handle.db, networks, social.accountId, social.id);
     const kept = (await row()).networkAccountId;
@@ -170,10 +186,17 @@ describe("a YouTube channel's name and picture", () => {
     // A Disconnect holds the account's row, its ID already coded, while the reconnect starts.
     const client = await handle.pool.connect();
     try {
+      const holder = (await client.query('select pg_backend_pid() as pid')).rows[0].pid as number;
       await client.query('begin');
       await client.query(`update social_accounts set status = 'disconnected', network_account_id = $1, name = '' where id = $2`, [forgottenId(networks.keys!, social.accountId, channel.id), social.id]);
       const reconnect = connect(social.accountId);
-      await new Promise((done) => setTimeout(done, 300));
+      // Commit only once the reconnect waits on the held row, so the race is sure to happen.
+      for (let tries = 0; ; tries += 1) {
+        const { rows } = await handle.pool.query(`select count(*)::int as waiting from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [holder]);
+        if (rows[0].waiting > 0) break;
+        if (tries > 500) throw new Error('the reconnect never waited on the held row');
+        await new Promise((done) => setTimeout(done, 20));
+      }
       await client.query('commit');
       expect((await reconnect).id).toBe(social.id);
     } finally {
@@ -182,6 +205,30 @@ describe("a YouTube channel's name and picture", () => {
     const rows = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, social.accountId));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: 'connected', networkAccountId: channel.id });
+  });
+
+  it('keep their code when a reconnect is refused by the plan, so the raw ID is never left behind', async () => {
+    await disconnect(handle.db, networks, social.accountId, social.id);
+    const code = (await row()).networkAccountId;
+    // Another channel takes the plan's one YouTube account.
+    const other = yt.addChannel('Other channel');
+    yt.signInAs(other.id);
+    await connect(social.accountId);
+    yt.signInAs(channel.id);
+    const plan = { name: 'free', limits: { socialAccountsPerNetwork: 1, xPostsPerMonth: 0 }, monthFrom: new Date() } as unknown as PlanInForce;
+    networks = { ...networks, billing: { mode: 'live', accounts: null, planOf: async () => plan } as Billing };
+    await expect(connect(social.accountId)).rejects.toThrow('connect answered refused');
+    expect(await row()).toMatchObject({ status: 'disconnected', networkAccountId: code });
+  });
+
+  it('give a channel whose code another account of the person already holds a code nothing matches, and still disconnect', async () => {
+    const code = forgottenId(networks.keys!, social.accountId, channel.id);
+    await handle.db.insert(socialAccounts).values({ accountId: social.accountId, network: 'youtube', networkAccountId: code, handle: '', name: '', status: 'disconnected' });
+    expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
+    const kept = (await row()).networkAccountId;
+    expect(kept.startsWith('forgotten:')).toBe(true);
+    expect(kept).not.toBe(code);
+    expect(kept).not.toContain(channel.id);
   });
 
   it('are forgotten by the worker at once for a channel disconnected before this rule, whatever its age', async () => {

@@ -22,6 +22,7 @@ import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, social
 import type { Queue, SqlExecutor } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
+import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
@@ -430,8 +431,9 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
 
 /**
  * Asks the network to end a sign-in whose stored copy Builtiz has already deleted (Disconnect, and deleting an
- * account). Answers whether the network was asked. Its answer changes nothing here, and a failure is not one:
- * the sign-in is no longer stored at Builtiz either way.
+ * account). A connector asks again itself where the network may only be busy (YouTube, Discord). A failure is logged
+ * and reported, so the team sees a sign-in left open at a network. Answers whether the network was asked without an
+ * error. Its answer changes nothing here: the sign-in is no longer stored at Builtiz either way.
  */
 export async function signOutAtNetwork(db: Database, networks: Networks, row: SocialAccountRow, stored: string): Promise<boolean> {
   if (!networks.keys) return false;
@@ -439,7 +441,9 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
     const secrets = JSON.parse(networks.keys.decrypt(stored, boundTo(row.id))) as Secrets;
     await networks.connectors[row.network].signOut(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
     return true;
-  } catch {
+  } catch (error) {
+    console.error(`[social-accounts] a ${row.network} sign-in was not ended at the network: ${error instanceof Error ? error.name : 'error'}`);
+    reportError(error, { where: 'api', route: 'sign-out at network', network: row.network });
     return false;
   }
 }

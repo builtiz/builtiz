@@ -81,6 +81,12 @@ export interface YoutubeStandIn {
   endSessions(): void;
   /** Every access and refresh token stops working, as when the person removes Builtiz at Google. */
   revokeAll(): void;
+  /** The next revokes answer these statuses (a 503: Google failed), one each, before the token is touched. */
+  nextRevokes(...statuses: number[]): void;
+  /** Revokes asked so far, answered or not. */
+  revokes: number;
+  /** Whether any refresh token is still good (false once every sign-in was revoked). */
+  knowsToken(): boolean;
   /** Every access token runs out now; refresh tokens still work. */
   expireAccess(): void;
   /** The next sign-in leaves `youtube.readonly` unticked. */
@@ -120,6 +126,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
   let current: string | undefined;
   let denyRead = false;
   const channelsScript: Array<'quota' | { as: string }> = [];
+  const revokeScript: number[] = [];
   let counter = 0;
   const token = (prefix: string) => `${prefix}-${randomBytes(12).toString('hex')}`;
 
@@ -145,6 +152,9 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     nextBytes: (...steps) => void bytesScript.push(...steps),
     endSessions: () => sessions.forEach((session) => (session.ended = true)),
     revokeAll: () => (access.clear(), refresh.clear()),
+    nextRevokes: (...statuses) => void revokeScript.push(...statuses),
+    revokes: 0,
+    knowsToken: () => refresh.size > 0,
     expireAccess: () => access.clear(),
     denyReadOnce: () => void (denyRead = true),
     nextChannels: (...steps) => void channelsScript.push(...steps),
@@ -237,6 +247,9 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
       }
 
       if (req.method === 'POST' && path === '/revoke') {
+        stand.revokes += 1;
+        const scripted = revokeScript.shift();
+        if (scripted !== undefined) return send(res, scripted, { error: 'backend_error' });
         const form = new URLSearchParams((await readBody(req)).toString());
         const value = form.get('token') ?? '';
         const known = refresh.delete(value) || access.delete(value);

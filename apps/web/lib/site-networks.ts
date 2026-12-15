@@ -34,6 +34,8 @@ export interface NetworkPage {
   tool?: { href: string; label: string };
   /** What Builtiz may do with the account, and what it keeps. */
   access: string[];
+  /** Where the privacy policy says more, linked under what Builtiz can do (YouTube's own section, its Developer Policies III.A.2). */
+  accessLink?: { href: string; label: string };
   /** What Builtiz does not do on this network. */
   notDone: string[];
   /** How to disconnect: in Builtiz first, then on the network itself. */
@@ -401,6 +403,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name, handle and picture again each time it renews the sign-in. It deletes them when you disconnect, or if it has not read them again for 30 days.",
       "When you post to YouTube, you agree to YouTube's Terms of Service. Google's Privacy Policy covers what Google keeps.",
     ],
+    accessLink: { href: '/privacy#youtube', label: 'How Builtiz handles YouTube data' },
     notDone: [
       'Builtiz posts one video per post. It does not post images or words alone on YouTube.',
       'It never changes or deletes a video once it is on YouTube. Do that in YouTube Studio.',

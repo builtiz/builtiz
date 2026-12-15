@@ -27,6 +27,7 @@ import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
+import { legalLinks } from '../lib/legal-links';
 import { CONNECT_NOTE, connectButtonName, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving, useLeavingTo } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
@@ -40,6 +41,9 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { Section } from './section';
 import { TopBar } from './top-bar';
+
+/** The site's privacy policy, linked beside YouTube's terms where a person connects it (none on a self-hosted copy). */
+const legal = legalLinks();
 
 /**
  * The Social accounts place: the accounts Builtiz posts to, one row each, and under them one row per network to
@@ -263,6 +267,15 @@ export function SocialAccountsScreen() {
                     YouTube Terms of Service
                   </a>
                   .
+                  {legal ? (
+                    <>
+                      {' What Builtiz keeps from YouTube is in Builtiz’s '}
+                      <a href={`${legal.privacy}#youtube`} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                        privacy policy
+                      </a>
+                      .
+                    </>
+                  ) : null}
                 </p>
               ) : null}
               {privateOnly
