@@ -479,12 +479,15 @@ export const WHERE_CHANGED_NOW = 'Where this post goes changed while it saved. N
 /** The networks whose own choices (TikTok's who can see it, YouTube's title) decide whether they go. */
 const OWN_CHOICES: readonly SocialNetwork[] = ['tiktok', 'youtube'];
 
-/** The same TikTok and YouTube accounts, in any order. */
-function sameChoiceAccounts(one: readonly Pick<TargetAccount, 'id' | 'network'>[], other: readonly Pick<TargetAccount, 'id' | 'network'>[]): boolean {
-  const ids = (list: readonly Pick<TargetAccount, 'id' | 'network'>[]) => new Set(list.filter((account) => OWN_CHOICES.includes(account.network)).map((account) => account.id));
-  const a = ids(one);
-  const b = ids(other);
-  return a.size === b.size && [...a].every((id) => b.has(id));
+/**
+ * The press sends what the check showed. A TikTok or YouTube account the check did not show going stays out (its own
+ * choices, or the plan's count asked again at Post now, may let it in after the check): it was not agreed to. An account
+ * the check showed going that no longer goes is a change the person has not seen: nothing is sent. Another account the
+ * check left out may still go (a full day is asked again at Post now).
+ */
+function asShown(targets: readonly TargetAccount[], shown: readonly Pick<TargetAccount, 'id'>[]): TargetAccount[] | null {
+  if (shown.some((account) => !targets.some((target) => target.id === account.id))) return null;
+  return targets.filter((target) => !OWN_CHOICES.includes(target.network) || shown.some((account) => account.id === target.id));
 }
 
 /**
@@ -549,8 +552,10 @@ export async function scheduleWhatFits(
     const time = refuseTime(at, deps.now());
     if (time) return { ok: false, message: time };
   }
-  const plan = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
-  if (input.shown && !sameChoiceAccounts(input.shown, plan.targets)) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
+  const fits = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
+  const targets = input.shown ? asShown(fits.targets, input.shown) : fits.targets;
+  if (!targets) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
+  const plan = { ...fits, targets };
   // A declaration is agreed to only for a network the press sends to.
   const consent = input.consent?.filter((network) => plan.targets.some((account) => account.network === network));
   const when = now ? { now: true as const } : { publishAt: new Date(at).toISOString() };

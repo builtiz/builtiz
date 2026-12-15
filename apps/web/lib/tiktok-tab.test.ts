@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountChoices } from '@builtiz/contracts';
-import { brandedLines, checkLine, consentParts, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
+import { brandedLines, checkDeclaration, checkLine, consentParts, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
 
 const account = (over: Partial<AccountChoices> = {}): AccountChoices => ({ nickname: 'Maya', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false, ...over });
 
@@ -92,5 +92,13 @@ describe("TikTok's declaration, in TikTok's words with its links (Content Sharin
   it('says the same words as the line the check carries', () => {
     expect(said(consentParts(true))).toBe(checkLine({ discloseBranded: true }).consent);
     expect(said(consentParts(false))).toBe(checkLine({}).consent);
+  });
+});
+
+describe("TikTok's declaration in the check", () => {
+  it('shows only when the check shows TikTok going, whatever is ticked (a failed TikTok post unticked, then "Try again" on another network)', () => {
+    expect(checkDeclaration([{ network: 'bluesky' }], { visibility: 'SELF_ONLY' })).toBeNull();
+    expect(checkDeclaration([], { visibility: 'SELF_ONLY' })).toBeNull();
+    expect(checkDeclaration([{ network: 'bluesky' }, { network: 'tiktok' }], { visibility: 'SELF_ONLY' })).toEqual(checkLine({ visibility: 'SELF_ONLY' }));
   });
 });

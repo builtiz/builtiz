@@ -223,10 +223,27 @@ describe('Schedule sends only what fits', () => {
       expect(calls).toHaveLength(1);
     });
 
-    it('sends nothing when TikTok comes in while it saves, after a check that showed Bluesky alone', async () => {
+    it('sends Bluesky alone, as the check showed, when TikTok comes in while it saves: TikTok and its consent stay out', async () => {
       const { deps, calls } = setUp();
       const open = saver({ saveState: 'unsaved', media: [photo], networkDetails: {} }, { saveState: 'saved', revision: 9, networkDetails: { tiktok: CHOSEN } });
-      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] })).toEqual({ ok: false, message: 'Where this post goes changed while it saved. Nothing was scheduled. Check where it goes, then try again.' });
+      await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 9, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky'] }]);
+    });
+
+    it("Post now after a check that left TikTok out (the plan's monthly count): TikTok, ready now that the count is asked again, is not sent", async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', media: [photo], networkDetails: { tiktok: CHOSEN } }, { saveState: 'saved', revision: 13 });
+      const first = await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] });
+      expect(first.ok).toBe(true);
+      // Pressed again, it sends the same: never "where this post goes changed" on every try.
+      await scheduleWhatFits(deps, saver({ media: [photo], networkDetails: { tiktok: CHOSEN } }), 'now', { chosen: [SKY, TT], connected: 2, shown: [SKY] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 13, now: true, socialAccountIds: ['sky'] }, { draftId: 'd1', revision: 3, now: true, socialAccountIds: ['sky'] }]);
+    });
+
+    it('sends nothing when an account the check showed going no longer goes (a word count changed while it saved)', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 14, text: 'x'.repeat(320) });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, LINKED], connected: 2, shown: [SKY, LINKED] })).toEqual({ ok: false, message: 'Where this post goes changed while it saved. Nothing was scheduled. Check where it goes, then try again.' });
       expect(calls).toEqual([]);
     });
 

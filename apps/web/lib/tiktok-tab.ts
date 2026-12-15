@@ -86,8 +86,10 @@ export function consentParts(branded: boolean): { text: string; href?: string }[
   return [{ text: "By posting, you agree to TikTok's " }, { text: 'Branded Content Policy', href: TIKTOK_BRANDED_POLICY_URL }, { text: ' and ' }, music, { text: '.' }];
 }
 
-/** Said by "Add to this post" or "Try again" for a TikTok account: TikTok's declaration is in the check before Schedule. */
-export const TIKTOK_FROM_CHECK = "Nothing was scheduled on TikTok. Press Schedule in the bar below the post, where TikTok's declaration is shown.";
+/** TikTok's line in the check before Schedule: only when the check shows TikTok going, whatever is ticked. */
+export function checkDeclaration(goes: readonly { network: string }[], details: TikTokDraft): ReturnType<typeof checkLine> | null {
+  return goes.some((account) => account.network === 'tiktok') ? checkLine(details) : null;
+}
 
 /** A copy is a new draft: TikTok's choices are made again there, never carried over as a default. */
 export function withoutTikTok(details: NetworkDetails): NetworkDetails {

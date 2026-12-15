@@ -21,7 +21,7 @@ import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { YoutubeFields } from './youtube-fields';
 import { TikTokFields } from './tiktok-fields';
-import { checkLine, detailsMissing, TIKTOK_FROM_CHECK } from '../lib/tiktok-tab';
+import { checkDeclaration, detailsMissing } from '../lib/tiktok-tab';
 import { useComposerImages } from '../lib/use-composer-images';
 import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
 import { isImageFile } from '../lib/image-uploads';
@@ -642,8 +642,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
       // TikTok's declaration is said in the check before Schedule: only that press agrees to it, and only when the
-      // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits).
-      if (only && !checked && current.some((account) => account.network === 'tiktok')) return TIKTOK_FROM_CHECK;
+      // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits);
+      // without a check, TikTok gets no consent and the API leaves it out in its own words.
       const agreed = checked?.some((account) => account.network === 'tiktok') === true;
       const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
@@ -2085,7 +2085,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       <CheckDialog
         open={check !== null}
         plan={checkPlan(checkGoes, check?.only ? rail.filter((one) => one.network === check.only!.network) : rail)}
-        tiktok={tiktokIds.length > 0 ? checkLine(networkDetails.tiktok ?? {}) : null}
+        tiktok={checkDeclaration(checkGoes, networkDetails.tiktok ?? {})}
         at={check?.at ?? 'now'}
         zone={zone.shown}
         busy={scheduling}
