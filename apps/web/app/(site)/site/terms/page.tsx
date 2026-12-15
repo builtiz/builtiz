@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
-import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { CONTACT_EMAIL, FEATURES, HOSTED_NETWORKS, reviewLine, reviewNetworks } from '@/lib/site-claims';
 import { PLAN_ENDS } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
 
@@ -85,6 +85,21 @@ export default function TermsPage() {
           <P>
             A network can refuse a post, limit how often you post, or end a sign-in. Builtiz does not control the networks, and is not part of any of them.
           </P>
+          {reviewNetworks().length > 0 ? <P>{reviewNetworks().map(reviewLine).join(' ')}</P> : null}
+          {/* YouTube's Developer Policies, III.A.1: a link to YouTube's terms, and that people agree to them (14 Dec 2026). */}
+          {HOSTED_NETWORKS.youtube !== 'hidden' ? (
+            <P>
+              Builtiz posts to YouTube through YouTube API Services. If you connect YouTube, you agree to be bound by the{' '}
+              <A href="https://www.youtube.com/t/terms">YouTube Terms of Service</A>.
+            </P>
+          ) : null}
+          {HOSTED_NETWORKS.instagram !== 'hidden' ? (
+            <P>
+              Builtiz posts to Instagram through Meta's own tools for apps. If you connect Instagram, you agree to{' '}
+              <A href="https://help.instagram.com/581066165581870">Instagram's Terms of Use</A>, and your business portfolio follows{' '}
+              <A href="https://www.facebook.com/legal/commercial_terms">Meta's Commercial Terms</A>.
+            </P>
+          ) : null}
         </>
       ),
     },
@@ -203,7 +218,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      effective="2026-12-11"
+      effective="2026-12-15"
       summary={{
         title: 'In short',
         body: (

@@ -195,8 +195,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // A network that counts an account's posts before Schedule (X): the API is asked once typing stops, and an account
   // past its allowance or its day's posts is left out with the reason; one within it says what the post uses.
   const toCheck = useMemo(
-    () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions })),
-    [social.accounts, social.counted, targets.chosen, text, versions],
+    () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions }), (network) => imagesOn(network, { media, mediaChoices }).length),
+    [social.accounts, social.counted, targets.chosen, text, versions, media, mediaChoices],
   );
   /** The time the bar's fields show: a check before Schedule asks about that day. */
   const [barAt, setBarAt] = useState<number | null>(null);
@@ -212,7 +212,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             const when = { zone: zone.shown, now: Date.now() };
             // Another chosen account on this network fits: the sentence names this one, not the whole network.
             const partly = social.accounts.some((other) => other.id !== account.id && other.network === account.network && targets.chosen.includes(other.id) && checks.get(other.id)?.leftOut === null);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== 'alone', leftOutImages: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== undefined, leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
   // The plan month the check found full for every chosen account at the time shown: the bar never offers a time in it.
@@ -1217,7 +1217,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       solo={solo}
       extra={(network) =>
         previewImages(network).length > 0 ? (
-          <PreviewImages images={previewImages(network)} />
+          <PreviewImages images={previewImages(network)} fit={RULES[network].images?.fit?.ratio} />
         ) : (
           <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />
         )

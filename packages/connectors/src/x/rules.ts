@@ -26,6 +26,15 @@ export const X_RULES: NetworkRules = {
     countNote: { words: 'On X, a link counts as 23 characters.', when: (text) => (xWeightedLength.links?.(text).length ?? 0) > 0 },
   },
   linkPreview: 'network',
+  // Read 14 Dec 2026 from X's media pages and its API description (docs/research/2026-12-14-media-and-networks/
+  // slice-2-images-gaps.md): JPG, PNG, GIF and WEBP up to 5 MB in one upload, alt text up to 1,000 characters, one
+  // animated GIF alone. X's pages now say a post may hold 20 photos, with no date and nothing on accounts without
+  // Premium; Builtiz sends 4, as X long took, until a live post shows more work. An upload is never used again.
+  images: { max: 4, maxBytes: 5_000_000, descriptionMax: 1000, gif: 'alone' },
+  // X processes a GIF after it arrives: waited for, a minute at most (`waitUntilReady`).
+  publishWaitSeconds: 60,
+  // A post with images may be listed late, as a busy Mastodon server's is: read once more before it is replaced.
+  readAgainBeforeNewPost: 'with_images',
   check: 'words',
   signIn: 'network-page',
   renewal: 'builtiz',
@@ -39,7 +48,7 @@ export const X_RULES: NetworkRules = {
   oneSignInPerPerson: true,
   refusesBeforeWriting: true,
   // X's page lists more than Builtiz uses: said before the person sees it.
-  beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet.",
+  beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. It uploads only the images you add to a post.",
   // X's mark is black; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-11-25',

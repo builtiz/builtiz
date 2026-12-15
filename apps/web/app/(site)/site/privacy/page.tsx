@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
-import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
+import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL, reviewLine, reviewNetworks } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-map';
 
@@ -9,7 +9,9 @@ import { pageMetadata } from '@/lib/site-map';
  * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
  * personal name). Every sentence says what Builtiz does today: a network's block shows while it is live on the hosted
  * copy (lib/site-claims.ts), or built and connectable there before the landing page opens it (`BUILT_NOT_OPEN`,
- * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov; Threads from #44; Telegram from #92), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
+ * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov; Threads from #44; Telegram from #92), or in `review`
+ * (YouTube, 14 Dec 2026: its block and "YouTube and Google", checked line by line against YouTube's Developer Policies
+ * III.A.2 and III.D.2 of 6 Nov 2026 and Google's API Services User Data Policy), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
  */
@@ -25,6 +27,10 @@ export default function PrivacyPage() {
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
   const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
   const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
+  // In review (decision 1A, 14 Dec 2026): Google's reviewer reads this page, and the founder's account can connect it.
+  const youtube = HOSTED_NETWORKS.youtube !== 'hidden';
+  // In review (decision 1A): Meta's App Review reads this page, and the founder's account can connect Instagram.
+  const instagram = HOSTED_NETWORKS.instagram !== 'hidden';
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
@@ -66,6 +72,10 @@ export default function PrivacyPage() {
           <H3>What you write</H3>
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
+          <P>
+            The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It keeps
+            only that copy, and deletes the file you sent once it is checked. It sends an image only to the networks you post it on.
+          </P>
           {bluesky || mastodon ? (
             <P>
               {bluesky && mastodon
@@ -85,31 +95,34 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
+          <P>An assistant reads how many images a draft or a post has, and each one's description. It never gets the image itself.</P>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
-          {bluesky || linkedin || mastodon || x || threads || telegram || discord ? (
+          {bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube || instagram ? (
             <>
               <H3>The networks you connect</H3>
+              {/* A network in review is named here before it opens (decision 1A): each says so, never that it is open. */}
+              {reviewNetworks().length > 0 ? <P>{reviewNetworks().map(reviewLine).join(' ')}</P> : null}
               <List>
                 {bluesky ? (
                   <li>
                     Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
-                    not keep the app password itself. You can delete the app password on Bluesky at any time.
+                    not keep the app password itself. You can delete the app password on Bluesky at any time. Builtiz sends Bluesky only the images you add to a post, with their descriptions.
                   </li>
                 ) : null}
                 {linkedin ? (
                   <li>
                     LinkedIn: your name, picture and member ID, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
-                    Builtiz read those details and post on your personal profile, and nothing more.
+                    Builtiz read those details and post on your personal profile, and nothing more. Builtiz sends LinkedIn only the images you add to a post, with their descriptions.
                   </li>
                 ) : null}
                 {mastodon ? (
                   <li>
                     Mastodon: your Mastodon address, display name, picture and account ID. Also the sign-in Mastodon gives Builtiz when you allow it
                     there. That sign-in lets Builtiz read those details and your posts, post as you and upload images. Builtiz reads only your
-                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. To let you connect, Builtiz
+                    newest posts, to check that a post it sent arrived. It uploads only the images you add to a post, with their descriptions. To let you connect, Builtiz
                     registers itself as an app on Mastodon. It does so once for each part after the last @, such as mastodon.social. It does so
                     again when it needs a new permission. It keeps that app's details, which name Builtiz, not you.
                   </li>
@@ -117,16 +130,26 @@ export default function PrivacyPage() {
                 {x ? (
                   <li>
                     X: your username, display name, picture and account ID. Also the sign-in X gives Builtiz when you allow it there.
-                    Builtiz uses that sign-in only to read those details, read your newest posts and post as you. It reads your newest posts
-                    only to check that a post it sent arrived. Builtiz renews the sign-in itself, so you stay connected. X's page also lists
-                    uploading media. Builtiz uploads none yet, and asks for this now so that adding images later needs no new sign-in.
+                    Builtiz uses that sign-in only to read those details, read your newest posts, post as you and upload images. It reads your
+                    newest posts only to check that a post it sent arrived. It uploads only the images you add to a post, with their
+                    descriptions. Builtiz renews the sign-in itself, so you stay connected.
                   </li>
                 ) : null}
                 {threads ? (
                   <li>
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
-                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more.
+                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more. Builtiz sends Threads only the images you add to a post, with their descriptions.
                     Builtiz reads only your newest posts, to check that a post it sent arrived.
+                  </li>
+                ) : null}
+                {instagram ? (
+                  <li id="instagram">
+                    Instagram: your Instagram username, name, picture and account ID. Also the ID of the business portfolio you picked on Meta's
+                    page. And the sign-in Meta gives Builtiz when you allow it there. That sign-in lets Builtiz read those details and your posts,
+                    and post photos, carousels and Reels as you. Builtiz sends Instagram only the images and videos you add to a post, with the images' descriptions. Builtiz reads only your newest posts, to check that a post it
+                    sent arrived. Meta fetches the pictures of a post from Builtiz by a link that works only while Builtiz sends that post. Builtiz uploads a
+                    Reel's video to Meta itself. The sign-in works until you remove Builtiz from your business portfolio. To do that, open your business
+                    portfolio's settings in Meta Business, then "Integrations", then "Connected apps".
                   </li>
                 ) : null}
                 {telegram ? (
@@ -134,15 +157,25 @@ export default function PrivacyPage() {
                     Telegram: your bot's token, and the name, @name and ID of the channel or group your bot posts to. Builtiz has no sign-in of
                     your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
                     uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
-                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect.
+                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect. Builtiz sends Telegram only the images you add to a post.
                   </li>
                 ) : null}
                 {discord ? (
                   <li>
                     Discord: your channel's ID, its server's ID and the name you give the channel in Builtiz. Also the link Discord makes so
                     Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. It
-                    can't read the Discord channel or anything about you. When you disconnect, Builtiz asks Discord to delete that link. If it is
+                    can't read the Discord channel or anything about you. Builtiz sends Discord only the images you add to a post, with their descriptions. When you disconnect, Builtiz asks Discord to delete that link. If it is
                     still there, delete it in your Discord server's settings, under "Integrations", then "Webhooks".
+                  </li>
+                ) : null}
+                {youtube ? (
+                  <li>
+                    YouTube: your channel's ID, name, handle and picture, and the ID of its uploads list. Whether the channel may upload long
+                    videos. Also the sign-in Google gives Builtiz when you allow it there. That sign-in lets Builtiz upload videos to your channel and see
+                    your YouTube account, and nothing more. Builtiz uploads only the videos you schedule, with the title, the description and
+                    who can watch, as you chose. It reads your newest uploads only to check that a video it sent arrived. It reads your channel's name,
+                    handle and picture again each time it renews the sign-in. It deletes them if it has not read them again for 30 days. The section
+                    “YouTube and Google” below says more.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>
@@ -302,6 +335,41 @@ export default function PrivacyPage() {
         </>
       ),
     },
+    ...(youtube
+      ? [
+          {
+            id: 'youtube',
+            title: 'YouTube and Google',
+            body: (
+              <>
+                <P>
+                  Builtiz uses YouTube API Services to upload the videos you schedule and to read your YouTube channel. When you connect YouTube,
+                  you agree to the <A href="https://www.youtube.com/t/terms">YouTube Terms of Service</A>. What Google does with your data is in
+                  the <A href="https://www.google.com/policies/privacy">Google Privacy Policy</A>.
+                </P>
+                <P>
+                  Builtiz’s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
+                  <A href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</A>, including the
+                  Limited Use requirements. Builtiz uses what it reads from YouTube only to post your videos and show your channel to you. It
+                  never sells it and never uses it for ads. It shares it only with the services that run Builtiz, listed below. An AI assistant
+                  sees your channel's name and handle only if you connect one. Builtiz also shares it when the law requires. Nobody at Builtiz reads it
+                  unless you ask for help with it. Builtiz may also read it to keep Builtiz safe, or when the law requires.
+                </P>
+                <P>
+                  To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then asks Google at
+                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account. You can also remove Builtiz on{' '}
+                  <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Builtiz
+                  then deletes its sign-in and your channel’s details within 30 days. Links of posted videos stay.
+                </P>
+                <P>
+                  Deleting your data at Builtiz does not delete anything on YouTube. To delete a video, use YouTube or YouTube Studio. Questions
+                  about how Builtiz uses your YouTube data go to {mail}.
+                </P>
+              </>
+            ),
+          } satisfies LegalSection,
+        ]
+      : []),
     {
       id: 'who-else',
       title: 'Who else sees your data',
@@ -315,6 +383,7 @@ export default function PrivacyPage() {
               ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and a location near you'],
               ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
+              ['Cloudflare', 'Stores the images you add', 'Western North America'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
               ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
@@ -328,7 +397,7 @@ export default function PrivacyPage() {
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
           <P>
-            Your account and your work are stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            Your account and your work are stored in the United States. Your images are stored in Western North America. Builtiz uses each service under its data terms. These include the standard contractual clauses of
             the EU and the UK for data sent there.
           </P>
         </>
@@ -341,8 +410,12 @@ export default function PrivacyPage() {
         <List>
           <li>Your account and your work: until you delete your account.</li>
           <li>
+            An image you add: while a draft, a waiting post or a post that didn't post uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
+            finished: 1 day.
+          </li>
+          <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
-            delete your account.
+            delete your account.{youtube ? ' For YouTube, Builtiz deletes the ID, name, handle and picture at once too. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account.' : ''}
           </li>
           <li>
             An AI assistant you connect: until you delete your account. When you disconnect it, its sign-in ends at once, and Builtiz deletes the one-way
@@ -375,7 +448,7 @@ export default function PrivacyPage() {
             Write to {mail} from the address you sign in with. The steps, the times and what stays are on <A href="/data-deletion">Delete your Builtiz data</A>.
           </P>
           <P>
-            Deleting removes your account, your work, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
+            Deleting removes your account, your work, your images, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
             the network.
           </P>
         </>
@@ -446,7 +519,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-13"
+      effective="2026-12-15"
       summary={{
         title: 'In short',
         body: (

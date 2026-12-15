@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, CONNECT_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { beforeLeaving, CONNECT_NOTE, INSTAGRAM_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -29,6 +29,8 @@ describe('naming an account', () => {
     expect(shownName({ handle: 'demo.bsky.social', name: 'Demo' })).toBe('@demo.bsky.social');
     expect(shownName({ handle: '', name: 'Maya Chen' })).toBe('Maya Chen');
     expect(shownName({ handle: '', name: '  ' })).toBe('your account');
+    // A disconnected YouTube channel, whose name and picture Builtiz deletes (YouTube's Developer Policies).
+    expect(shownName({ handle: '', name: '', network: 'youtube' })).toBe('your YouTube account');
   });
 });
 
@@ -74,7 +76,7 @@ describe('connecting on the network\'s own page', () => {
     expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
     // Mastodon's page lists every scope Builtiz asks for; the line says why it reads posts, and nothing more.
     expect(beforeLeaving('mastodon')).toBe("Mastodon's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. Builtiz posts only what you schedule, and reads your name and picture.");
-    expect(beforeLeaving('x')).toBe("X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet. Builtiz posts only what you schedule, and reads your name and picture.");
+    expect(beforeLeaving('x')).toBe("X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. It uploads only the images you add to a post. Builtiz posts only what you schedule, and reads your name and picture.");
     // Threads: why it reads posts, and the 90 days a private profile has, which Threads does not say on its page.
     expect(beforeLeaving('threads')).toBe("Builtiz reads only your newest Threads posts, to check that a post it sent arrived. If your profile is private, Threads asks you to sign in again every 90 days. Builtiz posts only what you schedule, and reads your name and picture.");
   });
@@ -133,6 +135,18 @@ describe('connecting on the network\'s own page', () => {
     for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'other'] as const) {
       expect(refusedBackWords('linkedin', problem).words).not.toMatch(/token|OAuth|error|invalid/i);
     }
+  });
+  it('says why Instagram connected nothing: no professional account shared, or several, and both can be tried again', () => {
+    expect(readReturn('?network=instagram&problem=no_professional_account')).toEqual({ kind: 'refused', network: 'instagram', problem: 'no_professional_account' });
+    expect(readReturn('?network=instagram&problem=several_accounts')).toEqual({ kind: 'refused', network: 'instagram', problem: 'several_accounts' });
+    expect(readReturn('?network=instagram&problem=already_connected')).toEqual({ kind: 'refused', network: 'instagram', problem: 'already_connected' });
+    expect(refusedBackWords('instagram', 'already_connected')).toEqual({ words: "The Instagram account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.", tryAgain: true });
+    expect(refusedBackWords('instagram', 'no_professional_account')).toEqual({
+      words: "Instagram didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In Instagram's settings, choose \"Account type and tools\" to switch, then try again.",
+      tryAgain: true,
+    });
+    expect(refusedBackWords('instagram', 'several_accounts')).toEqual({ words: 'You shared more than one Instagram account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.', tryAgain: true });
+    expect(INSTAGRAM_NOTE).toContain('business and creator accounts');
   });
 });
 

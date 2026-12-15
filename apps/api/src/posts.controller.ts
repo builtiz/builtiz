@@ -227,7 +227,11 @@ export class PostsController {
       if (typeof one.socialAccountId !== 'string' || !UUID.test(one.socialAccountId) || typeof one.text !== 'string' || one.text.length > 10_000) {
         throw new BadRequestException(`Builtiz couldn't read one of the social accounts to check. ${nothing} Send each as \`socialAccountId\` and \`text\`.`);
       }
-      return { socialAccountId: one.socialAccountId.toLowerCase(), text: one.text };
+      // The images the screen shows going there (X counts a post with images as one with a link). Left out: the draft's saved ones.
+      if (one.imageCount !== undefined && (!Number.isInteger(one.imageCount) || (one.imageCount as number) < 0 || (one.imageCount as number) > 20)) {
+        throw new BadRequestException(`Builtiz couldn't read one of the social accounts to check. ${nothing} Send \`imageCount\` as a whole number from 0 to 20.`);
+      }
+      return { socialAccountId: one.socialAccountId.toLowerCase(), text: one.text, ...(typeof one.imageCount === 'number' ? { imageCount: one.imageCount } : {}) };
     });
     const publishAt = input.publishAt === undefined || input.publishAt === null ? new Date() : readTime(input.publishAt, nothing);
     if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");

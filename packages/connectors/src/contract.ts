@@ -124,6 +124,15 @@ export const CONNECT_PROBLEMS = [
   'bot_cannot_post',
   /** The bot's updates go to a webhook elsewhere, so Builtiz cannot list the chats it was added to. */
   'bot_in_use',
+  /**
+   * The person finished the network's page without sharing a professional account Builtiz can post to (Instagram: a
+   * personal account, or none picked).
+   */
+  'no_professional_account',
+  /** The person shared more than one account at one connect (Instagram's portfolio step): Builtiz connects one at a time. */
+  'several_accounts',
+  /** Every account the network handed back is connected here already, and no reconnect named one (Instagram). */
+  'already_connected',
   /** The person's plan has no posts on this network (X on Free). The engine's, never a connector's. */
   'needs_plan',
   /** The person's plan has its social accounts on this network connected already. The engine's, never a connector's. */
@@ -411,7 +420,8 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export type ScheduleCheck =
   | {
       kind: 'fits';
-      uses?: { kind: AllowanceKind; used: number; of: number } | undefined;
+      /** `images`: the post is counted for its images alone (no link in its words), so its words can say why. */
+      uses?: { kind: AllowanceKind; used: number; of: number; images?: boolean } | undefined;
       /** What the post uses of the plan's posts that month, when `ScheduleInput.plan` was given. */
       planUses?: { used: number; of: number } | undefined;
       /** With `uses` or `planUses`: when the month they count in ends (the person's own month), so their words can name it. */
@@ -427,6 +437,11 @@ export type ScheduleCheck =
       firstWeekPerDay?: number;
       /** `allowance_used` counted by the person's plan (billing on), not by the account's own count: said as the plan's. */
       planCount?: boolean;
+      /**
+       * `allowance_used` for a post with images (X counts one as a post with a link): `alone` when its words hold no
+       * link, so posting it without them fixes it; `and_link` when they do, so both must go.
+       */
+      images?: 'alone' | 'and_link';
     };
 
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
@@ -435,14 +450,16 @@ export interface ScheduleInput {
   /** When the account was connected to Builtiz (again, after a disconnect): a count may be smaller in its first days (X: 10 a day for 7 days). */
   connectedAt: Date;
   text: string;
+  /** The images the post goes with there (none: left out). X counts a post with images as a post with a link. */
+  imageCount?: number;
   /** When the post would go. */
   publishAt: Date;
   now: Date;
   /**
    * The account's live posts (scheduled, on their way, or posted) with a time from `since` on, the post being
-   * checked not among them. Read by the engine; the connector counts them its own way.
+   * checked not among them, each with its images. Read by the engine; the connector counts them its own way.
    */
-  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date; imageCount?: number }>>;
   /**
    * The person's month that holds an instant, for every count by the month (X's posts with links, a plan's posts):
    * the plan's month, or without a plan the months from the person's sign-up (Register 11 Dec 2026, 8 and 12). The
@@ -463,8 +480,8 @@ export interface PlanCount {
   postsPerMonth: number;
   /** Of those, posts with a link (X). */
   linkPostsPerMonth: number;
-  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them. */
-  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them, each with its images. */
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date; imageCount?: number }>>;
 }
 
 /**
@@ -542,7 +559,13 @@ export interface SavedUpload {
  */
 export interface Renewal {
   secrets: Secrets;
-  signInEndsAt: Date | null;
+  /** Left out: the date stays as it was. */
+  signInEndsAt?: Date | null;
+  /**
+   * The account's name, handle and picture, read again with the renewal (YouTube, whose rules keep them only
+   * `profileDays`): written to the account, with the time they were read. Left out: they stay as they were.
+   */
+  profile?: Pick<NetworkAccount, 'name' | 'handle' | 'avatarUrl'>;
 }
 
 /**
@@ -550,13 +573,14 @@ export interface Renewal {
  * A date that is missing or not a real date names nothing (`signInEndsAt` left out): the date stays as it was, and
  * the new secrets are still saved.
  */
-export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null } {
+export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null; profile?: Renewal['profile'] } {
   const renewal = answer as Partial<Renewal>;
   if (typeof renewal.secrets !== 'object' || renewal.secrets === null) return { secrets: answer as Secrets };
+  const profile = renewal.profile && typeof renewal.profile.name === 'string' && typeof renewal.profile.handle === 'string' ? { profile: renewal.profile } : {};
   const ends = renewal.signInEndsAt;
-  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null };
-  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends };
-  return { secrets: renewal.secrets };
+  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null, ...profile };
+  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends, ...profile };
+  return { secrets: renewal.secrets, ...profile };
 }
 
 /** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */
@@ -637,8 +661,14 @@ export interface Connector {
    * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
    * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person. `alreadyHere`: the
    * Builtiz account already has an account on this network, so the network's grant may be the one it posts with.
+   * `accountsHere`: the network's ids of the accounts on this network the Builtiz account has connected (a disconnected
+   * one is not here, so it can be picked again), and
+   * `reconnecting` the one this connect was started for: a network that hands back several accounts at once picks by them.
    */
-  finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined; alreadyHere?: boolean }, ctx: BaseContext): Promise<Connection>;
+  finishConnect?(
+    input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined; alreadyHere?: boolean; accountsHere?: string[]; reconnecting?: string | undefined },
+    ctx: BaseContext,
+  ): Promise<Connection>;
   /**
    * The chats a bot was added to lately, for the person to pick one (Telegram: from the bot's own updates, kept 24
    * hours). `secret` is what the person pasted (the bot's token); nothing is kept. Throws `ConnectRefused`.

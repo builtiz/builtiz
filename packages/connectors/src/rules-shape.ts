@@ -59,7 +59,15 @@ export interface ImageRules {
    * The only photos the network takes, where it limits more than bytes (TikTok: JPEG or WebP, at most 1080 on the longer
    * side). A stored photo that is another type or larger is fitted: made a JPEG within `maxSide` and `maxBytes`.
    */
-  fit?: { maxSide: number; types: readonly string[] };
+  fit?: {
+    maxSide: number;
+    types: readonly string[];
+    /**
+     * The shapes the network takes, as width over height (Instagram: 4:5 to 1.91:1). A photo of another shape is
+     * fitted with white bars to the nearest one it takes, never cut.
+     */
+    ratio?: { min: number; max: number };
+  };
 }
 
 export interface NetworkRules {
@@ -101,6 +109,11 @@ export interface NetworkRules {
    * The network takes a post's images or one video, never both in one post (TikTok: a photo post or a video post).
    */
   imagesOrVideo?: true;
+  /**
+   * Counts the network caps in the words besides characters and links (Instagram: 30 #tags and 20 @names), each with
+   * its own count. A post over one is left out before Schedule, as for too many links.
+   */
+  tags?: ReadonlyArray<{ kind: 'tags' | 'names'; max: number; count: (text: string) => number }>;
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
@@ -132,6 +145,13 @@ export interface NetworkRules {
   /** How many days a sign-in lasts before the person signs in again (LinkedIn's 60; a private Threads profile's 90). */
   signInDays?: number;
   /**
+   * How many days Builtiz may keep the account's name, handle and picture without reading them again from the network.
+   * Older ones are deleted, and Disconnect deletes them at once (YouTube's Developer Policies, III.D.2 and III.E.4:
+   * "no longer than 30 calendar days", deletion "within 7 calendar days of the revocation"). Unset: kept until the
+   * account is deleted.
+   */
+  profileDays?: number;
+  /**
    * Where the signed-in person sees their own recent posts, for a post Builtiz cannot settle itself (LinkedIn always,
    * X past what it reads). `{handle}` is the account's @name.
    */
@@ -150,9 +170,10 @@ export interface NetworkRules {
   /**
    * The network can show a post some time after it stored it (a Mastodon server that is behind): a read a minute
    * after a lost answer may say "not there" of a post that is. Before a post failed as not found is replaced by a new
-   * one, with a new key, the network is read once more (Register 13 Dec 2026, 27).
+   * one, with a new key, the network is read once more (Register 13 Dec 2026, 27). `'with_images'`: only a post that
+   * went with images (X, whose listing of a post with images is not read yet; coordinator's call, 14 Dec 2026).
    */
-  readAgainBeforeNewPost?: boolean;
+  readAgainBeforeNewPost?: true | 'with_images';
   /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
   signInWaitMinutes?: number;
   /**

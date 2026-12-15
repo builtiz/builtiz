@@ -2,18 +2,19 @@ import type { AssistantTool } from '@builtiz/analytics';
 import { reportToolCalled } from './analytics-events.js';
 import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
-import { NETWORKS, RULES, countText, linksOver, overLimit, textMaxOf } from '@builtiz/connectors/rules';
+import { NETWORKS, RULES, YOUTUBE_TITLE_MAX, YOUTUBE_VISIBILITIES, countText, linksOver, overLimit, readYoutubeDetails, textMaxOf, youtubeDetailsProblem, youtubeDetailsSentence, type YoutubeDetailsDraft } from '@builtiz/connectors/rules';
 import { ASSISTANT_TOOLS_THAT_READ, POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
-import { assistantActions, assistantSocialAccounts, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
+import { assistantActions, assistantSocialAccounts, draftNetworkDetails, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
-import { and, asc, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { countApprovals, WAITING_MAX } from './approvals.js';
 import { REPEAT_MINUTES, requestHash, scheduleForAssistant, unscheduleForAssistant, type PostingDeps, type ToolAnswer } from './assistant-posting.js';
 import type { LiveAssistant } from './assistants.js';
-import { refuseDraftWords } from './draft-input.js';
+import { isStorableText, refuseDraftWords } from './draft-input.js';
 import { mastodonHost, readMastodonLimit } from './mastodon-limits.js';
 import { chooseSocialAccountsIn, countDrafts, decodeCursor as decodeDraftCursor, insertDraft, listDrafts, readDraft, saveDraftIn } from './drafts.js';
+import { refuseCharacters } from './networks/network-details.js';
 import { refusalSentence } from './networks/schedule-checks.js';
 import { decodeCursor as decodePostCursor, listPosts, readPost, refuseTime } from './posts.js';
 
@@ -39,7 +40,7 @@ const INSTRUCTIONS =
 /** Tools that answer without sign-in. Every other tool needs a connected assistant. */
 /**
  * The networks an assistant's preview counts for: those named in its description. TikTok joins once it is offered and
- * its place in the assistants' tools is approved (a connected piece of the TikTok slice).
+ * its place in the assistants' tools is approved (a connected piece of its slice); Instagram's was, 15 Dec 2026.
  */
 const PREVIEWED = NETWORKS.filter((network) => network !== 'tiktok');
 
@@ -134,7 +135,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Preview a post on every network',
       description:
-        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads, Telegram and Discord count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
+        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads, Telegram, Discord, YouTube and Instagram count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. On YouTube the words are the video\'s description, and a post there also needs a video and a title. On Instagram it counts tags and @names too, and a post there also needs photos or a video. It needs no sign-in and saves nothing.',
       inputSchema: z.object({
         text: z.string().max(100_000).describe('The words of the post.'),
         mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('The limit of one Mastodon address, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),
@@ -142,8 +143,8 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       annotations: { ...READ, title: 'Preview a post on every network' },
     },
     async ({ text, mastodonLimit }) => {
-      // Words alone: a network where a post is a video (YouTube) takes none of these, so it is left out of the count.
-      const networks = PREVIEWED.filter((network) => !RULES[network].needsVideo).map((network) => previewOn(network, text, network === 'mastodon' ? mastodonLimit : undefined));
+      // YouTube's words are its video's description: counted like the rest, with what else a post there needs.
+      const networks = PREVIEWED.map((network) => previewOn(network, text, network === 'mastodon' ? mastodonLimit : undefined));
       const fits = networks.filter((one) => one.fits).map((one) => one.network);
       const long = networks.filter((one) => 'cutAfter' in one).map((one) => one.network);
       const links = networks.filter((one) => 'tooManyLinks' in one).map((one) => one.network);
@@ -151,6 +152,10 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         fits.length === networks.length ? 'This post fits on every network.' : fits.length > 0 ? `This post fits on ${list(fits)}.` : '',
         long.length === networks.length ? 'It is too long for every network.' : long.length > 0 ? `It is too long for ${list(long)}.` : '',
         links.length > 0 ? `It has too many links for ${list(links)}.` : '',
+        // Instagram's tags and @names, as its own limits.
+        ...networks.flatMap((one) => ('tooMany' in one ? (one.tooMany ?? []) : []).map((over) => `It has ${over.used} ${over.kind === 'tags' ? 'tags' : '@names'}, and ${one.network} takes ${over.most}.`)),
+        // A character the network never takes (YouTube: < and >), as Schedule says it.
+        ...PREVIEWED.map((network) => refuseCharacters(network, text) ?? ''),
         'Nothing was saved.',
       ];
       // The first sentence names the post; the ones after it say "It".
@@ -233,14 +238,15 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     'get_draft',
     {
       title: 'Read a draft',
-      description: "Reads one draft: its title, words, each network's own words, its images' descriptions, its social accounts and its posts. Send its revision to update_draft.",
+      description: "Reads one draft: its title, words, each network's own words, its images' descriptions, its social accounts and its posts. It also gives YouTube's choices, and says what a YouTube post still needs. Send its revision to update_draft.",
       inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { ...READ, title: 'Read a draft' },
     },
     forAssistant('get_draft', async (assistant, { id }: { id: string }) => {
       const draft = await readDraft(db, assistant.accountId, id.toLowerCase());
       if (!draft) return refuse("Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.");
-      return answer(`Here is the draft. ${imagesLine(draft)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id)) });
+      const networks = await chosenNetworks(db, assistant.accountId, draft.socialAccountIds);
+      return answer(`Here is the draft. ${imagesLine(draft)}${youtubeLine(draft, networks)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id)) });
     }),
   );
 
@@ -253,6 +259,17 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       .describe('A network\'s own words, when they should differ from `text`, like `{ "x": "…" }`. In update_draft, `null` removes them.'),
     socialAccountIds: z.array(z.string().uuid()).max(50).optional().describe('The social accounts it should post to, from list_social_accounts.'),
     publishAt: z.string().max(40).optional().describe('The time you propose, with its offset, like `2026-12-08T09:05:00-08:00`. The person can change it when approving.'),
+    youtube: z
+      .looseObject({
+        videoTitle: z.string().optional().describe('The video\'s title on YouTube: at most 100 characters, without < or >.'),
+        visibility: z.string().optional().describe('Who can see the video: `public`, `unlisted` or `private`.'),
+        madeWithAi: z.boolean().optional().describe('Whether the video has realistic content made or changed with AI, which YouTube labels. Left out: no.'),
+      })
+      .nullable()
+      .optional()
+      .describe(
+        "YouTube's choices for a post there. Send only what changes. In update_draft, `null` removes them, except the person's answer to made for kids. Only the person answers whether the video is made for kids, in Builtiz.",
+      ),
   };
 
   server.registerTool(
@@ -260,7 +277,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Write a draft',
       description:
-        'Saves a new draft in Builtiz, with the social accounts and the time you propose. Nothing is scheduled or posted: the person approves it in Builtiz. Sending the same draft again within 10 minutes returns the first one and saves nothing new.',
+        'Saves a new draft in Builtiz, with the social accounts and the time you propose. Nothing is scheduled or posted: the person approves it in Builtiz. For YouTube, send the video\'s title and who can see it in `youtube`. You cannot add a video: the person adds a YouTube post\'s video in Builtiz. Sending the same draft again within 10 minutes returns the first one and saves nothing new.',
       inputSchema: z.object(words),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Write a draft' },
     },
@@ -272,7 +289,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Change a draft',
       description:
-        'Changes a draft at the revision you last read (get_draft). Send only what changes. If the draft changed after you read it, nothing is saved: read it again. A scheduled post keeps its words until the person updates it in Builtiz.',
+        'Changes a draft at the revision you last read (get_draft). Send only what changes. If the draft changed after you read it, nothing is saved: read it again. You cannot add a video: the person adds a YouTube post\'s video in Builtiz. A scheduled post keeps its words until the person updates it in Builtiz.',
       inputSchema: z.object({ id: z.string().uuid(), revision: z.number().int().min(1).max(2_147_483_647), ...words }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Change a draft' },
     },
@@ -329,7 +346,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Schedule a post',
       description:
-        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
+        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs the video and the made for kids answer, which only the person adds in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
       inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
@@ -341,7 +358,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Post now',
       description:
-        'Posts a draft in 5 minutes. The person can unschedule it in Builtiz until then. If they keep email notices on, Builtiz emails them a link to undo it. First show the person the exact words and the social accounts. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day.',
+        'Posts a draft in 5 minutes. The person can unschedule it in Builtiz until then. If they keep email notices on, Builtiz emails them a link to undo it. First show the person the exact words and the social accounts. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs the video and the made for kids answer, which only the person adds in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day.',
       inputSchema: z.object(postingArgs),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Post now' },
     },
@@ -379,7 +396,51 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
   return server;
 }
 
-type DraftArgs = { title?: string; text?: string; versions?: Partial<Record<SocialNetwork, string | null>>; socialAccountIds?: string[]; publishAt?: string };
+type DraftArgs = { title?: string; text?: string; versions?: Partial<Record<SocialNetwork, string | null>>; socialAccountIds?: string[]; publishAt?: string; youtube?: Record<string, unknown> | null };
+
+const MADE_FOR_KIDS = 'Only the person can answer whether a YouTube video is made for kids. Nothing was saved. Send `youtube` without `madeForKids`. The person answers it in Builtiz.';
+
+/**
+ * YouTube's choices as an assistant may send them: the title, who can see it and made with AI. Made for kids is the
+ * person's alone (details.ts), so sending it is refused in words, never quietly dropped. Undefined: none sent.
+ */
+function readAssistantYoutube(value: DraftArgs['youtube']): YoutubeDetailsDraft | null | undefined | { refusal: string } {
+  if (value === undefined || value === null) return value;
+  const nothing = 'Nothing was saved.';
+  if ('madeForKids' in value) return { refusal: MADE_FOR_KIDS };
+  // Any other name would answer "Saved" with nothing kept: refused, naming the three it takes.
+  const unknown = Object.keys(value).find((key) => key !== 'videoTitle' && key !== 'visibility' && key !== 'madeWithAi');
+  if (unknown !== undefined) return { refusal: `Builtiz couldn't read YouTube's choices. ${nothing} Send \`youtube\` with only \`videoTitle\`, \`visibility\` and \`madeWithAi\`.` };
+  const { videoTitle, visibility, madeWithAi } = value;
+  if (visibility !== undefined && !(YOUTUBE_VISIBILITIES as readonly unknown[]).includes(visibility)) {
+    return { refusal: `Builtiz couldn't read who can see the YouTube video. ${nothing} Send \`visibility\` as \`public\`, \`unlisted\` or \`private\`.` };
+  }
+  if (videoTitle !== undefined) {
+    if (!isStorableText(videoTitle)) return { refusal: `Builtiz couldn't read the YouTube title. ${nothing} Send \`videoTitle\` as plain text.` };
+    if (Array.from(videoTitle.trim()).length > YOUTUBE_TITLE_MAX) return { refusal: `${youtubeDetailsSentence('title_too_long').reason} ${nothing} Send a shorter \`videoTitle\`.` };
+    if (/[<>]/.test(videoTitle)) return { refusal: `${youtubeDetailsSentence('title_characters').reason} ${nothing} Send a \`videoTitle\` without them.` };
+  }
+  return readYoutubeDetails({ videoTitle, visibility, madeWithAi }) ?? {};
+}
+
+/**
+ * What update_draft saves for YouTube: the stored choices with what the assistant sent over them, and the person's
+ * made for kids answer kept whatever was sent (`null` included). The save replaces the whole row, so without this a
+ * new title would erase the answer. Read inside the call's transaction; the save's revision check covers a change
+ * made in between.
+ */
+async function youtubeToSave(tx: TxDatabase, accountId: string, draftId: string, sent: YoutubeDetailsDraft | null): Promise<YoutubeDetailsDraft | null> {
+  const [row] = await tx
+    .select({ details: draftNetworkDetails.details })
+    .from(draftNetworkDetails)
+    .innerJoin(drafts, and(eq(drafts.id, draftNetworkDetails.draftId), eq(drafts.accountId, accountId)))
+    .where(and(eq(draftNetworkDetails.draftId, draftId), eq(draftNetworkDetails.network, 'youtube')));
+  const stored = readYoutubeDetails(row?.details) ?? {};
+  const answer = typeof stored.madeForKids === 'boolean' ? { madeForKids: stored.madeForKids } : {};
+  if (sent === null) return 'madeForKids' in answer ? answer : null;
+  const { madeForKids: _ignored, ...kept } = stored;
+  return { ...kept, ...sent, ...answer };
+}
 
 /** A date and time with its offset or `Z`. */
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -435,6 +496,8 @@ async function repeatOf(tx: Database, assistantId: string, hash: string): Promis
 async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssistant, args: DraftArgs): Promise<CallToolResult> {
   const words = refuseDraftWords({ ...(args.title !== undefined ? { title: args.title } : {}), ...(args.text !== undefined ? { text: args.text } : {}), ...(args.versions ? { versions: args.versions } : {}) });
   if (words) return refuse(words);
+  const youtube = readAssistantYoutube(args.youtube);
+  if (youtube && 'refusal' in youtube) return refuse(youtube.refusal);
   if (!args.text?.trim() && !Object.values(args.versions ?? {}).some((words) => words?.trim())) return refuse('The draft had no words in it. Nothing was saved. Send `text`.');
   const at = readProposedTime(args.publishAt);
   if (at && 'refusal' in at) return refuse(at.refusal);
@@ -462,6 +525,12 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
       });
       if (made.kind !== 'created') throw new Error('A new draft was not made.');
       let draft = made.draft;
+      // YouTube's choices through the same save as the composer's (`draft_network_details`): it counts as a revision.
+      if (youtube && Object.keys(youtube).length > 0) {
+        const saved = await saveDraftIn(tx, assistant.accountId, draft.id, { revision: draft.revision, networkDetails: { youtube } });
+        if (saved.kind !== 'saved') throw new Error('A new draft was not found.');
+        draft = saved.draft;
+      }
       if (args.socialAccountIds && args.socialAccountIds.length > 0) draft = await chooseFor(tx, assistant, draft.id, args.socialAccountIds);
       const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals`, {
         draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, proposedPublishAt: at?.toISOString() ?? null, link: `${appUrl}/drafts/${draft.id}` },
@@ -480,6 +549,10 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
 async function updateDraftFor(db: Database, appUrl: string, assistant: LiveAssistant, args: DraftArgs & { id: string; revision: number }): Promise<CallToolResult> {
   const words = refuseDraftWords({ ...(args.title !== undefined ? { title: args.title } : {}), ...(args.text !== undefined ? { text: args.text } : {}), ...(args.versions ? { versions: args.versions } : {}) });
   if (words) return refuse(words);
+  const read = readAssistantYoutube(args.youtube);
+  if (read && 'refusal' in read) return refuse(read.refusal);
+  // `{}` changes nothing, so it writes no row: an empty one would read as a YouTube post in get_draft.
+  const youtube = read && Object.keys(read).length === 0 ? undefined : read;
   const at = readProposedTime(args.publishAt);
   if (at && 'refusal' in at) return refuse(at.refusal);
   const id = args.id.toLowerCase();
@@ -496,6 +569,7 @@ async function updateDraftFor(db: Database, appUrl: string, assistant: LiveAssis
         ...(args.text !== undefined ? { text: args.text } : {}),
         ...(args.versions ? { versions: args.versions } : {}),
         ...(at ? { proposedPublishAt: at } : {}),
+        ...(youtube !== undefined ? { networkDetails: { youtube: await youtubeToSave(tx, assistant.accountId, id, youtube) } } : {}),
       });
       if (saved.kind === 'not_found') throw new Refused("Builtiz couldn't find this draft. It may have been deleted. Nothing was saved.");
       if (saved.kind === 'changed_elsewhere') throw new Refused('This draft changed after you read it. Nothing was saved. Read it again with get_draft and send the newest revision.');
@@ -531,11 +605,45 @@ function draftData(draft: Draft, link: string): Record<string, unknown> {
     versions: draft.versions,
     images: imagesData(draft.media),
     socialAccountIds: draft.socialAccountIds,
+    youtube: youtubeData(draft.networkDetails?.youtube),
     revision: draft.revision,
     updatedAt: draft.updatedAt,
     posts: draft.posts.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, network: post.network, url: post.url })),
     link,
   };
+}
+
+/** YouTube's choices as an assistant reads them, or null when there are none: a missing one is null, never a guess. */
+function youtubeData(details: YoutubeDetailsDraft | undefined): Record<string, unknown> | null {
+  if (!details) return null;
+  return { videoTitle: details.videoTitle ?? null, visibility: details.visibility ?? null, madeForKids: details.madeForKids ?? null, madeWithAi: details.madeWithAi ?? false };
+}
+
+/** The networks of a draft's chosen social accounts, read on the account only. */
+async function chosenNetworks(db: Database, accountId: string, ids: string[]): Promise<SocialNetwork[]> {
+  if (ids.length === 0) return [];
+  const rows = await db.select({ network: socialAccounts.network }).from(socialAccounts).where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids)));
+  return rows.map((row) => row.network as SocialNetwork);
+}
+
+/**
+ * What a YouTube post still needs, when the draft goes to YouTube or has YouTube's choices: the title and who can
+ * see it are the assistant's to send; the video and made for kids are the person's alone.
+ */
+function youtubeLine(draft: Draft, networks: SocialNetwork[]): string {
+  const details = draft.networkDetails?.youtube;
+  if (!details && !networks.includes('youtube')) return '';
+  const lines: string[] = [];
+  const title = details?.videoTitle?.trim() ?? '';
+  const yours = [...(title === '' ? ['a title for the video'] : []), ...(details?.visibility ? [] : [title === '' ? 'who can see it' : 'who can see the video'])];
+  if (yours.length > 0) lines.push(`YouTube still needs ${yours.join(' and ')}. Send ${yours.length === 1 ? 'it' : 'them'} in \`youtube\` with update_draft.`);
+  const problem = youtubeDetailsProblem(details);
+  if (problem === 'title_too_long' || problem === 'title_characters') lines.push(`${youtubeDetailsSentence(problem).reason} Send a new \`videoTitle\` with update_draft.`);
+  const video = draft.media?.some((one) => one.kind === 'video') ?? false;
+  const kids = typeof details?.madeForKids === 'boolean';
+  const theirs = [...(video ? [] : ['a video']), ...(kids ? [] : ['an answer to made for kids'])];
+  if (theirs.length > 0) lines.push(`YouTube still needs ${theirs.join(' and ')}. The person ${theirs.length === 2 ? 'adds them' : video ? 'answers it' : 'adds it'} in Builtiz.`);
+  return lines.map((line) => `${line} `).join('');
 }
 
 /**
@@ -576,26 +684,40 @@ function previewOn(network: SocialNetwork, text: string, textMax?: number) {
   const used = countText(network, text);
   const over = overLimit(network, text, textMax);
   const links = linksOver(network, text);
-  const fits = over === 0 && links === 0;
+  const { maxBytes } = RULES[network].text;
+  const notTaken = (RULES[network].forbidden?.characters ?? []).filter((character) => text.includes(character));
+  // Instagram's tags and @names, each with its own most (30 and 20).
+  const tagsOver = (RULES[network].tags ?? []).map((rule) => ({ kind: rule.kind, used: rule.count(text), most: rule.max })).filter((one) => one.used > one.most);
+  const fits = over === 0 && links === 0 && notTaken.length === 0 && tagsOver.length === 0;
   const name = RULES[network].name;
   return {
     network: name,
     fits,
     characters: used,
     limit: max,
-    ...(over > 0 ? { cutAfter: cutAt(network, text, max) } : {}),
+    // YouTube counts its description in bytes too (5,000): one emoji can be 4 or more.
+    ...(maxBytes !== undefined ? { bytes: new TextEncoder().encode(text).length, byteLimit: maxBytes } : {}),
+    ...(over > 0 ? { cutAfter: cutAt(network, text, textMax) } : {}),
     ...(links > 0 ? { tooManyLinks: links } : {}),
+    ...(notTaken.length > 0 ? { notTaken } : {}),
+    ...(tagsOver.length > 0 ? { tooMany: tagsOver } : {}),
+    ...(RULES[network].needsVideo
+      ? { alsoNeeds: `A ${name} post also needs a video, which only the person can add in Builtiz, and a title.` }
+      : RULES[network].needsMedia
+        ? { alsoNeeds: `${/^[AEIOU]/.test(name) ? 'An' : 'A'} ${name} post also needs photos or a video, which only the person can add in Builtiz.` }
+        : {}),
   };
 }
 
 /** The last words that fit, so the assistant can say where the network cuts the post. */
-function cutAt(network: SocialNetwork, text: string, max: number): string {
+function cutAt(network: SocialNetwork, text: string, textMax?: number): string {
   const parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
   let low = 0;
   let high = parts.length;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (countText(network, parts.slice(0, middle).join('')) <= max) low = middle;
+    // By the network's whole limit, its bytes too (YouTube), never the characters alone.
+    if (overLimit(network, parts.slice(0, middle).join(''), textMax) === 0) low = middle;
     else high = middle - 1;
   }
   const kept = parts.slice(0, low).join('');

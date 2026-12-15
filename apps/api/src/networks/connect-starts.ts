@@ -214,8 +214,16 @@ export async function finishConnect(
   let connection: Connection;
   try {
     // An account on this network already here (a reconnect, or Connect pressed again): the network's grant may be its own.
-    const [here] = await db.select({ id: socialAccounts.id }).from(socialAccounts).where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network))).limit(1);
-    connection = await connector.finishConnect({ code: query.code, returnTo, codeVerifier, app, alreadyHere: here !== undefined }, networks.base);
+    // Their network ids and the one a reconnect was started for let a network that hands back several accounts pick one.
+    const here = await db
+      .select({ id: socialAccounts.id, networkAccountId: socialAccounts.networkAccountId, status: socialAccounts.status })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
+    const reconnecting = start.socialAccountId ? here.find((one) => one.id === start.socialAccountId)?.networkAccountId : undefined;
+    connection = await connector.finishConnect(
+      { code: query.code, returnTo, codeVerifier, app, alreadyHere: here.length > 0, accountsHere: here.filter((one) => one.status === 'connected').map((one) => one.networkAccountId), reconnecting },
+      networks.base,
+    );
   } catch (error) {
     if (error instanceof ConnectRefused) {
       console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${logLine(error.message)})`);

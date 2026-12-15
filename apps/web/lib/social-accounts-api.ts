@@ -183,7 +183,8 @@ export async function connectAndSettle(calls: ConnectCalls, input: { handle: str
   }
 }
 
-const isOnHold = (value: unknown): value is { onHold: number } => typeof value === 'object' && value !== null && typeof (value as { onHold?: unknown }).onHold === 'number';
+const isOnHold = (value: unknown): value is { onHold: number; accessEnded?: boolean } =>
+  typeof value === 'object' && value !== null && typeof (value as { onHold?: unknown }).onHold === 'number' && [undefined, true, false].includes((value as { accessEnded?: unknown }).accessEnded as boolean | undefined);
 const isMoved = (value: unknown): value is { moved: number } => typeof value === 'object' && value !== null && typeof (value as { moved?: unknown }).moved === 'number';
 
 /** Disconnect. Answers how many of its posts went on hold. */

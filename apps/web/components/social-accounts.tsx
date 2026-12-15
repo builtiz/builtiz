@@ -25,9 +25,10 @@ import { formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
-import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
+import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
-import { CONNECT_NOTE, connectButtonName, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { legalLinks } from '../lib/legal-links';
+import { CONNECT_NOTE, connectButtonName, INSTAGRAM_NOTE, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving, useLeavingTo } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
@@ -40,6 +41,9 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { Section } from './section';
 import { TopBar } from './top-bar';
+
+/** The site's privacy policy, linked beside YouTube's terms where a person connects it (none on a self-hosted copy). */
+const legal = legalLinks();
 
 /**
  * The Social accounts place: the accounts Builtiz posts to, one row each, and under them one row per network to
@@ -106,10 +110,16 @@ export function SocialAccountsScreen() {
     confirmed.current = true;
     setBusy(true);
     try {
-      const { onHold } = await calls.disconnect(account.id);
+      // An API from before `accessEnded` answers none: read as ended, as it was then.
+      const { onHold, accessEnded = true } = await calls.disconnect(account.id);
       socialAccountDisconnected(account.id, onHold);
       postsChanged();
-      say(disconnectedWords(shownName(account), onHold), { tone: 'worked' });
+      const removeAt = disconnectedAction(account.network, accessEnded);
+      // Access possibly still open at the network: not a success, and it stays until the person closes it.
+      say(disconnectedWords(shownName(account), onHold, account.network, accessEnded), {
+        tone: removeAt ? 'failed' : 'worked',
+        ...(removeAt ? { action: { label: removeAt.label, onClick: () => window.open(removeAt.href, '_blank', 'noopener,noreferrer') } } : {}),
+      });
     } catch (problem) {
       // Already gone (disconnected in another tab): the list is read again, and says so by itself.
       if (isGone(problem)) loadSocialAccounts(true);
@@ -255,6 +265,30 @@ export function SocialAccountsScreen() {
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
               <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
+              {offered.includes('instagram') ? (
+                <p data-network-note="Instagram" className="text-xs text-ink-secondary">
+                  {INSTAGRAM_NOTE}
+                </p>
+              ) : null}
+              {/* YouTube's Developer Policies, III.A.1: the terms a person agrees to, linked where they connect (14 Dec 2026). */}
+              {offered.includes('youtube') ? (
+                <p data-network-note="YouTube" className="text-xs text-ink-secondary">
+                  {'Connecting YouTube means you agree to the '}
+                  <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                    YouTube Terms of Service
+                  </a>
+                  .
+                  {legal ? (
+                    <>
+                      {' What Builtiz keeps from YouTube is in Builtiz’s '}
+                      <a href={`${legal.privacy}#youtube`} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+                        privacy policy
+                      </a>
+                      .
+                    </>
+                  ) : null}
+                </p>
+              ) : null}
               {privateOnly
                 .filter((network) => offered.includes(network))
                 .map((network) => (

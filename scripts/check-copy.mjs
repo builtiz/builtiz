@@ -111,8 +111,8 @@ const hardCoded = [
   [/[$€£¥]\s?\d/, 'a price'],
   [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
 ];
-/** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Discord's settings, Claude's and VS Code's connect labels). */
-const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
+/** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Meta Business's settings for Instagram, Discord's settings, Claude's and VS Code's connect labels). */
+const QUOTED_LABELS = ['Apps and sessions', 'Revoke', 'Integrations'];
 /**
  * The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`), and the
  * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only
@@ -125,12 +125,18 @@ const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Serve
  */
 const ASSISTANT_NAMES = ['Grok Bot'];
 /**
+ * Names Google's policies ask the privacy policy to say as they are (14 Dec 2026, YouTube's Developer Policies III.A.2
+ * and the Limited Use sentence): read as names on the legal pages only, where "API" is otherwise barred.
+ */
+const LEGAL_NAMES = ['YouTube API Services', 'Google API Services User Data Policy', 'Google APIs'];
+/**
  * A network's own words for its places, allowed only in a sentence that names the network (decided 8 Dec 2026,
  * "Allow, scoped"): a Discord channel and its server, and a Mastodon server (Mastodon's own word, and the free tool's
- * job: "Mastodon character limit by server", 2 Dec 2026). Such a sentence may also quote the labels above. Nowhere
+ * job: "Mastodon character limit by server", 2 Dec 2026), and a YouTube channel. Such a sentence may also quote the labels above. Nowhere
  * else is "channel" or "server" a word people see.
  */
-const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'servers'], Mastodon: ['server', 'servers'] };
+// YouTube's "channel" is where its videos go, its own word for it (14 Dec 2026, the YouTube pages and the review pack).
+const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'servers'], Mastodon: ['server', 'servers'], YouTube: ['channel', 'channels'] };
 /**
  * Where a network's place words are allowed, by key prefix, when not everywhere: Mastodon's "server" only on the public
  * pages (9 Dec 2026), so the app's Mastodon screens still never say it (docs/ui-copy.md, "Connect by address").
@@ -174,7 +180,8 @@ function checkText(at, key, raw) {
   // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
   const labels = key === 'settings.assistants.steps' ? SETTINGS_STEP_LABELS : key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
   const quoted = (left, list) => list.reduce((rest, label) => rest.split(`"${label}"`).join('""'), left);
-  const named = key === 'settings.assistants.steps' || key.startsWith('site.assistants.') ? ASSISTANT_NAMES.reduce((rest, name) => rest.split(name).join('Name'), text) : text;
+  const names = key === 'settings.assistants.steps' || key.startsWith('site.assistants.') ? ASSISTANT_NAMES : key.startsWith('site.legal.') ? LEGAL_NAMES : [];
+  const named = names.reduce((rest, name) => rest.split(name).join('Name'), text);
   const pages = quoted(named, labels);
   // In a sentence that names a network with words of its own for its places, those words and its quoted labels are its own.
   const ours = pages

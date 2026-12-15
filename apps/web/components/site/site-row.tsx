@@ -18,7 +18,7 @@ const NAME = 'text-step font-bold underline-offset-4 group-hover:underline';
  * 20 px mark); `list` is a list page's (a white tile). `sub`, a line under the name (a network's counts on /networks),
  * moves `detail` to the right in semibold from 640 px.
  */
-export function SiteRow({ href, mark, name, detail, sub, size = 'list' }: { href: string; mark: ReactNode; name: string; detail: string; sub?: string; size?: 'home' | 'list' }) {
+export function SiteRow({ href, mark, name, detail, sub, size = 'list' }: { href: string; mark: ReactNode; name: string; detail: string; sub?: ReactNode; size?: 'home' | 'list' }) {
   return (
     <li>
       <Link href={href} className={size === 'home' ? 'group flex min-h-14 items-center gap-4 py-4' : 'group flex min-h-16 items-center gap-4 py-5 sm:gap-5'}>

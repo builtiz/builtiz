@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { connectors as realConnectors } from '@builtiz/connectors';
 import { startLinkedInStandIn, type LinkedInStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, drafts, media, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -33,6 +34,12 @@ let deps: PublisherDeps;
 let me: TestPerson;
 let accountId: string;
 const AUTHOR = 'urn:li:person:mayaC';
+/**
+ * LinkedIn's real waits, shortened so the tests take seconds, not two minutes: the fixed wait when the sign-in cannot
+ * read an image's state (15 s in use) and the engine's wait for the images to be ready (`publishWaitSeconds`, 60 s).
+ */
+const UNREAD_WAIT_MS = 2_000;
+const PUBLISH_WAIT_SECONDS = 3;
 
 const flat = (width: number, height: number, shade = 120) => sharp({ create: { width, height, channels: 3, background: { r: 20, g: shade, b: 220 } } }).jpeg().toBuffer();
 const noise = (side: number) => sharp(Buffer.from(Array.from({ length: side * side * 3 }, () => Math.floor(Math.random() * 256))), { raw: { width: side, height: side, channels: 3 } });
@@ -78,7 +85,9 @@ beforeAll(async () => {
   stand.addPerson('mayaC', 'Maya Chen');
   files = await startStorageStandIn();
   storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
-  networks = { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_DEV_URL: stand.url, LINKEDIN_POSTING_CLIENT_ID: stand.clientId, LINKEDIN_POSTING_CLIENT_SECRET: stand.clientSecret }), storage };
+  const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_DEV_URL: stand.url, LINKEDIN_POSTING_CLIENT_ID: stand.clientId, LINKEDIN_POSTING_CLIENT_SECRET: stand.clientSecret });
+  const linkedin = realConnectors({ linkedin: { clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: stand.url, apiUrl: stand.url, unreadWaitMs: UNREAD_WAIT_MS } }).linkedin;
+  networks = { ...built, connectors: { ...built.connectors, linkedin: { ...linkedin, rules: { ...linkedin.rules, publishWaitSeconds: PUBLISH_WAIT_SECONDS } } }, storage };
   deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
   api = await testApp(handle, queue, { networks, storage });
 });
@@ -133,18 +142,19 @@ describe('images on LinkedIn', () => {
   });
 
   it('waits while LinkedIn processes the images, and posts once they are ready', async () => {
-    stand.processingMs = 2_500;
+    // Longer than one read of each image's state (1 s apart), well inside the engine's wait.
+    stand.processingMs = 1_500;
     const started = Date.now();
     const answer = await scheduled('Slow pictures', await images(2));
     expect(await send(postId(answer))).toBe('posted');
-    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_500);
     expect([stand.creates, held('Slow pictures')]).toEqual([1, [['Image 1', 'Image 2']]]);
   });
 
   it('when LinkedIn will not let the sign-in read an image\'s state, it waits a fixed time and then posts', async () => {
     // LinkedIn: "tokens with only w_member_social permissions would be unable to perform a GET call for rest/images".
     stand.imageReadsRefused = true;
-    stand.processingMs = 1_000;
+    stand.processingMs = UNREAD_WAIT_MS / 2;
     const answer = await scheduled('Unread pictures', await images(1));
     expect(await send(postId(answer))).toBe('posted');
     expect([stand.creates, held('Unread pictures')]).toEqual([1, [['Image 1']]]);
@@ -153,7 +163,7 @@ describe('images on LinkedIn', () => {
   it('reads refused and processing longer than the wait: LinkedIn refuses the post, nothing is posted, the next try posts once', async () => {
     // What real LinkedIn does with a post naming an image still processing is not documented; the stand-in refuses it.
     stand.imageReadsRefused = true;
-    stand.processingMs = 20_000;
+    stand.processingMs = UNREAD_WAIT_MS * 10;
     const answer = await scheduled('Slow and unread', await images(1));
     expect(await send(postId(answer))).toBe('not_sent');
     expect(stand.posts).toHaveLength(0);
@@ -161,7 +171,7 @@ describe('images on LinkedIn', () => {
     await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
     expect(await send(postId(answer))).toBe('posted');
     expect([stand.creates, held('Slow and unread')]).toEqual([2, [['Image 1']]]);
-  }, 120_000);
+  }, 30_000);
 
   it('an image LinkedIn could not process fails the post, naming the image, and nothing is posted', async () => {
     stand.failProcessing = 1;
@@ -172,15 +182,17 @@ describe('images on LinkedIn', () => {
   });
 
   it('a wait that runs out sends nothing; the next try uploads again and posts once', async () => {
-    stand.processingMs = 200_000;
+    stand.processingMs = PUBLISH_WAIT_SECONDS * 1_000 * 10;
     const answer = await scheduled('Never ready', await images(1));
     expect(await send(postId(answer))).toBe('not_sent');
     expect([stand.creates, stand.posts.length]).toEqual([0, 0]);
+    // The network's own wait, ended: said as such, never as an unexpected error (which would be reported).
+    expect((await handle.db.select({ lastError: posts.lastError }).from(posts).where(eq(posts.id, postId(answer))))[0]!.lastError).toBe('the network took too long to get the post ready');
     stand.processingMs = 300;
     await handle.db.update(posts).set({ status: 'scheduled', notBefore: null }).where(eq(posts.id, postId(answer)));
     expect(await send(postId(answer))).toBe('posted');
     expect([stand.creates, stand.uploads, held('Never ready')]).toEqual([1, 2, [['Image 1']]]);
-  }, 200_000);
+  }, 30_000);
 
   it('a limit on an upload makes the post wait; a file LinkedIn refuses at the upload fails it: neither posts', async () => {
     const limited = await scheduled('Limited', await images(1));

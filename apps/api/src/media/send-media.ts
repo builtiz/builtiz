@@ -1,4 +1,4 @@
-import type { ContentMedia, ContentVideo, ImageRules } from '@builtiz/connectors';
+import { barsFor, carouselRatio, type ContentMedia, type ContentVideo, type ImageRules } from '@builtiz/connectors';
 import { media, postMedia, type Database } from '@builtiz/db';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
@@ -114,7 +114,19 @@ export interface FittedImage {
 export async function fitImage(image: FittedImage, maxBytes: number, fit?: ImageRules['fit']): Promise<FittedImage | null> {
   if (!needsFitting({ ...image, bytes: image.bytes.length }, { maxBytes, fit })) return image;
   if (image.contentType === 'image/gif') return null;
-  return shrink(image, maxBytes, fit?.maxSide);
+  return shrink(image, maxBytes, fit?.maxSide, fit?.ratio);
+}
+
+/** A post's image rules with its pictures' shapes: a carousel's at its first picture's shape (`carouselRatio`). */
+export function shapedFor<T extends Pick<ImageRules, 'maxBytes' | 'fit'>>(rules: T, images: ReadonlyArray<{ width: number; height: number }>): T {
+  if (!rules.fit?.ratio) return rules;
+  return { ...rules, fit: { ...rules.fit, ratio: carouselRatio(images, rules.fit.ratio) } };
+}
+
+/** Whether a picture's shape is outside the shapes a network takes (`fit.ratio`, Instagram's 4:5 to 1.91:1). */
+function outsideRatio(width: number, height: number, ratio?: { min: number; max: number }): boolean {
+  if (!ratio || width <= 0 || height <= 0) return false;
+  return width / height < ratio.min || width / height > ratio.max;
 }
 
 /**
@@ -125,10 +137,10 @@ export async function fitImage(image: FittedImage, maxBytes: number, fit?: Image
 export function needsFitting(file: { contentType: string; width: number; height: number; bytes: number }, rules: Pick<ImageRules, 'maxBytes' | 'fit'>): boolean {
   if (file.bytes > rules.maxBytes) return true;
   if (!rules.fit) return false;
-  return !rules.fit.types.includes(file.contentType) || Math.max(file.width, file.height) > rules.fit.maxSide;
+  return !rules.fit.types.includes(file.contentType) || Math.max(file.width, file.height) > rules.fit.maxSide || outsideRatio(file.width, file.height, rules.fit.ratio);
 }
 
-async function shrink(image: FittedImage, maxBytes: number, maxSide?: number): Promise<FittedImage | null> {
+async function shrink(image: FittedImage, maxBytes: number, maxSide?: number, ratio?: { min: number; max: number }): Promise<FittedImage | null> {
   // A picture more than twice the size cannot fit by a lower quality alone: those steps are not tried.
   const tried = image.bytes.length > maxBytes * 2 ? FIT_STEPS.filter((step) => step.side !== null) : FIT_STEPS;
   // A network with a longest side (TikTok's 1080): no step is larger, and the first steps are that side.
@@ -136,6 +148,18 @@ async function shrink(image: FittedImage, maxBytes: number, maxSide?: number): P
   for (const step of steps) {
     let pipeline = sharp(image.bytes, { limitInputPixels: IMAGE_MAX_PIXELS, failOn: 'error' });
     if (step.side !== null) pipeline = pipeline.resize({ width: step.side, height: step.side, fit: 'inside', withoutEnlargement: true });
+    // A shape the network does not take gets white bars to the nearest one it does (Instagram): the whole picture
+    // stays, nothing is cut off. The bars go on the shorter sides, so the longest side never grows.
+    // Asked of the resized picture, not the stored one: rounding can carry a picture at the edge (1.91:1) just past it.
+    if (ratio) {
+      const sized = await pipeline.flatten({ background: '#ffffff' }).raw().toBuffer({ resolveWithObject: true });
+      const { width, height } = sized.info;
+      pipeline = sharp(sized.data, { raw: sized.info });
+      if (outsideRatio(width, height, ratio)) {
+        const { across, down } = barsFor(width, height, ratio);
+        pipeline = pipeline.extend({ left: Math.floor(across / 2), right: Math.ceil(across / 2), top: Math.floor(down / 2), bottom: Math.ceil(down / 2), background: '#ffffff' });
+      }
+    }
     // The plain encoder, not the slower one the stored file was made with: this runs while a post waits to go out
     // (measured 13 Dec 2026 on a laptop: four 12-megapixel pictures full of detail took 66 seconds with it, and 4
     // seconds without).
@@ -177,6 +201,8 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
   // Fewer rows than the post was counted with (a file's row is gone): never a post with some of its images.
   if (rows.length !== expected) throw new ImagesRefused('image_changed', `the post has ${expected} images and ${rows.length} could be read`);
   if (rows.length > rules.max) throw new ImagesRefused('images_not_taken', `the post has ${rows.length} images and the network takes ${rules.max}`);
+  // A carousel's pictures at the first one's shape (Instagram), as the address serves them (post-images.ts).
+  const shaped = shapedFor(rules, rows.map((row) => ({ width: row.width ?? 0, height: row.height ?? 0 })));
   const images: ContentMedia[] = [];
   for (const row of rows) {
     if (row.deletedAt || !row.storageKey || !row.contentType || !row.etag || row.bytes === null || !row.width || !row.height) throw new ImagesRefused('image_changed', `image ${row.id} is gone`);
@@ -192,7 +218,7 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
       // tell the connector what it gets; the address fits it again, the same way, when it is fetched (post-images.ts,
       // media-host.ts), and serves only this same file.
       if (rules.gif === 'no' && contentType === 'image/gif') throw new ImagesRefused('image_refused', `image ${row.id} is a GIF, and the network takes none`);
-      if (!needsFitting({ contentType, width, height, bytes }, rules)) {
+      if (!needsFitting({ contentType, width, height, bytes }, shaped)) {
         // Within the cap: storage's own record of the file is compared with what was checked, without its bytes.
         if (signal?.aborted) throw new Error('out of time before every image was read');
         const object = await storage.head(storageKey);
@@ -211,7 +237,7 @@ export async function imagesToSend(db: Database, storage: Storage, postId: strin
           });
           if (!stored || stored.object.etag !== etag || stored.body.length !== bytes) throw new ImagesRefused('image_changed', `image ${row.id} is not the file that was checked`);
           try {
-            return await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes, rules.fit);
+            return await fitImage({ bytes: stored.body, contentType, width, height }, rules.maxBytes, shaped.fit);
           } catch (error) {
             throw new ImagesRefused('image_changed', `image ${row.id} cannot be opened: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
           }

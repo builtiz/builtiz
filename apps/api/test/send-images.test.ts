@@ -397,6 +397,29 @@ describe('making an image fit', () => {
     expect((await sharp(fitted!.bytes).metadata()).width).toBe(fitted!.width);
   });
 
+  it('gives a shape the network does not take white bars to the nearest one it does, keeping the whole picture (Instagram)', async () => {
+    const rules = realConnectors({}).instagram.rules.images!;
+    const make = async (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#ff0000' } }).jpeg().toBuffer();
+    // A tall phone screenshot, 9:16: bars left and right to 4:5.
+    const tall = await fitImage({ bytes: await make(900, 1600), contentType: 'image/jpeg', width: 900, height: 1600 }, rules.maxBytes, rules.fit);
+    expect(tall).toMatchObject({ contentType: 'image/jpeg', height: 1440, width: Math.ceil(1440 * 0.8) });
+    const pixels = await sharp(tall!.bytes).raw().toBuffer({ resolveWithObject: true });
+    const at = (x: number, y: number) => Array.from(pixels.data.subarray((y * pixels.info.width + x) * 3, (y * pixels.info.width + x) * 3 + 3));
+    expect(at(2, 700).every((value) => value > 240)).toBe(true);
+    expect(at(Math.floor(pixels.info.width / 2), 700)[0]).toBeGreaterThan(200);
+    expect(at(Math.floor(pixels.info.width / 2), 700)[1]).toBeLessThan(60);
+    // A wide banner, 3:1: bars above and below to 1.91:1; its longest side stays.
+    const wide = await fitImage({ bytes: await make(1200, 400), contentType: 'image/jpeg', width: 1200, height: 400 }, rules.maxBytes, rules.fit);
+    expect(wide).toMatchObject({ width: 1200, height: Math.ceil(1200 / 1.91) });
+    // Exactly 1.91:1 in its stored size, just past it once resized to 1200 (628.3 rounds to 628): bars, never a shape
+    // Instagram refuses.
+    const edge = await fitImage({ bytes: await make(1910, 1000), contentType: 'image/jpeg', width: 1910, height: 1000 }, rules.maxBytes, { ...rules.fit!, maxSide: 1200 });
+    expect(edge!.width / edge!.height).toBeLessThanOrEqual(1.91);
+    // A square within the size and shape goes as it is.
+    const square = { bytes: await make(1000, 1000), contentType: 'image/jpeg', width: 1000, height: 1000 };
+    expect(await fitImage(square, rules.maxBytes, rules.fit)).toBe(square);
+  });
+
   it('answers nothing for a GIF over the size, and for a picture that fits at no step', async () => {
     expect(await fitImage({ bytes: Buffer.alloc(2000), contentType: 'image/gif', width: 10, height: 10 }, 1000)).toBeNull();
     expect(await fitImage({ bytes: await picture(900, true), contentType: 'image/jpeg', width: 900, height: 900 }, 2000)).toBeNull();

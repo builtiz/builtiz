@@ -57,7 +57,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -78,7 +79,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -104,7 +106,8 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -130,7 +133,63 @@
         "apps/web/lib/telegram-connect.ts",
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
-        "packages/connectors/src/mastodon/rules.ts"
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "connect-youtube",
+      "file": "apps/web/public/site/captures/connect-youtube.webp",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on YouTube.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/youtube/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-picture.tsx",
+        "apps/web/components/top-bar.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/components/ui/dropdown-menu.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
+      ]
+    },
+    {
+      "id": "connect-instagram",
+      "file": "apps/web/public/site/captures/connect-instagram.webp",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on Instagram, and what Instagram asks of an account.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-picture.tsx",
+        "apps/web/components/top-bar.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/components/ui/dropdown-menu.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -159,7 +218,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "apps/web/components/connect-dialog-host.tsx"
+        "apps/web/components/connect-dialog-host.tsx",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -180,7 +240,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -232,7 +293,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -284,7 +346,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -294,6 +357,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -311,7 +375,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -322,6 +387,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -339,7 +405,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -349,6 +416,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -366,7 +434,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -377,6 +446,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -394,7 +464,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -404,6 +475,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -421,7 +493,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -432,6 +505,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -449,7 +523,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -459,6 +534,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok Build: its words, where it posts and the time Grok Build proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -476,7 +552,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -486,6 +563,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From VS Code: its words, where it posts and the time VS Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -503,7 +581,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -513,6 +592,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Antigravity: its words, where it posts and the time Antigravity proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -530,7 +610,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -540,6 +621,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -557,7 +639,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -568,6 +651,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -585,7 +669,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -614,7 +699,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -643,7 +729,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -672,7 +759,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -701,7 +789,8 @@
         "apps/api/src/assistants.controller.ts",
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -711,6 +800,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Devin Desktop: its words, where it posts and the time Devin Desktop proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -728,7 +818,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -738,6 +829,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Gemini CLI: its words, where it posts and the time Gemini CLI proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -755,7 +847,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -765,6 +858,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Zed: its words, where it posts and the time Zed proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -782,7 +876,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -792,6 +887,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Muse Code: its words, where it posts and the time Muse Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -809,7 +905,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -819,6 +916,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok Bot: its words, where it posts and the time Grok Bot proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -836,7 +934,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     },
     {
@@ -846,6 +945,7 @@
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok: its words, where it posts and the time Grok proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
+        "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",
         "apps/web/components/network-mark.tsx",
@@ -863,7 +963,8 @@
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
-        "scripts/site-demo-seed.sql"
+        "scripts/site-demo-seed.sql",
+        "packages/connectors/src/instagram/rules.ts"
       ]
     }
   ]

@@ -11,7 +11,7 @@
  */
 
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
-import { linksOver, overLimit, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, tagsOver, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
 import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
@@ -78,6 +78,13 @@ export function refuseText(text: string, network: PostNetwork = 'test', images =
   if (text.trim() === '') return images > 0 ? null : 'Write something first.';
   const extra = linksOver(network, text);
   if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
+  const tags = tagsOver(network, text);
+  if (tags) {
+    const extra = tags.count - tags.max;
+    const on = RULES[network].name;
+    if (tags.kind === 'tags') return extra === 1 ? `Remove 1 tag to post this on ${on}.` : `Remove ${extra} tags to post this on ${on}.`;
+    return extra === 1 ? `Remove 1 @name to post this on ${on}.` : `Remove ${extra} @names to post this on ${on}.`;
+  }
   const over = overLimit(network, text, undefined, formatted);
   if (over <= 0) return null;
   // On a social account the sentence names the network, as the API's does.
@@ -290,6 +297,8 @@ export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'n
   leftOut?: string | null;
   /** The account is left out because its posts with links are used up (X's allowance): another version can drop the link. */
   leftOutLinks?: boolean;
+  /** Left out among X's posts with links for its images alone (no link in its words): posting it without them fixes it. */
+  leftOutImages?: boolean;
   /** The account is left out by the person's plan (its posts, its posts with links, or no X on it), not by the account's own count. */
   leftOutPlan?: boolean;
   uses?: string | null;
@@ -327,6 +336,12 @@ function leftReason(account: TargetAccount, draft: FitDraft, named = false): str
   if (extra > 0) {
     const most = RULES[account.network].links!.max;
     return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links, and this has ${most + extra}, so this will not post there.`;
+  }
+  const tags = tagsOver(account.network, words);
+  if (tags) {
+    const who = named ? `${shownName(account)} on ${name}` : name;
+    if (tags.kind === 'tags') return `${who} takes at most ${tags.max} tags, and this has ${tags.count}, so this will not post there.`;
+    return `${who} takes at most ${tags.max} @names, and this has ${tags.count}, so this will not post there.`;
   }
   const over = overLimit(account.network, words, account.textMax, formattedFor(account.network, draft));
   // The words fit: the images are asked next, by the rules the API reads.

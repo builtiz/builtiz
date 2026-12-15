@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/network-mark';
 import { ClosedLine } from '@/components/site/closed-line';
-import { liveNetworkNames, networksAnswer, soonAnswer } from '@/lib/site-claims';
+import { liveNetworkNames, networksAnswer, reviewLabel, soonAnswer } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { demoNetworks } from '@/lib/site-demo';
 import { readSiteSettings } from '@/lib/site-host';
@@ -13,7 +13,8 @@ import { SiteRow, SiteRows } from '@/components/site/site-row';
 
 /**
  * The list of networks (builtiz.com/networks, docs/site-guide.md "Networks", picked 7 Dec 2026): one row per live
- * network in the site's order, each to its own page, then which networks are next. Drawn only while there is a
+ * network in the site's order, each to its own page, then a row for each network in review that says so first, then
+ * which networks are next. Drawn only while there is a
  * network page to list, so no row ever links to a page that does not exist.
  */
 export const metadata: Metadata = pageMetadata('/networks');
@@ -52,7 +53,16 @@ export default function NetworksPage() {
                 </span>
               }
               name={page.name}
-              sub={page.counts}
+              sub={
+                page.inReview ? (
+                  <>
+                    {/* In ink and semibold, so the row never reads as open beside "Connect … in 3 steps". */}
+                    <strong className="font-semibold text-foreground">{reviewLabel(page.slug)}</strong> {page.counts}
+                  </>
+                ) : (
+                  page.counts
+                )
+              }
               detail={page.title}
             />
           ))}

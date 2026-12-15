@@ -324,7 +324,7 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 /** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
 export const SIGN_IN_REMINDERS = ['week', 'day'] as const;
@@ -374,6 +374,12 @@ export const socialAccounts = pgTable(
      */
     textMax: integer('text_max'),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
+    /**
+     * When Builtiz last read the account's name, handle and picture from the network: at connect, and at each renewal
+     * where the network's connector reads them again (YouTube). A network with `profileDays` in its rules has them
+     * deleted once this is older (YouTube's Developer Policies, III.E.4).
+     */
+    profileReadAt: timestamp('profile_read_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [

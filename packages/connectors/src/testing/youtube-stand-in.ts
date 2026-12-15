@@ -81,10 +81,18 @@ export interface YoutubeStandIn {
   endSessions(): void;
   /** Every access and refresh token stops working, as when the person removes Builtiz at Google. */
   revokeAll(): void;
+  /** The next revokes answer these statuses (a 503: Google failed; a 400: a request Google refuses, not an unknown token; 0: no answer at all), one each, before the token is touched. */
+  nextRevokes(...statuses: number[]): void;
+  /** Revokes asked so far, answered or not. */
+  revokes: number;
+  /** Whether any refresh token is still good (false once every sign-in was revoked). */
+  knowsToken(): boolean;
   /** Every access token runs out now; refresh tokens still work. */
   expireAccess(): void;
   /** The next sign-in leaves `youtube.readonly` unticked. */
   denyReadOnce(): void;
+  /** The next channel reads answer as said, one step each: `quota`, a 403 `quotaExceeded`; `{ as }`, that channel. */
+  nextChannels(...steps: Array<'quota' | { as: string }>): void;
   /** New uploads show in the uploads list only after this long, in ms (default 0). */
   listDelayMs: number;
   videosOf(channelId: string, title?: string): number;
@@ -117,6 +125,8 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
   const bytesScript: YoutubeBytesStep[] = [];
   let current: string | undefined;
   let denyRead = false;
+  const channelsScript: Array<'quota' | { as: string }> = [];
+  const revokeScript: number[] = [];
   let counter = 0;
   const token = (prefix: string) => `${prefix}-${randomBytes(12).toString('hex')}`;
 
@@ -142,11 +152,15 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     nextBytes: (...steps) => void bytesScript.push(...steps),
     endSessions: () => sessions.forEach((session) => (session.ended = true)),
     revokeAll: () => (access.clear(), refresh.clear()),
+    nextRevokes: (...statuses) => void revokeScript.push(...statuses),
+    revokes: 0,
+    knowsToken: () => refresh.size > 0,
     expireAccess: () => access.clear(),
     denyReadOnce: () => void (denyRead = true),
+    nextChannels: (...steps) => void channelsScript.push(...steps),
     videosOf: (channelId, title) => stand.videos.filter((video) => video.channelId === channelId && (title === undefined || video.title === title)).length,
     sessions: () => [...sessions.keys()].map((id) => `${stand.url}/upload/youtube/v3/videos?uploadType=resumable&upload_id=${id}`),
-    close: () => new Promise((done) => server.close(() => done())),
+    close: () => new Promise((done) => (server.close(() => done()), server.closeAllConnections())),
   };
 
   const error = (res: ServerResponse, status: number, reason: string, extra: Record<string, string> = {}) => {
@@ -233,6 +247,10 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
       }
 
       if (req.method === 'POST' && path === '/revoke') {
+        stand.revokes += 1;
+        const scripted = revokeScript.shift();
+        if (scripted === 0) return; // Never answers: the caller's time runs out.
+        if (scripted !== undefined) return send(res, scripted, { error: scripted === 400 ? 'invalid_request' : 'backend_error' });
         const form = new URLSearchParams((await readBody(req)).toString());
         const value = form.get('token') ?? '';
         const known = refresh.delete(value) || access.delete(value);
@@ -240,9 +258,11 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
       }
 
       if (req.method === 'GET' && path === '/youtube/v3/channels') {
-        const channelId = who(req);
-        if (!channelId) return error(res, 401, 'authError');
-        const channel = channels.get(channelId)!;
+        const signedIn = who(req);
+        if (!signedIn) return error(res, 401, 'authError');
+        const step = channelsScript.shift();
+        if (step === 'quota') return error(res, 403, 'quotaExceeded');
+        const channel = channels.get(step ? step.as : signedIn)!;
         return send(res, 200, {
           items: [
             {

@@ -7,7 +7,7 @@ import {
   checkBeforeSending,
   connectedWords,
   connectKind,
-  disconnectedWords,
+  disconnectedAction, disconnectedWords,
   disconnectQuestion,
   emptiesPassword,
   FAILED_LINE,
@@ -315,6 +315,13 @@ describe('Disconnect', () => {
     expect(disconnectedWords('@demo.bsky.social', 3)).toBe('Disconnected @demo.bsky.social. 3 posts are on hold.');
     expect(disconnectedWords('@demo.bsky.social', 1)).toBe('Disconnected @demo.bsky.social. 1 post is on hold.');
     expect(disconnectedWords('@demo.bsky.social', 0)).toBe('Disconnected @demo.bsky.social.');
+    // The network did not confirm the access ended: one more line, and its own page to remove Builtiz.
+    expect(disconnectedWords('Builder ships', 0, 'youtube', false)).toBe("Disconnected Builder ships. Google did not confirm that Builtiz's access ended. Remove Builtiz at Google too.");
+    expect(disconnectedAction('youtube', false)).toEqual({ label: 'Remove Builtiz at Google', href: 'https://security.google.com/settings/security/permissions' });
+    expect(disconnectedWords('Builder ships', 0, 'youtube', true)).toBe('Disconnected Builder ships.');
+    expect(disconnectedAction('youtube', true)).toBeNull();
+    // A network that names no page of its own says nothing more.
+    expect(disconnectedWords('@demo.bsky.social', 0, 'bluesky', false)).toBe('Disconnected @demo.bsky.social.');
   });
 });
 
@@ -640,8 +647,8 @@ describe('a post Builtiz was more than 24 hours late with', () => {
     const many = post({ network: 'bluesky', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'b', network: 'bluesky', handle: 'maya.example', name: '', state: 'connected' } });
     expect(postLine(many).words).toBe('Bluesky takes up to 4 images in a post. Nothing was posted. Remove some, then schedule it again.');
     expect(tooManyImages('Bluesky', 1)).toBe('Bluesky takes up to 1 image in a post. Nothing was posted. Remove some, then schedule it again.');
-    const none = post({ network: 'x', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' } });
-    expect(postLine(none).words).toBe("Builtiz can't post images on X yet. Nothing was posted. Remove the images, then schedule it again.");
+    const none = post({ network: 'youtube', state: 'failed', problem: 'images_not_taken', socialAccount: { id: 'youtube', network: 'youtube', handle: 'maya', name: '', state: 'connected' } });
+    expect(postLine(none).words).toBe("Builtiz can't post images on YouTube yet. Nothing was posted. Remove the images, then schedule it again.");
   });
 });
 

@@ -238,6 +238,8 @@ export interface ScheduleLeftOut {
   firstWeekPerDay?: number;
   /** `allowance_used` counted by the person's plan (billing on), not by the account's own count. */
   planCount?: boolean;
+  /** `allowance_used` for a post with images (X counts one as a post with a link): `alone` with no link in its words, else `and_link`. */
+  images?: 'alone' | 'and_link';
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -372,7 +374,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -483,6 +485,12 @@ export const CONNECT_PROBLEMS = [
   'chat_not_found',
   'bot_cannot_post',
   'bot_in_use',
+  /** Instagram: no professional (business or creator) account was shared on Meta's page. */
+  'no_professional_account',
+  /** Instagram: more than one account was shared; each is connected on its own. */
+  'several_accounts',
+  /** Instagram: every account Meta handed back is connected already. */
+  'already_connected',
   /** The plan in force has no X (Free): X needs a plan. */
   'needs_plan',
   /** The plan's social accounts on this network are all connected. */
@@ -535,9 +543,11 @@ export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
   /** `from`: for a monthly count, when the full month started (the person's own month). */
-  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean } | null;
+  /** `images`: a post with images counted among X's posts with links: `alone` (posting it without them fixes it) or `and_link` (the link must go too). */
+  leftOut: { problem: ScheduleProblem; until: string | null; from?: string; firstWeekPerDay?: number; planCount?: boolean; images?: 'alone' | 'and_link' } | null;
   /** What the post uses of an allowance, when it uses one: "This is post 1 of your 25 X posts with links. The count starts again …". */
-  uses: { kind: AllowanceKind; used: number; of: number } | null;
+  /** `images`: counted among X's posts with links for its images alone. */
+  uses: { kind: AllowanceKind; used: number; of: number; images?: boolean } | null;
   /**
    * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts.
    * The count starts again …"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
@@ -1201,6 +1211,8 @@ export interface ApprovalDraft {
   images?: Array<{ id: string; url: string; description: string }>;
   /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
   proposedPublishAt: string | null;
+  /** YouTube's own choices (title, who can see it), where the draft has any: Approve all posts them too, so the row shows them. Missing from an older API: read as none. */
+  youtube?: NetworkDetails['youtube'] | null;
   /** The name of the assistant that wrote it, as the person saw it when allowing it. */
   writtenBy: string;
   createdAt: string;
@@ -1225,6 +1237,7 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     (value.images === undefined || (Array.isArray(value.images) && value.images.every((one) => isRecord(one) && isText(one.id) && isText(one.url) && typeof one.description === 'string'))) &&
+    (value.youtube === undefined || value.youtube === null || isNetworkDetails({ youtube: value.youtube })) &&
     (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
     isText(value.writtenBy) &&
     isText(value.createdAt)

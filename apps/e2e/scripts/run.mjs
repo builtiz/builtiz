@@ -171,11 +171,12 @@ const apiEnv = {
   STORAGE_SECRET_ACCESS_KEY: 'stand-in-secret',
   STORAGE_REGION: null,
   STORAGE_BACKUP_BUCKET: null,
-  // For the pictures of the public pages only: LinkedIn, X, Telegram and Discord are offered, so their rows in Social
-  // accounts show. The values are made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
+  // For the pictures of the public pages only: LinkedIn, X, Telegram, Discord, YouTube and Instagram are offered, so their rows in
+  // Social accounts show (YouTube's and Instagram's tiles only in their own pictures: it is in review, captures.capture.ts). The values are
+  // made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
   ...(process.env.E2E_CAPTURES === '1'
-    ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'capture', DISCORD_POSTING_CLIENT_SECRET: 'capture', DISCORD_OFFERED: 'on' }
-    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null, TELEGRAM_OFFERED: null, DISCORD_POSTING_CLIENT_ID: null, DISCORD_POSTING_CLIENT_SECRET: null, DISCORD_OFFERED: null }),
+    ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'capture', DISCORD_POSTING_CLIENT_SECRET: 'capture', DISCORD_OFFERED: 'on', YOUTUBE_CLIENT_ID: 'capture', YOUTUBE_CLIENT_SECRET: 'capture', YOUTUBE_OFFERED: 'on', INSTAGRAM_APP_ID: 'capture', INSTAGRAM_APP_SECRET: 'capture', INSTAGRAM_CONFIG_ID: 'capture', INSTAGRAM_OFFERED: 'on' }
+    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null, TELEGRAM_OFFERED: null, DISCORD_POSTING_CLIENT_ID: null, DISCORD_POSTING_CLIENT_SECRET: null, DISCORD_OFFERED: null, YOUTUBE_CLIENT_ID: null, YOUTUBE_CLIENT_SECRET: null, YOUTUBE_OFFERED: null, INSTAGRAM_APP_ID: null, INSTAGRAM_APP_SECRET: null, INSTAGRAM_CONFIG_ID: null, INSTAGRAM_OFFERED: null }),
 };
 let setupCode;
 const startApi = (env) =>

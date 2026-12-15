@@ -1,0 +1,302 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { startInstagramStandIn, type InstagramStandIn } from '@builtiz/connectors/testing';
+import { accounts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { postImageAddress } from '../src/media/post-images.js';
+import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage, type Storage } from '../src/media/storage.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks, readGate } from '../src/networks/networks.js';
+import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { refuseText } from '../src/posts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+
+/**
+ * Instagram through the API: its gate (INSTAGRAM_OFFERED, off when unset), the words it refuses before Schedule, and
+ * the whole send of a post with images, which Meta fetches from the API's own address while the post is sent, with
+ * the files in the storage stand-in and real Postgres.
+ */
+
+const MAYA = '17841400000000001';
+const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+const jpeg = async (width: number, height: number) => new Uint8Array(await sharp({ create: { width, height, channels: 3, background: '#3366aa' } }).jpeg().toBuffer());
+
+describe('the Instagram gate (INSTAGRAM_OFFERED)', () => {
+  const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, INSTAGRAM_APP_ID: '1680000000000001', INSTAGRAM_APP_SECRET: 'secret', INSTAGRAM_CONFIG_ID: '900000000000001' };
+
+  it('unset is off: Meta\'s review is pending, so nobody connects until it is switched on', () => {
+    const built = createNetworks(values);
+    expect(built.offered).not.toContain('instagram');
+    expect(built.offeredOnlyTo?.instagram).toBeUndefined();
+    // An account already connected can still be reconnected.
+    expect(built.reconnectable).toContain('instagram');
+  });
+
+  it('"accounts" offers it to the accounts listed only; "on" to all; "off" to none', () => {
+    const listed = randomUUID();
+    const only = createNetworks({ ...values, INSTAGRAM_OFFERED: 'accounts', INSTAGRAM_ACCOUNTS: ` ${listed.toUpperCase()} ` });
+    expect(only.offered).not.toContain('instagram');
+    expect(only.offeredOnlyTo?.instagram).toEqual([listed]);
+    expect(createNetworks({ ...values, INSTAGRAM_OFFERED: 'on' }).offered).toContain('instagram');
+    expect(createNetworks({ ...values, INSTAGRAM_OFFERED: 'off' }).offered).not.toContain('instagram');
+  });
+
+  it('needs all three app values, the configuration too: without one it is offered to nobody and nobody reconnects', () => {
+    const { INSTAGRAM_CONFIG_ID: _config, ...noConfig } = values;
+    const built = createNetworks({ ...noConfig, INSTAGRAM_OFFERED: 'on' });
+    expect(built.offered).not.toContain('instagram');
+    expect(built.reconnectable ?? []).not.toContain('instagram');
+  });
+
+  it('a mistyped switch, an empty list or a value that is not an account id stops the start with a sentence', () => {
+    expect(() => readGate({ INSTAGRAM_OFFERED: 'yes' }, 'instagram')).toThrow(/INSTAGRAM_OFFERED is on, off or accounts/);
+    expect(() => readGate({ INSTAGRAM_OFFERED: 'accounts', INSTAGRAM_ACCOUNTS: ' , ' }, 'instagram')).toThrow(/INSTAGRAM_ACCOUNTS is empty/);
+    expect(() => readGate({ INSTAGRAM_OFFERED: 'accounts', INSTAGRAM_ACCOUNTS: 'nope' }, 'instagram')).toThrow(/"nope" is not one/);
+  });
+
+  it('its stand-in address is refused in production and off this machine', () => {
+    expect(() => createNetworks({ ...values, INSTAGRAM_DEV_URL: 'http://127.0.0.1:4690', NODE_ENV: 'production' })).toThrow(/Remove them in production/);
+    expect(() => createNetworks({ ...values, INSTAGRAM_DEV_URL: 'https://graph.facebook.com' })).toThrow(/INSTAGRAM_DEV_URL must be an address on this machine/);
+  });
+});
+
+describe('the words Instagram refuses before Schedule', () => {
+  it('more than 30 tags or 20 @names, with a sentence that says how many to remove', () => {
+    const tags = (count: number, mark = '#') => Array.from({ length: count }, (_, i) => `${mark}t${i}`).join(' ');
+    expect(refuseText(tags(30), 'instagram')).toBeUndefined();
+    expect(refuseText(tags(31), 'instagram')).toBe('Remove 1 tag to post this on Instagram.');
+    expect(refuseText(tags(33), 'instagram')).toBe('Remove 3 tags to post this on Instagram.');
+    expect(refuseText(tags(22, '@'), 'instagram')).toBe('Remove 2 @names to post this on Instagram.');
+    // Other networks count no tags.
+    expect(refuseText(tags(31), 'linkedin')).toBeUndefined();
+    expect(refuseText('a'.repeat(2201), 'instagram')).toBe('Cut 1 character to post this on Instagram.');
+  });
+});
+
+describe('Instagram, the whole send through the API', () => {
+  let handle: DbHandle;
+  let queue: Queue;
+  let stand: InstagramStandIn;
+  let files: StorageStandIn;
+  let storage: Storage;
+  let networks: Networks;
+  let deps: PublisherDeps;
+  let api: TestApp;
+  let apiUrl: string;
+
+  beforeAll(async () => {
+    handle = await freshDb();
+    await forgetEveryone(handle);
+    queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+    stand = await startInstagramStandIn();
+    stand.addAccount(MAYA, 'maya.builds', 'Maya Chen');
+    files = await startStorageStandIn();
+    storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
+    networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, INSTAGRAM_DEV_URL: stand.url, INSTAGRAM_APP_ID: stand.appId, INSTAGRAM_APP_SECRET: stand.appSecret, INSTAGRAM_CONFIG_ID: stand.configId, INSTAGRAM_OFFERED: 'on' });
+    networks.storage = storage;
+    api = await testApp(handle, queue, { networks, storage });
+    await new Promise<void>((resolve) => api.app.getHttpServer().listen(0, '127.0.0.1', resolve));
+    apiUrl = `http://127.0.0.1:${(api.app.getHttpServer().address() as AddressInfo).port}`;
+    networks.imageAddress = postImageAddress(apiUrl, networks.keys!);
+    deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+  });
+  beforeEach(async () => {
+    await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${media} cascade`);
+    stand.fetches.length = 0;
+  });
+  afterAll(async () => {
+    await api.close();
+    await stand.close();
+    await files.stop();
+    await queue.stop();
+    await handle.pool.end();
+  });
+
+  async function connected() {
+    const connector = networks.connectors.instagram;
+    const returnTo = 'https://app.builtiz.test/api/social-accounts/instagram/return';
+    const page = await fetch(connector.signInAddress!({ state: 'instagram-state-0123456789', returnTo, codeChallenge: 'c' }), { redirect: 'manual' });
+    const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+    const [account] = await handle.db.insert(accounts).values({}).returning();
+    const result = await saveConnection(handle.db, queue, networks, account!.id, 'instagram', await connector.finishConnect!({ code, returnTo, codeVerifier: 'v' }, base));
+    if (result.kind !== 'connected') throw new Error(result.kind);
+    return result.row;
+  }
+  async function postWith(row: { id: string; accountId: string }, images: Uint8Array[], text = `words ${Math.random()}`) {
+    const post = await seedPost(handle, { text, publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'instagram' });
+    const stored = [];
+    for (const [position, bytes] of images.entries()) {
+      const storageKey = `images/${randomUUID()}.jpg`;
+      const etag = await storage.put(storageKey, Buffer.from(bytes), 'image/jpeg');
+      const meta = await sharp(bytes).metadata();
+      const [file] = await handle.db.insert(media).values({ accountId: row.accountId, contentType: 'image/jpeg', bytes: bytes.length, width: meta.width!, height: meta.height!, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
+      await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position, description: `Image ${position + 1}` });
+      stored.push(file!);
+    }
+    return { id: post.id, text, files: stored };
+  }
+  const read = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+
+  it('connects: the account is saved under Instagram, with its @name and no end to its sign-in', async () => {
+    const row = await connected();
+    expect(row).toMatchObject({ network: 'instagram', networkAccountId: MAYA, handle: 'maya.builds', signInEndsAt: null });
+  });
+
+  it('a second account from one portfolio: Meta hands back both, and the one not connected yet is the one saved', async () => {
+    const SAM = '17841400000000002';
+    stand.addAccount(SAM, 'sam.ships', 'Sam Lee');
+    const person = await api.person();
+    const connectOnce = async (body: Record<string, unknown> = {}) => {
+      const started = await person.agent.post('/api/social-accounts/instagram/start').send(body);
+      expect(started.status, JSON.stringify(started.body)).toBe(200);
+      const page = await fetch(started.body.address, { redirect: 'manual' });
+      const back = new URL(page.headers.get('location')!);
+      const landed = await person.agent.get(`${back.pathname}${back.search}`);
+      expect(landed.status).toBe(303);
+      return new URL(landed.headers.location!);
+    };
+    try {
+      stand.share(MAYA);
+      const first = (await connectOnce()).searchParams.get('connected')!;
+      expect(first).toBeTruthy();
+      // The portfolio's grant keeps Maya: Meta now answers both, and Sam is the one Builtiz does not have.
+      stand.share(MAYA, SAM);
+      expect((await connectOnce()).searchParams.get('connected')).toBeTruthy();
+      const rows = (await person.agent.get('/api/social-accounts')).body.accounts as Array<{ id: string; handle: string }>;
+      expect(rows.map((row) => row.handle).sort()).toEqual(['maya.builds', 'sam.ships']);
+      // A reconnect of Maya keeps Maya, though Sam is shared too.
+      const again = await connectOnce({ socialAccountId: first });
+      expect(again.searchParams.get('problem')).toBeNull();
+      expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(2);
+      // Both connected, no reconnect named: nothing new was picked, and the person is told so.
+      expect((await connectOnce()).searchParams.get('problem')).toBe('already_connected');
+      // Maya disconnected in Builtiz: a plain Connect picks her again, though Meta still hands back Sam too.
+      expect((await person.agent.delete(`/api/social-accounts/${first}`)).status).toBe(200);
+      expect((await connectOnce()).searchParams.get('connected')).toBeTruthy();
+      const states = (await person.agent.get('/api/social-accounts')).body.accounts as Array<{ handle: string; state: string }>;
+      expect(states.filter((row) => row.state === 'connected').map((row) => row.handle).sort()).toEqual(['maya.builds', 'sam.ships']);
+    } finally {
+      stand.share(MAYA);
+    }
+  });
+
+  it('a post with two images goes out once as a carousel; Meta fetched each from the API while it was sent', async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(500, 500), await jpeg(400, 500)]);
+    expect(await publishPost(deps, post.id)).toBe('posted');
+    expect(stand.posts.filter((one) => one.caption === post.text)).toHaveLength(1);
+    expect(stand.posts.at(-1)).toMatchObject({ mediaType: 'CAROUSEL_ALBUM', images: ['Image 1', 'Image 2'] });
+    expect(stand.fetches.map((one) => [one.status, one.contentType])).toEqual([[200, 'image/jpeg'], [200, 'image/jpeg']]);
+    const after = await read(post.id);
+    expect(after).toMatchObject({ status: 'posted', url: expect.stringMatching(/^https:\/\/www\.instagram\.com\/p\//) });
+    expect(after.postKey).toMatch(/^\d+:[0-9a-f]{12}:2x[0-9a-f]{12}$/);
+  });
+
+  /** A post due now with one stored Reel, as the convert job leaves it. */
+  async function reelWith(row: { id: string; accountId: string }, text = `a reel ${Math.random()}`) {
+    const bytes = randomBytes(64_000);
+    const storageKey = `videos/${randomUUID()}.mp4`;
+    const etag = await storage.put(storageKey, bytes, 'video/mp4');
+    const [file] = await handle.db
+      .insert(media)
+      .values({ accountId: row.accountId, kind: 'video', contentType: 'video/mp4', bytes: bytes.length, width: 1080, height: 1920, durationMs: 12_000, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const post = await seedPost(handle, { text, publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'instagram' });
+    await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position: 0 });
+    return { id: post.id, text, bytes: bytes.length };
+  }
+
+  it('a Reel goes out once: its bytes in one upload, then the publish once Meta has processed it', async () => {
+    const row = await connected();
+    stand.containerReadyMs = 300;
+    const uploads = stand.uploads;
+    const reel = await reelWith(row);
+    expect(await publishPost(deps, reel.id)).toBe('posted');
+    expect(stand.uploads - uploads).toBe(1);
+    expect(stand.posts.filter((one) => one.caption === reel.text)).toEqual([expect.objectContaining({ mediaType: 'VIDEO' })]);
+    const after = await read(reel.id);
+    expect(after).toMatchObject({ status: 'posted', url: expect.stringContaining('/reel/') });
+    expect(after.postKey).toMatch(/^\d+:[0-9a-f]{12}:v[0-9a-f]{12}$/);
+    expect(stand.containers.get(after.postKey!.split(':')[0]!)!.uploaded).toBe(reel.bytes);
+  });
+
+  it('a Reel still processing when the wait runs out is not sent; the next try publishes the same container, uploaded once', async () => {
+    const row = await connected();
+    stand.containerReadyMs = 60 * 60_000;
+    const uploads = stand.uploads;
+    const creates = stand.containerCreates;
+    const reel = await reelWith(row);
+    expect(await publishPost(deps, reel.id, AbortSignal.timeout(3_000))).toBe('not_sent');
+    const waiting = await read(reel.id);
+    expect(waiting.status).toBe('scheduled');
+    expect(stand.posts.filter((one) => one.caption === reel.text)).toHaveLength(0);
+    // Meta finishes processing; the next try finds the container by the key and publishes it.
+    const container = stand.containers.get(waiting.postKey!.split(':')[0]!)!;
+    container.readyAt = 0;
+    stand.containerReadyMs = 300;
+    // The retry's wait, skipped (the engine sets it; its length is not what this test is about).
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, reel.id));
+    expect(await publishPost(deps, reel.id)).toBe('posted');
+    expect(stand.posts.filter((one) => one.caption === reel.text)).toHaveLength(1);
+    expect(stand.uploads - uploads).toBe(1);
+    expect(stand.containerCreates - creates).toBe(1);
+    expect((await read(reel.id)).postKey).toBe(waiting.postKey);
+  });
+
+  it('a tall screenshot is sent with white bars to 4:5, never cut and never refused', async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(900, 1600)]);
+    expect(await publishPost(deps, post.id)).toBe('posted');
+    // The address served the fitted picture: the stand-in fetched a JPEG.
+    expect(stand.fetches).toHaveLength(1);
+    expect(stand.fetches[0]).toMatchObject({ status: 200, contentType: 'image/jpeg' });
+    // And the same address, opened as Meta does while the post is sent, is 4:5 within 1440 px.
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const served = Buffer.from(await (await fetch(networks.imageAddress!(post.id, post.files[0]!.id))).arrayBuffer());
+    const meta = await sharp(served).metadata();
+    expect([meta.width, meta.height]).toEqual([1152, 1440]);
+  });
+
+  it("a carousel's pictures are all sent at the first one's shape, with white bars, since Meta cuts every item to it", async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(1000, 1000), await jpeg(900, 1600), await jpeg(1600, 900)]);
+    expect(await publishPost(deps, post.id)).toBe('posted');
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const shapes = await Promise.all(
+      post.files.map(async (file) => {
+        const meta = await sharp(Buffer.from(await (await fetch(networks.imageAddress!(post.id, file.id))).arrayBuffer())).metadata();
+        return [meta.width, meta.height];
+      }),
+    );
+    // The square goes as it is; the tall and the wide pictures are padded to squares, never cut.
+    expect(shapes).toEqual([[1000, 1000], [1440, 1440], [1440, 1440]]);
+  });
+
+  it('a lost reply is settled as posted by the check, never sent twice', async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    stand.next('lost_reply');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    expect(await checkPost(deps, post.id)).toBe('posted');
+    expect(stand.posts.filter((one) => one.caption === post.text)).toHaveLength(1);
+    expect(await read(post.id)).toMatchObject({ status: 'posted', url: stand.posts.at(-1)!.permalink });
+  });
+
+  it('a sign-in the person removed in Meta Business puts the post on hold for a reconnect, and nothing is posted', async () => {
+    const row = await connected();
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    stand.revokeAll();
+    const outcome = await publishPost(deps, post.id);
+    expect(['on_hold', 'failed']).toContain(outcome);
+    expect(stand.posts.filter((one) => one.caption === post.text)).toHaveLength(0);
+    const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, row.id));
+    expect(account!.status).toBe('needs_reconnecting');
+  });
+});
