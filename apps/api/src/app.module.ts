@@ -128,7 +128,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   const refuse = (response: Response, status: number, message: string) => {
     if (!response.headersSent) response.status(status).json({ message });
   };
-  // First of all: the media host answers its one route and nothing else, before any other part of the API sees it.
+  // First of all: the media host answers its one route (and passes on the host's readiness check), before any other
+  // part of the API sees it.
   app.use(mediaHostRoute({ db: deps.db, storage: deps.storage ?? null, keys: deps.networks.keys, host: deps.mediaHost }));
   app.use((request: Request, response: Response, next: NextFunction) => {
     // Only a call that carries the proxy's secret is trusted to name the caller's address. Any other (no proxy in
