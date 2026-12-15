@@ -1,6 +1,6 @@
 # AI assistants on the site: study
 
-As of 10 Dec 2026. Research phase (`docs/research-recipe.md`, `docs/slice-recipe.md` steps 1 to 4) for three connected pieces of the assistant pages built in #123: the home page, docs, and assistant x network pages. Facts only, with sources and the date read; no recommendations (those are in `plan.md` and `questions.md`). Nothing is built in this phase.
+As of 10 Dec 2026, the day it was read; notes marked 15 Dec say what was built since. Research phase (`docs/research-recipe.md`, `docs/slice-recipe.md` steps 1 to 4) for three connected pieces of the assistant pages built in #123: the home page, docs, and assistant x network pages. Facts only, with sources and the date read; no recommendations (those are in `plan.md` and `questions.md`). Nothing is built in this phase.
 
 On 10 Dec 2026 the founder said all four connected pieces left unbuilt in #123 can be built now: the home page, docs, assistant x network pages, and the phone row of bar links. The phone row is another session's (the 10 Dec bar decisions). This folder covers the other three, which carry real choices.
 
@@ -14,7 +14,7 @@ On 10 Dec 2026 the founder said all four connected pieces left unbuilt in #123 c
 - [x] Advice and review agents on model `fable`.
 - [x] Wireframes of each piece on a design canvas like the earlier site plans, two or three real options each, with the site's own parts.
 - [x] A research note here, with sources; the wireframes published as a private artifact; one batch of at most 5 questions in the `CLAUDE.md` format.
-- [ ] After the answers: a Register row each (and one for the 10 Dec go-ahead), the Task Board, the hand-over note for the build session.
+- [x] After the answers: a Register row each (and one for the 10 Dec go-ahead, recorded 15 Dec), the Task Board card, the hand-over note for the build session.
 
 ## 1. What our records already settle
 
@@ -39,10 +39,10 @@ Not asked again (`docs/research-recipe.md`, step 2):
 ### The public pages #123 built
 
 - `/assistants` lists each tested assistant (logo, name, "Last tested {date}") and answers "Will it post without asking me?". `/assistants/{id}` holds: logo, "Builtiz in {name}", a lead, the test date and the date the maker's help page was read, the Approvals picture, "Connect in {n} steps" (with Copy), "What {name} can do" (`ASSISTANT_CAN`, the same on every page), "Things to ask", "What {name} needs", "How to disconnect", and Questions. Sources: `apps/web/app/(site)/site/assistants/[assistant]/page.tsx`, `apps/web/lib/site-assistants.ts`, `apps/web/lib/site-assistant-pages.ts`.
-- A page shows only while its assistant was tested in the last 90 days (`isShown`). Four are shown: Claude, Claude Code, Codex and ChatGPT, all last tested 9 Dec 2026.
+- A page shows only while its assistant was tested in the last 90 days (`isShown`). Four are shown: Claude, Claude Code, Codex and ChatGPT, all last tested 9 Dec 2026. (15 Dec: each has been walked again since; `lastTested` reads 10 to 12 Dec.)
 - The failures seen in testing already sit in each assistant's Questions: Claude's "Couldn't connect" (press Reconnect again), Claude Code's browser not opening (type /mcp again), Codex's "Authorization server response missing required issuer" (update to 0.147 or later).
 - Network pages (`/networks/{network}`, `apps/web/lib/site-networks.ts`) hold: the steps with a capture, "What a post holds on {network}" (Mastodon's links to the free limit tool), "What Builtiz can do", "What Builtiz does not do", "How to disconnect", Questions, and the other networks. None names an AI assistant.
-- Home (`apps/web/app/(site)/site/page.tsx`) has 3 picture screens and no assistant section.
+- Home (`apps/web/app/(site)/site/page.tsx`) has 3 picture screens and no assistant section. (15 Dec: the assistant rows were added on 13 Dec, #141, Register 13 Dec, 3.)
 
 ### What a docs page could add that the public page does not show
 
@@ -84,7 +84,7 @@ Full lists, every seed verbatim, and the failed loads are in the session notes f
 
 - "post to {network} from {assistant}": 31 of 32 seeds returned nothing on Google. The other variants ("{assistant} post to {network}", "schedule {network} posts with claude") were mostly empty too (63 of 95).
 - Questions Google does suggest (Google only; Bing's lists were noisier): "can claude post to linkedin" (and "... for me"), "can claude post to x", "can claude post to discord", "can chatgpt post to linkedin"; and, with no network, "can claude post to social media", "can claude schedule social media posts", "can claude code post on social media", "can chatgpt schedule social media posts". None names Bluesky, Mastodon, Telegram, Threads or Codex.
-- Of 28 assistant x network pairs on Google: 7 have posting or scheduling wording (Claude, Claude Code, ChatGPT and Codex with LinkedIn; Claude and ChatGPT with X; Claude with Discord); 17 have only integration wording ("mcp", "connector", "skill", "plugin", "bot"); 11 have neither, among them all 8 Bluesky and Mastodon pairs.
+- Of 28 assistant x network pairs on Google: 7 have posting or scheduling wording (Claude, Claude Code, ChatGPT and Codex with LinkedIn; Claude and ChatGPT with X; Claude with Discord); 10 have only integration wording ("mcp", "connector", "skill", "plugin", "bot"); 11 have neither, among them all 8 Bluesky and Mastodon pairs.
 - Distinct relevant Google suggestions by network (posting or scheduling / integration): LinkedIn 13 / 42, X 2 / 38, Telegram 0 / 45, Discord 1 / 38, Threads 0 / 7, Bluesky 0 / 2, Mastodon 0 / 2, "social media" with no network 25 / 25. Bing agrees on LinkedIn (7 / 39) and shows nothing for the Bluesky and Mastodon pairs.
 
 ### What ranks (the search tool's order, not Google's results page)
@@ -101,7 +101,7 @@ Full lists, every seed verbatim, and the failed loads are in the session notes f
 
 ## 5. Rival schedulers, developer tools and directories (read 10 Dec 2026)
 
-Each page's HTML was fetched with a browser's user agent and read as text, headings and links; a few were also opened in a browser. Pair-page counts come from each site's `sitemap.xml`. Full notes, every address and the failed loads are in the session notes folder, `research-assistant-site-rivals.md`.
+Each page's HTML was fetched as a browser would fetch it and read as text, headings and links; a few were also opened in a browser. Pair-page counts come from each site's `sitemap.xml`. Full notes, every address and the failed loads are in the session notes folder, `research-assistant-site-rivals.md`.
 
 How overlap was measured there: sentences of four words or more, page chrome included, the share of page A's sentences found word for word in page B. Our own check (`docs/site-guide.md`, "The page overlap check") uses runs of 5 words from each page's `main`, with the bar and footer left out. The two figures are not comparable; the rivals' figures only show how alike their own pages are.
 
@@ -119,9 +119,9 @@ How overlap was measured there: sentences of four words or more, page chrome inc
 | [Metricool](https://metricool.com) | None; a bar group and the footer | | Claude, ChatGPT | Not read | Names and one line | 6 blog guides |
 
 - **Home:** 4 of 8 give assistants a block in the page body: Buffer one section, Typefully one card in a grid (no link found, not checked visually), and Postiz and OpenTweet, both built around agents, their headline. 3 mention them only small (Post Bridge, Hypefury, Metricool); on Publer's, nothing was found. Where the asking moment is shown, it is drawn: a chat built in HTML (Buffer, OpenTweet) or a designed picture of one (Postiz). No real capture of an assistant was found, though six of Postiz's seven pictures were not opened. Buffer's block links to both its MCP page and its docs.
-- **Docs (5 read: Buffer, Typefully, Postiz, OpenTweet, Post Bridge):** setup per client 5 of 5 (Buffer alone gives each client its own docs page; the others use a heading per client on one page); a tool list with inputs 3 (Buffer, Postiz, Post Bridge); limits 1 (Buffer); a troubleshooting section 2 (Typefully, OpenTweet; Post Bridge puts its 6 cases on each assistant's guide); scopes named 1 (Postiz: `mcp:read`, `mcp:write`, not explained); what each permission allows 0; a changelog or "last updated" on the MCP docs 0. Docs sit on a subdomain at Buffer, Postiz and Typefully, on the same domain at OpenTweet and Post Bridge.
+- **Docs (5 read: Buffer, Typefully, Postiz, OpenTweet, Post Bridge):** setup per client 5 of 5 (Buffer alone gives each client its own docs page; the others use a heading per client on one page); a tool list with inputs 3 (Buffer, Postiz, Post Bridge); limits 1 (Buffer); a troubleshooting section 2 (Typefully, OpenTweet; Post Bridge puts its 6 cases on each assistant's guide); scopes named 1 (Postiz: `mcp:read`, `mcp:write`, not explained); what each permission allows 0 (Buffer states that the connection covers the whole account, with no per-organization scoping); a changelog or "last updated" on the MCP docs 0. Docs sit on a subdomain at Buffer, Postiz and Typefully, on the same domain at OpenTweet and Post Bridge.
 - **Pair pages, three kinds:**
-  - A grid: Postiz, 225 pages (9 agents x 25 networks, with gaps: `/codex/bluesky` is a 404). Two pairs share 38% to 44% of sentences (46% to 60% with the names swapped). A pair page shares 9% with its agent's page and 2% with its network's page. What only the pair holds: the network's settings and limits, written as prompts and commands for that agent.
+  - A grid: Postiz, 225 addresses in its sitemap (9 agents x 25 networks), some of which answer 404 (`/codex/bluesky`). Two pairs share 38% to 44% of sentences (46% to 60% with the names swapped). A pair page shares 9% with its agent's page and 2% with its network's page. What only the pair holds: the network's settings and limits, written as prompts and commands for that agent.
   - Written by hand: OpenTweet, 22 addresses naming one assistant and one network, under `/how-to`, `/answers` and `/mcp`. Two how-tos share 12%: each has its own worked session, "the one gotcha" and how to read the result. Its `/answers` pages are titled as the questions people search (`/answers/can-chatgpt-post-to-linkedin`) and share 38% to 46%.
   - A few guides: Metricool's 6 blog posts; Post Bridge's 1 page.
 
