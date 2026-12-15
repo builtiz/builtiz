@@ -214,10 +214,23 @@ describe('the media address', () => {
 });
 
 describe('the media host', () => {
+  // Render sends its health check with a verified custom domain as Host, and the media host is the API's only one
+  // (render.com/docs/health-checks; a deploy timed out on 15 Dec 2026 while this answered 404).
+  it("answers the host's readiness check, GET /api/readyz alone, and nothing else on that path", async () => {
+    const ready = await onHost('get', '/api/readyz').set('cookie', 'better-auth.session_token=x');
+    expect(ready.status).toBe(200);
+    expect(ready.body).toEqual({ status: 'ok' });
+    expect(ready.headers['set-cookie']).toBeUndefined();
+    for (const path of ['/api/readyz?x=1', '/api/readyz/', '/API/READYZ', '/api/readyz/x']) {
+      expect((await onHost('get', path)).status, path).toBe(404);
+    }
+    for (const method of ['head', 'post'] as const) expect((await onHost(method, '/api/readyz')).status, method).toBe(404);
+  });
+
   it('answers nothing else: every other path and method is 404, with the proxy secret and a cookie too', async () => {
     const { post, file } = await postWithFile();
     const good = pathOf(address(post.id, file.id, later()));
-    for (const path of ['/api/healthz', '/api/readyz', '/api/status', '/api/posts', '/api/auth/get-session', '/api/billing/webhook/paddle', '/mcp', '/.well-known/oauth-authorization-server', '/', '/m/', '/api/post-images/x/y/z']) {
+    for (const path of ['/api/healthz', '/api/status', '/api/posts', '/api/auth/get-session', '/api/billing/webhook/paddle', '/mcp', '/.well-known/oauth-authorization-server', '/', '/m/', '/api/post-images/x/y/z']) {
       const answer = await onHost('get', path).set('x-builtiz-proxy-secret', SECRET).set('cookie', 'better-auth.session_token=x');
       expect(answer.status, path).toBe(404);
       expect(answer.text, path).toBe('');

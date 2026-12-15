@@ -32,6 +32,8 @@ import { ObjectTooLarge, type Storage } from './storage.js';
 const PURPOSE = 'post-media-pull';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PATH = /^\/m\/([^/]+)\/([^/]+)\/(\d{1,12})\/([^/]+)$/;
+/** The host's readiness check, the one other request the media host passes on (see `mediaHostRoute`). */
+const READY_PATH = '/api/readyz';
 
 /**
  * How long a network may fetch after a try is armed. TikTok's download "times out one hour after the download task is
@@ -165,6 +167,10 @@ export function mediaHostRoute(deps: { db: Database; storage: Storage | null; ke
     }
     // Nothing a caller sends is read but the path: no cookie, no body.
     delete request.headers.cookie;
+    // The one exception: Render sends its health check with a verified custom domain as Host, and this is the API's
+    // only one (render.com/docs/health-checks). Exactly GET /api/readyz, which answers what the host's own address
+    // already answers to anyone, with nothing it was sent.
+    if (request.method === 'GET' && request.url === READY_PATH) return next();
     const matched = PATH.exec(request.path);
     const query = request.url.indexOf('?');
     if ((request.method !== 'GET' && request.method !== 'HEAD') || !matched || query !== -1 || !deps.storage || !deps.keys) return nothing(response);
