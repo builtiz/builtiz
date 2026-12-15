@@ -9,7 +9,9 @@ import { pageMetadata } from '@/lib/site-map';
  * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
  * personal name). Every sentence says what Builtiz does today: a network's block shows while it is live on the hosted
  * copy (lib/site-claims.ts), or built and connectable there before the landing page opens it (`BUILT_NOT_OPEN`,
- * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov; Threads from #44; Telegram from #92), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
+ * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov; Threads from #44; Telegram from #92), or in `review`
+ * (YouTube, 14 Dec 2026: its block and "YouTube and Google", checked line by line against YouTube's Developer Policies
+ * III.A.2 and III.D.2 of 6 Nov 2026 and Google's API Services User Data Policy), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
  */
@@ -25,6 +27,8 @@ export default function PrivacyPage() {
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
   const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
   const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
+  // In review (decision 1A, 14 Dec 2026): Google's reviewer reads this page, and the founder's account can connect it.
+  const youtube = HOSTED_NETWORKS.youtube !== 'hidden';
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
@@ -94,7 +98,7 @@ export default function PrivacyPage() {
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
-          {bluesky || linkedin || mastodon || x || threads || telegram || discord ? (
+          {bluesky || linkedin || mastodon || x || threads || telegram || discord || youtube ? (
             <>
               <H3>The networks you connect</H3>
               <List>
@@ -148,6 +152,16 @@ export default function PrivacyPage() {
                     Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. It
                     can't read the Discord channel or anything about you. Builtiz sends Discord only the images you add to a post, with their descriptions. When you disconnect, Builtiz asks Discord to delete that link. If it is
                     still there, delete it in your Discord server's settings, under "Integrations", then "Webhooks".
+                  </li>
+                ) : null}
+                {youtube ? (
+                  <li>
+                    YouTube: your channel's ID, name, handle and picture, and the ID of its uploads list. Whether the channel may upload long
+                    videos. Also the sign-in Google gives Builtiz when you allow it there. That sign-in lets Builtiz upload videos to your channel and see
+                    your YouTube account, and nothing more. Builtiz uploads only the videos you schedule, with the title, the description and
+                    who can watch, as you chose. It reads your newest uploads only to check that a video it sent arrived. It reads your channel's name,
+                    handle and picture again each time it renews the sign-in. It deletes them if it has not read them again for 30 days. The section
+                    “YouTube and Google” below says more.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>
@@ -307,6 +321,41 @@ export default function PrivacyPage() {
         </>
       ),
     },
+    ...(youtube
+      ? [
+          {
+            id: 'youtube',
+            title: 'YouTube and Google',
+            body: (
+              <>
+                <P>
+                  Builtiz uses YouTube API Services to upload the videos you schedule and to read your YouTube channel. When you connect YouTube,
+                  you agree to the <A href="https://www.youtube.com/t/terms">YouTube Terms of Service</A>. What Google does with your data is in
+                  the <A href="https://www.google.com/policies/privacy">Google Privacy Policy</A>.
+                </P>
+                <P>
+                  Builtiz’s use and transfer to any other app of information received from Google APIs will adhere to the{' '}
+                  <A href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</A>, including the
+                  Limited Use requirements. Builtiz uses what it reads from YouTube only to post your videos and show your channel to you. It
+                  never sells it and never uses it for ads. It shares it only with the services that run Builtiz, listed below. An AI assistant
+                  sees your channel's name and handle only if you connect one. Builtiz also shares it when the law requires. Nobody at Builtiz reads it
+                  unless you ask for help with it. Builtiz may also read it to keep Builtiz safe, or when the law requires.
+                </P>
+                <P>
+                  To end Builtiz’s access, press Disconnect on your YouTube channel in Builtiz, under Social accounts. Builtiz then asks Google at
+                  once to end Builtiz’s access. It deletes its sign-in and your channel’s ID, name, handle and picture. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account. You can also remove Builtiz on{' '}
+                  <A href="https://security.google.com/settings/security/permissions">Google’s page of apps with access to your account</A>. Builtiz
+                  then deletes its sign-in and your channel’s details within 30 days. Links of posted videos stay.
+                </P>
+                <P>
+                  Deleting your data at Builtiz does not delete anything on YouTube. To delete a video, use YouTube or YouTube Studio. Questions
+                  about how Builtiz uses your YouTube data go to {mail}.
+                </P>
+              </>
+            ),
+          } satisfies LegalSection,
+        ]
+      : []),
     {
       id: 'who-else',
       title: 'Who else sees your data',
@@ -352,7 +401,7 @@ export default function PrivacyPage() {
           </li>
           <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
-            delete your account.
+            delete your account.{youtube ? ' For YouTube, Builtiz deletes the ID, name, handle and picture at once too. It keeps only a one-way code of the ID, made with Builtiz’s own key, until you delete your account. A reconnect uses it to find your waiting posts. The links of videos Builtiz already posted stay with your posts, until you delete your account.' : ''}
           </li>
           <li>
             An AI assistant you connect: until you delete your account. When you disconnect it, its sign-in ends at once, and Builtiz deletes the one-way

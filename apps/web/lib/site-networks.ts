@@ -9,11 +9,11 @@
  * they are read again every month. What Builtiz keeps and how to remove it says the same as the privacy policy and
  * the deletion page (site-networks.test.ts holds them together).
  *
- * Typed over every network, `null` for one with no page: a test fails when a `live` network has none, and when a
- * network that is not `live` has one.
+ * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
+ * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
  */
-import { DRAFT_IMAGES_MAX, RULES, type Network } from '@builtiz/connectors/rules';
-import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER } from './site-claims';
+import { DRAFT_IMAGES_MAX, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
 
@@ -34,6 +34,8 @@ export interface NetworkPage {
   tool?: { href: string; label: string };
   /** What Builtiz may do with the account, and what it keeps. */
   access: string[];
+  /** Where the privacy policy says more, linked under what Builtiz can do (YouTube's own section, its Developer Policies III.A.2). */
+  accessLink?: { href: string; label: string };
   /** What Builtiz does not do on this network. */
   notDone: string[];
   /** How to disconnect: in Builtiz first, then on the network itself. */
@@ -78,6 +80,14 @@ const mastodon = RULES.mastodon;
 const x = RULES.x;
 const telegram = RULES.telegram;
 const discord = RULES.discord;
+const youtube = RULES.youtube;
+
+/** YouTube's longest video, from its rules, in hours: a page never retypes it. */
+function youtubeHours(): number {
+  const ms = youtube.video?.maxDurationMs;
+  if (!ms) throw new Error('YouTube has no longest video in its rules: its page says how long a video may be.');
+  return ms / 3_600_000;
+}
 
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
@@ -390,12 +400,67 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
-  // No public page until YouTube is open on the hosted copy.
-  youtube: null,
+  // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube, and it says so.
+  youtube: {
+    slug: 'youtube',
+    counts: `A video, with a description of ${number(youtube.text.max)} characters`,
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('YouTube'),
+      "Google's own sign-in page opens. Choose the Google account that has your channel, and allow Builtiz to upload videos and to see your YouTube account.",
+      'You come back to Builtiz, and your YouTube channel shows in Social accounts.',
+    ],
+    capture: 'connect-youtube',
+    captureNote: "Google's own sign-in page opens next.",
+    limits: [
+      `A YouTube post is one video, from 1 second to ${youtubeHours()} hours long. Your words become its description, up to ${number(youtube.text.max)} characters. Builtiz counts them the way YouTube does.`,
+      `Each video has a title of up to ${YOUTUBE_TITLE_MAX} characters. You choose who can watch it: Public, Unlisted or Private. You also answer whether it is made for kids, as YouTube asks of every video.`,
+      'An upright or square video of 3 minutes or less becomes a Short. YouTube decides this, and Builtiz tells you before you schedule it.',
+      'Neither the title nor the description may hold < or >. Builtiz says so before you schedule.',
+    ],
+    access: [
+      "Builtiz asks Google for two things: to upload videos to your YouTube channel, and to see your YouTube account. It uploads only the videos you schedule. It reads your YouTube channel's name, handle and picture to show it. It reads your newest YouTube uploads only to check that a video it sent arrived.",
+      "Builtiz keeps the YouTube sign-in encrypted and renews it itself. It reads your YouTube channel's name, handle and picture again each time it renews the sign-in. It deletes them when you disconnect, or if it has not read them again for 30 days.",
+      "When you post to YouTube, you agree to YouTube's Terms of Service. Google's Privacy Policy covers what Google keeps.",
+    ],
+    accessLink: { href: '/privacy#youtube', label: 'How Builtiz handles YouTube data' },
+    notDone: [
+      'Builtiz posts one video per post. It does not post images or words alone on YouTube.',
+      'It never changes or deletes a video once it is on YouTube. Do that in YouTube Studio.',
+      'It sets no cover, playlist, tags or category. YouTube picks the cover from the video.',
+      'It never reads your comments, your subscribers or how your videos do, and it never comments or replies.',
+    ],
+    disconnect: {
+      builtiz:
+        "In Builtiz, open Social accounts and press Disconnect on your YouTube channel. Builtiz asks Google at once to end Builtiz's access. It deletes its sign-in and your channel's ID, name, handle and picture. It keeps only a one-way code of the ID, made with Builtiz's own key, until you delete your account. Links of videos it already posted stay with your posts. Posts you scheduled for it wait, on hold, until you connect the channel again.",
+      network: "Open Google's page of apps with access to your account, at security.google.com/settings/security/permissions. Choose Builtiz and remove its access.",
+    },
+    faq: [
+      { q: 'Can I connect YouTube in Builtiz now?', a: `Not yet. ${reviewLine('youtube')} This page says how it works once Google approves.` },
+      {
+        q: 'Will I have to connect YouTube again later?',
+        a: 'No. Builtiz renews its sign-in itself. You connect again if you disconnect, remove Builtiz at Google, or Google ends the sign-in.',
+      },
+      {
+        q: 'What happens if YouTube does not answer when a video is due?',
+        a: 'Builtiz asks YouTube about the same upload, and finishes it if it stopped partway. It never starts a second upload for the same post. If it cannot tell, it asks you to look at your channel.',
+      },
+      {
+        q: 'Does deleting my Builtiz data delete my videos?',
+        a: 'No. Builtiz deletes only what it keeps. Videos already on YouTube stay there until you delete them on YouTube.',
+      },
+      {
+        q: 'Can an AI assistant post my video?',
+        a: 'An AI assistant you allowed can write the title and choose who can watch. You add the video and answer whether it is made for kids yourself, in Builtiz.',
+      },
+    ],
+    checkedOn: '2026-12-14',
+  },
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */
 export interface ShownNetworkPage extends NetworkPage {
+  /** The network is in review (`review` in `HOSTED_NETWORKS`): the page says so at its top, and nobody can connect it yet. */
+  inReview: boolean;
   name: string;
   href: `/networks/${string}`;
   title: string;
@@ -404,17 +469,22 @@ export interface ShownNetworkPage extends NetworkPage {
   picture: { file: string; alt: string };
 }
 
-/** The pages drawn today: only for a network that is `live`, in the site's order. */
+/**
+ * The pages drawn today, in the site's order: one for each network that is `live`, then one for each in `review`
+ * (marked `inReview`), so a list never puts a network nobody can connect among the open ones.
+ */
 export function networkPages(): ShownNetworkPage[] {
-  return SITE_NETWORK_ORDER.flatMap((network) => {
+  const shown = (state: 'live' | 'review') => SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === state);
+  return [...shown('live'), ...shown('review')].flatMap((network) => {
     const page = NETWORK_PAGES[network];
-    if (!page || HOSTED_NETWORKS[network] !== 'live') return [];
+    if (!page) return [];
     const capture = captureList.captures.find((one) => one.id === page.capture);
     if (!capture) throw new Error(`The network page "${network}" names a capture that is not in site-captures.json: "${page.capture}".`);
     const name = RULES[network].name;
     return [
       {
         ...page,
+        inReview: HOSTED_NETWORKS[network] === 'review',
         name,
         href: `/networks/${network}`,
         title: connectTitle(name, page.steps.length),

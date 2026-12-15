@@ -20,6 +20,21 @@ Keep a slice thin, but whole. Thin means one job for a person, with nothing unre
 10. **Leave the records current before the merge, not after.** In the same pull request: `docs/PROGRESS.md` (the row and the "Next" list), `docs/architecture.md`, the Task Board card, and the Decision Register rows, plus the doc hygiene step in `CLAUDE.md` ("Every session", step 6). A merge that leaves any of them saying "open" or "in progress" is not finished. (Schedule and approve merged with PROGRESS and the card still stale.)
 11. **Hand over running.** A demo database of its own with realistic data and at least 100 rows; the web app, the API and the table viewer up; the links; five things to try; and the three lists (proven by a test, checked by hand, not checked).
 
+## A network is done when…
+
+Decided by the founder on 14 Dec 2026 (2A), from YouTube's end-to-end pull request; TikTok, Instagram and every later network follow it. A network is not done, and is not called done, until each line below is true or names who it waits on. One pull request may carry several lines; none is left for "later" without the founder's yes. What only the founder can do is the last line, and nothing else waits on him.
+
+1. **Connector:** the rules in the registry, the connector against a stand-in, exactly once through the real publisher, sweep and check, and a live check script (`docs/connectors.md`).
+2. **Composer:** its preview and its own fields, read on screen at 375 and 1280 px.
+3. **Gate:** `<NETWORK>_OFFERED`, with `accounts` for the founder's own accounts while the platform reviews Builtiz.
+4. **The platform's data rules in code, with tests:** how long Builtiz may keep what it reads, what must be read again, what Disconnect and a removal at the network delete, and the network's revoke call where it has one (YouTube: `profileDays`, the revoke at Disconnect).
+5. **Legal pages:** the privacy policy's block for it (what is read, kept, why, for how long), any words the platform's policies require (YouTube's API Services, its Terms of Service, Google's Limited Use sentence), the terms where the platform asks, and the deletion page's way to remove Builtiz there. Each checked line by line against the platform's policy pages, with their dates (`legal-networks.test.ts`).
+6. **Public pages:** `HOSTED_NETWORKS` says `review` while the platform reviews (every page that names it says only test accounts can connect it) and `live` once open; its line, its network page with a retaken capture, its row on /networks, the home page's answer, its search fields; `README.md`, `apps/web/PRODUCT.md` and `site-claims.ts` say the same (`docs/site-guide.md`, "What else must change").
+7. **AI assistants:** the MCP tools take its fields (a choice the platform leaves to the person is never an assistant's), `preview_post` counts it, and the assistant pages name it once it is `live`.
+8. **Records:** `docs/ui-copy.md`, `docs/connectors.md`, `docs/architecture.md`, `docs/PROGRESS.md`, the Register rows, the Task Board.
+9. **The platform's review pack,** in the session's notes folder (never the repo): the reason for each permission, the script of the demo video, the submission text, and the founder's steps as one paste-ready prompt.
+10. **The founder's hands only:** the platform's own forms and approvals, connecting his real account, the live check's first real post, and opening it (`live` in `HOSTED_NETWORKS` and `<NETWORK>_OFFERED=on`, one change).
+
 ## One session per phase
 
 A slice runs as four sessions, not one: **research and brief** (steps 1 to 4, up to the founder's answers), **build** (steps 5 to 7), **reviews** (step 8, with the fixes), and **wrap-up** (steps 9 to 11). Every step of a session re-reads all of it, so one long session costs more with each step: on Connect LinkedIn a single session re-read about 190 million tokens over 397 steps, from a context that grew past 800,000 tokens.

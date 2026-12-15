@@ -29,13 +29,15 @@ export interface SitePage {
   all?: string;
   /** The mark before its name in the footer: the network's, or the assistant's maker's logo. */
   mark?: { network: Network } | { assistant: string };
+  /** A network in review: in the sitemap and on /networks, where its row says so, and left out of the footer. */
+  inReview?: true;
   /** Its title and description (lib/site-seo.ts). */
   seo: PageSeo;
 }
 
 /** The lists the map is made from: today's, or a test's. */
 export interface SiteLists {
-  networks: readonly Pick<ShownNetworkPage, 'href' | 'name' | 'slug'>[];
+  networks: readonly (Pick<ShownNetworkPage, 'href' | 'name' | 'slug'> & { inReview?: boolean })[];
   assistants: readonly Pick<Assistant, 'id' | 'name'>[];
   pages: ReadonlyArray<{ href: string; label: string; group: 'builtiz' | 'tools' | 'legal' }>;
 }
@@ -58,7 +60,7 @@ export function siteMap(day: Date = new Date(), lists?: Partial<SiteLists>): Sit
     ...(networks.length > 0
       ? [
           { href: NETWORKS_HREF, group: 'networks', label: 'Networks', all: 'All networks', seo: seoOf(NETWORKS_HREF) } as const,
-          ...networks.map((page): SitePage => ({ href: page.href, group: 'networks', label: page.name, mark: { network: page.slug }, seo: seoOf(page.href) })),
+          ...networks.map((page): SitePage => ({ href: page.href, group: 'networks', label: page.name, mark: { network: page.slug }, seo: seoOf(page.href), ...(page.inReview ? { inReview: true as const } : {}) })),
         ]
       : []),
     ...(assistants.length > 0
@@ -106,7 +108,8 @@ export interface FooterLink {
 export function footerGroups(map: readonly SitePage[] = siteMap()): { title: string; links: FooterLink[] }[] {
   const link = (page: SitePage): FooterLink => ({ href: page.href, label: page.label, ...(page.mark ? { mark: page.mark } : {}) });
   const part = (group: 'networks' | 'assistants') => {
-    const [list, ...pages] = map.filter((page) => page.group === group);
+    // A network in review is not listed among the networks Builtiz posts to (decision 1A, 14 Dec 2026).
+    const [list, ...pages] = map.filter((page) => page.group === group && !page.inReview);
     return list ? { title: list.label, links: [{ href: list.href, label: list.all ?? list.label }, ...pages.map(link)] } : null;
   };
   const own = (group: 'tools' | 'legal', title: string) => ({ title, links: map.filter((page) => page.group === group).map(link) });

@@ -402,7 +402,7 @@ export function SetUpScreen() {
 
 /**
  * The terms and the privacy policy, linked before an account is made (X's and LinkedIn's rules), on a copy with
- * public pages. Each opens in a new tab, so a half-filled form stays as it is.
+ * public pages. Agreeing to both: YouTube's Developer Policies ask that people agree to the privacy policy first (III.A.2). Each opens in a new tab, so a half-filled form stays as it is.
  */
 function LegalLine({ legal = legalLinks() }: { legal?: LegalLinks | null }) {
   if (!legal) return null;
@@ -411,12 +411,12 @@ function LegalLine({ legal = legalLinks() }: { legal?: LegalLinks | null }) {
       By creating an account, you agree to the{' '}
       <a href={legal.terms} target="_blank" rel="noopener" className={`${quietLink} underline underline-offset-2`} data-slot="quiet-link">
         Terms of service
-      </a>
-      . The{' '}
+      </a>{' '}
+      and the{' '}
       <a href={legal.privacy} target="_blank" rel="noopener" className={`${quietLink} underline underline-offset-2`} data-slot="quiet-link">
         Privacy policy
-      </a>{' '}
-      says what Builtiz does with your data.
+      </a>
+      .
     </p>
   );
 }
