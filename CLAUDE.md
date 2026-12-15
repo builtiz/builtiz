@@ -83,7 +83,7 @@ This repo is public since 14 Dec 2026 (the founder's call; whether to rewrite it
 ## What runs without asking
 
 - **`.claude/settings.json` holds the rules** (the founder, 13 Dec): reading, the build loop, git and draft pull requests on the session's own branch, read-only MCP tools, and browsing in Claude in Chrome and the browser pane run without a prompt. Deletes that cannot be undone (recursive `rm`, branch, tag, stash and database drops, force pushes, hard resets), merges and production commands ask the founder each time, and a step no rule names goes to the app's own check; `.env` files, `op read` (use `op run`, which keeps a key off the screen) and pushes to `dev` or `main` are refused. A rule the work needs beyond these is an exception request (above).
-- **Browsing keeps its guard rails:** never type a secret (place the cursor; he pastes); take no screenshot and read no page text while a field shows a secret; get his "yes" before any final Save, Create, Merge, Publish, purchase, send or delete on a site. Steps that only read, look up or verify (a Verify button, a DNS check, a status page) go ahead without asking him.
+- **Browsing keeps its guard rails:** never type a secret (place the cursor; he pastes); take no screenshot and read no page text while a field shows a secret; get his "yes" before any final Save, Create, Merge, Publish, purchase, send or delete on a site. Steps that only read, look up or prove a domain is ours (a DNS check, a status page, a domain Verify button) go ahead without asking him; sign-up, identity or payment checks and anything on the list before stay his.
 
 ## How to talk to the founder
 
