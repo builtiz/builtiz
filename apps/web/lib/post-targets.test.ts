@@ -241,7 +241,7 @@ describe('the chips above the words', () => {
 
 describe('where a dropped draft goes', () => {
   const accounts = [account('a'), account('b'), account('c', { state: 'disconnected' })];
-  it('its own set, else the set chosen last, else nowhere: the dialog then asks where it goes', () => {
+  it('its own set, else the set chosen last, else nowhere: the dialog then says to choose where it posts, and offers the draft to open', () => {
     expect(dropChoice(['b'], ['a'], accounts).map((one) => one.id)).toEqual(['b']);
     expect(dropChoice([], ['a', 'c'], accounts).map((one) => one.id)).toEqual(['a']);
     expect(dropChoice([], [], accounts).map((one) => one.id)).toEqual([]);

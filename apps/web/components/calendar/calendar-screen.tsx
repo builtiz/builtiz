@@ -149,7 +149,7 @@ export function CalendarScreen() {
   }, [failedList, shown.posts, upcoming.posts]);
 
   /** `ids`: the dropped draft's own set of social accounts, as read with it, so the press can check where it goes now. */
-  const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null; ids: string[] } | null>(null);
+  const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null; ids: string[]; opens?: string } | null>(null);
   const social = useSocialAccounts();
   const socialAccounts = social.accounts;
   const connectedCount = connectedOf(socialAccounts).length;
@@ -191,7 +191,7 @@ export function CalendarScreen() {
           return { chosen: dropChoice(draft.socialAccountIds, readLastSet(browserStorage(), owner), read.accounts), connected: connectedOf(read.accounts).length };
         });
         if (!theSession().stillSignedInAs(owner)) return;
-        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value, ids } : { ...open, problem: result.message }) : open));
+        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value, ids } : { ...open, problem: result.message, ...('opens' in result ? { opens: item.id } : {}) }) : open));
       })();
     },
     [taken, tz, zone.account],
@@ -424,6 +424,7 @@ export function CalendarScreen() {
         <DropDialog
           draft={dropping.draft}
           problem={dropping.problem}
+          opens={dropping.opens ?? null}
           at={dropping.at}
           known={socialAccounts.length}
           zone={tz}

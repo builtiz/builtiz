@@ -20,6 +20,7 @@ import { useCalendarActions } from './calendar-actions';
 export function DropDialog({
   draft,
   problem,
+  opens,
   at,
   known,
   zone,
@@ -33,6 +34,8 @@ export function DropDialog({
   /** Null while the draft is read. */
   draft: DroppedDraft | null;
   problem: string | null;
+  /** The draft to open when its refusal is fixed in the draft itself (no account chosen, words that do not fit). */
+  opens?: string | null;
   at: number;
   zone: string;
   now: number;
@@ -102,9 +105,9 @@ export function DropDialog({
             </Button>
           ) : null}
           {/* Nothing fits as it is: the draft is opened to cut its words or choose other accounts. */}
-          {draft && blocked ? (
+          {(draft && blocked) || (!draft && problem && opens) ? (
             <Button asChild size="lg" variant="secondary" className="w-full">
-              <Link href={actions.postHref(draft.id)} scroll={false} onClick={onClose}>
+              <Link href={actions.postHref(draft?.id ?? opens!)} scroll={false} onClick={onClose}>
                 Open draft
               </Link>
             </Button>

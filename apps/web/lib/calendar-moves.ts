@@ -137,9 +137,10 @@ export type ChosenFor = (draft: Draft) => { chosen: TargetAccount[]; connected: 
 /**
  * Reads the dropped draft, after sending what was typed in it on this tab. Answers why it cannot be scheduled (no
  * account chosen, no words, every chosen network over its limit) as a sentence, or the draft. A draft whose words fit
- * some of its networks is offered: the dialog names where it goes and what is left out.
+ * some of its networks is offered: the dialog names where it goes and what is left out. `opens`: the refusal is fixed
+ * in the draft itself (its accounts, its words, its choices), so the dialog offers the draft to open beside its sentence.
  */
-export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, chosenFor: ChosenFor = () => ({ chosen: [], connected: 0 })): Promise<Result<DroppedDraft>> {
+export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, chosenFor: ChosenFor = () => ({ chosen: [], connected: 0 })): Promise<Result<DroppedDraft> | { ok: false; message: string; opens: true }> {
   try {
     await flush(id);
     const draft = await read(id);
@@ -147,16 +148,16 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
     const { chosen, connected } = chosenFor(draft);
     // TikTok's declaration is shown only on the post itself, so the API refuses TikTok from here: said before the dialog.
     const others = chosen.filter((account) => account.network !== 'tiktok');
-    if (chosen.length > 0 && others.length === 0) return { ok: false, message: `${TIKTOK_ONLY_FROM_POST} ${NOTHING_SCHEDULED} ${TIKTOK_OPEN_POST}` };
+    if (chosen.length > 0 && others.length === 0) return { ok: false, message: `${TIKTOK_ONLY_FROM_POST} ${NOTHING_SCHEDULED} ${TIKTOK_OPEN_POST}`, opens: true };
     const plan = mainButton({ chosen: others, connected, draft, now: false, posts: draft.posts });
     if (plan.disabled) {
-      if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
+      if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED, opens: true };
       const first = others[0]!;
-      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.description ?? 'Write something first.'} ${NOTHING_SCHEDULED}` };
+      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.description ?? 'Write something first.'} ${NOTHING_SCHEDULED}`, opens: true };
     }
     if (plan.testNetwork) {
       const words = refuseText(draft.text, 'test');
-      if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
+      if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}`, opens: true };
     }
     return { ok: true, value: { id: draft.id, title: draft.title, text: draft.text, versions: draft.versions, revision: draft.revision, chosen, connected } };
   } catch {

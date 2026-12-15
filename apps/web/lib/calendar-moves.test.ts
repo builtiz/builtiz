@@ -163,11 +163,12 @@ describe('a draft dropped on the Calendar', () => {
     expect(result).toEqual({ ok: true, value: shown() });
   });
 
-  it('refuses words that cannot be posted, no account chosen, and a draft already scheduled', async () => {
+  it('refuses words that cannot be posted, no account chosen, and a draft already scheduled; the draft is offered to open where opening it fixes it', async () => {
     const flush = async () => undefined;
-    expect(await readDroppedDraft(async () => draft({ text: '  ' }), flush, 'd2')).toEqual({ ok: false, message: 'Write something first. Nothing was scheduled.' });
-    expect(await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [], connected: 1 }))).toEqual({ ok: false, message: 'Choose where this posts. Nothing was scheduled.' });
-    expect(await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), flush, 'd2', () => ({ chosen: [SKY], connected: 1 }))).toEqual({ ok: false, message: 'Cut 1 character to post this on Bluesky. Nothing was scheduled.' });
+    expect(await readDroppedDraft(async () => draft({ text: '  ' }), flush, 'd2')).toEqual({ ok: false, message: 'Write something first. Nothing was scheduled.', opens: true });
+    // No set on the draft and none kept in this browser (a new draft starts on none, 15 Dec): never a dead end.
+    expect(await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [], connected: 1 }))).toEqual({ ok: false, message: 'Choose where this posts. Nothing was scheduled.', opens: true });
+    expect(await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), flush, 'd2', () => ({ chosen: [SKY], connected: 1 }))).toEqual({ ok: false, message: 'Cut 1 character to post this on Bluesky. Nothing was scheduled.', opens: true });
     expect(await readDroppedDraft(async () => draft({ posts: [post()] }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
     expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });
   });
@@ -180,7 +181,7 @@ describe('a draft dropped on the Calendar', () => {
     // With or without its choices made: the Calendar never shows TikTok's declaration, so the API refuses it.
     for (const tiktok of [undefined, { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['sa-9'] }]) {
       const ready = draft({ media: [photo], networkDetails: tiktok ? { tiktok } : {} } as Partial<Draft>);
-      expect(await readDroppedDraft(async () => ready, flush, 'd2', () => ({ chosen: [TT], connected: 1 }))).toEqual({ ok: false, message: sentence });
+      expect(await readDroppedDraft(async () => ready, flush, 'd2', () => ({ chosen: [TT], connected: 1 }))).toEqual({ ok: false, message: sentence, opens: true });
     }
     // Beside another network: the other goes, and TikTok is left out in the same words.
     const both = await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [SKY, TT], connected: 2 }));
@@ -193,7 +194,7 @@ describe('a draft dropped on the Calendar', () => {
     const YT = { id: 'sa-8', network: 'youtube' as const, handle: 'me', name: '', state: 'connected' as const };
     const video = { id: 'v1', kind: 'video' as const, url: '/api/media/v1/file', description: '', contentType: 'video/mp4', width: 1080, height: 1920, bytes: 2_000_000, durationMs: 20_000 };
     const result = await readDroppedDraft(async () => draft({ media: [video], networkDetails: {} } as Partial<Draft>), async () => undefined, 'd2', () => ({ chosen: [YT], connected: 1 }));
-    expect(result).toEqual({ ok: false, message: 'YouTube needs a title for the video. Nothing was scheduled.' });
+    expect(result).toEqual({ ok: false, message: 'YouTube needs a title for the video. Nothing was scheduled.', opens: true });
   });
 
   it('offers a draft that fits some of its networks, and names what is left out', async () => {

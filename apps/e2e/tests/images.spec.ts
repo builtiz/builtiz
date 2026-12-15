@@ -125,7 +125,7 @@ test.describe('images on a post', () => {
     expect(loaded).toBe(true);
   });
 
-  test('a new draft with no set kept in this browser starts nowhere, and the button asks where it posts (Register 15 Dec)', async ({ page }) => {
+  test('a new draft with no set kept in this browser starts nowhere, and the button says to choose where it posts (Register 15 Dec)', async ({ page }) => {
     await page.goto('/drafts/new');
     await expect(page.getByRole('button', { name: 'Choose where this posts' })).toBeVisible();
   });
