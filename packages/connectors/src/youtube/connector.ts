@@ -60,6 +60,8 @@ const CALL_TIMEOUT_MS = 15_000;
 const REVOKE_TRIES = 3;
 const REVOKE_BUDGET_MS = 5_000;
 const REVOKE_WAIT_MS = 250;
+/** A try is made again only if it would still have this long: one with less cannot be answered. */
+const REVOKE_LEAST_MS = 1_000;
 /** A whole video's bytes in one PUT, up to the post's job clock: the job's own signal ends it first. */
 const UPLOAD_TIMEOUT_MS = 290_000;
 /** Renewed when less than this is left of the hour an access token lasts. */
@@ -417,11 +419,11 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
             maxBytes: 10_000,
           });
         } catch (error) {
-          if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries >= ends) throw error;
+          if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries + REVOKE_LEAST_MS >= ends) throw error;
         }
         if (answer && (answer.status === 200 || answer.status === 400)) return;
         if (answer && answer.status !== 429 && answer.status < 500) throw new Error(detail('the revoke', answer));
-        if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries >= ends) throw new Error(answer ? detail('the revoke', answer) : 'the revoke had no answer');
+        if (tries >= REVOKE_TRIES || Date.now() + REVOKE_WAIT_MS * tries + REVOKE_LEAST_MS >= ends) throw new Error(answer ? detail('the revoke', answer) : 'the revoke had no answer');
         await new Promise((resolve) => setTimeout(resolve, REVOKE_WAIT_MS * tries));
       }
     },

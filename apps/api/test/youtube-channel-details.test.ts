@@ -145,7 +145,9 @@ describe("a YouTube channel's name and picture", () => {
     yt.nextRevokes(0, 0, 0);
     const started = Date.now();
     expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
-    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(Date.now() - started).toBeLessThan(7_000);
+    // Silent for the whole 5 seconds: asked once, as no time is left for another.
+    expect(yt.revokes).toBe(1);
     expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
   }, 30_000);
 

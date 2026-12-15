@@ -443,7 +443,7 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
     return true;
   } catch (error) {
     console.error(`[social-accounts] a ${row.network} sign-in was not ended at the network: ${error instanceof Error ? error.name : 'error'}`);
-    reportError(error, { where: 'api', route: 'sign-out at network', network: row.network });
+    reportError(error, { where: 'api', route: 'sign-out-at-network', network: row.network });
     return false;
   }
 }
