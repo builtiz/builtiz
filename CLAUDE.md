@@ -73,7 +73,7 @@ This repo is public since 14 Dec 2026 (the founder's call; whether to rewrite it
 
 ## Standing rules
 
-- **Secrets** live in 1Password. Refer to them by item name. Never commit a key; `.env` is ignored.
+- **Secrets** live in 1Password. Refer to them by item name. Never commit a key; `.env` is ignored. A new secret: create its empty item yourself (`op item create`, vault Builtiz, notes saying which value goes where), then the founder pastes the values; never ask him to make the item.
 - **The founder's hands:** passwords, cards, sign-ups, legal attestations, permission grants, and his approval of each public post. Everything else is yours: ask him only for the smallest step that unblocks you, and take it from there.
 - **Decisions and questions for the founder** are asked once, in one numbered batch of up to five after the day's research, each recorded as its own Register row before anything is built on it. Each gives: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
 - **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`; the `plan-reviewer`, `code-reviewer` and `site-auditor` agents in `.claude/agents/` are set to it.
