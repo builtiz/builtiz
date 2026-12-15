@@ -201,9 +201,70 @@ describe('Schedule sends only what fits', () => {
 
   it("carries TikTok's consent to the API only when the press gives it", async () => {
     const { deps, calls } = setUp();
-    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 6 }), LATER, { chosen: [SKY], connected: 1, consent: ['tiktok'] });
-    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 7 }), LATER, { chosen: [SKY], connected: 1 });
-    expect(calls.map((call) => (call as { consent?: unknown }).consent)).toEqual([['tiktok'], undefined]);
+    const TT: TargetAccount = { id: 'tt', network: 'tiktok', handle: 'me', name: 'Me', state: 'connected' };
+    const ready = { media: [{ id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 }], networkDetails: { tiktok: { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['tt'] } } };
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved', ...ready }, { saveState: 'saved', revision: 6 }), LATER, { chosen: [TT], connected: 1, consent: ['tiktok'] });
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved', ...ready }, { saveState: 'saved', revision: 7 }), LATER, { chosen: [TT], connected: 1 });
+    // Never for a network the press does not send to.
+    await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 8 }), LATER, { chosen: [SKY], connected: 1, consent: ['tiktok'] });
+    expect(calls.map((call) => (call as { consent?: unknown }).consent)).toEqual([['tiktok'], undefined, undefined]);
+  });
+
+  describe('TikTok at the press', () => {
+    const TT: TargetAccount = { id: 'tt', network: 'tiktok', handle: 'me', name: 'Me', state: 'connected' };
+    const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
+    const CHOSEN = { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['tt'] };
+
+    it("leaves TikTok out until who can see it is chosen: the others go without TikTok's consent, and TikTok alone answers TikTok's reason", async () => {
+      const { deps, calls } = setUp();
+      await scheduleWhatFits(deps, saver({ saveState: 'unsaved', media: [photo], networkDetails: {} }, { saveState: 'saved', revision: 8 }), LATER, { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 8, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky'] }]);
+      expect(await scheduleWhatFits(deps, saver({ media: [photo], networkDetails: {} }), LATER, { chosen: [TT], connected: 1 })).toEqual({ ok: false, message: 'Choose who can see it on TikTok. Nothing was scheduled.' });
+      expect(calls).toHaveLength(1);
+    });
+
+    it('sends Bluesky alone, as the check showed, when TikTok comes in while it saves: TikTok and its consent stay out', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', media: [photo], networkDetails: {} }, { saveState: 'saved', revision: 9, networkDetails: { tiktok: CHOSEN } });
+      await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 9, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky'] }]);
+    });
+
+    it("Post now after a check that left TikTok out (the plan's monthly count): TikTok, ready now that the count is asked again, is not sent", async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', media: [photo], networkDetails: { tiktok: CHOSEN } }, { saveState: 'saved', revision: 13 });
+      const first = await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] });
+      expect(first.ok).toBe(true);
+      // Pressed again, it sends the same: never "where this post goes changed" on every try.
+      await scheduleWhatFits(deps, saver({ media: [photo], networkDetails: { tiktok: CHOSEN } }), 'now', { chosen: [SKY, TT], connected: 2, shown: [SKY] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 13, now: true, socialAccountIds: ['sky'] }, { draftId: 'd1', revision: 3, now: true, socialAccountIds: ['sky'] }]);
+    });
+
+    it('sends nothing when an account the check showed going no longer goes (a word count changed while it saved)', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 14, text: 'x'.repeat(320) });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, LINKED], connected: 2, shown: [SKY, LINKED] })).toEqual({ ok: false, message: 'Where this post goes changed while it saved. Nothing was scheduled. Check where it goes, then try again.' });
+      expect(calls).toEqual([]);
+    });
+
+    it('sends nothing when TikTok drops out while it saves, after a check that showed TikTok going', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', media: [photo], networkDetails: { tiktok: CHOSEN } }, { saveState: 'saved', revision: 10, networkDetails: {} });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, TT], connected: 2, shown: [SKY, TT], consent: ['tiktok'] })).toEqual({ ok: false, message: 'Where this post goes changed while it saved. Nothing was posted. Check where it goes, then try again.' });
+      expect(calls).toEqual([]);
+    });
+
+    it('still sends when only an account without its own choices differs from the check (a full day asked again)', async () => {
+      const { deps, calls } = setUp();
+      await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 12 }), 'now', { chosen: [SKY, LINKED], connected: 2, shown: [LINKED] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 12, now: true, socialAccountIds: ['sky', 'linked'] }]);
+    });
+
+    it("sends TikTok's consent when the check showed TikTok going and it still goes", async () => {
+      const { deps, calls } = setUp();
+      await scheduleWhatFits(deps, saver({ saveState: 'unsaved', media: [photo], networkDetails: { tiktok: CHOSEN } }, { saveState: 'saved', revision: 11 }), LATER, { chosen: [SKY, TT], connected: 2, shown: [SKY, TT], consent: ['tiktok'] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 11, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky', 'tt'], consent: ['tiktok'] }]);
+    });
   });
 
   it('sends nothing when nothing fits, in the API’s words', async () => {

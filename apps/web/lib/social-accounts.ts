@@ -708,9 +708,18 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   if (post.state === 'posted') {
     if (post.network === 'test') return { ...none, words: 'Posted on the test network.' };
     const href = usableLink(post.url);
-    return { ...none, words: `Posted on ${name}.`, link: href ? { label: `View on ${name}`, href } : null };
+    return { ...none, words: `Posted on ${name}.`, link: href ? { label: profileOnly(post.network, href) ? `Your ${name} profile` : `View on ${name}`, href } : null };
   }
   return none;
+}
+
+/**
+ * True when a posted post's address is its account's profile, not the post: TikTok names a post only once it is
+ * public and passed TikTok's review ("Returned only after the post is published for public viewing and has passed
+ * TikTok's moderation"), so a private post links to the profile, and the link says so.
+ */
+function profileOnly(network: PostNetwork, href: string): boolean {
+  return network === 'tiktok' && /^\/@[^/]+\/?$/.test(new URL(href).pathname);
 }
 
 /** What a network wants before it takes a post it held before anything was sent (TikTok). Null for any other hold. */

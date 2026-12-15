@@ -11,11 +11,11 @@
  */
 
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
-import { linksOver, overLimit, RULES, tagsOver, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, tagsOver, tiktokDetailsProblem, tiktokDetailsSentence, youtubeDetailsProblem, youtubeDetailsSentence, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
 import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
-import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import type { NetworkDetails, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, formattedFor, wordsFor } from './network-words';
 import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
@@ -310,11 +310,31 @@ export interface LeftOut {
   reason: string;
   /** Set when the network's image rules leave it out: the left-out list offers that problem's fixes. */
   image?: ImageProblem;
+  /** Set when the network's own choices are still to make (TikTok's who can see it, YouTube's title): its tab fixes it. */
+  details?: true;
 }
 
 /** What the rules read of a draft: its words, each network's own, and its images with each network's choice. */
 /** `formattedWords`: the words the person used Bold or Italic in, counted without their marks where the network takes them. */
-export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string> } & Pictured;
+/** `networkDetails`: each network's own choices; a draft read without them (the Calendar's) is not judged on them. */
+export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string>; networkDetails?: NetworkDetails } & Pictured;
+
+/**
+ * The network's own choices still to make for this account, in the words the API refuses a press with
+ * (`apps/api/src/networks/network-details.ts`), or null. Without this the button invited a press the API refused.
+ */
+function choicesMissing(account: TargetAccount, draft: FitDraft): string | null {
+  if (!draft.networkDetails) return null;
+  if (account.network === 'tiktok') {
+    const problem = tiktokDetailsProblem(draft.networkDetails.tiktok, [account.id]);
+    return problem ? tiktokDetailsSentence(problem).reason : null;
+  }
+  if (account.network === 'youtube') {
+    const problem = youtubeDetailsProblem(draft.networkDetails.youtube);
+    return problem ? youtubeDetailsSentence(problem).reason : null;
+  }
+  return null;
+}
 
 /** A post that has started or waits for its time: Schedule leaves its account as it is. A failed post or one on hold is set aside and replaced. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
@@ -323,7 +343,7 @@ const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.st
  * Why an account's words cannot be sent, as its row says it, or null when they fit. `named`: another chosen account
  * on its network has another limit, so a limit of its own (a Mastodon server's) is said of the account.
  */
-function leftReason(account: TargetAccount, draft: FitDraft, named = false): string | { reason: string; image: ImageProblem } | null {
+function leftReason(account: TargetAccount, draft: FitDraft, named = false): string | { reason: string; image: ImageProblem } | { reason: string; details: true } | null {
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
   const image = imageProblemOn(account.network, draft, words);
@@ -346,6 +366,9 @@ function leftReason(account: TargetAccount, draft: FitDraft, named = false): str
   const over = overLimit(account.network, words, account.textMax, formattedFor(account.network, draft));
   // The words fit: the images are asked next, by the rules the API reads.
   if (over <= 0 && image) return { reason: imageLeftSentence(account.network, image), image };
+  // The words and images fit: the network's own choices are asked next, as the API asks them.
+  const choices = over <= 0 ? choicesMissing(account, draft) : null;
+  if (choices) return { reason: choices, details: true };
   if (over <= 0) return account.leftOut ?? null;
   const characters = over === 1 ? 'character' : 'characters';
   if (named) return `${shownName(account)} on ${name} is ${over} ${characters} over, so this will not post there.`;
@@ -450,6 +473,23 @@ export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; lef
 
 type SaverWithPosts = SaverView & Pick<DraftSaver, 'setPosts'>;
 
+export const WHERE_CHANGED = 'Where this post goes changed while it saved. Nothing was scheduled. Check where it goes, then try again.';
+export const WHERE_CHANGED_NOW = 'Where this post goes changed while it saved. Nothing was posted. Check where it goes, then try again.';
+
+/** The networks whose own choices (TikTok's who can see it, YouTube's title) decide whether they go. */
+const OWN_CHOICES: readonly SocialNetwork[] = ['tiktok', 'youtube'];
+
+/**
+ * The press sends what the check showed. A TikTok or YouTube account the check did not show going stays out (its own
+ * choices, or the plan's count asked again at Post now, may let it in after the check): it was not agreed to. An account
+ * the check showed going that no longer goes is a change the person has not seen: nothing is sent. Another account the
+ * check left out may still go (a full day is asked again at Post now).
+ */
+function asShown(targets: readonly TargetAccount[], shown: readonly Pick<TargetAccount, 'id'>[]): TargetAccount[] | null {
+  if (shown.some((account) => !targets.some((target) => target.id === account.id))) return null;
+  return targets.filter((target) => !OWN_CHOICES.includes(target.network) || shown.some((account) => account.id === target.id));
+}
+
 /**
  * Schedule (at `at`) or Post now (`'now'`) on the chosen accounts whose network's words fit. Asked before the save
  * and again from the words then saved; only those accounts are sent, so the API never refuses the press for one
@@ -466,6 +506,13 @@ export async function scheduleWhatFits(
     zone?: string;
     /** The networks whose declaration the press was made under (TikTok's, said in the check before Schedule). */
     consent?: SocialNetwork[];
+    /**
+     * The accounts the check before Schedule showed going. When the words saved at the press send TikTok or YouTube
+     * where the check did not, or leave out one it showed (their own choices changed while it saved), nothing is sent:
+     * the press agreed to what the check showed, TikTok's declaration included. Other accounts may still differ: a
+     * day the checks found full is asked again at Post now, and the API leaves a late one out in words.
+     */
+    shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
   },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
@@ -505,11 +552,16 @@ export async function scheduleWhatFits(
     const time = refuseTime(at, deps.now());
     if (time) return { ok: false, message: time };
   }
-  const plan = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
+  const fits = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
+  const targets = input.shown ? asShown(fits.targets, input.shown) : fits.targets;
+  if (!targets) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
+  const plan = { ...fits, targets };
+  // A declaration is agreed to only for a network the press sends to.
+  const consent = input.consent?.filter((network) => plan.targets.some((account) => account.network === network));
   const when = now ? { now: true as const } : { publishAt: new Date(at).toISOString() };
   const where = onTest ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
   try {
-    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where, ...(input.consent ? { consent: input.consent } : {}) });
+    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where, ...(consent && consent.length > 0 ? { consent } : {}) });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
     return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {

@@ -28,8 +28,9 @@ export function startingChoice(input: { saved: readonly string[] | null; last: r
   if (saved !== null && (saved.length > 0 || again)) return keep(saved);
   const fromLast = keep(last);
   if (fromLast.length > 0) return fromLast;
-  // Nothing chosen before: every connected account, so writing once for all of them takes no press.
-  return accounts.filter((account) => account.state === 'connected').map((account) => account.id);
+  // Nothing kept in this browser: no account, so a first post never goes anywhere the person did not pick; one press
+  // on All picks every network (Register 15 Dec, "new draft starts on none", replacing 24 Nov's every account).
+  return [];
 }
 
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
