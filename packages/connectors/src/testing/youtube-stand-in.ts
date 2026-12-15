@@ -81,7 +81,7 @@ export interface YoutubeStandIn {
   endSessions(): void;
   /** Every access and refresh token stops working, as when the person removes Builtiz at Google. */
   revokeAll(): void;
-  /** The next revokes answer these statuses (a 503: Google failed), one each, before the token is touched. */
+  /** The next revokes answer these statuses (a 503: Google failed; 0: no answer at all), one each, before the token is touched. */
   nextRevokes(...statuses: number[]): void;
   /** Revokes asked so far, answered or not. */
   revokes: number;
@@ -160,7 +160,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     nextChannels: (...steps) => void channelsScript.push(...steps),
     videosOf: (channelId, title) => stand.videos.filter((video) => video.channelId === channelId && (title === undefined || video.title === title)).length,
     sessions: () => [...sessions.keys()].map((id) => `${stand.url}/upload/youtube/v3/videos?uploadType=resumable&upload_id=${id}`),
-    close: () => new Promise((done) => server.close(() => done())),
+    close: () => new Promise((done) => (server.close(() => done()), server.closeAllConnections())),
   };
 
   const error = (res: ServerResponse, status: number, reason: string, extra: Record<string, string> = {}) => {
@@ -249,6 +249,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
       if (req.method === 'POST' && path === '/revoke') {
         stand.revokes += 1;
         const scripted = revokeScript.shift();
+        if (scripted === 0) return; // Never answers: the caller's time runs out.
         if (scripted !== undefined) return send(res, scripted, { error: 'backend_error' });
         const form = new URLSearchParams((await readBody(req)).toString());
         const value = form.get('token') ?? '';

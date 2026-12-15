@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { Billing, PlanInForce } from '../src/billing/plans.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { newTokenKey, readTokenKeys } from '../src/networks/secrets.js';
-import { disconnect, forgetOldProfiles, forgottenId, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { disconnect, forgetOldProfiles, forgottenId, renewQuietSignIns, saveConnection, signOutAtNetwork, type Networks } from '../src/networks/social-accounts.js';
 import { freshDb, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
 /**
@@ -120,19 +120,30 @@ describe("a YouTube channel's name and picture", () => {
   });
 
   it('are ended at Google even when its revoke fails twice: Disconnect asks again before giving up', async () => {
-    yt.nextRevokes(503, 429);
+    yt.nextRevokes(503, 502);
     expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
     // Asked three times: the third ended the token at Google, which no longer knows it.
     expect(yt.revokes).toBe(3);
     expect(yt.knowsToken()).toBe(false);
   });
 
-  it('are not asked again at Google for a refusal that will not change, and Disconnect still ends at Builtiz', async () => {
-    yt.nextRevokes(401);
-    expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
-    expect(yt.revokes).toBe(1);
-    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
+  it("are not asked again after Google's firm refusal (any 4xx): the revoke counts as done", async () => {
+    for (const status of [401, 429]) {
+      const asked = yt.revokes;
+      yt.nextRevokes(status);
+      const stored = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
+      expect(await signOutAtNetwork(handle.db, networks, (await row())!, stored[0]!.secrets)).toBe(true);
+      expect(yt.revokes - asked).toBe(1);
+    }
   });
+
+  it('keep Disconnect waiting on Google 5 seconds at most, however long Google stays silent', async () => {
+    yt.nextRevokes(0, 0, 0);
+    const started = Date.now();
+    expect(await disconnect(handle.db, networks, social.accountId, social.id)).toMatchObject({ kind: 'done' });
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
+  }, 30_000);
 
   it("keep the ID as a code only Builtiz's keys make, which still matches after the keys change", async () => {
     await disconnect(handle.db, networks, social.accountId, social.id);
