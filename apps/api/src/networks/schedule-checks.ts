@@ -1,8 +1,8 @@
-import { RULES, xLinks, type ScheduleCheck } from '@builtiz/connectors';
+import { RULES, xCountsAsLinkPost, type ScheduleCheck } from '@builtiz/connectors';
 import { accounts, posts, socialAccounts, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
-import { and, asc, eq, gte, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
 import { cityTime, dayTime } from '../city-time.js';
-import { lockPlan, offXCount, planMonth, planPostsSince, signUpMonths } from '../billing/plans.js';
+import { lockPlan, offXCount, planMonth, planPostsSince, postImageCount, signUpMonths } from '../billing/plans.js';
 import { asNetworkAccount, type Networks } from './social-accounts.js';
 
 /**
@@ -15,6 +15,8 @@ export type CheckPlace = (
   input: {
     place: SocialAccountRow;
     text: string;
+    /** The images the post goes with on this network (none: left out). X counts a post with images as a post with a link. */
+    imageCount?: number;
     publishAt: Date;
     draftId: string;
     lock: boolean;
@@ -39,6 +41,8 @@ export type CheckPlace = (
     publishAtBefore?: Date;
     /** With `keeps`: the post's words before the change. Left out: the words did not change (a new time). */
     textBefore?: string;
+    /** With `keeps`: the post's images before the change. Left out: they did not change. */
+    imageCountBefore?: number;
   },
 ) => Promise<ScheduleCheck>;
 
@@ -49,7 +53,7 @@ export function placeChecker(networks: Networks): CheckPlace {
   return (tx, input) => checkWithPlan(networks, tx, input);
 }
 
-async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId, keeps: kept = false, textBefore, publishAtBefore }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
+async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, imageCount = 0, publishAt, draftId, lock, earlier = [], postId, keeps: kept = false, textBefore, imageCountBefore, publishAtBefore }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
   {
     const connector = networks.connectors[place.network];
     // The person's plan, where billing counts this account (BILLING, billing/plans.ts). None: as before plans.
@@ -65,9 +69,10 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     let planUses: { used: number; of: number } | undefined;
     let monthUntil: Date | undefined;
     // A change that adds nothing to the plan's counts of posts (`keeps`) skips those counts. X's daily cap is still
-    // asked, and its posts with links only when the new words add a link the stored post lacked: a post kept as it
-    // was, with the link it had, is not counted against itself. X's claim counts the post again at its time.
-    const addsLink = !keeps || (xLinks(text).length > 0 && xLinks(textBefore ?? text).length === 0);
+    // asked, and its posts with links only when the change makes it one (a link, or an image: `xCountsAsLinkPost`)
+    // and the stored post was not: a post kept as it was is not counted against itself. X's claim counts it again at
+    // its time.
+    const addsLink = !keeps || (xCountsAsLinkPost(text, imageCount) && !xCountsAsLinkPost(textBefore ?? text, imageCountBefore ?? imageCount));
     // A plan with no X: a new X post, or new words that add a link, need a plan; never "posts with links used".
     if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0 && addsLink) return { kind: 'left_out', problem: 'needs_plan', until: null };
     if (plan && place.network !== 'x' && !keeps) {
@@ -90,6 +95,7 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
       account: asNetworkAccount(place),
       connectedAt: place.connectedAt,
       text,
+      imageCount,
       publishAt,
       now: networks.base.now(),
       month: (at) => planMonth(months, at),
@@ -97,7 +103,7 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
       // `posts_social_account_publish_at_idx`: one account's posts by time.
       postsSince: (since) =>
         tx
-          .select({ text: posts.text, publishAt: posts.publishAt })
+          .select({ text: posts.text, publishAt: posts.publishAt, imageCount: postImageCount })
           .from(posts)
           .where(and(eq(posts.socialAccountId, place.id), isNotNull(posts.socialAccountId), notInArray(posts.status, ['canceled', 'failed']), gte(posts.publishAt, since), ne(posts.draftId, draftId)))
           .orderBy(asc(posts.publishAt))
@@ -179,10 +185,13 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
-    const fix = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
-    if (check.planCount) return month ? { reason: `Your plan does not cover more ${name} posts with links ${month.span}.`, more: `${fix}, or schedule it for ${month.again} or later.` } : { reason: `Your plan does not cover more ${name} posts with links in this post's month.`, more: `${fix}, or choose a later time.` };
-    if (!month) return { reason: `You used all your ${name} posts with links for this post's month.`, more: `${fix}, or choose a later time.` };
-    return { reason: `You have no ${name} posts with links left ${month.span}.`, more: `${fix}, or schedule it for ${month.again} or later.` };
+    // A post with images counts as one with a link: the fix names the images (and the link too, when it has one).
+    const words = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
+    const fix = check.images === 'alone' ? `Post it on ${name} without images` : check.images === 'and_link' ? `Remove the link and post it on ${name} without images` : words;
+    const why = check.images ? ' A post with images counts as one with a link.' : '';
+    if (check.planCount) return month ? { reason: `Your plan does not cover more ${name} posts with links ${month.span}.${why}`, more: `${fix}, or schedule it for ${month.again} or later.` } : { reason: `Your plan does not cover more ${name} posts with links in this post's month.${why}`, more: `${fix}, or choose a later time.` };
+    if (!month) return { reason: `You used all your ${name} posts with links for this post's month.${why}`, more: `${fix}, or choose a later time.` };
+    return { reason: `You have no ${name} posts with links left ${month.span}.${why}`, more: `${fix}, or schedule it for ${month.again} or later.` };
   }
   // A new account's smaller count is said with its reason, so the person knows it grows after the first week.
   const young = check.firstWeekPerDay ? ` In its first week on Builtiz, this account posts at most ${check.firstWeekPerDay} times a day on ${name}.` : '';
@@ -201,24 +210,32 @@ export async function overCount(
   postIds: readonly string[],
   /** The change adds nothing to the plan's counts (`CheckPlace`'s `keeps`): new words at the same time. */
   keeps = false,
-  /** With `keeps` and new words: each post's words before the change, by its id. */
-  textBefore?: ReadonlyMap<string, string>,
+  /** With `keeps` and new words or images: each post's words and image count before the change, by its id (`postsBefore`). */
+  before?: ReadonlyMap<string, { text: string; imageCount: number }>,
   /** A new time: each post's time before the change, by its id (`CheckPlace`'s `publishAtBefore`). */
   publishAtBefore?: ReadonlyMap<string, Date>,
 ): Promise<Refusal | undefined> {
   if (!check) return undefined;
   for (const id of postIds) {
     const [row] = await tx
-      .select({ place: socialAccounts, text: posts.text, publishAt: posts.publishAt, draftId: posts.draftId, timeZone: accounts.timeZone })
+      .select({ place: socialAccounts, text: posts.text, imageCount: postImageCount, publishAt: posts.publishAt, draftId: posts.draftId, timeZone: accounts.timeZone })
       .from(posts)
       .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .innerJoin(accounts, eq(accounts.id, posts.accountId))
       .where(eq(posts.id, id));
     if (!row) continue;
-    const before = textBefore?.get(id);
+    const earlier = before?.get(id);
     const was = publishAtBefore?.get(id);
-    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true, postId: id, keeps, ...(before !== undefined ? { textBefore: before } : {}), ...(was ? { publishAtBefore: was } : {}) });
+    const answer = await check(tx, { place: row.place, text: row.text, imageCount: row.imageCount, publishAt: row.publishAt, draftId: row.draftId, lock: true, postId: id, keeps, ...(earlier ? { textBefore: earlier.text, imageCountBefore: earlier.imageCount } : {}), ...(was ? { publishAtBefore: was } : {}) });
     if (answer.kind === 'left_out') return leftOutReason(row.place.network, answer, false, false, { timeZone: row.timeZone });
   }
   return undefined;
 }
+
+/** Waiting posts' words and image count as they stand, by id: read before a change to them, for `overCount`'s `before`. */
+export async function postsBefore(tx: TxDatabase, ids: readonly string[]): Promise<Map<string, { text: string; imageCount: number }>> {
+  if (ids.length === 0) return new Map();
+  const rows = await tx.select({ id: posts.id, text: posts.text, imageCount: postImageCount }).from(posts).where(inArray(posts.id, [...ids]));
+  return new Map(rows.map((row) => [row.id, { text: row.text, imageCount: row.imageCount }]));
+}
+

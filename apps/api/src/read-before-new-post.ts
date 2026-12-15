@@ -1,6 +1,7 @@
 import { RULES } from '@builtiz/connectors/rules';
 import type { PostNetwork } from '@builtiz/contracts';
 import { posts, publishAttempts, type Database } from '@builtiz/db';
+import { postImageCount } from './billing/plans.js';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { settleAfterChange } from './billing/billing-job.js';
@@ -45,7 +46,7 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
   return async (db, accountId, which) => {
     const settle = () => (queue ? settleAfterChange({ db, queue, billing: networks.billing }, accountId) : Promise.resolve([]));
     const failed = await db
-      .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId, draftId: posts.draftId, createdAt: posts.createdAt })
+      .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId, draftId: posts.draftId, createdAt: posts.createdAt, imageCount: postImageCount })
       .from(posts)
       .where(and(eq(posts.accountId, accountId), 'postId' in which ? eq(posts.id, which.postId) : eq(posts.draftId, which.draftId), eq(posts.status, 'failed'), eq(posts.problem, 'not_found_after_check'), isNotNull(posts.socialAccountId)));
     const absent: string[] = [];
@@ -54,6 +55,8 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
     for (const post of failed) {
       const rules = post.network ? RULES[post.network as PostNetwork] : undefined;
       if (!rules?.readAgainBeforeNewPost) continue;
+      // X reads again only a post that went with images: words alone are listed at once.
+      if (rules.readAgainBeforeNewPost === 'with_images' && post.imageCount === 0) continue;
       // Only a place this press names: another account's failed post is not replaced by it.
       if ('draftId' in which && Array.isArray(which.socialAccountIds) && !which.socialAccountIds.includes(post.socialAccountId!)) continue;
       let timer: NodeJS.Timeout | undefined;

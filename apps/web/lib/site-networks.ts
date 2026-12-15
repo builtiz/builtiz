@@ -136,7 +136,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
-      'It does not post images or videos.',
+      'Images are not open on builtiz.com yet, and it does not post videos.',
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
     ],
@@ -234,7 +234,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
-      'Builtiz posts text. It does not post images or videos.',
+      'Builtiz posts text. Images are not open on builtiz.com yet, and it does not post videos.',
       'It posts one post at a time, never a thread of replies.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'It never replies to anyone, and never sends direct messages.',

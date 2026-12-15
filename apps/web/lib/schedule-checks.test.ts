@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { checkKey, leftOutByPlan, leftOutSentence, placesToCheck, spendWords, usesWords } from './schedule-checks';
 
 describe('the check before Schedule', () => {
-  it('asks only about connected accounts on a network that counts, with the words each would post', () => {
+  it('asks only about connected accounts on a network that counts, with the words and the images each would post', () => {
     const chosen = [
       { id: 'x1', network: 'x' as const, state: 'connected' },
       { id: 'b1', network: 'bluesky' as const, state: 'connected' },
       { id: 'm1', network: 'mastodon' as const, state: 'needs_reconnecting' },
     ];
-    expect(placesToCheck(chosen, ['x', 'mastodon'], (network) => `words for ${network}`)).toEqual([{ socialAccountId: 'x1', text: 'words for x' }]);
+    expect(placesToCheck(chosen, ['x', 'mastodon'], (network) => `words for ${network}`)).toEqual([{ socialAccountId: 'x1', text: 'words for x', imageCount: 0 }]);
+    expect(placesToCheck(chosen, ['x'], () => 'a photo', () => 2)).toEqual([{ socialAccountId: 'x1', text: 'a photo', imageCount: 2 }]);
+    // Another number of images asks again: it is part of what the answer is about.
+    expect(checkKey('d', [{ socialAccountId: 'x1', text: 'a', imageCount: 1 }], 0)).not.toBe(checkKey('d', [{ socialAccountId: 'x1', text: 'a', imageCount: 0 }], 0));
     expect(placesToCheck(chosen, [], () => '')).toEqual([]);
   });
 
@@ -19,6 +22,12 @@ describe('the check before Schedule', () => {
     expect(leftOutSentence('x', { problem: 'allowance_used', until: '2026-12-01T00:00:00.000Z', planCount: true }, '@maya', false, { zone: 'America/Los_Angeles', now: Date.parse('2026-11-20T12:00:00.000Z') })).toBe('Your plan does not cover more X posts with links until Mon, Nov 30, 4:00 PM, so this will not post on X. Remove the link, or choose a later time.');
     expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. Remove the link, or choose a later time.");
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya')).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
+    // Counted for its images alone (X counts a post with images as one with a link): why, and posting without them.
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null, images: 'alone' }, '@maya', false, undefined, true)).toBe("@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one with a link. Post it on X without images, or choose a later time.");
+    // A link and images: removing the link alone would not be enough, so both are named.
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null, images: 'and_link' }, '@maya')).toBe("@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one with a link. Remove the link and post it on X without images, or choose a later time.");
+    expect(usesWords('x', { kind: 'link_posts', used: 4, of: 25, images: true })).toBe('This is post 4 of your 25 X posts with links. A post with images counts as one with a link.');
+    expect(spendWords('x', { uses: { kind: 'link_posts', used: 4, of: 25, images: true }, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts, 4 of your 25 with links. A post with images counts as one with a link.');
     expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links.');
     // With the month's end and the zone: the person's own month, by its last moment.
     expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 }, '2026-12-14T17:30:00.000Z', { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') })).toBe('This is post 1 of your 25 X posts with links. The count starts again Mon, Dec 14, 9:30 AM.');

@@ -1,10 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AttachedMedia, MediaChoices } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
 import { fixesFor, fixWords, leftOutOf, railNetworks } from './network-rail';
 import { chipStates } from './post-targets';
 import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
+
+// Every live network takes images now; Threads stands in for one that does not, here only, so that rule keeps its tests.
+const threads = RULES.threads as { images?: unknown };
+const threadsImages = threads.images;
+beforeAll(() => {
+  threads.images = undefined;
+});
+afterAll(() => {
+  threads.images = threadsImages;
+});
 
 const image = (id: string, over: Partial<AttachedMedia> = {}): AttachedMedia => ({ id, kind: 'image', url: `/api/media/${id}/file`, description: '', contentType: 'image/jpeg', width: 40, height: 30, bytes: 1000, ...over });
 const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
@@ -35,7 +45,7 @@ describe('which images a network posts', () => {
 
 describe('what the screen says about a network and its images', () => {
   it('a network that takes fewer posts the first ones, said once, until it has a choice of its own', () => {
-    expect(postsFirst(['bluesky', 'x'], { media: six })).toEqual([{ network: 'bluesky', count: 4, words: 'Bluesky posts the first 4 images' }]);
+    expect(postsFirst(['bluesky', 'threads'], { media: six })).toEqual([{ network: 'bluesky', count: 4, words: 'Bluesky posts the first 4 images' }]);
     expect(postsFirst(['bluesky'], { media: six.slice(0, 4) })).toEqual([]);
     expect(postsFirst(['bluesky'], { media: six, mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['a'] } } })).toEqual([]);
   });
@@ -43,16 +53,16 @@ describe('what the screen says about a network and its images', () => {
   it('a network gets a tab when it takes fewer than the draft holds, or has a choice of its own', () => {
     expect(needsImageTab('bluesky', { media: six })).toBe(true);
     expect(needsImageTab('bluesky', { media: six.slice(0, 4) })).toBe(false);
-    expect(needsImageTab('x', { media: six })).toBe(false);
-    expect(needsImageTab('x', { media: six, mediaChoices: { x: { mode: 'none' } } })).toBe(true);
+    expect(needsImageTab('threads', { media: six })).toBe(false);
+    expect(needsImageTab('threads', { media: six, mediaChoices: { threads: { mode: 'none' } } })).toBe(true);
     expect(needsImageTab('bluesky', { media: [] })).toBe(false);
   });
 
   it('a description counts against the shortest limit among the networks that get that image', () => {
     const max = RULES.bluesky.images!.descriptionMax!;
-    expect(descriptionLimit(['bluesky', 'x'], { media: six }, 'a')).toBe(max);
+    expect(descriptionLimit(['bluesky', 'threads'], { media: six }, 'a')).toBe(max);
     // The fifth image does not go to Bluesky, so its limit does not apply.
-    expect(descriptionLimit(['bluesky', 'x'], { media: six }, 'e')).toBeNull();
+    expect(descriptionLimit(['bluesky', 'threads'], { media: six }, 'e')).toBeNull();
     expect(descriptionCount('A chart', max)).toEqual({ words: `7 of ${max.toLocaleString('en-US')}`, over: false });
     expect(descriptionCount('d'.repeat(max + 1), max).over).toBe(true);
     expect(descriptionCount('A chart', null)).toEqual({ words: '7', over: false });
@@ -71,15 +81,15 @@ describe('what the screen says about a network and its images', () => {
 
 describe('Schedule leaves out a network whose images cannot go, and posts the others', () => {
   it('a network that posts no images yet is left out with its reason, and Bluesky still goes', () => {
-    const plan = whatFits([account('bluesky'), account('x')], draft([image('a')]));
+    const plan = whatFits([account('bluesky'), account('threads')], draft([image('a')]));
     expect(plan.targets.map((one) => one.network)).toEqual(['bluesky']);
-    expect(plan.left).toEqual([{ account: account('x'), reason: "Builtiz can't post images on X yet.", image: { kind: 'not_taken' } }]);
-    expect(mainButton({ chosen: [account('bluesky'), account('x')], connected: 2, draft: draft([image('a')]), now: false }).label).toBe('Schedule on Bluesky');
+    expect(plan.left).toEqual([{ account: account('threads'), reason: "Builtiz can't post images on Threads yet.", image: { kind: 'not_taken' } }]);
+    expect(mainButton({ chosen: [account('bluesky'), account('threads')], connected: 2, draft: draft([image('a')]), now: false }).label).toBe('Schedule on Bluesky');
   });
 
-  it('"Post on X without images" sends the words alone there', () => {
-    const plan = whatFits([account('bluesky'), account('x')], draft([image('a')], withoutImages({}, 'x')));
-    expect(plan.targets.map((one) => one.network)).toEqual(['bluesky', 'x']);
+  it('"Post on Threads without images" sends the words alone there', () => {
+    const plan = whatFits([account('bluesky'), account('threads')], draft([image('a')], withoutImages({}, 'threads')));
+    expect(plan.targets.map((one) => one.network)).toEqual(['bluesky', 'threads']);
     expect(plan.left).toEqual([]);
   });
 
@@ -104,9 +114,9 @@ describe('Schedule leaves out a network whose images cannot go, and posts the ot
     const wordless = draft([image('a')], {}, '');
     expect(whatFits([account('bluesky')], wordless).targets).toHaveLength(1);
     expect(mainButton({ chosen: [account('bluesky')], connected: 1, draft: wordless, now: false })).toMatchObject({ label: 'Schedule on Bluesky', disabled: false });
-    // On X the images do not go: its reason is the images, and without them there is nothing to post.
-    expect(whatFits([account('x')], wordless).left[0]!.reason).toBe("Builtiz can't post images on X yet.");
-    expect(whatFits([account('x')], draft([image('a')], withoutImages({}, 'x'), '')).left[0]!.reason).toBe('Write something first.');
+    // On Threads the images do not go: its reason is the images, and without them there is nothing to post.
+    expect(whatFits([account('threads')], wordless).left[0]!.reason).toBe("Builtiz can't post images on Threads yet.");
+    expect(whatFits([account('threads')], draft([image('a')], withoutImages({}, 'threads'), '')).left[0]!.reason).toBe('Write something first.');
   });
 
   it('words over the limit are said before the images: one reason at a time', () => {
@@ -122,28 +132,28 @@ describe('Schedule leaves out a network whose images cannot go, and posts the ot
 
 describe('the rail: a network left out for its images, and its fix', () => {
   const rail = (media: AttachedMedia[], mediaChoices: MediaChoices = {}) => {
-    const accounts = [account('bluesky'), account('x')].map((one) => ({ ...one, avatarUrl: null, status: 'connected' as const }));
-    return railNetworks(chipStates(accounts as never, ['bluesky', 'x'], []) as never, draft(media, mediaChoices), []);
+    const accounts = [account('bluesky'), account('threads')].map((one) => ({ ...one, avatarUrl: null, status: 'connected' as const }));
+    return railNetworks(chipStates(accounts as never, ['bluesky', 'threads'], []) as never, draft(media, mediaChoices), []);
   };
 
-  it('says why under the mark and offers "Post on X without images"', () => {
+  it('says why under the mark and offers "Post on Threads without images"', () => {
     const left = leftOutOf(rail([image('a')]));
-    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['x', 'Images', "Builtiz can't post images on X yet."]]);
-    expect(fixesFor(left[0]!, 2).map((fix) => fixWords(fix, 'x'))).toEqual(['Post on X without images']);
+    expect(left.map((one) => [one.network, one.tag, one.problem?.sentence])).toEqual([['threads', 'Images', "Builtiz can't post images on Threads yet."]]);
+    expect(fixesFor(left[0]!, 2).map((fix) => fixWords(fix, 'threads'))).toEqual(['Post on Threads without images']);
   });
 
   it('is not left out once it posts the words alone', () => {
-    expect(leftOutOf(rail([image('a')], { x: { mode: 'none' } }))).toEqual([]);
+    expect(leftOutOf(rail([image('a')], { threads: { mode: 'none' } }))).toEqual([]);
   });
 });
 
 describe('the strip as plain rules', () => {
   it('a network that needs something about its images gets a tab, in the networks\' order', async () => {
     const { tabsWithImages } = await import('./draft-images');
-    expect(tabsWithImages(['shared'], ['x', 'bluesky'], { media: six })).toEqual(['shared', 'bluesky']);
-    expect(tabsWithImages(['shared', 'x'], ['bluesky', 'x'], { media: six })).toEqual(['shared', 'bluesky', 'x']);
+    expect(tabsWithImages(['shared'], ['threads', 'bluesky'], { media: six })).toEqual(['shared', 'bluesky']);
+    expect(tabsWithImages(['shared', 'threads'], ['bluesky', 'threads'], { media: six })).toEqual(['shared', 'bluesky', 'threads']);
     expect(tabsWithImages(['shared'], ['bluesky'], { media: six.slice(0, 4) })).toEqual(['shared']);
-    expect(tabsWithImages(['shared'], ['x'], { media: six, mediaChoices: { x: { mode: 'none' } } })).toEqual(['shared', 'x']);
+    expect(tabsWithImages(['shared'], ['threads'], { media: six, mediaChoices: { threads: { mode: 'none' } } })).toEqual(['shared', 'threads']);
   });
 
   it('a post differs once its images, their order or a description are not what its network takes now', async () => {

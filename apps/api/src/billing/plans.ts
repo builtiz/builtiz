@@ -1,6 +1,6 @@
 import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
-import { xLinks } from '@builtiz/connectors';
-import { accounts, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
+import { xCountsAsLinkPost } from '@builtiz/connectors';
+import { accounts, postMedia, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
 import { nothingCanStillPost } from '../late-success.js';
 
@@ -277,6 +277,13 @@ const notThis = (except: { draftId: string; socialAccountId: string; postId?: st
   and(or(ne(posts.draftId, except.draftId), ne(posts.socialAccountId, except.socialAccountId)), except.postId ? ne(posts.id, except.postId) : undefined);
 
 /**
+ * How many images a post goes with (its `post_media` rows), read beside it: X counts a post with images among its posts
+ * with links (`xCountsAsLinkPost`), so every count of X's posts reads it. Walks `post_media`'s key, which starts with
+ * the post.
+ */
+export const postImageCount = sql<number>`(select count(*)::int from ${postMedia} where ${postMedia.postId} = ${posts.id})`.mapWith(Number);
+
+/**
  * The plan's posts on X (`onX`) or on the other networks, of every social account of the person, from `since` to
  * `until` (one plan month, `planMonth`), the post being checked left out. Walks `posts_account_publish_at_idx`.
  */
@@ -287,9 +294,9 @@ export async function planPostsSince(
   since: Date,
   except: { draftId: string; socialAccountId: string; postId?: string },
   until: Date,
-): Promise<Array<{ text: string; publishAt: Date }>> {
+): Promise<Array<{ text: string; publishAt: Date; imageCount: number }>> {
   return tx
-    .select({ text: posts.text, publishAt: posts.publishAt })
+    .select({ text: posts.text, publishAt: posts.publishAt, imageCount: postImageCount })
     .from(posts)
     .where(
       and(
@@ -369,7 +376,7 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
     }
     if (plan.limits.xPostsPerMonth === 0) return 'needs_plan';
     const went = await tx
-      .select({ text: posts.text })
+      .select({ text: posts.text, imageCount: postImageCount })
       .from(posts)
       .where(
         and(
@@ -382,7 +389,9 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
         ),
       );
     if (went.length >= plan.limits.xPostsPerMonth) return 'needs_plan';
-    if (xLinks(post.text).length > 0 && went.filter((one) => xLinks(one.text).length > 0).length >= plan.limits.xLinkPostsPerMonth) return 'needs_plan';
+    // X counts a post with images among the posts with links (`xCountsAsLinkPost`): the post's own images, as stored.
+    const [own] = await tx.select({ imageCount: postImageCount }).from(posts).where(eq(posts.id, post.id));
+    if (xCountsAsLinkPost(post.text, own?.imageCount ?? 0) && went.filter((one) => xCountsAsLinkPost(one.text, one.imageCount)).length >= plan.limits.xLinkPostsPerMonth) return 'needs_plan';
     return undefined;
   };
 }

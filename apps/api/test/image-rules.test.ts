@@ -1,5 +1,17 @@
 import { IMAGE_DESCRIPTION_MAX, DRAFT_IMAGES_MAX, imageProblems, imagesByChoice, imagesFor, NETWORKS, RULES, type RuledImage } from '@builtiz/connectors/rules';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+// Every network that takes words alone takes images now; X stands in for one that does not, in this file only, so that
+// rule keeps its tests (YouTube takes no images, but needs a video first).
+const xRules = RULES.x as { images?: unknown };
+const xImages = xRules.images;
+beforeAll(() => {
+  xRules.images = undefined;
+});
+afterAll(() => {
+  xRules.images = xImages;
+});
+const without = 'x' as const;
 
 const image = (id: string, over: Partial<RuledImage> = {}): RuledImage => ({ id, contentType: 'image/jpeg', description: '', ...over });
 const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => image(id));
@@ -21,8 +33,7 @@ describe('imagesFor: which of a draft\'s images a network gets', () => {
   });
 
   it('gives a network that takes no images yet none', () => {
-    const without = NETWORKS.find((network) => !RULES[network].images);
-    if (without) expect(imagesFor(without, six)).toEqual([]);
+    expect(imagesFor(without, six)).toEqual([]);
   });
 });
 
@@ -35,7 +46,6 @@ describe('imagesByChoice: a network\'s choice among a draft\'s images', () => {
   });
 
   it('gives a network that posts no images yet all of them, so the check can say so, and none once the person chose none', () => {
-    const without = NETWORKS.find((network) => !RULES[network].images)!;
     expect(imagesByChoice(without, six)).toHaveLength(6);
     expect(imageProblems(without, imagesByChoice(without, six), 'Words.')).toEqual([{ kind: 'not_taken' }]);
     expect(imagesByChoice(without, six, { mode: 'none' })).toEqual([]);
@@ -49,8 +59,7 @@ describe('imageProblems: what stops a network taking a post\'s images', () => {
   });
 
   it('says a network does not take images yet, and nothing else about it', () => {
-    const without = NETWORKS.find((network) => !RULES[network].images);
-    if (without) expect(imageProblems(without, [image('a', { description: 'x'.repeat(9999) })], 'Hello')).toEqual([{ kind: 'not_taken' }]);
+    expect(imageProblems(without, [image('a', { description: 'x'.repeat(9999) })], 'Hello')).toEqual([{ kind: 'not_taken' }]);
   });
 
   it('counts images over the most', () => {

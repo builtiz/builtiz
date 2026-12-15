@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { classifyXCreate, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, X_DEFAULTS, X_FIRST_WEEK, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { classifyXCreate, classifyXUpload, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, X_DEFAULTS, X_FIRST_WEEK, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
 import { startXStandIn } from '../src/testing/index.js';
 
 /**
@@ -191,6 +191,27 @@ describe("what each of X's answers to a create means", () => {
 
   it("never shows X's own words: they go in `detail` only", () => {
     expect(sent(400, { title: 'Invalid Request', detail: 'One or more parameters to your request was invalid.' })).toMatchObject({ detail: 'answered 400 Invalid Request One or more parameters to your request was invalid.' });
+  });
+});
+
+describe("what each of X's answers to an image's upload or alt text means: nothing was posted", () => {
+  const up = (status: number, json: unknown = {}, headers: Record<string, string> = {}) => classifyXUpload(answer(status, json, headers), now, 2);
+  it('names the image, renews a pass that ended, waits on a limit, and refuses a file X will not take', () => {
+    expect(up(401)).toMatchObject({ kind: 'auth', expired: true, problem: 'needs_reconnecting' });
+    expect(up(429, {}, { 'x-rate-limit-reset': String(now.getTime() / 1000 + 60) })).toMatchObject({ kind: 'limited', retryAt: new Date(now.getTime() + 61_000) });
+    for (const status of [400, 413, 415, 422]) expect(up(status, { detail: 'too big' })).toMatchObject({ kind: 'rejected', problem: 'refused', detail: `image 2: answered ${status} too big` });
+    expect(up(503)).toMatchObject({ kind: 'not_sent' });
+  });
+
+  it("Builtiz's app out of credit, capped or without access is Builtiz's, never each person's sign-in", () => {
+    expect(up(402)).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(429, { title: 'UsageCapExceeded', type: 'https://api.twitter.com/2/problems/usage-capped' })).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(403, { type: 'https://api.twitter.com/2/problems/client-forbidden' })).toMatchObject({ kind: 'held_by_builtiz' });
+    expect(up(403, { detail: 'This account is suspended.' })).toMatchObject({ kind: 'auth', expired: false, problem: 'account_cannot_post' });
+    // X's anti-spam pause, as at the create: a wait.
+    expect(up(403, { detail: 'You are not permitted to perform this action.' })).toMatchObject({ kind: 'limited' });
+    // Any other 403 is refused as it is: it never asks every person to reconnect.
+    expect(up(403, { detail: 'Forbidden' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
 });
 
@@ -466,6 +487,24 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
     // A minute later is December's first.
     expect(await check('again https://builtiz.com', new Date('2026-12-01T00:00:00Z'), used)).toMatchObject({ kind: 'fits', uses: { used: 1 } });
     expect(await check('no link', new Date('2026-11-30T23:59:00Z'), used.slice(0, 0))).toEqual({ kind: 'fits' });
+  });
+
+  it('a post with images counts as a post with a link, until X\'s price for one is read: in the count and as the post checked', async () => {
+    const asked = (text: string, imageCount: number, posts: Array<{ text: string; publishAt: Date; imageCount?: number }>) =>
+      xScheduleCheck(limits, { account, connectedAt: new Date('2026-01-01T00:00:00Z'), text, imageCount, publishAt: now, now, month: utcMonth, postsSince: async (since) => posts.filter((post) => post.publishAt >= since) });
+    const pictured = many(3, 'a photo', new Date('2026-11-02T10:00:00Z')).map((post) => ({ ...post, imageCount: 2 }));
+    // Three earlier posts with images and no link are three of the 25.
+    expect(await asked('see builtiz.com', 0, pictured)).toMatchObject({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    expect(await asked('a photo', 1, pictured)).toMatchObject({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+    // Words alone, beside them, use nothing.
+    expect(await asked('plain words', 0, pictured)).toEqual({ kind: 'fits' });
+    const used = many(25, 'a photo', new Date('2026-11-01T00:00:00Z')).map((post) => ({ ...post, imageCount: 1 }));
+    // Left out for its images alone: said, so the fix offered is posting it without them.
+    expect(await asked('a photo', 1, used)).toMatchObject({ kind: 'left_out', problem: 'allowance_used', images: 'alone' });
+    // A link beside the images: both must go, so the answer says so.
+    expect(await asked('a photo and builtiz.com', 1, used)).toMatchObject({ kind: 'left_out', images: 'and_link' });
+    expect(await asked('builtiz.com', 0, used)).not.toHaveProperty('images');
+    expect(await asked('words alone', 0, used)).toEqual({ kind: 'fits' });
   });
 
   it('the 26th post of a day is left out until the next day; just before midnight UTC is still that day', async () => {
