@@ -8,6 +8,18 @@ import { E2E } from '../ports.mjs';
  * apps/api/test/name-suggestions.test.ts. Nothing here is scheduled or posted.
  */
 
+/**
+ * A new post on every connected account. A new draft with no set kept in the browser starts on none (Register
+ * 15 Dec), so the accounts are picked the way a person picks them: one press on All.
+ */
+async function newPostOnAll(page: Page): Promise<void> {
+  await page.goto('/drafts/new');
+  const nowhere = page.getByText('Nowhere yet', { exact: true }).locator('visible=true');
+  await expect(nowhere).toBeVisible();
+  await page.locator('[data-rail-all]').locator('visible=true').click();
+  await expect(nowhere).toHaveCount(0);
+}
+
 function runDatabase(): string {
   const database = process.env.E2E_DATABASE_URL ?? '';
   if (!database.endsWith(`/${E2E.database}`)) throw new Error(`This test seeds only ${E2E.database}; E2E_DATABASE_URL names another database.`);
@@ -45,7 +57,7 @@ test.describe('names, tags, bold and italic in the words', () => {
       expect(body.socialAccountIds).toEqual([SKY]);
       await route.fulfill({ json: { groups: [{ socialAccountId: SKY, network: 'bluesky', people: [{ name: 'Jo Lindqvist', handle: 'jo.bsky.social' }] }] } });
     });
-    await page.goto('/drafts/new');
+    await newPostOnAll(page);
     await words(page).click();
     await page.keyboard.type('Thanks @jo');
     const jo = people(page).getByRole('option', { name: 'Jo Lindqvist, @jo.bsky.social' });
@@ -76,7 +88,7 @@ test.describe('names, tags, bold and italic in the words', () => {
 
   test('a network ticked off and on with the keyboard keeps the keyboard on its box, and the words as typed (14 Dec)', async ({ page }) => {
     await page.route('**/api/name-suggestions', (route) => route.fulfill({ json: { groups: [] } }));
-    await page.goto('/drafts/new');
+    await newPostOnAll(page);
     await words(page).click();
     await page.keyboard.type('Thanks @jo.bsky.social for this');
     const sky = page.getByRole('group', { name: 'Networks' }).getByRole('checkbox', { name: /^Bluesky/ });
@@ -92,7 +104,7 @@ test.describe('names, tags, bold and italic in the words', () => {
 
   test('when the search fails, no list shows and the keys stay the words\'', async ({ page }) => {
     await page.route('**/api/name-suggestions', (route) => route.fulfill({ status: 503, json: { message: "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute." } }));
-    await page.goto('/drafts/new');
+    await newPostOnAll(page);
     await words(page).click();
     await page.keyboard.type('Hi @jo');
     await page.waitForResponse('**/api/name-suggestions');
@@ -117,7 +129,7 @@ test.describe('names, tags, bold and italic in the words', () => {
   });
 
   test('Bold and Italic show only where the words go to Telegram, mark the words, and step out at the end of bold words', async ({ page }) => {
-    await page.goto('/drafts/new');
+    await newPostOnAll(page);
     const tools = page.getByRole('toolbar', { name: 'Add to the words' });
     // Shared words going to Bluesky too: no Bold, no Italic.
     await expect(tools.getByRole('button', { name: 'Emoji' })).toBeVisible();

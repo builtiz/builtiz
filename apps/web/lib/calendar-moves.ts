@@ -127,29 +127,37 @@ export interface DroppedDraft {
   connected: number;
 }
 
+/** The API's words for TikTok scheduled anywhere but the post itself (apps/api/src/posts.ts, TIKTOK_ELSEWHERE). */
+export const TIKTOK_ONLY_FROM_POST = "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.";
+const TIKTOK_OPEN_POST = 'Open the post in Builtiz and schedule it there.';
+
 /** Where a dropped draft goes, worked out from the draft and the social accounts read with it. */
 export type ChosenFor = (draft: Draft) => { chosen: TargetAccount[]; connected: number };
 
 /**
  * Reads the dropped draft, after sending what was typed in it on this tab. Answers why it cannot be scheduled (no
  * account chosen, no words, every chosen network over its limit) as a sentence, or the draft. A draft whose words fit
- * some of its networks is offered: the dialog names where it goes and what is left out.
+ * some of its networks is offered: the dialog names where it goes and what is left out. `opens`: the refusal is fixed
+ * in the draft itself (its accounts, its words, its choices), so the dialog offers the draft to open beside its sentence.
  */
-export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, chosenFor: ChosenFor = () => ({ chosen: [], connected: 0 })): Promise<Result<DroppedDraft>> {
+export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, chosenFor: ChosenFor = () => ({ chosen: [], connected: 0 })): Promise<Result<DroppedDraft> | { ok: false; message: string; opens: true }> {
   try {
     await flush(id);
     const draft = await read(id);
     if (draft.posts.some((post) => post.state !== 'failed' && post.state !== 'on_hold')) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
     const { chosen, connected } = chosenFor(draft);
-    const plan = mainButton({ chosen, connected, draft, now: false, posts: draft.posts });
+    // TikTok's declaration is shown only on the post itself, so the API refuses TikTok from here: said before the dialog.
+    const others = chosen.filter((account) => account.network !== 'tiktok');
+    if (chosen.length > 0 && others.length === 0) return { ok: false, message: `${TIKTOK_ONLY_FROM_POST} ${NOTHING_SCHEDULED} ${TIKTOK_OPEN_POST}`, opens: true };
+    const plan = mainButton({ chosen: others, connected, draft, now: false, posts: draft.posts });
     if (plan.disabled) {
-      if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
-      const first = chosen[0]!;
-      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? 'Write something first.'} ${NOTHING_SCHEDULED}` };
+      if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED, opens: true };
+      const first = others[0]!;
+      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.description ?? 'Write something first.'} ${NOTHING_SCHEDULED}`, opens: true };
     }
     if (plan.testNetwork) {
       const words = refuseText(draft.text, 'test');
-      if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
+      if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}`, opens: true };
     }
     return { ok: true, value: { id: draft.id, title: draft.title, text: draft.text, versions: draft.versions, revision: draft.revision, chosen, connected } };
   } catch {
@@ -163,7 +171,11 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
  */
 export function droppedPlan(draft: DroppedDraft): { targets: TargetAccount[]; left: LeftOut[]; testNetwork: boolean; blocked: boolean } {
   if (draft.chosen.length === 0) return { targets: [], left: [], testNetwork: draft.connected === 0, blocked: draft.connected !== 0 };
-  const { targets, left } = whatFits(draft.chosen, draft);
+  const fit = whatFits(draft.chosen, draft);
+  // TikTok is scheduled only from the post itself (`readDroppedDraft`): left out here in the API's words, never sent.
+  const tiktok = (account: TargetAccount) => account.network === 'tiktok';
+  const targets = fit.targets.filter((account) => !tiktok(account));
+  const left = [...fit.left.filter((row) => !tiktok(row.account)), ...draft.chosen.filter(tiktok).map((account) => ({ account, reason: TIKTOK_ONLY_FROM_POST }))];
   return { targets, left, testNetwork: false, blocked: targets.length === 0 };
 }
 

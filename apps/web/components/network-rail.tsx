@@ -470,6 +470,17 @@ function Mark({
   const on = painted ?? one.on > 0;
   const red = on && painted === undefined && !!one.problem;
   const hint = `${name} · ${one.state}`;
+  // While the pointer or the keyboard is on this mark, its hint follows its state: a press that turns it on no
+  // longer leaves "TikTok · Off" under the marks (seen on the first live TikTok post, 15 Dec).
+  // Pointer and keyboard are kept apart: the pointer leaving must not stop the hint of a mark the keyboard is on.
+  const hinting = useRef({ pointer: false, focus: false });
+  useEffect(() => {
+    if (hinting.current.pointer || hinting.current.focus) onHint(hint);
+  }, [hint, onHint]);
+  const showHint = (by: 'pointer' | 'focus', on_: boolean) => {
+    hinting.current[by] = on_;
+    onHint(on_ ? hint : null);
+  };
   // The networks' own marks are often blue (Bluesky, LinkedIn), so being chosen is said in ink and paper, not in
   // more blue: a chosen network is a white raised tile with its mark in full colour and an ink tick; one that is
   // not chosen sits flat, its mark grey. A drag shows the state it will take with a dashed edge.
@@ -484,7 +495,10 @@ function Mark({
       data-network={one.network}
       data-on={on || undefined}
       className={`group/mark relative min-w-0 rounded-[10px] transition-[background-color,box-shadow] duration-150 ${tile}`}
-      onPointerEnter={() => onHint(hint)}
+      onPointerEnter={() => showHint('pointer', true)}
+      onPointerLeave={() => {
+        hinting.current.pointer = false;
+      }}
     >
       <button
         type="button"
@@ -494,8 +508,8 @@ function Mark({
         data-mark
         data-network={one.network}
         data-network-mark
-        onFocus={() => onHint(hint)}
-        onBlur={() => onHint(null)}
+        onFocus={() => showHint('focus', true)}
+        onBlur={() => showHint('focus', false)}
         onClick={(event) => onPress(event.shiftKey)}
         className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
       >

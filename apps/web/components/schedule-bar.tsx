@@ -1,5 +1,6 @@
 'use client';
 
+import { TikTokConsent } from './tiktok-consent';
 import { CalendarDays, Check } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { Post, SocialNetwork } from '@builtiz/contracts';
@@ -132,7 +133,10 @@ export function ScheduleBar({
   checkedAt = null,
   chosenAccounts = NO_ACCOUNTS,
   fullOnX = false,
+  consent = null,
 }: {
+  /** TikTok goes with this press: its declaration sits right above the bar, before the buttons that agree to it. */
+  consent?: { branded: boolean } | null;
   /** Every chosen account is on X: a full month is then said as the plan's X posts. */
   fullOnX?: boolean;
   /** The chosen accounts' ids: a month full for them says nothing once they change. */
@@ -285,6 +289,11 @@ export function ScheduleBar({
       <span id={noteId} className="sr-only">
         {fields.note}
       </span>
+      {consent && !post ? (
+        <p className="px-4 pt-2.5 text-center text-xs text-ink-secondary @min-compose-split/compose:pl-8 @min-compose-split/compose:text-left" data-bar-consent>
+          <TikTokConsent branded={consent.branded} />
+        </p>
+      ) : null}
       <div className={ROW}>
         <div className="flex w-full gap-2 @min-compose-split/compose:w-auto">
           <DateField value={shown.date} today={today} zone={zone} disabled={waiting} describedBy={noteId} onPick={(date) => type({ ...shown, date })} fieldRef={dateRef} />
@@ -502,7 +511,7 @@ export function CheckDialog({
   tiktok = null,
 }: {
   /** TikTok going: who can see it, said in its row, and TikTok's declaration, said right above the button that agrees. */
-  tiktok?: { who: string; consent: string } | null;
+  tiktok?: { who: string; consent: string; branded: boolean } | null;
   open: boolean;
   plan: CheckPlan;
   at: number | 'now';
@@ -609,7 +618,7 @@ export function CheckDialog({
         ) : null}
         {tiktok && plan.goes.some((one) => one.network === 'tiktok') ? (
           <p id="check-consent" className="flex-none border-t px-5 pt-3 text-xs text-ink-secondary" data-check-consent>
-            {tiktok.consent}
+            <TikTokConsent branded={tiktok.branded} />
           </p>
         ) : null}
         <div className="flex flex-none flex-col-reverse gap-2 px-5 pt-4 pb-5 sm:flex-row sm:justify-end">

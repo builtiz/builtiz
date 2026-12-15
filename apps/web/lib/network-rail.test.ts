@@ -279,6 +279,13 @@ describe('the All button says what it turns on', () => {
     // A network whose only account is disconnected is not one All turns on.
     expect(allWords(rail([], 'hello', {}, [], [SKY, acc('li', 'linkedin', { state: 'disconnected' })]))).toBe('All accounts');
   });
+
+  it('counts a network whose account holds this post: All leaves it on, so the count does not drop once a post goes out', () => {
+    // Seen on the first live TikTok post (15 Dec): "All 8 networks" before posting, "All 7 networks" after.
+    const posted = [{ state: 'posted' as const, socialAccount: { id: 'li' } }];
+    expect(allWords(rail(['li'], 'hello', {}, posted, [SKY, LI]))).toBe('All 2 networks');
+    expect(allWords(rail(['li'], 'hello', {}, [{ state: 'scheduled', socialAccount: { id: 'li' } }], [SKY, LI]))).toBe('All 2 networks');
+  });
 });
 
 describe('a limit or a count of its own: one account left out, the network still posts', () => {
