@@ -3,12 +3,13 @@ import { reportToolCalled } from './analytics-events.js';
 import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, YOUTUBE_TITLE_MAX, YOUTUBE_VISIBILITIES, countText, linksOver, overLimit, readYoutubeDetails, textMaxOf, youtubeDetailsProblem, youtubeDetailsSentence, type YoutubeDetailsDraft } from '@builtiz/connectors/rules';
-import { ASSISTANT_TOOLS_THAT_READ, POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_TOOLS_THAT_READ, earlierUploadWords, POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { assistantActions, assistantSocialAccounts, draftNetworkDetails, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { countApprovals, WAITING_MAX } from './approvals.js';
+import { anyTikTok, localTime, offsetAt, TIKTOK_PERSON_ONLY, zoneOf, zoneSentence } from './assistant-time.js';
 import { REPEAT_MINUTES, requestHash, scheduleForAssistant, unscheduleForAssistant, type PostingDeps, type ToolAnswer } from './assistant-posting.js';
 import type { LiveAssistant } from './assistants.js';
 import { isStorableText, refuseDraftWords } from './draft-input.js';
@@ -191,7 +192,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'List social accounts',
       description:
-        'Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` says whether the person allowed this AI assistant to schedule or post there. You can choose any of them for a draft.',
+        "Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` says whether the person allowed this AI assistant to schedule or post there. You can choose any of them for a draft. It also gives the person's time zone (`timeZone`, null when they have not set one): send every time in it.",
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'List social accounts' },
     },
@@ -212,8 +213,11 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         needsReconnecting: row.status !== 'connected',
         mayPost: assistant.canPost && allowed.has(row.id),
       }));
-      const sentence = accounts.length === 0 ? 'No social account is connected to Builtiz yet. Nothing was changed.' : `${count(accounts.length, 'social account is', 'social accounts are')} connected to Builtiz. Nothing was changed.`;
-      return answer(sentence, { socialAccounts: accounts });
+      const listed = accounts.length === 0 ? 'No social account is connected to Builtiz yet. Nothing was changed.' : `${count(accounts.length, 'social account is', 'social accounts are')} connected to Builtiz. Nothing was changed.`;
+      const timeZone = await zoneOf(db, assistant.accountId);
+      const now = new Date();
+      const tiktok = rows.some((row) => row.network === 'tiktok') ? ' Only the person can schedule a TikTok post, in Builtiz.' : '';
+      return answer(`${listed} ${zoneSentence(timeZone, now)}${tiktok}`, { socialAccounts: accounts, timeZone, utcOffsetNow: timeZone ? offsetAt(timeZone, now) : null });
     }),
   );
 
@@ -246,7 +250,9 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const draft = await readDraft(db, assistant.accountId, id.toLowerCase());
       if (!draft) return refuse("Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.");
       const networks = await chosenNetworks(db, assistant.accountId, draft.socialAccountIds);
-      return answer(`Here is the draft. ${imagesLine(draft)}${youtubeLine(draft, networks)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id)) });
+      const timeZone = await zoneOf(db, assistant.accountId);
+      const tiktok = networks.includes('tiktok') ? `${TIKTOK_PERSON_ONLY} ` : '';
+      return answer(`Here is the draft. ${imagesLine(draft)}${youtubeLine(draft, networks)}${tiktok}${earlierLine(draft.posts)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id), timeZone), timeZone });
     }),
   );
 
@@ -258,7 +264,11 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       .optional()
       .describe('A network\'s own words, when they should differ from `text`, like `{ "x": "…" }`. In update_draft, `null` removes them.'),
     socialAccountIds: z.array(z.string().uuid()).max(50).optional().describe('The social accounts it should post to, from list_social_accounts.'),
-    publishAt: z.string().max(40).optional().describe('The time you propose, with its offset, like `2026-12-08T09:05:00-08:00`. The person can change it when approving.'),
+    publishAt: z
+      .string()
+      .max(40)
+      .optional()
+      .describe("The time you propose, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2026-12-08T09:05:00-08:00`. If they have none set, ask them. The person can change it when approving."),
     youtube: z
       .looseObject({
         videoTitle: z.string().optional().describe('The video\'s title on YouTube: at most 100 characters, without < or >.'),
@@ -309,9 +319,10 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const cursor = after ? decodePostCursor(after) : undefined;
       if (after && !cursor) return refuse("Builtiz couldn't read where the last page ended. Nothing was changed. Send `after` as the `next` value from the page before.");
       const page = await listPosts(db, assistant.accountId, view, cursor, search ?? '');
-      const posts = page.posts.map((post) => postData(post, `${appUrl}/drafts/${post.draftId}?view=${view}`));
+      const timeZone = await zoneOf(db, assistant.accountId);
+      const posts = page.posts.map((post) => postData(post, `${appUrl}/drafts/${post.draftId}?view=${view}`, timeZone));
       const what = view === 'scheduled' ? count(page.total, 'post is scheduled', 'posts are scheduled') : view === 'posted' ? count(page.total, 'post was posted', 'posts were posted') : count(page.total, 'post failed', 'posts failed');
-      return answer(`${what}. This page has ${posts.length}. Nothing was changed.`, { posts, total: page.total, next: page.next });
+      return answer(`${what}. This page has ${posts.length}. ${earlierLine(page.posts)}Nothing was changed.`, { posts, total: page.total, next: page.next, timeZone });
     }),
   );
 
@@ -326,7 +337,8 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     forAssistant('get_post', async (assistant, { id }: { id: string }) => {
       const post = await readPost(db, assistant.accountId, id.toLowerCase());
       if (!post) return refuse("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
-      return answer('Here is the post. Nothing was changed.', { post: postData(post, `${appUrl}/drafts/${post.draftId}`) });
+      const timeZone = await zoneOf(db, assistant.accountId);
+      return answer(`Here is the post. ${earlierLine([post])}Nothing was changed.`, { post: postData(post, `${appUrl}/drafts/${post.draftId}`, timeZone), timeZone });
     }),
   );
 
@@ -347,7 +359,10 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       title: 'Schedule a post',
       description:
         'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs the video and the made for kids answer, which only the person adds in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
-      inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
+      inputSchema: z.object({
+        ...postingArgs,
+        publishAt: z.string().max(40).describe("When it posts, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2026-12-08T09:05:00-08:00`. If they have none set, ask them."),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
     forAssistant('schedule_post', async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, false)) : refuse(ASK_FOR_MORE))),
@@ -533,8 +548,10 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
       }
       if (args.socialAccountIds && args.socialAccountIds.length > 0) draft = await chooseFor(tx, assistant, draft.id, args.socialAccountIds);
       // YouTube's choices on a draft that posts to no YouTube account: said now, so the assistant does not report a YouTube post.
-      const noChannel = youtube && Object.keys(youtube).length > 0 && !(await chosenNetworks(tx, assistant.accountId, draft.socialAccountIds)).includes('youtube') ? ` ${NO_YOUTUBE_ACCOUNT}` : '';
-      const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals${noChannel}`, {
+      const chosen = await chosenNetworks(tx, assistant.accountId, draft.socialAccountIds);
+      const noChannel = youtube && Object.keys(youtube).length > 0 && !chosen.includes('youtube') ? ` ${NO_YOUTUBE_ACCOUNT}` : '';
+      const tiktok = chosen.includes('tiktok') ? ` ${TIKTOK_PERSON_ONLY}` : '';
+      const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals${noChannel}${tiktok}`, {
         draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, proposedPublishAt: at?.toISOString() ?? null, link: `${appUrl}/drafts/${draft.id}` },
         approveLink: `${appUrl}/approvals`,
       });
@@ -578,9 +595,10 @@ async function updateDraftFor(db: Database, appUrl: string, assistant: LiveAssis
       let draft = saved.draft;
       if (args.socialAccountIds) draft = await chooseFor(tx, assistant, id, args.socialAccountIds);
       const waiting = draft.posts.some((post) => post.state === 'scheduled' || post.state === 'on_hold');
+      const tiktok = (await anyTikTok(tx, assistant.accountId, draft.socialAccountIds)) ? ` ${TIKTOK_PERSON_ONLY}` : '';
       const sentence = waiting
-        ? 'Saved the draft. Its scheduled post keeps its earlier words until the person presses Update post in Builtiz.'
-        : 'Saved the draft. Nothing was scheduled.';
+        ? `Saved the draft. Its scheduled post keeps its earlier words until the person presses Update post in Builtiz.${tiktok}`
+        : `Saved the draft. Nothing was scheduled.${tiktok}`;
       const result = answer(sentence, { draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, link: `${appUrl}/drafts/${draft.id}` } });
       await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'update_draft', requestHash: hash, draftId: draft.id, outcome: 'changed', answer: result });
       return result;
@@ -599,7 +617,7 @@ async function chooseFor(tx: TxDatabase, assistant: LiveAssistant, draftId: stri
   return chosen.draft;
 }
 
-function draftData(draft: Draft, link: string): Record<string, unknown> {
+function draftData(draft: Draft, link: string, timeZone: string | null): Record<string, unknown> {
   return {
     id: draft.id,
     title: draft.title,
@@ -610,7 +628,15 @@ function draftData(draft: Draft, link: string): Record<string, unknown> {
     youtube: youtubeData(draft.networkDetails?.youtube),
     revision: draft.revision,
     updatedAt: draft.updatedAt,
-    posts: draft.posts.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, network: post.network, url: post.url })),
+    posts: draft.posts.map((post) => ({
+      id: post.id,
+      state: post.state,
+      publishAt: post.publishAt,
+      ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}),
+      network: post.network,
+      url: post.url,
+      ...(post.earlierMayPost ? { earlierMayPost: true } : {}),
+    })),
     link,
   };
 }
@@ -669,7 +695,18 @@ function imagesLine(draft: Draft): string {
   return parts.length === 0 ? '' : `It has ${parts.join(' and ')}, which only the person can add or change in Builtiz. `;
 }
 
-function postData(post: Post | PostSummary, link: string): Record<string, unknown> {
+/**
+ * Said once when a post is asked about again because an earlier upload may still become it: the screen's words,
+ * without its button, and where the person answers.
+ */
+function earlierLine(posts: ReadonlyArray<Pick<Post, 'earlierMayPost' | 'network'>>): string {
+  const asked = posts.find((post) => post.earlierMayPost && post.network !== 'test');
+  if (!asked || asked.network === 'test') return '';
+  const name = RULES[asked.network].name;
+  return `${earlierUploadWords(name, 'assistant')} The person checks their videos on ${name} and answers in Builtiz. `;
+}
+
+function postData(post: Post | PostSummary, link: string, timeZone: string | null): Record<string, unknown> {
   return {
     id: post.id,
     draftId: post.draftId,
@@ -678,9 +715,12 @@ function postData(post: Post | PostSummary, link: string): Record<string, unknow
     state: post.state,
     publishAt: post.publishAt,
     postedAt: post.postedAt,
+    // The same moments on the person's clock, when their time zone is known.
+    ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone), ...(post.postedAt ? { postedAtLocal: localTime(post.postedAt, timeZone) } : {}) } : {}),
     network: post.network === 'test' ? 'test' : RULES[post.network].name,
     handle: post.socialAccount?.handle ?? null,
     url: post.url,
+    ...(post.earlierMayPost ? { earlierMayPost: true } : {}),
     link,
   };
 }

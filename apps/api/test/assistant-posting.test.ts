@@ -180,7 +180,8 @@ describe('schedule_post', () => {
     const draft = await newDraft(claude.token, [tiktok!.id]);
     const answer = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(2), socialAccountIds: [tiktok!.id] });
     expect(answer.isError).toBe(true);
-    expect(answer.text).toContain('Builtiz schedules a TikTok post only from the post itself');
+    // Said before any write, in the assistant's own terms (T9); posts.ts refuses it again inside the transaction.
+    expect(answer.text).toContain('Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Nothing was scheduled.');
     expect(await livePosts(draft.id)).toHaveLength(0);
   });
 

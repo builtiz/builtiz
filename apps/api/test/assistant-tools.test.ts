@@ -1314,3 +1314,95 @@ describe('YouTube from an assistant', () => {
     expect(arrows.text).not.toMatch(/^This post fits on every network/);
   });
 });
+
+describe("what an assistant is told about the person's time and what only the person can do (T9)", () => {
+  const zone = (person: TestPerson, timeZone: string | null) => handle.db.update(accounts).set({ timeZone }).where(eq(accounts.id, person.accountId));
+
+  it("gives the person's time zone where a time is chosen, and says so when none is set instead of guessing", async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    await zone(ada, null);
+    const unset = await tool(token, 'list_social_accounts');
+    expect(unset.data.timeZone).toBeNull();
+    expect(unset.text).toContain('The person has not set a time zone in Builtiz. Ask them which time zone they mean before you choose a time.');
+    // India keeps one offset all year, so the test never depends on the date it runs.
+    await zone(ada, 'Asia/Kolkata');
+    const set = await tool(token, 'list_social_accounts');
+    expect(set.data).toMatchObject({ timeZone: 'Asia/Kolkata', utcOffsetNow: '+05:30' });
+    expect(set.text).toContain("The person's time zone is Asia/Kolkata (UTC+05:30 now). Send each time with its offset, like 2026-12-08T09:05:00+05:30.");
+    const listed = (await rpc(token, 'tools/list')).message.result.tools as Array<{ name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } }>;
+    for (const name of ['schedule_post', 'create_draft', 'update_draft']) {
+      const one = listed.find((tool) => tool.name === name)!;
+      expect(one.inputSchema.properties.publishAt?.description, name).toContain("in the person's time zone (`timeZone` from list_social_accounts)");
+    }
+    expect(listed.find((tool) => tool.name === 'list_social_accounts')!.description).toContain('time zone');
+  });
+
+  it("answers every post's time in the person's time zone too, beside the universal one", async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    await zone(ada, 'Asia/Kolkata');
+    const own = await ada.agent.post('/api/drafts').send({ text: 'Release day' }).expect(201);
+    const at = '2026-12-20T03:30:00.000Z';
+    await ada.agent.post(`/api/drafts/${own.body.id}/schedule`).send({ revision: 1, publishAt: at, socialAccountIds: [bluesky] }).expect(201);
+    const listed = await tool(token, 'list_posts', { view: 'scheduled' });
+    expect(listed.data.timeZone).toBe('Asia/Kolkata');
+    expect(listed.data.posts[0]).toMatchObject({ publishAt: at, publishAtLocal: '2026-12-20T09:00:00+05:30' });
+    const post = await tool(token, 'get_post', { id: listed.data.posts[0].id });
+    expect(post.data).toMatchObject({ timeZone: 'Asia/Kolkata', post: { publishAtLocal: '2026-12-20T09:00:00+05:30' } });
+    const draft = await tool(token, 'get_draft', { id: own.body.id });
+    expect(draft.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { posts: [expect.objectContaining({ publishAtLocal: '2026-12-20T09:00:00+05:30' })] } });
+    // No zone set: no local time is made up.
+    await zone(ada, null);
+    const bare = await tool(token, 'get_post', { id: listed.data.posts[0].id });
+    expect(bare.data.timeZone).toBeNull();
+    expect(bare.data.post).not.toHaveProperty('publishAtLocal');
+  });
+
+  it('says a TikTok post is scheduled only by the person in Builtiz, so the assistant never promises it, and what to send for the rest', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const [tiktok] = await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'tiktok', networkAccountId: 'id:ada.tok', handle: 'ada.tok' }).returning();
+    const token = await connect(ada, { socialAccountIds: [bluesky, tiktok!.id] });
+    const accounts_ = await tool(token, 'list_social_accounts');
+    expect(accounts_.text).toContain('Only the person can schedule a TikTok post, in Builtiz.');
+    const made = await tool(token, 'create_draft', { text: 'Launch clip', socialAccountIds: [bluesky, tiktok!.id] });
+    expect(made.isError).toBe(false);
+    const ONLY = "Only the person can schedule this draft's TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Don't say you will schedule it.";
+    expect(made.text).toContain(ONLY);
+    const read = await tool(token, 'get_draft', { id: made.data.draft.id });
+    expect(read.text).toContain(ONLY);
+    const updated = await tool(token, 'update_draft', { id: made.data.draft.id, revision: read.data.draft.revision, text: 'Launch clip, take two' });
+    expect(updated.text).toContain(ONLY);
+    const again = await tool(token, 'get_draft', { id: made.data.draft.id });
+    const refused = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, publishAt: inHours(3) });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toBe(`Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Nothing was scheduled. To schedule the rest, send \`socialAccountIds\` without the TikTok account. The person schedules the TikTok post here: http://builtiz.test/drafts/${made.data.draft.id}`);
+    const rest = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, publishAt: inHours(3), socialAccountIds: [bluesky] });
+    expect(rest.isError, rest.text).toBe(false);
+    // A draft with no TikTok account hears nothing of it.
+    const plain = await tool(token, 'create_draft', { text: 'Plain', socialAccountIds: [bluesky] });
+    expect(plain.text).not.toContain('TikTok');
+  });
+
+  it('says what the screen says when an earlier YouTube upload may still become the post, without a button to press', async () => {
+    const ada = await api.person();
+    const [channel] = await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'youtube', networkAccountId: 'id:ada.yt', handle: 'adayt' }).returning();
+    const token = await connect(ada, { socialAccountIds: [channel!.id] });
+    const own = await ada.agent.post('/api/drafts').send({ text: 'Video words' }).expect(201);
+    const base = { accountId: ada.accountId, draftId: own.body.id as string, text: 'Video words', network: 'youtube', socialAccountId: channel!.id, publishAt: new Date(Date.now() - 3_600_000) };
+    await handle.db.insert(posts).values({ ...base, status: 'canceled', canceledAt: new Date(), problem: 'unclear', uploadSessionUrl: 'https://upload.example/session' });
+    const [asked] = await handle.db.insert(posts).values({ ...base, status: 'unconfirmed', problem: 'unclear' }).returning();
+    const SAID = "We don't know if this was posted on YouTube. YouTube may still be making the video from the person's earlier try, so Builtiz posted nothing new. The person checks their videos on YouTube and answers in Builtiz.";
+    const post = await tool(token, 'get_post', { id: asked!.id });
+    expect(post.data.post).toMatchObject({ earlierMayPost: true });
+    expect(post.text).toContain(SAID);
+    const listed = await tool(token, 'list_posts', { view: 'scheduled' });
+    expect(listed.data.posts.find((one: { id: string }) => one.id === asked!.id)).toMatchObject({ earlierMayPost: true });
+    expect(listed.text).toContain(SAID);
+    const draft = await tool(token, 'get_draft', { id: own.body.id });
+    expect(draft.text).toContain(SAID);
+  });
+});

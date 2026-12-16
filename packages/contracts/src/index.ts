@@ -639,6 +639,8 @@ export interface PostSummary {
   scheduledBy: string | null;
   /** As `Post.planUntil`: on a row held for a plan, the day its plan month ends. */
   planUntil?: string;
+  /** As `Post.earlierMayPost`: asked of the person because an earlier upload may still become this post. */
+  earlierMayPost?: true;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -812,7 +814,8 @@ export function isPostSummary(value: unknown): value is PostSummary {
     hasPlace(value) &&
     typeof value.changed === 'boolean' &&
     (value.scheduledBy === null || isText(value.scheduledBy)) &&
-    (value.planUntil === undefined || isText(value.planUntil))
+    (value.planUntil === undefined || isText(value.planUntil)) &&
+    (value.earlierMayPost === undefined || value.earlierMayPost === true)
   );
 }
 
@@ -1448,3 +1451,12 @@ export function commitOf(value: string | undefined): string | null {
 
 /** Suggestions while a person writes: names after @ and their own tags after #. */
 export * from './suggestions.ts';
+
+/**
+ * Said of a post asked about again because an earlier upload of the same video may still become it
+ * (`Post.earlierMayPost`): the same words on the person's screen ("your") and to their AI assistant ("the person's").
+ */
+export function earlierUploadWords(network: string, to: 'person' | 'assistant'): string {
+  const whose = to === 'person' ? 'your' : "the person's";
+  return `We don't know if this was posted on ${network}. ${network} may still be making the video from ${whose} earlier try, so Builtiz posted nothing new.`;
+}

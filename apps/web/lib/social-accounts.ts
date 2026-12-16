@@ -5,7 +5,7 @@
  * what these answer. Every sentence is whole, with placeholders (docs/ui-copy.md rule 15).
  */
 
-import { PLANS, type Connected, type ConnectProblem, type Post, type PostSummary, type SocialAccount } from '@builtiz/contracts';
+import { earlierUploadWords, PLANS, type Connected, type ConnectProblem, type Post, type PostSummary, type SocialAccount } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type CountFunction, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { usableLink } from './account-picture';
@@ -694,7 +694,8 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (post.earlierMayPost) {
       return {
         ...none,
-        words: `We don't know if this was posted on ${name}. ${name} may still be making the video from your earlier try, so Builtiz posted nothing new. Look at your videos there. If it still isn't there later, press "It's not there" and schedule it again.`,
+        // The first two sentences are the ones an AI assistant is told too (`earlierUploadWords`).
+        words: `${earlierUploadWords(name, 'person')} Look at your videos there. If it still isn't there later, press "It's not there" and schedule it again.`,
         link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
         settle: { yes: `It's on ${name}`, no: "It's not there" },
       };
