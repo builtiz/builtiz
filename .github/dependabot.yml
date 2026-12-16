@@ -4,6 +4,12 @@
 # scripts/check-pr-body.mjs). Alerts and security updates are switched on in the repo's settings, not here.
 # A release must be 7 days old before it is offered: time for a bad one to be found and pulled.
 # Security updates skip that wait.
+#
+# In version updates a major release never shares a pull request with anything else: it needs reading.
+# Majors the founder has not decided are ignored below, each with its reason; closing Dependabot's pull
+# request alone would not stop the next.
+# GitHub's docs do not say these lines hold back security updates, so one may still come. Security updates for
+# npm arrive together in the security group, whatever their kind: a fix is not held back to be split.
 version: 2
 updates:
   # The pnpm workspace: the root manifest and every package under apps/ and packages/, one lockfile.
@@ -15,11 +21,29 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+    ignore:
+      # Node.js 22 is the runtime the 18 Nov 2026 stack decision chose (.nvmrc, the Dockerfile): its types follow it.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7 (first offered 16 Dec 2026, #213) and NestJS 12 (#215, #216): waiting on the founder's decision.
+      # What each would take: docs/research/2026-12-16-dependency-majors/note.md. Remove the line once decided.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@nestjs/*"
+        update-types: ["version-update:semver-major"]
     groups:
-      # Every minor and patch release in one pull request. A major release comes alone: it needs reading.
+      # The NestJS packages must move together (a lone @nestjs/core 12 fails to start the API: #216), so they come
+      # as one pull request. Listed before minor-and-patch, which would otherwise take their minors.
+      nestjs:
+        applies-to: version-updates
+        patterns: ["@nestjs/*"]
+      # Every other minor and patch release in one pull request. pg-boss stays out: a minor of it can change the
+      # queue's tables, which an older release then refuses to start on (seen from 12.38 to 12.41, 16 Dec 2026),
+      # so each of its releases comes alone, to be read and merged on its own.
       minor-and-patch:
         applies-to: version-updates
         patterns: ["*"]
+        exclude-patterns: ["pg-boss"]
         update-types: [minor, patch]
       security:
         applies-to: security-updates
@@ -33,9 +57,15 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    ignore:
+      # Node.js 22 (the 18 Nov 2026 stack decision). Node 25 also ships without corepack, which the image needs (#210).
+      # A version range rather than "semver-major": how Dependabot reads a tag such as 22-slim is not documented.
+      - dependency-name: "node"
+        versions: [">= 23"]
     groups:
       docker:
         patterns: ["*"]
+        update-types: [minor, patch]
 
   # The local database (docker-compose.yml).
   - package-ecosystem: docker-compose
@@ -45,11 +75,17 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    ignore:
+      # Production runs Postgres 17; a new major moves production, CI and this file together, by hand.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-compose:
         patterns: ["*"]
+        update-types: [minor, patch]
 
-  # The actions the workflows use, each pinned to a commit with its release in a comment.
+  # The actions the workflows use, each pinned to a commit with its release in a comment. Minors and patches in
+  # one pull request; a major comes alone, one per action.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -60,3 +96,4 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: [minor, patch]

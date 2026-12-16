@@ -1,7 +1,7 @@
 import type { SwitchDeps } from '../src/analytics-switch.js';
 import type { WebhookDeps } from '../src/billing/webhook.js';
 import type { Storage } from '../src/media/storage.js';
-import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, type DbHandle, type NewPost, type Post } from '@builtiz/db';
+import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, storageDeletions, type Database, type DbHandle, type NewPost, type Post } from '@builtiz/db';
 import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -200,4 +200,30 @@ export async function testApp(
     },
     close: () => app.close(),
   };
+}
+
+/**
+ * The database as a check of an upload sees it when its process dies right after the change that keeps the file is
+ * committed: writing an upload's own file down to go (`uploads/…`) outside a transaction fails. Everything else,
+ * transactions included, goes to the real database.
+ */
+export function diesAfterCommit(db: Database): Database {
+  return new Proxy(db, {
+    get(target, key, receiver) {
+      if (key !== 'insert') return Reflect.get(target, key, receiver);
+      return (table: Parameters<Database['insert']>[0]) => {
+        const insert = target.insert(table);
+        if (table !== storageDeletions) return insert;
+        return new Proxy(insert, {
+          get(builder, name, inner) {
+            if (name !== 'values') return Reflect.get(builder, name, inner);
+            return (values: { storageKey: string } | Array<{ storageKey: string }>) => {
+              if ([values].flat().some((row) => String(row.storageKey).startsWith('uploads/'))) throw new Error('the process died after the commit');
+              return builder.values(values as never);
+            };
+          },
+        });
+      };
+    },
+  });
 }

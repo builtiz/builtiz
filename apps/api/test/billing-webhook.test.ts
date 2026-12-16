@@ -1043,6 +1043,20 @@ describe('the webhook and its job', () => {
     expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
   });
 
+  it('deleting a paying account that answers no_storage leaves its plan alone', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await received('subscription.created', sub)).id);
+    // A video upload still open in storage, and no storage set up where the deletion runs.
+    await handle.pool.query(`insert into media (account_id, kind, upload_id) values ($1, 'video', 'upload-open')`, [maya.accountId]);
+    expect(await deleteAccount(handle.db, networks, maya.email, { confirm: true, billing: provider })).toEqual({ kind: 'no_storage', accountId: maya.accountId });
+    expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(0);
+    expect(stand.subscriptions.get(sub.id)!.status).toBe('active');
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, maya.accountId))).toHaveLength(1);
+  });
+
   it('deleting an account ends its plan at Paddle first; a failure there stops the deletion; one Paddle no longer has is done', async () => {
     const maya = await api.person();
     listed(maya);

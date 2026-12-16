@@ -121,7 +121,8 @@ async function approvals(page: Page, name: string, phone = false): Promise<Shot>
   // be drawn at half its size (the 13 Dec site audit).
   if (phone) await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/approvals');
-  const section = page.getByRole('region', { name: 'Drafts from your AI assistants' });
+  // The Ready card alone: a card with its own corners, so the page's rounding cuts nothing (the 16 Dec audit).
+  const section = page.locator('section[data-group="ready"]');
   await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
   // Shown as it is on the screen: its own card, at the width the screen gives it.
   await section.evaluate((element) => element.setAttribute('data-capture-as-is', ''));

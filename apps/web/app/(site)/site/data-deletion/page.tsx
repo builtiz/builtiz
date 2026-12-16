@@ -92,7 +92,7 @@ export default function DataDeletionPage() {
         <>
           <List>
             <li>Within 24 hours: everything that came from your networks. That is each network sign-in, and your name, handle, picture and account ID on each network.</li>
-            <li>Within 7 days: the rest of your account. That is your drafts, posts, images, times, saved lists, signed-in devices, AI assistants, and your email address.</li>
+            <li>Within 7 days: the rest of your account. That is your drafts, posts, images, videos, times, saved lists, signed-in devices, AI assistants, and your email address.</li>
             <li>Within 7 days: your email address on the launch email list, if it is there.</li>
             <li>{COUNTING_LINES.deleted}</li>
           </List>
@@ -127,7 +127,7 @@ export default function DataDeletionPage() {
   return (
     <LegalPage
       title="Delete your Builtiz data"
-      effective="2026-12-15"
+      effective="2026-12-16"
       summary={{
         title: 'How to delete your data',
         body: (
