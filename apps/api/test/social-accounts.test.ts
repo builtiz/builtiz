@@ -884,6 +884,12 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await expect(runRekey(handle.db, ahead, undefined, () => undefined)).rejects.toThrow(/Start the API and the worker with this TOKEN_KEYS first/);
     expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id)))[0]!.secrets).toBe(before);
     expect((await handle.db.execute(sql`select 1 from job_runs where name like 'token-key:ahead:%'`)).rows).toHaveLength(0);
+    // Nor by way of the lost-key command, whatever name it is given: it asks, and stores nothing again.
+    const said: string[] = [];
+    expect(await runRekey(handle.db, ahead, 'no-such-key', (line) => said.push(line))).toBe(false);
+    expect(said.join('\n')).toMatch(/No service has started with the key "ahead" yet/);
+    expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id)))[0]!.secrets).toBe(before);
+    expect((await handle.db.execute(sql`select 1 from job_runs where name like 'token-key:ahead:%'`)).rows).toHaveLength(0);
   });
 
   it('a start that is refused puts no key on record', async () => {
@@ -989,7 +995,8 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
       expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
       expect(String((outcomes.find((outcome) => outcome.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(new RegExp(`another key as "${id}"`));
     } finally {
-      holder.release();
+      // Destroyed, not returned to the pool: a failed assertion above must not leave the lock held.
+      holder.release(true);
     }
     expect((await handle.db.execute(sql`select 1 from job_runs where name like ${`token-key:${id}:%`}`)).rows).toHaveLength(1);
     await handle.db.execute(sql`delete from job_runs where name like ${`token-key:${id}:%`}`);
@@ -1017,7 +1024,8 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
       await holder.query('select pg_advisory_unlock(hashtext($1))', [`token-key:${id}:`]);
       expect(await start).toMatch(new RegExp(`the key "${id}" reads none of those stored under its name`));
     } finally {
-      holder.release();
+      // Destroyed, not returned to the pool: a failed assertion above must not leave the lock held.
+      holder.release(true);
     }
     expect((await handle.db.execute(sql`select 1 from job_runs where name like ${`token-key:${id}:%`}`)).rows).toHaveLength(0);
   });

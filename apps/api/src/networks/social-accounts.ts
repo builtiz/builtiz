@@ -960,11 +960,14 @@ export async function countUnreadableByKey(db: Database, keys: TokenKeys): Promi
 /**
  * The sweep's step: counts the connected accounts whose sign-in is under a key that is not in `TOKEN_KEYS`, whatever
  * is due, and while there are any leaves the record the status check reads (`UNREAD_JOB`, status.ts). With none it
- * writes nothing, so the status check stops saying so by itself. Answers the count.
+ * writes nothing, so the status check stops saying so by itself. `found` hears the count first. Answers the count.
  */
-export async function recordUnreadableByKey(db: Database, keys: TokenKeys): Promise<number> {
+export async function recordUnreadableByKey(db: Database, keys: TokenKeys, found?: (count: number) => void): Promise<number> {
   const unread = await countUnreadableByKey(db, keys);
-  if (unread > 0) await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
+  if (unread === 0) return 0;
+  // Said before the write, so a write that fails does not take the count with it.
+  found?.(unread);
+  await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
   return unread;
 }
 

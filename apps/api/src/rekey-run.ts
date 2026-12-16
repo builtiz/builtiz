@@ -12,27 +12,36 @@ import { askUnreadableToReconnect, reencryptAll, unloadedKeyNames } from './netw
  * reconnect. Before that only one thing is checked, that no key held is another than the one on record under its
  * name: the whole start check would refuse exactly the case this is for, every sign-in under the lost key.
  * Then, always, the check a service makes at its start: with keys that are not this database's, nothing is stored
- * again. Without `lostId` the newest key must already be on record, which only a service's start does.
+ * again. On both paths the newest key must already be on record, which only a service's start does: with `lostId`
+ * the asking still happens first, since that is what lets the services start, and nothing is stored again.
  */
 export async function runRekey(db: Database, keys: TokenKeys, lostId: string | undefined, say: (line: string) => void): Promise<boolean> {
+  let asked = 0;
   if (lostId !== undefined) {
     await refuseChangedKeys(db, keys);
-    say(`[rekey] accounts asked to reconnect, because their sign-in is stored under the lost key "${lostId}": ${await askUnreadableToReconnect(db, keys, lostId)}.`);
-    try {
-      await refuseUnreadableKeys(db, keys);
-    } catch (error) {
-      // The check's sentences end with "Nothing was changed.", which is no longer so here.
-      throw new Error((error as Error).message.replace('Nothing was changed.', 'Nothing else was changed: the accounts above were asked to reconnect.'));
-    }
-  } else {
-    // Only a service's start brings a new key name in. Run from a machine that holds a newest key the API and the
-    // worker have not started with, this would move every sign-in under a key they cannot read, and that may exist
-    // nowhere else.
-    const [newest] = keys.ids();
-    if ((await recordedKey(db, newest!)) === undefined) {
-      throw new Error(`No service has started with the key "${newest}" yet. Start the API and the worker with this TOKEN_KEYS first, then run this again. Nothing was changed.`);
-    }
+    asked = await askUnreadableToReconnect(db, keys, lostId);
+    say(`[rekey] accounts asked to reconnect, because their sign-in is stored under the lost key "${lostId}": ${asked}.`);
+  }
+  // Only a service's start brings a new key name in, on either path. Run from a machine that holds a newest key the
+  // API and the worker have not started with, this would move every sign-in under a key they cannot read, and that
+  // may exist nowhere else.
+  const [newest] = keys.ids();
+  if ((await recordedKey(db, newest!)) === undefined) {
+    const first = `No service has started with the key "${newest}" yet. Start the API and the worker with this TOKEN_KEYS first, then run this again`;
+    if (lostId === undefined) throw new Error(`${first}. Nothing was changed.`);
+    // The asking is done, which is what lets the services start; nothing is stored again until they have.
+    say(`[rekey] ${first} without --ask-to-reconnect. Nothing was stored again.`);
+    return false;
+  }
+  try {
     await refuseUnreadableKeys(db, keys);
+  } catch (error) {
+    // The check's sentences end with "Nothing was changed.", which is not so once accounts were asked. Any other
+    // error (the database, a lock) goes on as it is.
+    if (asked > 0 && error instanceof Error && error.message.includes('Nothing was changed.')) {
+      throw new Error(error.message.replace('Nothing was changed.', 'Nothing else was changed: the accounts above were asked to reconnect.'), { cause: error });
+    }
+    throw error;
   }
   const { stored, unreadable, serverApps, uploads, connectStarts } = await reencryptAll(db, keys);
   say(`[rekey] sign-ins stored again under the newest key: ${stored}. Could not be read with any key in TOKEN_KEYS: ${unreadable}.`);

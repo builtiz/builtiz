@@ -186,10 +186,11 @@ async function main(): Promise<void> {
       // for as long as it is so.
       name: 'sign-ins under a key that is not loaded',
       run: async () => {
-        const unread = networks.keys ? await recordUnreadableByKey(db, networks.keys) : 0;
-        if (unread === 0) return;
-        console.error(`[worker] connected accounts whose sign-in is stored under a key that is not in TOKEN_KEYS: ${unread}`);
-        reportError(new KeysCannotRead(`${unread} stored sign-ins are under a key that is not in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
+        if (!networks.keys) return;
+        await recordUnreadableByKey(db, networks.keys, (unread) => {
+          console.error(`[worker] connected accounts whose sign-in is stored under a key that is not in TOKEN_KEYS: ${unread}`);
+          reportError(new KeysCannotRead(`${unread} stored sign-ins are under a key that is not in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
+        });
       },
     },
     {
