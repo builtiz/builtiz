@@ -1,6 +1,6 @@
 # Dependency majors Dependabot offered on 16 Dec 2026: what each would take
 
-As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arrived, #204) offered four major releases (it opens at most five npm pull requests at a time, so more may follow). None is merged; this note is for the founder's decision on each. Sources are primary (the project's own release notes or docs, read 16 Dec) or our own measurement, marked as such. A point a reading tool only summarised is marked "secondhand".
+As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arrived, #204) offered four major releases. `pnpm outdated -r` the same day shows one more waiting, `@nestjs/common` 12, held back only by its limit of five open npm pull requests. None is merged; this note is for the founder's decision on each. Sources are primary (the project's own release notes or docs, read 16 Dec) or our own measurement, marked as such. A point a reading tool only summarised is marked "secondhand".
 
 | Offered | Pull request | What it would take | Recommendation |
 |---|---|---|---|
@@ -18,7 +18,7 @@ As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arri
 - `experimentalDecorators` and `emitDecoratorMetadata`, which NestJS needs, are not mentioned in either announcement. We measured them instead (below).
 
 **What it touches here** (measured 16 Dec with `typescript@7.0.2`):
-- `apps/api` builds, and its decorator metadata (`design:paramtypes`) is emitted in the same 14 files as with 5.9. `apps/api`, `apps/e2e` and every package under `packages/` type-check with no error.
+- `apps/api` builds, and its JavaScript is identical to 5.9's, decorator metadata (`design:paramtypes`) included; only the source maps differ, by the output folder's path. `apps/api`, `apps/e2e` and every package under `packages/` type-check with no error.
 - `apps/web/tsconfig.json` sets `baseUrl`, a hard error now (#213's `e2e` job: `TS5102`). Its `paths` already start with `./`, so the line can simply go: the web app type-checks without it.
 - `scripts/check-copy.mjs` (behind `pnpm check:copy`) and `apps/web/lib/site-claims.test.ts` parse our code with the TypeScript API. With 7.0 both fail (#213's `check` job: `Cannot read properties of undefined (reading 'TSX')`).
 - Not checked: whether `next build` type-checks with 7.0 once `baseUrl` is gone (#213 stopped at that error), and whether the TypeScript in editors and `vitest` behaves the same.
@@ -50,6 +50,12 @@ As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arri
 - Node 25 is not a long-term release and reached its end of life on 1 Jun 2026 (the Node.js release schedule, github.com/nodejs/Release, read 16 Dec). On #210 the image build also failed: `corepack enable` is not found in `node:25-slim` (exit 127), and the image needs corepack for pnpm.
 - `@types/node` describes a runtime's API; types for 26 on a 22 runtime would let code use what production does not have.
 - **For the founder, later:** Node 22 reaches its end of life on **30 Apr 2027** (same schedule). Node 24 is the long-term release now (until 30 Apr 2028), and 26 became one in Oct 2026. Moving the stack to 24 or 26 is a decision of its own, with the image, `.nvmrc`, CI and `@types/node` in one pull request, before April 2027.
+
+## For the founder
+
+1. **TypeScript 7: when?** It needs a decision because it changes the tool every check runs on. Found: our code compiles unchanged; two scripts need the API 7.0 lacks (above). Options: wait for 7.1 (nothing to do now, nothing gained now); 6.0 now (under an hour by estimate, readies the move, nothing a person sees); 7.0 now with TypeScript 6 beside it (faster checks, a second compiler to keep). **Recommendation: wait for 7.1**, because a person using Builtiz gets nothing from 7.0 and the scripts would need a stopgap. It would change if type-checks became slow enough to hold up work, or if 7.1 slips past spring 2027. Confidence 75%.
+2. **NestJS 12: take it now?** It needs a decision because it is a major of the framework the API runs on and deploys straight to production. Found: all API tests pass with it; nothing in the migration guide touches our code. Options: take it this week, alone, with `e2e` and the image checked and production watched after (about an hour); or wait. **Recommendation: take it this week**, because the trial found no change to make and later fixes land on 12. It would change if the browser tests or the image fail with it. Confidence 70%.
+3. **Node.js after 22: 24 or 26, and when?** It needs a decision because the 18 Nov 2026 stack decision named 22, which loses security fixes on 30 Apr 2027. Options: 24 (long-term until 30 Apr 2028, the safer step), 26 (long-term until 30 Apr 2029, newest), or wait. **Recommendation: 24, before March 2027**, with the image, `.nvmrc`, CI and `@types/node` in one pull request; a person sees nothing, and staying on 22 past April means unpatched security holes. It would change to 26 if a library we use needs it. Confidence 70%.
 
 ## What `.github/dependabot.yml` now does
 
