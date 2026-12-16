@@ -748,6 +748,13 @@ export interface Connector {
    */
   findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check' | 'resume'>;
   /**
+   * What became of an upload in parts that an earlier post opened, asked before the post that replaces it sends
+   * anything (YouTube; "It's not there", then Schedule again). The post it made; `none` when it made none and no
+   * longer can (it ended, ended refused, waits for bytes nobody will send, or was ended by this call); `may_finish`
+   * when it holds every byte, could not be ended, and may still become a post. Throws when it could not be asked.
+   */
+  earlierUpload?(ctx: CallContext, upload: { uploadSession: string; videoBytes: number }): Promise<Found | 'none' | 'may_finish'>;
+  /**
    * For a network whose create answers `processing`: reads the post the network is still finishing, by the key it
    * named. Used by the check in place of `findPost` (`CheckAnswer`). Throws on a read that failed, so it is tried again.
    */

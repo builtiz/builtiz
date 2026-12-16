@@ -527,6 +527,32 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       return findByWords(ctx, lookup);
     },
 
+    async earlierUpload(ctx, { uploadSession, videoBytes }) {
+      const became = async (): Promise<Found | 'none' | 'open'> => {
+        const state = await askSession(ctx, uploadSession, videoBytes);
+        if (state.kind === 'done') return { externalId: state.videoId, url: videoAddress(state.videoId) };
+        if (state.kind === 'auth') throw new PassExpired('YouTube refused the read for its sign-in');
+        if (state.kind === 'gone') return 'none';
+        // A finished upload answers again what it ended with: a refusal is an upload that made no video.
+        if (state.kind === 'refused') {
+          if (state.answer.status >= 400 && state.answer.status < 500) return 'none';
+          throw new Error(detail('the earlier upload', state.answer));
+        }
+        return 'open';
+      };
+      const first = await became();
+      if (first !== 'open') return first;
+      // Still open: ended here, so it cannot finish beside the new post's upload. Google's older upload pages and
+      // Cloud Storage end an upload with a DELETE of its address (499); the YouTube v3 page names no way, so the
+      // answer is not trusted: the upload is asked again, and only one that then says it is gone counts as ended.
+      await ctx.http.request({ method: 'DELETE', url: uploadSession, headers: { ...bearer(ctx), 'content-length': '0' }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 200_000 }).catch(() => undefined);
+      const second = await became();
+      if (second !== 'open') return second;
+      // It goes on. Missing bytes: nobody will send them, so it makes nothing. Every byte in: it may still finish.
+      const state = await askSession(ctx, uploadSession, videoBytes);
+      return state.kind === 'incomplete' && state.next < videoBytes ? 'none' : 'may_finish';
+    },
+
     async findPostByWords(ctx, lookup) {
       return findByWords(ctx, lookup);
     },

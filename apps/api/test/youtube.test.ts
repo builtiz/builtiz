@@ -366,13 +366,22 @@ describe('YouTube posting, exactly once', () => {
     expect(yt.videos[0]!.sha256).toBe(sha256);
   });
 
-  it('forgets the upload when the post is moved to drafts', async () => {
+  it('keeps the upload when the post is moved to drafts: the post scheduled in its place ends it, forgets it, and uploads once', async () => {
     const { id } = await videoPost();
     yt.nextBytes('cut');
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     expect(await checkPost(deps, id)).toBe('resumed');
     expect(await cancel(handle.db, social.accountId, id)).toMatchObject({ kind: 'done' });
+    const moved = await row(id);
+    expect(moved.uploadSessionUrl).toBeTruthy();
+    // Scheduled again from the draft: a new post, with the same video.
+    const [again] = await handle.db.insert(posts).values({ accountId: social.accountId, draftId: moved.draftId, socialAccountId: social.id, network: 'youtube', text: moved.text, networkDetails: DETAILS, publishAt: new Date(Date.now() - 1_000) }).returning();
+    for (const one of await handle.db.select().from(postMedia).where(eq(postMedia.postId, id))) await handle.db.insert(postMedia).values({ postId: again!.id, mediaId: one.mediaId, position: one.position });
+    expect(await publishPost(deps, again!.id)).toBe('posted');
+    // The first upload waited for bytes nobody would send: asked to end, and forgotten. One video, from the new upload.
+    expect([yt.deletes, yt.starts, yt.videos.length]).toEqual([1, 2, 1]);
     expect((await row(id)).uploadSessionUrl).toBeNull();
+    await noSessionShown(again!.id);
   });
 
   it('opens a new upload when a resumed upload has ended, and posts once', async () => {

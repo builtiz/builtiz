@@ -675,8 +675,10 @@ const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
 export async function cancel(db: Database, accountId: string, id: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
-    // An upload opened for it is never finished: a post brought back opens a new one (no try made a video, publisher.ts).
-    .set({ status: 'canceled', canceledAt: sql`now()`, uploadSessionUrl: null })
+    // An upload opened for it is kept: it may hold every byte and still become a video, so the post that replaces
+    // this one asks it before sending anything (`earlierUpload`, network-router.ts), and a post brought back goes on
+    // with it.
+    .set({ status: 'canceled', canceledAt: sql`now()` })
     .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
@@ -705,7 +707,9 @@ export async function settle(db: Database, accountId: string, id: string, posted
     .set(
       posted
         ? { status: 'posted', postedAt: sql`now()`, problem: null, lastError: null, uploadSessionUrl: null }
-        : { status: 'failed', problem: 'not_on_network', lastError: 'The person found no such post on the network.', uploadSessionUrl: null },
+        : // Its upload is kept: the person looked, but an upload holding every byte may finish after they did, and the
+          // post that replaces this one asks it first (`earlierUpload`, network-router.ts).
+          { status: 'failed', problem: 'not_on_network', lastError: 'The person found no such post on the network.' },
     )
     .where(and(ownPost(accountId, id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear')))
     .returning({ id: posts.id, network: posts.network, assistantId: posts.assistantId, publishAt: posts.publishAt, attempts: posts.attempts, postedAt: posts.postedAt, at: sql<Date>`now()` });

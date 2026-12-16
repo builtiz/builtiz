@@ -297,6 +297,26 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
   }
 
   /**
+   * Uploads in parts that earlier posts of this draft on this account opened and still hold (YouTube), newest first:
+   * a post that failed or was set aside, whatever the person answered about it, since its upload may finish later.
+   */
+  async function replacedUploads(post: Post): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'formatted'> & { uploadSession: string; videoBytes: number }>> {
+    if (!post.socialAccountId || !networks.keys) return [];
+    const siblings = await db
+      .select()
+      .from(posts)
+      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled']), isNotNull(posts.uploadSessionUrl)))
+      .orderBy(desc(posts.createdAt));
+    const open = [];
+    for (const sibling of siblings) {
+      const uploadSession = savedSession(sibling);
+      const video = await readPostVideo(db, sibling.id);
+      if (uploadSession && video?.bytes != null) open.push({ id: sibling.id, postKey: sibling.postKey, text: sibling.text, formatted: sibling.formatted, uploadSession, videoBytes: video.bytes });
+    }
+    return open;
+  }
+
+  /**
    * The post a new one replaces is on the network after all: the new post takes that post's key, words and images,
    * in one transaction, only while it is still being sent with the key it had (a second run finds the earlier key
    * already there). The earlier post is left as it was. Answers false when the post changed meanwhile.
@@ -422,6 +442,26 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // and the next try reads again.
       // Only on a network read by key, which answers for exactly that post. A network read by words is read when the
       // person presses Schedule again instead, so a "cannot say" there never comes back at every try.
+      // The same for an upload in parts an earlier post of this draft opened here (YouTube): it may hold every byte
+      // and finish after the check gave up on it, even after the person answered "It's not there". Before this post
+      // opens an upload of its own, each such upload is asked: a video it made is this post; one that can make none
+      // is forgotten; one that may still finish sends nothing, and the person is asked.
+      if (connector.earlierUpload && !uploadSession && !(await lastArmed(db, post.id))) {
+        for (const earlier of await replacedUploads(post)) {
+          let became;
+          try {
+            became = await connector.earlierUpload(ctx, { uploadSession: earlier.uploadSession, videoBytes: earlier.videoBytes });
+          } catch (error) {
+            throw new SendError('not_sent', `could not ask the upload of the post this one replaces: ${text(error)}`);
+          }
+          if (typeof became === 'object' && (await heldElsewhere(post, became.externalId))) became = 'may_finish';
+          if (became === 'may_finish') throw new SendError('unknown', 'the upload of the post this one replaces may still become a video', undefined, { problem: 'unclear' });
+          await db.update(posts).set({ uploadSessionUrl: null }).where(eq(posts.id, earlier.id));
+          if (typeof became !== 'object') continue;
+          if (!(await takeEarlier(post.id, postKey, { ...earlier, postKey: earlier.postKey ?? postKey }))) throw new SendError('not_sent', 'the post changed while it was being prepared');
+          return { ...unprepared, postKey: earlier.postKey ?? postKey, already: became } satisfies Ready;
+        }
+      }
       if (connector.rules.check === 'exact' && !(await lastArmed(db, post.id))) {
         let earlierKey: string | undefined;
         for (const earlier of await replacedPosts(post, connector)) {

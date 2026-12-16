@@ -83,6 +83,14 @@ export interface YoutubeStandIn {
   bytePuts: number;
   /** Status asks (empty PUTs). */
   asks: number;
+  /**
+   * What a DELETE of an upload's address does. `works`: the upload is ended (499, as Google documents for its older
+   * upload APIs and Cloud Storage; the YouTube v3 page names no way to cancel one), and every later ask answers 404.
+   * `ignored`: 405, and the upload goes on as it was. Unknown on real YouTube until the live check measures it.
+   */
+  cancels: 'works' | 'ignored';
+  /** DELETE calls received. */
+  deletes: number;
   /** Renewals Google answered with a new access. */
   refreshes: number;
   addChannel(title: string): YoutubeChannel;
@@ -154,6 +162,8 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     starts: 0,
     bytePuts: 0,
     asks: 0,
+    cancels: 'works',
+    deletes: 0,
     refreshes: 0,
     listDelayMs: 0,
     addChannel(title) {
@@ -338,6 +348,17 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         });
         if (step === 'lost_reply') return void req.socket.destroy();
         res.writeHead(200, { location: `${stand.url}/upload/youtube/v3/videos?uploadType=resumable&upload_id=${id}`, 'content-length': '0' });
+        return res.end();
+      }
+
+      if (req.method === 'DELETE' && path === '/upload/youtube/v3/videos') {
+        stand.deletes += 1;
+        const session = sessions.get(url.searchParams.get('upload_id') ?? '');
+        if (!session || session.ended) return error(res, 404, 'notFound');
+        if (stand.cancels === 'ignored') return error(res, 405, 'httpMethodNotAllowed');
+        // A finished upload is what it is: its video stays.
+        if (!session.video) session.ended = true;
+        res.writeHead(499, { 'content-length': '0' });
         return res.end();
       }
 
