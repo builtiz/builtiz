@@ -98,8 +98,16 @@ export function touches(target, file, paths = pathsFor(target)) {
   return paths.some((glob) => globPattern(glob).test(file));
 }
 
+/** Whether this clone was cut short (`git clone --depth`, or CI's default checkout). */
+export function isShallow(cwd = REPO_ROOT) {
+  return execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd, encoding: 'utf8' }).trim() === 'true';
+}
+
 /** dev's own commits from `sha` back, newest first, each with the files it changed (a moved file at both paths). */
-export function historyOf(sha, { cwd = REPO_ROOT, limit = 500 } = {}) {
+export function historyOf(sha, { cwd = REPO_ROOT, limit = 500, shallow = isShallow(cwd) } = {}) {
+  // In a shallow clone git shows the oldest commit it holds as adding every file, which would pass for "changed
+  // this target's files". So a shallow clone is refused outright.
+  if (shallow) throw new Error('This clone does not hold the full history, so which commit changed which files cannot be read. Fetch it all (git fetch --unshallow, or actions/checkout with fetch-depth: 0).');
   // --first-parent: one commit per pull request. -m shows a merge commit's files too.
   const log = execFileSync('git', ['log', '--first-parent', '-m', '--no-renames', '--name-only', '--format=%x00%H', `-${limit}`, sha], {
     cwd,
@@ -116,7 +124,7 @@ export function historyOf(sha, { cwd = REPO_ROOT, limit = 500 } = {}) {
  * The commits a target may rightly be running, newest first: from the newest commit in `history` back to the
  * newest one that changed one of the target's files. That last one is the commit its deploy was made for; the ones
  * before it changed nothing it is built from, so a deploy of any of them holds the same code. Null when the
- * history ends before such a commit: then the answer is unknown.
+ * history given ends before such a commit (it is longer than `historyOf`'s limit): then the answer is unknown.
  */
 export function commitsFor(target, history, paths = pathsFor(target)) {
   const commits = [];

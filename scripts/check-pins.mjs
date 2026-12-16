@@ -6,10 +6,11 @@
 // It reads the tracked workflows and local actions under .github, every Dockerfile and every compose file:
 // - `uses:` names a full 40-character commit, with the release in a comment (`# v4.4.0`), so a reader and Dependabot
 //   can tell what the commit is. An action in this repo (`./…`) needs no pin.
-// - `image:`, `FROM`, `COPY --from=<image>`, `docker://…` and an image named by its registry in a run step carry
+// - `image:`, `container:`, `FROM`, `COPY --from=<image>`, `RUN --mount=…,from=<image>`, `docker://…` and an image named by its registry in a run step carry
 //   `name:tag@sha256:…`: the digest is what is pulled, and the tag is kept so Dependabot can offer the next one
 //   (in a run step, which Dependabot does not read, the digest alone will do).
-// What it cannot see: an image whose name is built by a script at run time. It fails when git lists no such file.
+// What it cannot see: an image a run step names without its registry (`docker run postgres:17`), or one whose name
+// a script builds at run time. It fails when git lists no workflow or no Dockerfile.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +22,7 @@ const WITH_DIGEST = /^[^\s@]+:[^\s@:/]+@sha256:[0-9a-f]{64}$/;
 const REGISTRY_IMAGE = /(?:^|[\s"'=])((?:ghcr\.io|docker\.io|quay\.io|gcr\.io|registry\.k8s\.io|public\.ecr\.aws|mcr\.microsoft\.com)\/[^\s"']+)/g;
 
 const WORKFLOW = /^\.github\/(workflows\/[^/]+|actions\/.+\/action)\.ya?ml$/;
-const DOCKERFILE = /(^|\/)Dockerfile(\.(?!md$)[^/.]+)?$/;
+const DOCKERFILE = /(^|\/)((Dockerfile|Containerfile)(\.(?!md$)[^/.]+)?|[^/]+\.Dockerfile)$/;
 const COMPOSE = /(^|\/)(docker-)?compose(\.[^/]+)?\.ya?ml$/;
 
 export function isPinnedFile(path) {
@@ -56,7 +57,9 @@ function yamlLine(line) {
     else if (!RELEASE.test(comment)) found.push(`The action "${value}" has no release in a comment. End the line with # <release>, such as # v4.4.0.`);
     return found;
   }
-  const named = /^\s*(?:-\s*)?image:\s*(\S+)\s*$/.exec(code);
+  // `image:` anywhere, and a job's `container:` when it names the image on its own line. The whole value is read,
+  // so one built from an expression (${{ matrix.image }}) fails: nothing here can tell what it pulls.
+  const named = /^\s*(?:-\s*)?(?:image|container):\s*(\S.*?)\s*$/.exec(code);
   if (named) {
     const problem = image(unquote(named[1]), 'The image');
     return problem ? [problem] : found;
@@ -86,9 +89,10 @@ function dockerfileProblems(lines) {
       count += 1;
       return;
     }
-    const copied = /^\s*COPY\s+(?:--\S+\s+)*?--from=(\S+)/i.exec(line);
-    if (copied && !stages.has(copied[1].toLowerCase())) {
-      const problem = image(copied[1], 'The image files are copied from,');
+    // COPY --from=<image> and RUN --mount=…,from=<image>: files taken from another image.
+    const taken = /^\s*COPY\s+(?:--\S+\s+)*?--from=(\S+)/i.exec(line) ?? /^\s*RUN\s+.*--mount=\S*?\bfrom=([^,\s]+)/i.exec(line);
+    if (taken && !stages.has(taken[1].toLowerCase())) {
+      const problem = image(taken[1], 'The image files are taken from,');
       if (problem) found.push([index, problem]);
     }
   });

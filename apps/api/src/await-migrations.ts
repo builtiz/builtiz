@@ -6,7 +6,13 @@ import { waitForMigrations } from './migrations-gate.js';
 // migrations this build ships, or fail so the host keeps the running worker.
 const { db, pool } = createDb(requireEnv('DATABASE_URL'), 1, 'builtiz-await-migrations');
 
-waitForMigrations({ applied: () => migrationsApplied(db) })
+// Drizzle's query error carries the statement; the gate logs what the database said underneath.
+waitForMigrations({
+  applied: () =>
+    migrationsApplied(db).catch((error: unknown) => {
+      throw new Error(logText(error));
+    }),
+})
   .then(() => {
     console.log('[await-migrations] applied');
   })

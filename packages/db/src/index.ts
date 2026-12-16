@@ -192,9 +192,12 @@ export async function migrationsApplied(db: Database): Promise<boolean> {
 export interface MigrationOptions {
   /** Waiting for a lock on a table, per statement. A migration that waits makes every later query on that table wait too. */
   lockTimeoutMs?: number;
-  /** Running one statement. A migration that rightly needs longer sets its own: `SET LOCAL statement_timeout = 0;`. */
+  /**
+   * Running one statement. A migration that rightly needs longer writes `SET LOCAL statement_timeout = 0;`, which
+   * lifts the limit for the rest of the run: every pending migration shares the one transaction.
+   */
   statementTimeoutMs?: number;
-  /** How many times the whole run is tried when a lock was not given in time. */
+  /** How many times the whole run is tried when a lock was not given in time, or Postgres ended it to break a deadlock. */
   attempts?: number;
   /** The pause between two tries. */
   retryDelayMs?: number;
@@ -221,15 +224,17 @@ function postgresCode(error: unknown): string | undefined {
 }
 
 const LOCK_NOT_AVAILABLE = '55P03';
+const DEADLOCK_DETECTED = '40P01';
 const QUERY_CANCELED = '57014';
 
 /**
- * Applies the migrations not yet applied, all in one transaction: a run that fails changes nothing, so it can
- * be run again. A migration that needs a lock an open transaction holds would wait for it, and every later query
+ * Applies the migrations not yet applied, all in one transaction: a run that fails changes nothing (but for
+ * the migrations' own record table, made first when it is missing), so it can be run again. A migration that needs a lock an open transaction holds would wait for it, and every later query
  * on that table would wait behind the migration: the app hangs while it looks healthy. So the wait is limited
  * (`lock_timeout`), the run is tried a few times, and then it fails, which fails the deploy and leaves the
  * version that is running in place. The limits are set on the session, so the address must be a session
- * connection, never a transaction pooler.
+ * connection, never a transaction pooler: Supabase's (port 6543) is refused, and one on another port is not
+ * recognised, so a self-hosted copy behind such a pooler gives migrations a direct address.
  */
 export async function runMigrations(connectionString: string, options: MigrationOptions = {}): Promise<void> {
   const { lockTimeoutMs, statementTimeoutMs, attempts, retryDelayMs } = { ...MIGRATION_LIMITS, ...options };
@@ -268,18 +273,19 @@ export async function runMigrations(connectionString: string, options: Migration
       const code = postgresCode(failure);
       if (code === QUERY_CANCELED) {
         throw new Error(
-          `A migration's statement ran longer than ${Math.trunc(statementTimeoutMs)} ms and was stopped. Nothing was changed. A migration that needs longer sets its own limit: SET LOCAL statement_timeout = 0;`,
+          `A migration's statement was stopped: it ran longer than ${Math.trunc(statementTimeoutMs)} ms, or someone cancelled it. Nothing was changed. A migration that needs longer lifts the limit for the rest of the run: SET LOCAL statement_timeout = 0;`,
           { cause: failure },
         );
       }
-      if (code !== LOCK_NOT_AVAILABLE) throw failure;
+      if (code !== LOCK_NOT_AVAILABLE && code !== DEADLOCK_DETECTED) throw failure;
+      const what = code === DEADLOCK_DETECTED ? 'was ended by Postgres to break a deadlock' : `waited more than ${Math.trunc(lockTimeoutMs)} ms for a lock`;
       if (attempt >= attempts) {
         throw new Error(
-          `A migration waited more than ${Math.trunc(lockTimeoutMs)} ms for a lock, ${attempts} ${attempts === 1 ? 'time' : 'times'}. Nothing was changed. Another connection holds a lock on a table it changes: find it in pg_stat_activity (an open transaction), then run the migrations again.`,
+          `A migration ${what}, ${attempts} ${attempts === 1 ? 'time' : 'times'}. Nothing was changed. Another connection holds a lock on a table it changes: find it in pg_stat_activity (an open transaction), then run the migrations again.`,
           { cause: failure },
         );
       }
-      log(`[migrate] waited more than ${Math.trunc(lockTimeoutMs)} ms for a lock (try ${attempt} of ${attempts}); nothing was changed, trying again in ${Math.round(retryDelayMs / 1000)} s`);
+      log(`[migrate] ${what} (try ${attempt} of ${attempts}); nothing was changed, trying again in ${Math.round(retryDelayMs / 1000)} s`);
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
   } finally {

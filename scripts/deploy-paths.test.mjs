@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import { test } from 'node:test';
-import { commitsFor, globPattern, historyOf, IGNORED, pathsFor, REPO_ROOT, TARGETS, touches, withDependencies, workspacePackages } from './deploy-paths.mjs';
+import { commitsFor, globPattern, historyOf, isShallow, IGNORED, pathsFor, REPO_ROOT, TARGETS, touches, withDependencies, workspacePackages } from './deploy-paths.mjs';
 
 const read = (path) => readFileSync(join(REPO_ROOT, path), 'utf8');
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
@@ -181,18 +181,24 @@ test("the web app's ignored build step is the script, run from apps/web", () => 
   assert.equal(vercel.ignoreCommand, 'node ../../scripts/vercel-ignore.mjs');
 });
 
-test('the commits a target may run: back to the newest one that changed its files', () => {
+test('the commits a target may run: back to the newest one that changed its files', (t) => {
+  // CI's checkout holds one commit; the After deploy workflow fetches them all. Skipped out loud, never passed blind.
+  if (isShallow()) return t.skip('this clone is shallow: no history to read');
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
-  const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim() === 'true';
   for (const target of Object.keys(TARGETS)) {
     const commits = commitsFor(target, historyOf(head));
-    if (commits === null) {
-      assert.equal(shallow, true, `${target}: no commit in reach changed its files, in a full clone`);
-      continue;
-    }
+    assert.ok(commits, `${target}: a commit within reach changed its files`);
     assert.equal(commits[0], head);
     const last = commits.at(-1);
     const files = execFileSync('git', ['show', '-m', '--first-parent', '--no-renames', '--name-only', '--format=', last], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
     assert.equal(files.some((file) => touches(target, file)), true, `${target}: ${last} changed one of its files`);
+    for (const commit of commits.slice(0, -1)) {
+      const between = execFileSync('git', ['show', '-m', '--first-parent', '--no-renames', '--name-only', '--format=', commit], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
+      assert.equal(between.some((file) => touches(target, file)), false, `${target}: ${commit} changed none of its files`);
+    }
   }
+});
+
+test('a clone cut short is refused', () => {
+  assert.throws(() => historyOf('HEAD', { shallow: true }), /full history/);
 });

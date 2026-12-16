@@ -31,6 +31,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     groups:
       docker:
         patterns: ["*"]
@@ -41,6 +43,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     groups:
       docker-compose:
         patterns: ["*"]

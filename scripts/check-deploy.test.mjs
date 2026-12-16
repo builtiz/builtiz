@@ -1,7 +1,8 @@
 // The after-deploy check's judge (scripts/check-deploy.mjs). Pure: no network, no clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deploymentOf, judge, wanted, WORKER_SETTLE_MS } from './check-deploy.mjs';
+import { deploymentOf, judge, newestDeploy, wanted, WORKER_SETTLE_MS } from './check-deploy.mjs';
+import { historyOf } from './deploy-paths.mjs';
 
 const SHA = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -162,12 +163,36 @@ test('the video worker is one of the deploys: missing, running or failed is not 
   assert.equal(judge(SHA, failed).failed, true);
 });
 
-test('the deploy records are judged for the commit they were read for', () => {
+test('each service is judged by its own newest deploy among the commits it may run', () => {
   const want = { sha: DOCS, image: [DOCS, SHA], web: [DOCS, SHA] };
+  // The API was deployed by hand at DOCS; the workers stayed on SHA. Both hold the same code.
   const seen = healthy();
-  seen.deployCommit = SHA;
+  seen.apiDeploy.commit = DOCS;
+  seen.workerDeploy.commit = SHA;
+  seen.appHealth.apiCommit = DOCS;
+  seen.apiHealth.commit = DOCS;
+  assert.equal(judge(want, seen).ok, true);
   delete seen.workerDeploy;
   assert.match(judge(want, seen).problems.join(' '), /has not reported a deploy of aaaaaaa for the worker/);
+  const failed = healthy();
+  failed.videoDeploy = { state: 'failure', commit: DOCS, at: 1 };
+  assert.match(judge(want, failed).problems.join(' '), /the video worker's deploy of ddddddd as "failure"/);
+});
+
+test('the newest deploy record among the commits a service may run is the one read', async () => {
+  const asked = [];
+  const records = { [SHA]: { state: 'success', url: null, at: 1 } };
+  const read = async (commit) => {
+    asked.push(commit);
+    return records[commit] ?? null;
+  };
+  assert.deepEqual(await newestDeploy([DOCS, MIDDLE, SHA], read), { state: 'success', url: null, at: 1, commit: SHA });
+  assert.deepEqual(asked, [DOCS, MIDDLE, SHA]);
+  assert.equal(await newestDeploy([DOCS], read), null);
+});
+
+test('a clone without the full history is refused, never read as if a commit changed every file', () => {
+  assert.throws(() => historyOf('HEAD', { shallow: true }), /full history/);
 });
 
 test('the commits each part may run come from the files each commit changed', () => {

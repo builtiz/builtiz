@@ -130,18 +130,21 @@ describe('migrations cannot hang the app', () => {
 
   it('tries again, and succeeds when the lock is released between tries', async () => {
     const holder = await holdLock();
-    const released = new Promise<void>((resolve) => {
-      setTimeout(() => void holder.query('rollback').then(() => holder.end()).then(() => resolve()), 500);
-    });
     const lines: string[] = [];
+    // The lock goes when the first try has failed and said so: no clock decides which try gets it.
+    let released: Promise<void> | undefined;
     await runMigrations(url, {
       ...options(folderWith(ADD_COLUMN)),
       lockTimeoutMs: 200,
-      attempts: 10,
-      retryDelayMs: 100,
-      log: (line) => lines.push(line),
+      attempts: 3,
+      retryDelayMs: 300,
+      log: (line) => {
+        lines.push(line);
+        released ??= holder.query('rollback').then(() => holder.end());
+      },
     });
     await released;
+    expect(lines).toHaveLength(1);
     expect(await columnAdded()).toBe(true);
     expect(await recorded()).toBe(1);
     expect(lines.some((line) => /trying again/.test(line))).toBe(true);
@@ -164,6 +167,15 @@ describe('migrations cannot hang the app', () => {
     // The statement before it in the same migration is undone with it.
     expect(await columnAdded()).toBe(false);
     expect(await recorded()).toBe(0);
+  });
+
+  it('a deadlock is tried again too: Postgres undid the run to break it', async () => {
+    const lines: string[] = [];
+    const folder = folderWith(`do $$ begin raise exception 'deadlock detected' using errcode = '40P01'; end $$;`);
+    await expect(runMigrations(url, { ...options(folder), attempts: 2, retryDelayMs: 20, log: (line) => lines.push(line) })).rejects.toThrow(
+      /to break a deadlock, 2 times/,
+    );
+    expect(lines).toHaveLength(1);
   });
 
   it('any other failure is passed on as it is, once', async () => {
@@ -193,14 +205,31 @@ describe('a worker deploy waits for the migrations', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it('a database it cannot ask is an error at once, not a wait', async () => {
+  it('a database that does not answer once is asked again: nothing redeploys a worker whose step failed', async () => {
+    let asked = 0;
+    const lines: string[] = [];
+    await waitForMigrations({
+      applied: async () => {
+        asked += 1;
+        if (asked === 1) throw new Error('connection reset');
+        return true;
+      },
+      intervalMs: 10,
+      timeoutMs: 2_000,
+      log: (line) => lines.push(line),
+    });
+    expect(asked).toBe(2);
+    expect(lines.join(' ')).toMatch(/connection reset/);
+  });
+
+  it('a database that never answers ends at the limit, with what it last said', async () => {
     await expect(
       waitForMigrations({
         applied: async () => {
           throw new Error('no route to host');
         },
-        intervalMs: 10,
-        timeoutMs: 2_000,
+        intervalMs: 20,
+        timeoutMs: 100,
         log: () => {},
       }),
     ).rejects.toThrow(/no route to host/);

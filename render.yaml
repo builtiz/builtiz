@@ -177,7 +177,7 @@ services:
         - certs/**
       ignoredPaths:
         - "**/*.md"
-    # Only the API's deploy runs the migrations. This waits up to 15 minutes for them; when they are not applied
+    # Only the API's deploy runs the migrations. This waits up to 25 minutes for them; when they are not applied
     # (the migration failed), this deploy fails and the worker that is running stays, on the old tables.
     preDeployCommand: node apps/api/dist/await-migrations.js
     plan: starter

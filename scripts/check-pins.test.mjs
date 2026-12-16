@@ -44,6 +44,23 @@ test('an image named in a run step is pinned by digest', () => {
   assert.equal(workflow('        run: docker pull docker.io/library/node:22\n').length, 1);
 });
 
+test('a job that runs in a container names a pinned image, in either form', () => {
+  assert.equal(workflow('    container: node:22-slim\n').length, 1);
+  assert.deepEqual(workflow(`    container: node:22-slim@${DIGEST}\n`), []);
+  assert.equal(workflow('    container:\n      image: node:22\n').length, 1);
+  assert.deepEqual(workflow(`    container:\n      image: node:22@${DIGEST}\n`), []);
+});
+
+test('an image given by an expression cannot be read, so it fails', () => {
+  assert.equal(workflow('        image: ${{ matrix.image }}\n').length, 1);
+  assert.equal(workflow('    container: ${{ matrix.image }}\n').length, 1);
+});
+
+test('a build step that mounts another image needs it pinned', () => {
+  assert.equal(dockerfile(`FROM node:22-slim@${DIGEST} AS build\nRUN --mount=type=bind,from=alpine:3,target=/x true\n`).length, 1);
+  assert.deepEqual(dockerfile(`FROM node:22-slim@${DIGEST} AS build\nRUN --mount=type=bind,from=build,target=/x true\n`), []);
+});
+
 test('a commented-out line is not read', () => {
   assert.deepEqual(workflow('      # - uses: actions/checkout@v4\n'), []);
   assert.deepEqual(dockerfile('# FROM node:22-slim\n'), []);
@@ -76,7 +93,7 @@ test('a problem names its file and line', () => {
 });
 
 test('which files are read', () => {
-  for (const path of ['.github/workflows/ci.yml', '.github/workflows/x.yaml', '.github/actions/a/action.yml', 'Dockerfile', 'apps/x/Dockerfile.dev', 'docker-compose.yml', 'infra/compose.yaml']) {
+  for (const path of ['.github/workflows/ci.yml', '.github/workflows/x.yaml', '.github/actions/a/action.yml', 'Dockerfile', 'apps/x/Dockerfile.dev', 'docker/api.Dockerfile', 'Containerfile', 'docker-compose.yml', 'infra/compose.yaml']) {
     assert.equal(isPinnedFile(path), true, path);
   }
   for (const path of ['render.yaml', 'docs/Dockerfile.md', 'apps/web/lib/workflows/ci.yml', '.github/dependabot.yml']) {

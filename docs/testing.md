@@ -1,6 +1,6 @@
 # Testing and regressions
 
-As of 14 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
+As of 16 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
 
 `dev` is live: a merge deploys to app.builtiz.com and builtiz.com within minutes. So a regression found after a merge is already in front of people. The layers below catch it at the cheapest point.
 

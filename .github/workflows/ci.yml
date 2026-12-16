@@ -9,10 +9,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels the older run. A push to dev or main never does: every merged commit keeps
-# its own finished checks, so a deploy that waits for them (Render, "after CI checks pass") is never left without.
+# A newer push to a pull request cancels the older run. A push to dev or main is a group of its own (its commit), so
+# no later merge cancels it or makes it wait: every merged commit gets finished checks, which a deploy that waits
+# for them (Render, "after CI checks pass") needs.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Outside actions are pinned to exact commits and images to digests; the comment names the release.

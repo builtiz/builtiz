@@ -5,7 +5,7 @@
 //
 // A merge deploys a part only when it changes a file that part is built from (scripts/deploy-paths.mjs), so the
 // check first works out, from dev's history, the commit each part should run: the newest one, at or before this
-// commit, that changed its files. It needs the full history (a shallow clone stops it with a sentence).
+// commit, that changed its files. It needs the full history: a shallow clone is refused with a sentence.
 // It waits, up to DEADLINE_MINUTES (20), until all of these hold, and fails loudly if they never do:
 // - Render reported a successful deploy of the image's commit for the API, the worker and the video worker
 //   (GitHub's deployments);
@@ -54,13 +54,14 @@ export function wanted(sha, history) {
  */
 export function judge(want, seen) {
   const { image, web } = typeof want === 'string' ? { image: [want], web: [want] } : want;
-  // The commit the image's deploy was made for, and the one Render's records were read for (look() picks it).
+  // The commit the image's deploy was made for. Each service's record is its newest among the commits it may run
+  // (look() reads them so), and says which commit it is of.
   const made = image.at(-1);
-  const deployed = seen.deployCommit ?? made;
   const problems = [];
   let failed = false;
   for (const [name, deploy] of [['API', seen.apiDeploy], ['worker', seen.workerDeploy], ['video worker', seen.videoDeploy]]) {
-    if (!deploy) problems.push(`Render has not reported a deploy of ${short(deployed)} for the ${name} yet.`);
+    const deployed = deploy?.commit ?? made;
+    if (!deploy) problems.push(`Render has not reported a deploy of ${short(made)} for the ${name} yet.`);
     else if (deploy.state === 'failure' || deploy.state === 'error') {
       failed = true;
       problems.push(`Render reported the ${name}'s deploy of ${short(deployed)} as "${deploy.state}".`);
@@ -142,18 +143,30 @@ async function deployOf(repo, token, sha, environment) {
     : { state: 'pending', url: null, at: Number.NaN };
 }
 
+/**
+ * A service's newest deploy record among the commits it may run (newest first), with the commit it is of; null when
+ * none has one. Usually that is the commit its deploy was made for; a deploy made anyway from a later commit that
+ * changed none of its files (by hand, say) is read in its place, service by service.
+ */
+export async function newestDeploy(commits, read) {
+  for (const commit of commits) {
+    const deploy = await read(commit);
+    if (deploy) return { ...deploy, commit };
+  }
+  return null;
+}
+
 async function look(repo, token, want) {
-  const [app, appPage, sitePage] = await Promise.all([get(`${APP}/api/healthz`), get(`${APP}/sign-in`), get(`${SITE}/`)]);
-  // Render's records are read for the commit the API says it runs, when that is one it may run (a deploy made
-  // anyway from a later commit that changed none of its files); else for the commit its deploy was made for.
-  const running = app.error ? null : (json(app.text)?.commit ?? null);
-  const deployCommit = want.image.includes(running) ? running : want.image.at(-1);
-  const [apiDeploy, workerDeploy, videoDeploy] = await Promise.all([API_ENV, WORKER_ENV, VIDEO_ENV].map((environment) => deployOf(repo, token, deployCommit, environment)));
+  const [app, appPage, sitePage, apiDeploy, workerDeploy, videoDeploy] = await Promise.all([
+    get(`${APP}/api/healthz`),
+    get(`${APP}/sign-in`),
+    get(`${SITE}/`),
+    ...[API_ENV, WORKER_ENV, VIDEO_ENV].map((environment) => newestDeploy(want.image, (commit) => deployOf(repo, token, commit, environment))),
+  ]);
   const page = (read) =>
     read.error ? { error: read.error } : { status: read.response.status, host: new URL(read.response.url).host, deployment: deploymentOf(read.text) };
   const seen = {
     now: Date.now(),
-    deployCommit,
     apiDeploy,
     workerDeploy,
     videoDeploy,
