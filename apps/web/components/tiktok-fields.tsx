@@ -259,7 +259,7 @@ export function TikTokFields({
         </span>
       </label>
 
-      <div role="group" aria-labelledby={`${ids}-disclose-label`} className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11">
           <input
             type="checkbox"
@@ -268,7 +268,7 @@ export function TikTokFields({
             onChange={(event) => set(event.target.checked ? { disclose: true } : { disclose: false, discloseYourBrand: false, discloseBranded: false })}
           />
           <span className="flex min-w-0 flex-col gap-0.5">
-            <span id={`${ids}-disclose-label`} className="text-body font-semibold">
+            <span className="text-body font-semibold">
               Disclose this post
             </span>
             <span className="text-xs text-muted-foreground">Tick it when the post promotes you, a brand, a product or a service.</span>
