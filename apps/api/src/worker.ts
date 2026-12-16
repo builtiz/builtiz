@@ -8,6 +8,7 @@ import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
 import { networkRouter, ownerTold } from './networks/network-router.js';
+import { refuseUnreadableKeys } from './networks/keys-check.js';
 import { loadNetworks } from './networks/networks.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
@@ -94,6 +95,9 @@ async function main(): Promise<void> {
     const owner = process.env.OWNER_EMAIL?.trim();
     if (owner) networks.onHeld = (held, detail) => emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
+  // The keys must read the sign-ins already stored, or the start stops here, before any post is taken: a wrong
+  // TOKEN_KEYS is a setting to put right, never a reason to send a person to reconnect.
+  await refuseUnreadableKeys(db, networks.keys);
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   // Read before the first post is taken: a post with images reads its files from here.
   const storage = storageFromEnv();

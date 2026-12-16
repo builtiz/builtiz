@@ -22,7 +22,7 @@ import { accounts, media, postMedia, posts, publishAttempts, socialAccountSecret
 import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { asc, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { postImage, postImageAddress } from '../src/media/post-images.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
@@ -403,15 +403,20 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.records(await row(id))).toBe(1);
     });
 
-    it('a stored sign-in that can no longer be read puts the post on hold, where the person sees it', async () => {
+    it('a stored sign-in the keys cannot read sends nothing and marks nothing: the post waits for the right keys', async () => {
       const account = await start();
       const id = await newPost(account);
-      // The key it was stored under is gone from TOKEN_KEYS.
+      // The key it was stored under is not in TOKEN_KEYS: a wrong setting, not a sign-in the network ended.
       const other = { ...networks, keys: readTokenKeys(`other:${Buffer.alloc(32, 9).toString('base64')}`) };
       const lost: PublisherDeps = { ...deps, network: networkRouter(handle.db, other, fallback) };
-      expect(await publishPost(lost, id)).toBe('on_hold');
-      expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
-      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting' });
+      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        expect(await publishPost(lost, id)).toBe('not_sent');
+      } finally {
+        said.mockRestore();
+      }
+      expect(await row(id)).toMatchObject({ status: 'scheduled' });
+      expect(await social(account.id)).toMatchObject({ status: 'connected' });
       expect(harness.creates()).toBe(0);
     });
 

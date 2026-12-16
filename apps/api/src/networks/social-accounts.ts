@@ -24,7 +24,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql 
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
-import type { TokenKeys } from './secrets.js';
+import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { contextFor, reencryptServerApps } from './server-apps.js';
 
@@ -93,7 +93,7 @@ export function offeredTo(networks: Pick<Networks, 'offered' | 'offeredOnlyTo'>,
   return NETWORKS.filter((network) => networks.offered.includes(network) || (networks.offeredOnlyTo?.[network]?.includes(id) ?? false));
 }
 
-const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
+export const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
 
 export const asNetworkAccount = (row: SocialAccountRow): NetworkAccount => ({
   networkAccountId: row.networkAccountId,
@@ -663,6 +663,9 @@ export async function markNeedsReconnecting(
   return result !== 'replaced';
 }
 
+/** What is logged and reported when the keys cannot read a stored sign-in. Never a value. */
+const UNREAD_BY_KEYS = 'A stored sign-in could not be read with the keys in TOKEN_KEYS. Nothing was sent and no social account was changed. Check that TOKEN_KEYS on the API and the worker hold the same keys, the key it was stored with among them.';
+
 /** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
 function readStored(keys: TokenKeys, socialAccountId: string, stored: string): string | undefined {
   try {
@@ -736,8 +739,9 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
     const readable = readStored(keys, row.id, stored.secrets);
-    // A stored sign-in that cannot be read will never work again: the person connects again, and sees why their posts wait.
-    if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
+    // A stored sign-in the keys cannot read has not ended at the network: a wrong TOKEN_KEYS reads this way for every
+    // account at once. Nothing is marked; the caller sends nothing and reports it (15 Dec: it used to mark the account).
+    if (readable === undefined) throw new KeysCannotRead(UNREAD_BY_KEYS);
     const secrets = JSON.parse(readable) as Secrets;
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
@@ -834,12 +838,15 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
         if (!stored) return;
         const readable = readStored(keys, account.id, stored.secrets);
-        if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
+        if (readable === undefined) throw new KeysCannotRead(UNREAD_BY_KEYS);
         const secrets = JSON.parse(readable) as Secrets;
         await storeRenewal(tx, keys, account.id, await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account)));
         renewed += 1;
       });
     } catch (error) {
+      // The keys cannot read a stored sign-in: the next account's would read the same way, and putting this one off a
+      // day would be a change made for a wrong setting. Stop here with every row as it was; the sweep reports it.
+      if (error instanceof KeysCannotRead) throw error;
       if (error instanceof SignInEnded) {
         await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined);
         ended += 1;
