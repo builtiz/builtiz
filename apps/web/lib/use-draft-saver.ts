@@ -51,6 +51,11 @@ export async function flushOpenDraft(id: string): Promise<void> {
   if (onScreenSaver?.snapshot().id === id) await onScreenSaver.flush();
 }
 
+/** Sends what is typed in whichever draft is open on screen, before the page leaves for a network's sign-in. */
+export async function flushOnScreenDraft(): Promise<void> {
+  await onScreenSaver?.flush();
+}
+
 /**
  * Connects the draft saver (plain code, tested by itself) to the browser: the
  * API, the kept text, the list on screen, and the moments a save must be sent

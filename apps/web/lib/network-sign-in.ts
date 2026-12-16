@@ -94,6 +94,20 @@ export function returnPathOf(location: { pathname: string; search: string }): st
   return `${location.pathname}${search ? `?${search}` : ''}`;
 }
 
+/**
+ * The page to come back to from a network's own sign-in page, read once the open draft is saved: a new post's first
+ * save gives the address its id (lib/use-draft-saver.ts), so the person comes back to their post with their words.
+ * A save that fails still leaves: the words stay kept in this browser and are sent when the draft opens again.
+ */
+export async function comeBackPlace(flush: () => Promise<void>, where: () => { pathname: string; search: string }): Promise<string> {
+  try {
+    await flush();
+  } catch {
+    // Kept in the browser: see above.
+  }
+  return returnPathOf(where());
+}
+
 /** The parts of the address the API adds when it sends the person back. */
 export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem'] as const;
 

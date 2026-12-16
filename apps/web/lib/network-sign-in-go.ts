@@ -2,7 +2,7 @@
 
 import type { SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { returnPathOf } from './network-sign-in';
+import { comeBackPlace } from './network-sign-in';
 import { startNetworkSignIn, SocialAccountsProblem } from './social-accounts-api';
 import { failureToast } from './toasts';
 import { useSyncExternalStore } from 'react';
@@ -43,6 +43,15 @@ export function onLeavingChange(listener: () => void): () => void {
 }
 
 /**
+ * Where the network sends the person back: this page, once the post open on it is saved. The saver's code is already
+ * on the page when a post is open, so the frame of every screen does not carry it.
+ */
+export function placeToComeBackTo(): Promise<string> {
+  const flush = () => import('./use-draft-saver').then((saver) => saver.flushOnScreenDraft());
+  return comeBackPlace(flush, () => window.location);
+}
+
+/**
  * Sends the person to the network's own sign-in page, to connect a new account or reconnect `accountId`. They
  * come back to the page they are on now. A press that could not start says so, and nothing changes.
  */
@@ -52,7 +61,7 @@ export async function goToNetworkSignIn(network: SocialNetwork, accountId: strin
   leavingTo = network;
   tell();
   try {
-    const { address } = await startNetworkSignIn(network, accountId, returnPathOf(window.location));
+    const { address } = await startNetworkSignIn(network, accountId, await placeToComeBackTo());
     window.location.assign(address);
     // The page is leaving: the button keeps saying so. Back from the network, the page is new, or shown from the
     // browser's memory (`pageshow` above puts the button back).

@@ -84,7 +84,7 @@ import {
   leftOutHeading,
   withoutWords,
 } from '../lib/network-rail';
-import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
+import { connectLinkOf, openConnectForm, openNetworkPicker } from '../lib/connect-form';
 import { keepCheckAnswers, leftOutByPlan, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
@@ -853,11 +853,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     router.push(addressOf('week', dayOf(Date.parse(first.publishAt), zone.shown)));
   }, [panel, posts, router, zone.shown]);
 
-  /** "Connect a social account": the connect form over this post, or the Social accounts screen when several networks are offered. */
+  /**
+   * "Connect a social account": over this post, the connect form of the one network offered, or the tiles of every
+   * network. The person never leaves the post: a form opens over it, and a network's own page comes back to it.
+   */
   const onConnect = useCallback(() => {
     if (social.offered.length === 1) openConnectForm(null, social.offered[0]);
-    else router.push(SOCIAL_ACCOUNTS);
-  }, [router, social.offered]);
+    else openNetworkPicker();
+  }, [social.offered]);
 
   const onCopy = useCallback(async () => {
     if (copying) return;
@@ -1203,6 +1206,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const connectLink = social.turnedOn ? (
     <Link
       href={connectLinkOf(social.offered).href}
+      // The address still opens Social accounts in a new tab; a plain press opens the networks over this post.
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        onConnect();
+      }}
       data-slot="quiet-link"
       className="rounded-sm text-xs text-link underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
