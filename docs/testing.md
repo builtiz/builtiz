@@ -1,6 +1,6 @@
 # Testing and regressions
 
-As of 14 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
+As of 16 Dec 2026. How Builtiz keeps what works working while many sessions merge into `dev` before launch (Show HN the week of 11 Jan 2027, sign-ups the week of 1 Feb 2027). Decided by the founder on 13 Dec 2026 (Register, 13 Dec). `CLAUDE.md` points here.
 
 `dev` is live: a merge deploys to app.builtiz.com and builtiz.com within minutes. So a regression found after a merge is already in front of people. The layers below catch it at the cheapest point.
 
@@ -8,7 +8,7 @@ As of 14 Dec 2026. How Builtiz keeps what works working while many sessions merg
 
 | Layer | When | What it catches | Where |
 |---|---|---|---|
-| Checks before push | Every push, in the session | Type errors, build breaks, a failing test, words that break `docs/ui-copy.md`, a public-page picture older than its sources | `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures` |
+| Checks before push | Every push, in the session | Type errors, build breaks, a failing test, words that break `docs/ui-copy.md`, a public-page picture older than its sources, an action or image not pinned | `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures`, `pnpm check:pins` |
 | CI on the pull request | Every push to a pull request | The same, on a clean machine with real Postgres; browser tests on a production build; the founder's name; secrets in history; the Docker image | `.github/workflows/ci.yml`: jobs `check`, `api-tests` (the API's tests in four parts at once, each on its own machine and database, split by each file's measured time in `apps/api/test/durations.json`; when one part runs much longer than the others, run `node scripts/api-test-durations.mjs <run id>` and commit the file), `e2e`, `names`, `secrets`, `image`. A pull request that changes only `.md` files skips `api-tests`, `e2e` and `image` (`changes` decides from the pull request's file list, old names of renamed files included; a push to `dev`, or any failure in `changes`, runs everything) |
 | Independent review | Once per pull request, before the founder is asked to merge | What the author's own checks missed | A fresh Fable reviewer that has not seen the author's reasoning; findings judged, not just applied (`docs/slice-recipe.md`, step 8) |
 | One merge at a time | Each merge | Two pull requests green alone, broken together | Rule 1 below |
@@ -27,11 +27,12 @@ Pull requests merge one at a time, on the founder's yes; the coordinator brings 
 
 ## Rule 2: after each merge, production runs it and is healthy
 
-`.github/workflows/after-deploy.yml` runs on every push to `dev` and calls `scripts/check-deploy.mjs` with the pushed commit. It waits up to 20 minutes, then passes only if all of these hold:
+`.github/workflows/after-deploy.yml` runs on every push to `dev` and calls `scripts/check-deploy.mjs` with the pushed commit. A merge deploys a part only when it changes a file that part is built from (`docs/architecture.md`, "Hosting"), so the check first works out, from `dev`'s history and the same list of files, the commit each part should run: the newest one, at or before the pushed commit, that changed its files. After a docs-only merge that is an older commit for every part, and the check passes without a new deploy. It waits up to 20 minutes, then passes only if all of these hold:
 
-- Render reported a successful deploy of that commit for the API and for the worker (GitHub's deployments).
+- Render reported a successful deploy of the image's commit for the API, the worker and the video worker (GitHub's deployments).
 - The API answers that commit at `/api/healthz`, directly and through app.builtiz.com.
-- The web app answers that commit (`x-builtiz-web-commit`), and builtiz.com is served by the same Vercel deployment (the page's deployment id matches app.builtiz.com's).
+- The web app answers its commit (`x-builtiz-web-commit`), and builtiz.com is served by the same Vercel deployment (the page's deployment id matches app.builtiz.com's).
+- A part deployed anyway from a later commit that changed none of its files passes too (Vercel builds when it cannot tell what changed): it holds the same code.
 - The API's `/api/status` says posting works, read at least 4 minutes after Render reported the new worker live. `/api/status` calls posting stopped only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's; that Render stops the old worker by then is not verified, hence the extra 2 minutes.
 
 Anything it cannot see is a failure, never a pass: a missing commit, header, deployment id or deploy record keeps it red. A deploy Render reports as failed ends it at once. The API's own address comes from Render's deploy record, so no file names it. A newer push cancels an older run; the newer one covers both.

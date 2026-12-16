@@ -7,7 +7,7 @@
 // The blocked words are in no file here. They come from BLOCKED_NAMES (comma-separated; in CI, the Actions secret of
 // that name), or on a local run from the ignored file `.check-names.local` at the repo's root (one word per line).
 // With no words the check cannot look, and says so: "skipped" on a local run, a warning on a pull request from a fork
-// (GitHub passes a fork no secrets), a failure anywhere else in CI. Matching ignores case. Only third-party licence
+// or one Dependabot opened (GitHub passes neither any secret), a failure anywhere else in CI. Matching ignores case. Only third-party licence
 // texts are skipped: a file named LICENSE, LICENCE, COPYING or NOTICE, with no extension or .txt or .md, at the root or
 // in a `licenses` or `licences` folder. A file such as notice.tsx is scanned. A tracked link is read as the text it
 // points at, which is what git keeps, and never followed. It reads the whole repo from any folder inside it, and fails
@@ -48,6 +48,20 @@ export function blockedNames({ env = process.env, inCi = false, root = '.' } = {
   }
 }
 
+/** Dependabot's own login. A pull request's author is who opened it, which only GitHub sets. */
+export const DEPENDABOT = 'dependabot[bot]';
+
+/**
+ * What to do when there are no blocked words to look for. GitHub passes no Actions secret to a pull request from a
+ * fork or one Dependabot opened, so there the check warns; anywhere else in CI an empty secret is a failure. Each is
+ * told by what GitHub says of the pull request (the workflow passes it), never by the secret being empty. When a
+ * person pushes to Dependabot's branch the secret is there again, and the check runs in full.
+ */
+export function withoutNames({ inCi, env = process.env }) {
+  if (!inCi) return 'skip';
+  return env.PR_FROM_FORK === 'true' || env.PR_AUTHOR === DEPENDABOT ? 'warn' : 'fail';
+}
+
 /** One case-blind pattern for the words, each matched as written (a dot is a dot). */
 export function patternFor(names) {
   return new RegExp(names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
@@ -80,9 +94,9 @@ function main() {
   const names = blockedNames({ inCi, root });
   if (names.length === 0) {
     const skipped = `check-names: skipped, no blocked names set (BLOCKED_NAMES or ${LOCAL_FILE}).`;
-    if (!inCi) return console.log(skipped);
-    // A fork is told apart by what GitHub says of the pull request (ci.yml passes it), never by the secret being empty.
-    if (process.env.PR_FROM_FORK === 'true') return console.log(`::warning::${skipped}`);
+    const then = withoutNames({ inCi });
+    if (then === 'skip') return console.log(skipped);
+    if (then === 'warn') return console.log(`::warning::${skipped}`);
     console.error('check-names: BLOCKED_NAMES is empty in CI; the check cannot run.');
     process.exit(1);
   }

@@ -9,11 +9,15 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the older run. A push to dev or main is a group of its own (its commit), so
+# no later merge cancels it or makes it wait: every merged commit gets finished checks, which a deploy that waits
+# for them (Render, "after CI checks pass") needs.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Outside actions are pinned to exact commits; the comment names the release.
+# Outside actions are pinned to exact commits and images to digests; the comment names the release.
+# `pnpm check:pins` (the `check` job) fails on one that is not.
 jobs:
   changes:
     # Whether a pull request changes only Markdown files (docs, notes, READMEs). Then the API's tests, the browser
@@ -61,12 +65,15 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The blocked names come from a secret, so no file holds them (docs/public-repo.md). A fork gets no secrets:
-      # there the name check warns instead of failing. Anywhere else an empty secret fails it.
+      # The blocked names come from a secret, so no file holds them (docs/public-repo.md). A fork gets no secrets,
+      # and neither does a pull request Dependabot opened: there the name check warns instead of failing. Anywhere
+      # else an empty secret fails it.
       - run: pnpm check:copy
         env:
           BLOCKED_NAMES: ${{ secrets.BLOCKED_NAMES }}
           PR_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      - run: pnpm check:pins
       - run: node --test .claude/hooks/guard-push.test.mjs
       - run: pnpm check:captures
       - run: pnpm typecheck
@@ -89,7 +96,7 @@ jobs:
         part: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: builtiz
@@ -200,6 +207,7 @@ jobs:
       - env:
           BLOCKED_NAMES: ${{ secrets.BLOCKED_NAMES }}
           PR_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -214,7 +222,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5432:5432"]
