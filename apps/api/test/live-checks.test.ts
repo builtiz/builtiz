@@ -26,6 +26,8 @@ describe('the live checks, against the stand-ins', () => {
   let queue: Queue;
   let dir: string;
   const kept = { argv: process.argv, env: { ...process.env } };
+  const signals = process.listeners('SIGINT');
+  const timers: NodeJS.Timeout[] = [];
 
   beforeAll(async () => {
     handle = await freshDb();
@@ -44,6 +46,9 @@ describe('the live checks, against the stand-ins', () => {
     Object.assign(process.env, kept.env);
     process.exitCode = undefined;
     vi.restoreAllMocks();
+    // What a check left behind when it ended early: its Ctrl-C listener, and a stand-in's pending answer.
+    for (const listener of process.listeners('SIGINT')) if (!signals.includes(listener)) process.off('SIGINT', listener);
+    for (const timer of timers.splice(0)) clearTimeout(timer);
   });
 
   /** Runs one check as the command line would: its lines, and the code it ended with. `onLine` sees each line as it is printed. */
@@ -157,7 +162,7 @@ describe('the live checks, against the stand-ins', () => {
       yt.nextBytes('held');
       // YouTube finishes the upload by itself, a moment after the check has watched it held.
       const { lines, code } = await run('youtube-live-check', () => import('../src/youtube-live-check.js'), ['--post', '--cut-at-end'], env, (line) => {
-        if (line.includes('YouTube held every byte with no video: yes')) setTimeout(() => yt.finishHeld(), 150);
+        if (line.includes('YouTube held every byte with no video: yes')) timers.push(setTimeout(() => yt.finishHeld(), 150));
       });
       const said = lines.join('\n');
       expect(code, said).toBe(0);

@@ -236,6 +236,7 @@ describe('a TikTok photo post, from the Schedule dialog to Posted, once', () => 
   it("Schedule again, pressed in the dialog after a lost answer: nothing new is written while the person is asked, and \"It's on TikTok\" settles it with the one post TikTok took", async () => {
     const text = `Pressed again ${Math.random()}`;
     const { me, id, draftId, press } = await scheduledByRoute(text);
+    const calls = asked();
     stand.next('lost_reply');
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     await checkPost(deps, id);
@@ -246,9 +247,8 @@ describe('a TikTok photo post, from the Schedule dialog to Posted, once', () => 
     expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, draftId))).toHaveLength(1);
     await me.agent.post(`/api/posts/${id}/settle`).send({ posted: true }).expect(200);
     expect(await read(id)).toMatchObject({ status: 'posted' });
-    // Settled as posted: the press has nothing to send again.
-    await press();
-    for (const one of await handle.db.select().from(posts).where(eq(posts.draftId, draftId))) if (one.status === 'scheduled') expect(await publishPost(deps, one.id)).not.toBe('posted');
+    // Asked of TikTok once in all, and TikTok holds the one post.
+    expect(asked() - calls).toBe(1);
     expect(took(text)).toHaveLength(1);
   });
 

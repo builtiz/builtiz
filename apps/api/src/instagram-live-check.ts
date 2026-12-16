@@ -146,9 +146,11 @@ try {
   if (cutPublish) {
     step('the publish was left with no answer, or had already answered', outcome.kind === 'unknown' || outcome.kind === 'posted', said(outcome));
     const container = (prepared.postKey ?? '').split(':')[0] ?? '';
+    // Anything else is a publish that never left (the cut came first, or Meta refused it): there is nothing to time.
+    const left = outcome.kind === 'unknown' || outcome.kind === 'posted';
     let publishedAfter: number | undefined;
     let firstRead = '';
-    for (let i = 0; i < 120 && publishedAfter === undefined; i += 1) {
+    for (let i = 0; left && i < 120 && publishedAfter === undefined; i += 1) {
       const state = await graph(`/${container}`, { fields: 'status_code', access_token: secrets.accessToken });
       const code = state.status === 200 ? String(state.body.status_code ?? 'not said') : `answered ${state.status} ${metaError(state.body)}`;
       if (i === 0) firstRead = code;
@@ -156,10 +158,10 @@ try {
       if (code === 'PUBLISHED') publishedAfter = Date.now() - sent;
       else await new Promise((resolve) => setTimeout(resolve, Number(env.READ_EVERY_MS ?? 5_000)));
     }
-    note('Meta published it', publishedAfter === undefined ? 'not within 10 minutes: the publish did not reach Meta, and nothing was posted unless it lands later' : `within ${(publishedAfter / 1000).toFixed(1)} s of the publish leaving`);
-    const left = outcome.kind === 'posted' ? `the publish had answered within ${cutMs} ms` : `the publish was left after ${cutMs} ms with no answer`;
+    if (left) note('Meta published it', publishedAfter === undefined ? 'not within 10 minutes: the publish did not reach Meta, and nothing was posted unless it lands later' : `within ${(publishedAfter / 1000).toFixed(1)} s of the publish leaving`);
+    const how = outcome.kind === 'posted' ? `the publish had answered within ${cutMs} ms` : `the publish was left after ${cutMs} ms with no answer`;
     const landed = publishedAfter === undefined ? 'Meta never said PUBLISHED in 10 minutes' : firstRead === 'PUBLISHED' ? `Meta said PUBLISHED at the first read, ${(publishedAfter / 1000).toFixed(1)} s after the publish left` : `Meta said ${firstRead} at the first read and PUBLISHED ${(publishedAfter / 1000).toFixed(1)} s after the publish left`;
-    result = `${left}; ${landed}.`;
+    result = left ? `${how}; ${landed}.` : `the publish never left (${outcome.kind}), so nothing was measured; run it again with a larger CUT_MS.`;
   } else {
     step('Instagram published the post (Standard Access posts)', outcome.kind === 'posted', said(outcome));
     result = `the publish answered after ${answeredAfter} ms, ${outcome.kind === 'posted' ? 'with the post' : `with no post (${outcome.kind})`}.`;

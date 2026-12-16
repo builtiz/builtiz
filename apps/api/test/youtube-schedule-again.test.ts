@@ -56,12 +56,8 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
 
   const read = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
 
-  /**
-   * A person's video post, scheduled through the API and sent: YouTube kept every byte and made no video, the check
-   * asked the person 10 minutes later, and they answered "It's not there". `again` is the press on Schedule again,
-   * through the same route, once no late answer of the first send can still arrive; it answers the new post, due now.
-   */
-  async function answeredNotThere() {
+  /** A person's video post, scheduled through the API and due now; `press` is Schedule in the dialog, by the same route. */
+  async function scheduledVideo() {
     const me = await api.person();
     const started = await me.agent.post('/api/social-accounts/youtube/start').send({}).expect(200);
     const page = await fetch(started.body.address, { redirect: 'manual' });
@@ -83,12 +79,29 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
       const draft = (await me.agent.get(`/api/drafts/${made.id}`).expect(200)).body;
       return me.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [channel] });
     };
-    const due = async (id: string) => void (await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id)));
+    const due = async (id: string) => void (await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000), notBefore: null }).where(eq(posts.id, id)));
     const first = await press();
     expect(first.status, JSON.stringify(first.body)).toBe(201);
     const id = first.body.posts[0].id as string;
     await due(id);
+    /** Schedule pressed again once no late answer of the first send can still arrive: the new post, due now. */
+    const again = async () => {
+      await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [id]);
+      const pressed = await press();
+      expect(pressed.status, JSON.stringify(pressed.body)).toBe(201);
+      const next = (pressed.body.posts as Array<{ id: string }>).find((one) => one.id !== id)!.id;
+      await due(next);
+      return next;
+    };
+    return { me, id, text, draftId: made.id as string, press, due, again };
+  }
 
+  /**
+   * That post sent: YouTube kept every byte and made no video, the check asked the person 10 minutes later, and they
+   * answered "It's not there".
+   */
+  async function answeredNotThere() {
+    const { me, id, text, draftId, press, again } = await scheduledVideo();
     yt.nextBytes('held');
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     networks.base.now = () => new Date(Date.now() + 11 * 60_000);
@@ -96,18 +109,9 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
     expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
     // Not settled yet: the press writes nothing new.
     expect((await press()).status).not.toBe(201);
-    expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, made.id))).toHaveLength(1);
+    expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, draftId))).toHaveLength(1);
     await me.agent.post(`/api/posts/${id}/settle`).send({ posted: false }).expect(200);
     expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_on_network' });
-    await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [id]);
-
-    const again = async () => {
-      const pressed = await press();
-      expect(pressed.status, JSON.stringify(pressed.body)).toBe(201);
-      const next = (pressed.body.posts as Array<{ id: string }>).find((one) => one.id !== id)!.id;
-      await due(next);
-      return next;
-    };
     return { id, text, again };
   }
   const videosOf = (text: string) => yt.videos.filter((video) => video.description === text);
@@ -159,6 +163,24 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
     yt.finishHeld();
     expect([yt.starts, yt.deletes, videosOf(text).length]).toEqual([2, 1, 1]);
   });
+
+  for (const cancels of ['works', 'ignored'] as const) {
+    it(`an upload refused for the day's limit on its last byte, then moved to drafts and scheduled again (YouTube ${cancels === 'works' ? 'ends an upload when asked' : 'will not end an upload'}): the new post is not held up by it, and the video goes out once`, async () => {
+      const { me, id, text, again } = await scheduledVideo();
+      yt.cancels = cancels;
+      yt.nextBytes('quota_after');
+      await publishPost(deps, id);
+      expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+      // Moved to drafts by the API's own route: the post keeps its upload, which answers its refusal each time.
+      await me.agent.post(`/api/posts/${id}/cancel`).send({}).expect((answer) => expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300));
+      expect(await read(id)).toMatchObject({ status: 'canceled' });
+      expect((await read(id)).uploadSessionUrl).toBeTruthy();
+      const next = await again();
+      expect(await publishPost(deps, next)).toBe('posted');
+      expect([yt.starts, yt.deletes, videosOf(text).length]).toEqual([2, 1, 1]);
+      expect((await read(id)).uploadSessionUrl).toBeNull();
+    });
+  }
 
   it('the upload still holds every byte, and YouTube will not end it: nothing is uploaded, and the person is asked again', async () => {
     const { text, again } = await answeredNotThere();

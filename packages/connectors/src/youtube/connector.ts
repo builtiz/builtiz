@@ -496,13 +496,15 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
         if (state.kind === 'refused') {
           const outcome = settled(state.answer, 'the upload', ctx.now());
           // A finished upload answers again what it ended with, "regardless of whether it succeeded or failed"
-          // (Google's resumable upload guide). One that ended refused for a limit made no video and never will: it
-          // is let go (`staleMedia`), and the next try opens a new upload once the limit allows one.
-          // Only the refusal for Builtiz's day of uploads: a try comes back here after the day's reset, when a
-          // refusal for the day can no longer be about this ask. The upload is asked to end first, so that one
-          // which did hold every byte (the refusal being of the ask after all) cannot finish beside the new one.
+          // (Google's resumable upload guide). A refusal for Builtiz's day of uploads is taken as that: the upload
+          // made no video, so it is let go (`staleMedia`) and the next try opens a new one once the limit allows.
+          // A refusal of the ask alone would read the same, so the upload is asked to end first and asked again:
+          // one that then says it holds every byte may still finish, and is kept for the check to read.
           if (outcome.kind === 'held_by_builtiz') {
             await endUpload(ctx, prepared.session);
+            const after = await askSession(ctx, prepared.session, prepared.total, signal).catch(() => undefined);
+            if (after?.kind === 'done') return { kind: 'posted', externalId: after.videoId, url: videoAddress(after.videoId) };
+            if (after?.kind === 'incomplete' && after.next >= prepared.total) return { kind: 'unknown', detail: 'the upload holds every byte and has made no video yet' };
             return { kind: 'not_sent', staleMedia: true, detail: `the earlier upload ended refused and is let go: ${outcome.detail}` };
           }
           return outcome;
@@ -538,24 +540,31 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
     },
 
     async earlierUpload(ctx, { uploadSession, videoBytes }) {
-      const became = async (): Promise<Found | 'none' | 'open'> => {
+      const became = async (): Promise<Found | 'none' | 'open' | 'refused'> => {
         const state = await askSession(ctx, uploadSession, videoBytes);
         if (state.kind === 'done') return { externalId: state.videoId, url: videoAddress(state.videoId) };
         if (state.kind === 'auth') throw new PassExpired('YouTube refused the read for its sign-in');
         if (state.kind === 'gone') return 'none';
-        // Any other answer may be a refusal of this ask (a limit, a server error) and says nothing of the upload:
-        // it is asked again on the next try, and nothing is sent meanwhile.
-        if (state.kind === 'refused') throw new Error(detail('the earlier upload', state.answer));
+        if (state.kind === 'refused') {
+          // A refusal for a rate, or a server error, is of this ask and says nothing of the upload: it is asked
+          // again on the next try, and nothing is sent meanwhile.
+          if (state.answer.status === 429 || state.answer.status >= 500 || /^(userR|r)ateLimitExceeded$/.test(reasonOf(state.answer) ?? '')) throw new Error(detail('the earlier upload', state.answer));
+          return 'refused';
+        }
         return 'open';
       };
       const first = await became();
-      if (first !== 'open') return first;
-      // Still open: ended here, so it cannot finish beside the new post's upload. Google's older upload pages and
-      // Cloud Storage end an upload with a DELETE of its address (499); the YouTube v3 page names no way, so the
-      // answer is not trusted: the upload is asked again, and only one that then says it is gone counts as ended.
+      if (typeof first === 'object' || first === 'none') return first;
+      // Still open, or refused: asked to end, so it cannot finish beside the new post's upload. Google's older
+      // upload pages and Cloud Storage end an upload with a DELETE of its address (499); the YouTube v3 page names
+      // no way, so the answer is not trusted: the upload is asked again.
       await endUpload(ctx, uploadSession);
       const second = await became();
-      if (second !== 'open') return second;
+      if (typeof second === 'object' || second === 'none') return second;
+      // Refused both times, around a request to end it: taken as the answer the upload itself ended with (a finished
+      // upload answers the same again "regardless of whether it succeeded or failed", Google's resumable upload
+      // guide), so it made no video. Not known from real YouTube: a refusal of the ask alone would read the same.
+      if (second === 'refused') return 'none';
       // It goes on. Missing bytes: nobody will send them, so it makes nothing. Every byte in: it may still finish.
       const state = await askSession(ctx, uploadSession, videoBytes);
       return state.kind === 'incomplete' && state.next < videoBytes ? 'none' : 'may_finish';

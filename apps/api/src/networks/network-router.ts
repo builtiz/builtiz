@@ -311,6 +311,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     for (const sibling of siblings) {
       const uploadSession = savedSession(sibling);
       const video = await readPostVideo(db, sibling.id);
+      // An upload that cannot be asked (its file's size is gone) may still become a video: nothing is sent beside it.
+      if (uploadSession && video?.bytes == null) throw new SendError('unknown', 'the upload of the post this one replaces cannot be asked', undefined, { problem: 'unclear' });
       if (uploadSession && video?.bytes != null) open.push({ id: sibling.id, postKey: sibling.postKey, text: sibling.text, formatted: sibling.formatted, networkDetails: sibling.networkDetails, uploadSession, videoBytes: video.bytes });
     }
     return open;
@@ -449,7 +451,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // opens an upload of its own, each such upload is asked: a video it made is this post; one that can make none
       // is forgotten; one that may still finish sends nothing, and the person is asked.
       if (connector.earlierUpload && !uploadSession && !(await lastArmed(db, post.id))) {
-        for (const earlier of await replacedUploads(post)) {
+        const earlierUploads = await replacedUploads(post).catch((error: unknown) => {
+          if (error instanceof SendError) throw error;
+          throw new SendError('not_sent', `could not read the upload of the post this one replaces: ${text(error)}`);
+        });
+        for (const earlier of earlierUploads) {
           let became;
           try {
             became = await connector.earlierUpload(ctx, { uploadSession: earlier.uploadSession, videoBytes: earlier.videoBytes });
@@ -503,7 +509,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           // is armed, in one step and only while this post still has its own key: if this run stops after arming, the
           // check reads by the earlier key and finds it; if it stops before, the next try finds it again here.
           if (typeof found === 'object') {
-            if (!(await takeEarlier(post.id, postKey, earlier))) throw new SendError('not_sent', 'the post changed while it was being prepared');
+            if (!(await takeEarlier(post.id, earlierKey ?? postKey, earlier))) throw new SendError('not_sent', 'the post changed while it was being prepared');
             return { ...unprepared, postKey: earlier.postKey!, already: found } satisfies Ready;
           }
         }

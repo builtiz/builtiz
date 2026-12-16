@@ -463,8 +463,9 @@ describe('YouTube posting, exactly once', () => {
     await noSessionShown(id);
   });
 
-  it("a refusal for Builtiz's uploads on the last byte: the post waits for the day's reset, the refused upload is let go, and the video goes out once", async () => {
+  for (const cancels of ['works', 'ignored'] as const) it(`a refusal for Builtiz's uploads on the last byte (YouTube ${cancels === 'works' ? 'ends an upload when asked' : 'will not end an upload'}): the post waits for the day's reset, the refused upload is let go, and the video goes out once`, async () => {
     const { id } = await videoPost();
+    yt.cancels = cancels;
     yt.nextBytes('quota_after');
     networks.base.now = () => new Date('2026-12-15T07:59:00Z');
     await publishPost(deps, id);

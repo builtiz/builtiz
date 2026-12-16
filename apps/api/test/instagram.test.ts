@@ -507,7 +507,11 @@ describe('Instagram, the whole send through the API', () => {
   /** Long enough ago that no late answer of the send itself can still arrive: only then may a failed post be replaced. */
   const longAgo = (id: string) => handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [id]);
 
-  it('Schedule again, pressed in the dialog after an unclear publish: refused for 15 minutes, then the new post publishes the same container, so a publish that lands late is not a second post', async () => {
+  // What Meta does with a second publish of one container is not in its pages. Where it publishes a container once,
+  // the late publish adds nothing; where it would publish it again, there are two posts, and nothing Builtiz sends
+  // can prevent that: the second case pins what remains open.
+  for (const [secondPublish, postsThen] of [['refuse', 1], ['duplicate', 2]] as const) it(`Schedule again, pressed in the dialog after an unclear publish: refused for 15 minutes, then the new post publishes the same container and makes none of its own (a container published ${secondPublish === 'refuse' ? 'once: a late publish adds nothing' : 'again when asked: a late publish is a second post'})`, async () => {
+    stand.secondPublish = secondPublish;
     const text = `Pressed again ${Math.random()}`;
     const { id, press, due } = await scheduledByRoute(text);
     const publishes = stand.creates;
@@ -528,11 +532,12 @@ describe('Instagram, the whole send through the API', () => {
     const containers = stand.containerCreates;
     expect(await publishPost(deps, again)).toBe('posted');
     // The earlier container was still ready to publish, with the same words and image: the new post published it, and
-    // made none of its own. One container is published once, so the earlier publish, landing now, adds nothing.
+    // made none of its own. The earlier publish lands now.
     expect(stand.containerCreates - containers).toBe(0);
     expect((await read(again)).postKey).toBe(failed.postKey);
     stand.publishLate(failed.postKey!.split(':')[0]!);
-    expect(onInstagram(text)).toHaveLength(1);
+    expect(onInstagram(text)).toHaveLength(postsThen);
+    // Builtiz itself asked Meta to publish twice in all: the try that got no clear answer, and the new post.
     expect(stand.creates - publishes).toBe(2);
   });
 
