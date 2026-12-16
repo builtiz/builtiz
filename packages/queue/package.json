@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "pg-boss": "^12.38.2"
+    "pg-boss": "^12.41.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
