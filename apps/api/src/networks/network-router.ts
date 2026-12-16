@@ -8,7 +8,7 @@ import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, readPostVideo, saveUploads, videoToSend } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { KeyNotInUse, KeysCannotRead } from './secrets.js';
-import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
+import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
 import { sessionContext } from './upload-session.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
@@ -241,10 +241,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (error instanceof KeysCannotRead) {
         console.error(`[publish] social account ${account.id}: ${error.message}`);
         reportError(error, { where: 'worker', route: 'token-keys', network: account.network });
-        // The status check says so, with the way out, while this is fresh (status.ts). Never in the way of the post's own answer.
-        // Not for a key this worker may not store with: that is its own setting, and no sign-in was unreadable.
-        if (!(error instanceof KeyNotInUse)) await recordRun(db, UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
-        throw new SendError('not_sent', 'the stored sign-in could not be read with the keys in TOKEN_KEYS');
+        // The status check says so, with the way out, while this is fresh (status.ts). Never in the way of the post's
+        // own answer. A key this worker may not store with is its own setting, said in its own sentence there.
+        const notInUse = error instanceof KeyNotInUse;
+        await recordRun(db, notInUse ? KEY_NOT_IN_USE_JOB : UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
+        throw new SendError('not_sent', notInUse ? 'the sign-in could not be renewed: this worker may not store with its newest key in TOKEN_KEYS' : 'the stored sign-in could not be read with the keys in TOKEN_KEYS');
       }
       // A renewal that failed for another reason sent no post: try again later.
       throw new SendError('not_sent', `the sign-in could not be renewed: ${text(error)}`);

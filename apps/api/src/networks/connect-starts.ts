@@ -6,7 +6,8 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { verifierBinding } from './connect-start-keys.js';
-import { offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
+import { KeyNotInUse } from './secrets.js';
+import { mayStore, offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
  * The sign-in round trip, for a network that signs people in on its own page
@@ -178,6 +179,8 @@ export async function finishConnect(
   let startId: string | undefined;
   const refused = (problem: ConnectRefused['problem'], returnPath = DEFAULT_RETURN) => ({ result: { kind: 'refused' as const, problem }, returnPath, ...(startId ? { startId } : {}) });
   if (!networks.keys) return { result: { kind: 'turned_off' }, returnPath: DEFAULT_RETURN };
+  // Before the network is asked for the sign-in: one made there and then kept nowhere helps nobody.
+  if (!(await mayStore(db, networks.keys))) throw new KeyNotInUse(networks.keys.ids()[0] ?? '');
   if (typeof query.state !== 'string' || query.state.length < 20 || query.state.length > 200) return refused('took_too_long');
   // Used once: the row is taken away as it is read, so a second return with the same state finds nothing. A state
   // another account started answers the same as an unknown one.

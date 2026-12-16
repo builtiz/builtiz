@@ -15,6 +15,13 @@ export const VIDEO_WORKER_JOB = 'video-worker';
 export const UNREAD_JOB = 'sign-ins-unread';
 
 /**
+ * The record that a running service refused to store a sign-in because its newest key is not one it may store with
+ * (`KeyNotInUse`: no record of that key, as after a restore in place without a restart). Written when a connect, a
+ * renewal or a due post meets it; the status check says so while it is fresh. Not a sign-in that cannot be read.
+ */
+export const KEY_NOT_IN_USE_JOB = 'newest-key-not-in-use';
+
+/**
  * Writes a job's record at a worker's start, only if it has none: the status check can then tell how long a job has
  * gone without finishing even when it never finished once. A restart never moves it, or a job that always fails
  * would look fresh after every deploy.

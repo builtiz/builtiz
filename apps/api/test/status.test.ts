@@ -189,6 +189,17 @@ describe('recording runs', () => {
     await status().expect(200);
   });
 
+  it('says so while a service refuses to save sign-ins with its newest key, and stops by itself', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('newest-key-not-in-use', 100);
+    expect((await status().expect(503)).body.problems).toEqual([
+      'A service is running with a newest key in TOKEN_KEYS that it has not started with, so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.',
+    ]);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'newest-key-not-in-use'`);
+    await status().expect(200);
+  });
+
   it('fails when BILLING is set differently on the API and the worker, and not while only one has said', async () => {
     await ran('worker', 10, 3_600);
     await ran('sweep', 100);

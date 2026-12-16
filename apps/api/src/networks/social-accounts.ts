@@ -25,9 +25,9 @@ import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import { reencryptConnectStarts } from './connect-start-keys.js';
-import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
+import { recordRun, SWEEP_SECONDS, KEY_NOT_IN_USE_JOB, UNREAD_JOB } from '../job-runs.js';
 import { keyStanding, mayStoreUnderNewest, recordedKey } from './key-records.js';
-import { KEY_SERVICES, keysHeld, SERVICE_NAME } from './keys-held.js';
+import { KEY_SERVICES, keysSaid, passedStartHere, SERVICE_NAME } from './keys-held.js';
 import { KeyNotInUse, KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
@@ -136,6 +136,8 @@ export async function connect(
   input: { handle: string; password: string },
 ): Promise<ConnectResult> {
   if (!networks.keys) return { kind: 'turned_off' };
+  // Before the network is asked: a sign-in made there and then kept nowhere helps nobody.
+  if (!(await mayStore(db, networks.keys))) throw new KeyNotInUse(networks.keys.ids()[0] ?? '');
   const connector = networks.connectors[network];
   if (!connector.connect) throw new Error(`${network} signs people in on its own page`);
   let connection: Connection;
@@ -757,8 +759,11 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  * that never made that check too, so no sign-in is ever stored that the right key would call damaged, and no
  * renewal is asked of a network only to be thrown away.
  */
+/** May these keys store a sign-in now? A service that passed its start here goes by its key's record alone (keys-held.ts). */
+export const mayStore = (tx: Database | TxDatabase, keys: TokenKeys): Promise<boolean> => mayStoreUnderNewest(tx, keys, passedStartHere(keys));
+
 async function refuseStoringUnderAnotherKey(tx: TxDatabase, keys: TokenKeys): Promise<void> {
-  if (!(await mayStoreUnderNewest(tx, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
+  if (!(await mayStore(tx, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
 }
 
 /** A sign-in encrypted for storing, once `refuseStoringUnderAnotherKey` lets it. */
@@ -945,6 +950,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
   }
   // The status check says so, with the way out, whichever key they are under (status.ts).
   if (unread > notInUse) await recordRun(db, UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
+  if (notInUse > 0) await recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).catch(() => undefined);
   return { renewed, ended, unread };
 }
 
@@ -988,19 +994,20 @@ export async function unloadedKeyNames(db: Database, keys: TokenKeys): Promise<s
  * account whose stored sign-in is under that key's name is asked to reconnect, and its posts wait for that. Only a
  * person runs it (`rekey --ask-to-reconnect <name>`), and names the lost key. Refused, with nothing changed: a name
  * that is in `TOKEN_KEYS`, since its sign-ins are not lost; and a name whose key on record is in `TOKEN_KEYS` under
- * another name (a mistyped name), since that key is at hand; and a name the API or the worker listed at its latest
- * start (keys-held.ts), or any name while one of them has not said its keys, since a service may still hold it. No
- * other name is touched. An account that reconnected while this ran is left alone. Answers how many accounts were
+ * another name (a mistyped name), since that key is at hand; and a name the API or the worker was last given
+ * (keys-held.ts), or any name while one of them has not said its keys. That is the last start of each, refused or
+ * not: an older copy a host still keeps running is not seen, so whether one does is the person's to know. No other
+ * name is touched. An account that reconnected while this ran is left alone. Answers how many accounts were
  * asked.
  */
 export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, lostId: string, onMarked?: (socialAccountId: string) => void): Promise<number> {
   if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. If it reads none of them, take it out of TOKEN_KEYS first. Nothing was changed.`);
   // What each service was last given: a key one of them lists is not lost, wherever this is run from.
-  const listed = await keysHeld(db);
+  const listed = await keysSaid(db);
   for (const service of KEY_SERVICES) {
     const ids = listed[service];
-    if (!ids) throw new Error(`The ${SERVICE_NAME[service]} has not said which keys it holds. Start it with its TOKEN_KEYS (a start that is refused says them too), then run this again. Nothing was changed.`);
-    if (ids.includes(lostId)) throw new Error(`The ${SERVICE_NAME[service]} holds the key "${lostId}": its latest start listed it, so the sign-ins stored under it are not lost. If it is gone from there now, restart the ${SERVICE_NAME[service]} first. Nothing was changed.`);
+    if (!ids) throw new Error(`The ${SERVICE_NAME[service]} has not said which keys it was given. Start it with its TOKEN_KEYS (a start that is refused says them too), then run this again. Nothing was changed.`);
+    if (ids.includes(lostId)) throw new Error(`The ${SERVICE_NAME[service]} was last started with the key "${lostId}", so the sign-ins stored under it are not lost. If it is gone from there now, restart the ${SERVICE_NAME[service]} first. Nothing was changed.`);
   }
   const recorded = await recordedKey(db, lostId);
   const held = recorded === undefined ? undefined : keys.checksAs(lostId).find((one) => one.mark === recorded);
@@ -1277,7 +1284,7 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
  */
 export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; unreadableNotConnected: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number }; connectStarts: { stored: number; unreadable: number } }> {
   // By itself, whoever calls: never under a key the services do not store with.
-  if (!(await mayStoreUnderNewest(db, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
+  if (!(await mayStoreUnderNewest(db, keys, false))) throw new KeyNotInUse(keys.ids()[0] ?? '');
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;

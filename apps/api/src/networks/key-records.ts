@@ -64,17 +64,18 @@ export async function keyStanding(db: Database | TxDatabase, keys: TokenKeys, st
 }
 
 /**
- * Asked before every store of a sign-in, and before a network is asked to renew one, whoever stores (a service long
- * after its start, a script that never made the start check, `rekey`): is the key that would store, the newest, the
- * one on record under its name, and the newest key of the API or of the worker at its latest start (keys-held.ts)?
- * Reads only, in one query. A name with no record answers false: only a service's start puts a key on record
- * (`refuseUnreadableKeys`). So does a key the services have moved on from, or have not reached yet. A record is
- * never removed, so a name's key cannot change under a running service.
+ * Asked before every store of a sign-in, and before a network is asked to renew one, whoever stores: is the key
+ * that would store, the newest, the one on record under its name? Reads only. A name with no record answers false:
+ * only a service's start puts a key on record (`refuseUnreadableKeys`), and a record is never removed, so a name's
+ * key cannot change under a running service. For a service that passed its start in this process that is all
+ * (`viaStart`): what another copy said or did never stops it. Anyone else (a script run by hand, `rekey`) must also
+ * hold, as its newest, the newest key the API or the worker last started with (keys-held.ts), so a key the services
+ * have moved on from, or have not reached, stores nothing.
  */
-export async function mayStoreUnderNewest(tx: Database | TxDatabase, keys: TokenKeys): Promise<boolean> {
+export async function mayStoreUnderNewest(tx: Database | TxDatabase, keys: TokenKeys, viaStart: boolean): Promise<boolean> {
   const [newest] = keys.checks();
   if (!newest) return false;
-  const { rows } = await tx.execute<{ name: string }>(sql`select name from job_runs where name = ${prefix(newest.id) + newest.mark} or starts_with(name, 'token-keys-held:')`);
+  const { rows } = await tx.execute<{ name: string }>(sql`select name from job_runs where name = ${prefix(newest.id) + newest.mark} or starts_with(name, 'token-keys-started:')`);
   if (!rows.some((row) => row.name === prefix(newest.id) + newest.mark)) return false;
-  return rows.some((row) => /^token-keys-held:(api|worker):/.test(row.name) && row.name.split(':')[2]!.split(',')[0] === newest.id);
+  return viaStart || rows.some((row) => /^token-keys-started:(api|worker):/.test(row.name) && row.name.split(':')[2]!.split(',')[0] === newest.id);
 }

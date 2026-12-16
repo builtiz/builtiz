@@ -1,13 +1,14 @@
 import type { Database } from '@builtiz/db';
 import { recordedKey } from './networks/key-records.js';
-import { KEY_SERVICES, keysHeld, SERVICE_NAME } from './networks/keys-held.js';
+import { KEY_SERVICES, keysStarted, SERVICE_NAME } from './networks/keys-held.js';
 import { refuseChangedKeys, refuseUnreadableKeys } from './networks/keys-check.js';
 import type { TokenKeys } from './networks/secrets.js';
 import { askUnreadableToReconnect, reencryptAll, unloadedKeyNames } from './networks/social-accounts.js';
 
 /**
  * What `rekey` does (rekey.ts reads the setting and the arguments): stores everything again under the newest key
- * and says counts only. Answers whether anything was left unreadable.
+ * and says counts only. Answers whether a key is still needed (rekey.ts ends with exit code 1 then): something a
+ * connected account needs could not be read, or, after `--ask-to-reconnect`, nothing was stored again yet.
  *
  * With `lostId` (`--ask-to-reconnect <name>`) it first asks the connected accounts stored under that lost key to
  * reconnect. Before that only one thing is checked, that no key held is another than the one on record under its
@@ -16,7 +17,7 @@ import { askUnreadableToReconnect, reencryptAll, unloadedKeyNames } from './netw
  * nothing is stored again. This never puts a key on record, and on both paths the newest key must already be on
  * record, which only a service's start does: with `lostId` the asking still happens first, since that is what lets
  * the services start, and nothing is stored again. And both the API and the worker must have this newest key as
- * their own newest at their latest start (keys-held.ts), or nothing moves. The last line says, in words, whether a
+ * their own newest at their last start that passed (keys-held.ts), or nothing moves. The last line says, in words, whether a
  * key listed after the newest can go; the answer is true while one is still needed.
  */
 export async function runRekey(db: Database, keys: TokenKeys, lostId: string | undefined, say: (line: string) => void): Promise<boolean> {
@@ -38,13 +39,13 @@ export async function runRekey(db: Database, keys: TokenKeys, lostId: string | u
     return true;
   }
   try {
-    // Both services must store with this newest key now (keys-held.ts): moved under it while one of them lacks it,
-    // the sign-ins would be unreadable there, and that one would go on storing under its own.
-    const held = await keysHeld(db);
+    // Both services must have last started with this newest key as their own (keys-held.ts): moved under it while
+    // one of them lacks it, the sign-ins would be unreadable there, and that one would go on storing under its own.
+    const started = await keysStarted(db);
     for (const service of KEY_SERVICES) {
-      const ids = held[service];
-      if (!ids) throw new Error(`The ${SERVICE_NAME[service]} has not said which keys it holds. Start it with this TOKEN_KEYS, then run this again. Nothing was changed.`);
-      if (ids[0] !== newest) throw new Error(`The ${SERVICE_NAME[service]}'s newest key is "${ids[0] ?? ''}", and the newest here is "${newest}". Set the same TOKEN_KEYS on the API, the worker and here, restart them, then run this again. Nothing was changed.`);
+      const ids = started[service];
+      if (!ids) throw new Error(`The ${SERVICE_NAME[service]} has not started with this TOKEN_KEYS yet. Start it, then run this again. Nothing was changed.`);
+      if (ids[0] !== newest) throw new Error(`The ${SERVICE_NAME[service]} last started with ${ids[0] ? `"${ids[0]}" as its newest key` : 'no keys'}, and the newest here is "${newest}". Set the same TOKEN_KEYS on the API, the worker and here, restart them, then run this again. Nothing was changed.`);
     }
     await refuseUnreadableKeys(db, keys, false);
   } catch (error) {
@@ -70,7 +71,7 @@ export async function runRekey(db: Database, keys: TokenKeys, lostId: string | u
   const connected = unreadable - unreadableNotConnected;
   const other = serverApps.unreadable + uploads.unreadable;
   if (connected === 0 && other === 0) {
-    say(`[rekey] Everything is stored under "${newest}". A key listed after it in TOKEN_KEYS can go.`);
+    say(`[rekey] Every sign-in of a connected account is stored under "${newest}". A key listed after it in TOKEN_KEYS can go, once every copy of the API and the worker runs with this value and no posts wait for a forgotten YouTube channel (docs/security.md).`);
     return false;
   }
   const left = [

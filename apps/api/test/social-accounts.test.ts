@@ -12,12 +12,13 @@ import { emailNeedsReconnecting, needsReconnectingEmail } from '../src/networks/
 import { verifierBinding } from '../src/networks/connect-start-keys.js';
 import { runRekey } from '../src/rekey-run.js';
 import { refuseUnreadableKeys } from '../src/networks/keys-check.js';
+import { checkKeysAtStart, keysSaid, keysStarted, sayKeys } from '../src/networks/keys-held.js';
 import { KeysCannotRead, readTokenKeys } from '../src/networks/secrets.js';
 import { askUnreadableToReconnect, countUnreadableByKey, freshSecrets, recordUnreadableByKey, markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { reencryptUploadSessions, sessionContext } from '../src/networks/upload-session.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
-import { forgetEveryone, freshDb, saidKeysHeld, seedPost, startedWith, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, startedWith, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /** A check by the post's key alone: Bluesky reads a post back by its key. */
 const byKey = (postKey: string) => ({ postKey, text: '', sentAfter: new Date(0) });
@@ -909,7 +910,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await handle.db.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, damaged));
     said.length = 0;
     expect(await runRekey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, undefined, (line) => said.push(line))).toBe(false);
-    expect(said.at(-1)).toMatch(/Everything is stored under "test". A key listed after it in TOKEN_KEYS can go/);
+    expect(said.at(-1)).toMatch(/Every sign-in of a connected account is stored under "test". A key listed after it in TOKEN_KEYS can go, once/);
   });
 
   it('storing everything again is refused by itself for a newest key that is not the one the services store with', async () => {
@@ -919,12 +920,83 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await expect(reencryptAll(handle.db, readTokenKeys(`newer:${Buffer.alloc(32, 3).toString('base64')},${TEST_TOKEN_KEYS}`)!)).rejects.toThrow(/TOKEN_KEYS/);
   });
 
-  it('a connect is refused, and nothing is stored, when no service has started with the newest key', async () => {
+  it('a connect is refused in plain words before the network is asked, and nothing is stored, when this API has not started with its newest key', async () => {
     const person = await api.person();
     await handle.db.execute(sql`delete from job_runs where name like 'token-key:test:%'`);
-    const answer = await connect(person);
-    expect(answer.status).toBeGreaterThanOrEqual(400);
+    await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use'`);
+    const asked = vi.spyOn(networks.connectors.bluesky, 'connect');
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const answer = await connect(person);
+      expect(answer.status).toBe(503);
+      expect(answer.body).toEqual({ message: "Builtiz can't save a sign-in right now. Nothing was connected. Try again in a few minutes." });
+    } finally {
+      said.mockRestore();
+    }
+    expect(asked).not.toHaveBeenCalled();
+    asked.mockRestore();
     expect(await handle.db.select().from(socialAccountSecrets)).toHaveLength(0);
+    // The status check is told, in its own sentence, and not as a sign-in that cannot be read.
+    expect((await handle.db.execute(sql`select 1 from job_runs where name = 'newest-key-not-in-use'`)).rows).toHaveLength(1);
+    await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use'`);
+  });
+
+  it('a start says its keys, makes its check, and only then says what it started with', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const wrong = readTokenKeys(`fresh:${Buffer.alloc(32, 4).toString('base64')}`)!;
+    // Refused: the worker has said what it was given, and what it last started with is unchanged.
+    await expect(checkKeysAtStart(handle.db, 'worker', wrong)).rejects.toThrow(/TOKEN_KEYS/);
+    expect((await keysSaid(handle.db)).worker).toEqual(['fresh']);
+    expect((await keysStarted(handle.db)).worker).toEqual(['test']);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:later:%'`);
+    const right = readTokenKeys(`later:${Buffer.alloc(32, 4).toString('base64')},${TEST_TOKEN_KEYS}`)!;
+    await checkKeysAtStart(handle.db, 'worker', right);
+    expect(await keysSaid(handle.db)).toMatchObject({ api: ['test'], worker: ['later', 'test'] });
+    expect(await keysStarted(handle.db)).toMatchObject({ api: ['test'], worker: ['later', 'test'] });
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:later:%'`);
+  });
+
+  it('a running service keeps storing whatever a newer copy said or did: a deploy that fails, or passes and then dies', async () => {
+    const { sound } = await oneDamaged();
+    // The worker that is running: it passed its start here with the key it holds.
+    const running = readTokenKeys(TEST_TOKEN_KEYS)!;
+    await checkKeysAtStart(handle.db, 'api', running);
+    await checkKeysAtStart(handle.db, 'worker', running);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:newer:%'`);
+    const next = readTokenKeys(`newer:${Buffer.alloc(32, 3).toString('base64')},${TEST_TOKEN_KEYS}`)!;
+    const renewOnce = async () => {
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
+      return renewQuietSignIns(handle.db, { ...networks, keys: running });
+    };
+    // New copies of both services were given another value and their starts did not pass: the host keeps this one.
+    await sayKeys(handle.db, 'api', next);
+    await sayKeys(handle.db, 'worker', next);
+    expect(await renewOnce()).toMatchObject({ renewed: 1, unread: 0 });
+    // New copies passed their start and then died (a failed health check): the host still keeps this one.
+    await startedWith(handle.db, next);
+    expect(await renewOnce()).toMatchObject({ renewed: 1, unread: 0 });
+    expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, sound)))[0]!.secrets.startsWith('test.')).toBe(true);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:newer:%'`);
+  });
+
+  it('a start that meets a record another service wrote a moment before compares its key, and is refused with another', async () => {
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:racer:%'`);
+    const mine = readTokenKeys(`racer:${Buffer.alloc(32, 5).toString('base64')},${TEST_TOKEN_KEYS}`)!;
+    const other = readTokenKeys(`racer:${Buffer.alloc(32, 6).toString('base64')}`)!;
+    // The other service's record lands after this start's first look: the look is a read of job_runs by name.
+    const execute = handle.db.execute.bind(handle.db);
+    let looks = 0;
+    const racing = Object.assign(Object.create(handle.db) as typeof handle.db, {
+      execute: async (query: Parameters<typeof execute>[0]) => {
+        const answer = await execute(query);
+        looks += 1;
+        if (looks === 2) await startedWith(handle.db, other, []);
+        return answer;
+      },
+    });
+    await expect(refuseUnreadableKeys(racing, mine)).rejects.toThrow(/another key as "racer"/);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:racer:%'`);
   });
 
   it('rekey puts no key on record: a new key listed last, then moved first, is still one no service has started with', async () => {
@@ -977,11 +1049,16 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const both = readTokenKeys(`newer:${Buffer.alloc(32, 3).toString('base64')},${TEST_TOKEN_KEYS}`)!;
     // The API restarted with the new key first; the worker still runs with the old value.
     await startedWith(handle.db, both, ['api']);
-    await expect(runRekey(handle.db, both, undefined, () => undefined)).rejects.toThrow(/The worker's newest key is "test".*Nothing was changed/s);
+    await expect(runRekey(handle.db, both, undefined, () => undefined)).rejects.toThrow(/The worker last started with "test" as its newest key.*Nothing was changed/s);
     expect((await stored()).startsWith('test.')).toBe(true);
     // A service that never said its keys (it has not started with this code) is not taken on trust either.
-    await handle.db.execute(sql`delete from job_runs where name like 'token-keys-held:worker:%'`);
-    await expect(runRekey(handle.db, both, undefined, () => undefined)).rejects.toThrow(/The worker has not said which keys it holds.*Nothing was changed/s);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-keys-started:worker:%'`);
+    await expect(runRekey(handle.db, both, undefined, () => undefined)).rejects.toThrow(/The worker has not started with this TOKEN_KEYS yet.*Nothing was changed/s);
+    // Nor one that was given the new key and whose start did not pass: an older copy of it may still be running.
+    await startedWith(handle.db, both, ['worker']);
+    await startedWith(handle.db, readTokenKeys(TEST_TOKEN_KEYS), ['api']);
+    await sayKeys(handle.db, 'api', both);
+    await expect(runRekey(handle.db, both, undefined, () => undefined)).rejects.toThrow(/The API last started with "test" as its newest key.*Nothing was changed/s);
     // Once the worker has started with it too, everything moves.
     await startedWith(handle.db, both);
     expect(await runRekey(handle.db, both, undefined, () => undefined)).toBe(false);
@@ -1001,7 +1078,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await handle.db.execute(sql`delete from job_runs where name = 'sign-ins-unread'`);
     const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      expect(await renewQuietSignIns(handle.db, { ...networks, keys: script })).toMatchObject({ renewed: 0 });
+      expect(await renewQuietSignIns(handle.db, { ...networks, keys: script })).toMatchObject({ renewed: 0, unread: 1 });
     } finally {
       said.mockRestore();
     }
@@ -1016,13 +1093,13 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const lostKey = readTokenKeys(`lost:${Buffer.alloc(32, 3).toString('base64')}`)!;
     for (const id of [damaged, sound]) await handle.db.update(socialAccountSecrets).set({ secrets: lostKey.encrypt('{}', `social_account_secrets:${id}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, id));
     // Run from a machine that lacks the key, while the worker's latest start still listed it.
-    await saidKeysHeld(handle.db, 'worker', ['test', 'lost']);
-    await expect(runRekey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'lost', () => undefined)).rejects.toThrow(/The worker holds the key "lost".*Nothing was changed/s);
+    await sayKeys(handle.db, 'worker', readTokenKeys(`${TEST_TOKEN_KEYS},lost:${Buffer.alloc(32, 3).toString('base64')}`));
+    await expect(runRekey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'lost', () => undefined)).rejects.toThrow(/The worker was last started with the key "lost".*Nothing was changed/s);
     expect([await statusOf(damaged), await statusOf(sound)]).toEqual(['connected', 'connected']);
     // Nor while a service has not said its keys at all.
-    await handle.db.execute(sql`delete from job_runs where name like 'token-keys-held:api:%'`);
-    await saidKeysHeld(handle.db, 'worker', ['test']);
-    await expect(runRekey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'lost', () => undefined)).rejects.toThrow(/The API has not said which keys it holds.*Nothing was changed/s);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-keys-said:api:%'`);
+    await sayKeys(handle.db, 'worker', readTokenKeys(TEST_TOKEN_KEYS));
+    await expect(runRekey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'lost', () => undefined)).rejects.toThrow(/The API has not said which keys it was given.*Nothing was changed/s);
     expect([await statusOf(damaged), await statusOf(sound)]).toEqual(['connected', 'connected']);
   });
 
