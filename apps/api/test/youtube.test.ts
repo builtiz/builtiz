@@ -454,22 +454,28 @@ describe('YouTube posting, exactly once', () => {
     await noSessionShown(id);
   });
 
-  it("a refusal for Builtiz's uploads on the last byte keeps the one upload: every later try asks it, and none opens a second", async () => {
+  it("a refusal for Builtiz's uploads on the last byte: the post waits for the day's reset, the refused upload is let go, and the video goes out once", async () => {
     const { id } = await videoPost();
     yt.nextBytes('quota_after');
     networks.base.now = () => new Date('2026-12-15T07:59:00Z');
     await publishPost(deps, id);
     const held = await row(id);
-    expect(held).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+    // Held for Builtiz's own limit, until midnight Pacific, with the words that limit already has.
+    expect(held).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz', notBefore: new Date('2026-12-15T08:01:00Z') });
     expect(held.uploadSessionUrl).toBeTruthy();
-    // The wait is over: the saved upload is asked, answers the same refusal, and the post waits again. Known gap: it
-    // is tried this way until it is a day late and the person is asked; a second upload is never opened beside it.
-    const asks = yt.asks;
+    // The day turned. The saved upload is asked and answers the refusal it ended with (YouTube: a finished upload
+    // answers the same again, "regardless of whether it succeeded or failed"): it made no video and never will, so it
+    // is let go, with nothing sent into it.
+    networks.base.now = () => new Date('2026-12-15T08:01:30Z');
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
     await publishPost(deps, id);
-    expect(await row(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz', uploadSessionUrl: held.uploadSessionUrl });
-    expect(yt.asks).toBeGreaterThan(asks);
+    expect(await row(id)).toMatchObject({ status: 'scheduled', uploadSessionUrl: null });
     expect([yt.starts, yt.bytePuts, yt.videos.length]).toEqual([1, 1, 0]);
+    // The next try opens a new upload and the video is made: one video, never two.
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect([yt.starts, yt.videos.length]).toEqual([2, 1]);
+    await noSessionShown(id);
   });
 
   it('renews an ended access before the upload and posts once', async () => {

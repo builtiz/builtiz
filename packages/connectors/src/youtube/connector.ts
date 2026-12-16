@@ -484,7 +484,14 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
         if (state.kind === 'auth') return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: 'the upload asked for a renewed sign-in' };
         // The session ended: whether it made a video is read by words (the check), never by a second session.
         if (state.kind === 'gone') return { kind: 'unknown', detail: 'the upload session had ended' };
-        if (state.kind === 'refused') return settled(state.answer, 'the upload', ctx.now());
+        if (state.kind === 'refused') {
+          const outcome = settled(state.answer, 'the upload', ctx.now());
+          // A finished upload answers again what it ended with, "regardless of whether it succeeded or failed"
+          // (Google's resumable upload guide). One that ended refused for a limit made no video and never will: it
+          // is let go (`staleMedia`), and the next try opens a new upload once the limit allows one.
+          if (outcome.kind === 'held_by_builtiz' || outcome.kind === 'limited') return { kind: 'not_sent', staleMedia: true, detail: `the earlier upload ended refused and is let go: ${outcome.detail}` };
+          return outcome;
+        }
         start = state.next;
       }
       const outcome = await sendBytes(ctx, prepared, start, signal);
@@ -510,7 +517,12 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
         // Bytes are missing and the session waits for them: nothing but the same session can make this video.
         if (state.kind === 'incomplete') return 'resume';
         if (state.kind === 'auth') throw new PassExpired('YouTube refused the read for its sign-in');
-        if (state.kind === 'refused') throw new Error(detail('the upload check', state.answer));
+        if (state.kind === 'refused') {
+          // Ended refused for a limit: no video came of it and none will (see `publish`).
+          const ended = refusal(state.answer, 'the upload check', ctx.now(), true);
+          if (ended.kind !== 'held_by_builtiz' && ended.kind !== 'limited') throw new Error(detail('the upload check', state.answer));
+          return 'absent';
+        }
       }
       return findByWords(ctx, lookup);
     },
