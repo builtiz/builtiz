@@ -33,7 +33,14 @@ const TO_DELETE = 'One to delete';
 const ALONE = 'One to approve alone';
 const ids = new Map<string, string>();
 
-const rows = (page: Page) => page.locator('ul[aria-label="Drafts that wait for your approval"] > li');
+const rows = (page: Page) => page.locator('li[data-approval-row]');
+const group = (page: Page, which: 'ready' | 'needs') => page.locator(`section[data-group="${which}"] li[data-approval-row]`);
+const approveAll = (page: Page) => page.locator('[data-approve-all]:visible');
+const showAll = (page: Page, title: string) => row(page, title).getByRole('button', { name: `Show all: ${title}` });
+const deleteRow = async (page: Page, title: string) => {
+  await row(page, title).getByRole('button', { name: `More for ${title}` }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+};
 const row = (page: Page, title: string) => rows(page).filter({ hasText: title });
 const menuCount = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Approvals/ }).locator('[data-slot="menu-count"]');
 const message = (page: Page) => page.locator('[data-sonner-toast]').last();
@@ -45,7 +52,7 @@ test.describe('Approvals', () => {
   test.beforeAll(() => {
     const account = sql('select id from accounts order by created_at limit 1');
     sql(`insert into auth_oauth_clients (id, client_id, name, redirect_addresses, token_auth_method, grant_types, response_types) values ('${CLIENT}', 'e2e-approvals.example', 'Approvals test assistant', array['https://e2e-approvals.example/callback'], 'none', array['authorization_code'], array['code'])`);
-    sql(`insert into assistants (id, account_id, user_id, client_id, name, client_address, can_post) select '${ASSISTANT}', '${account}', u.id, 'e2e-approvals.example', 'Claude', 'e2e-approvals.example', true from auth_users u order by u.created_at limit 1`);
+    sql(`insert into assistants (id, account_id, user_id, client_id, name, client_address, can_post, connected_at) select '${ASSISTANT}', '${account}', u.id, 'e2e-approvals.example', 'Claude', 'e2e-approvals.example', true, now() from auth_users u order by u.created_at limit 1`);
     sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${SKY}', '${account}', 'bluesky', 'did:plc:e2eapprovals', 'ada.bsky.social', 'Ada')`);
     sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${GRAM}', '${account}', 'instagram', 'e2e-approvals-instagram', 'ada.builds', 'Ada Builds')`);
     sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${TUBE}', '${account}', 'youtube', 'UCe2eapprovalschannel1', 'ada-ships', 'Ada ships')`);
@@ -85,23 +92,45 @@ test.describe('Approvals', () => {
     await expect(menuCount(page)).toHaveText('6');
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Approvals/ }).click();
     await expect(rows(page)).toHaveCount(6);
-    await expect(page.getByText('6 wait', { exact: true })).toBeVisible();
+    // Two groups: what Approve all sends, and what needs a change first.
+    await expect(group(page, 'ready')).toHaveCount(4);
+    await expect(group(page, 'needs')).toHaveCount(2);
+    await expect(row(page, NO_PICTURE)).toHaveAttribute('data-approval-row', ids.get(NO_PICTURE)!);
+    await expect(page.locator('section[data-group="needs"]').getByText(NO_PICTURE)).toBeVisible();
 
-    // Instagram with no image or video: said under the row, with what to do. A row that can go says nothing.
+    // Instagram with no image or video: one short chip, its whole sentence for a screen reader, and Edit as the row's button.
+    await expect(row(page, NO_PICTURE).locator('[data-row-chips]')).toContainText('No video or images');
+    await expect(row(page, NO_PICTURE).locator('[data-row-chips]')).toContainText('Instagram needs a video or images.');
+    await expect(row(page, NO_PICTURE).getByRole('link', { name: `Edit: ${NO_PICTURE}` })).toBeVisible();
+    await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` })).toHaveCount(0);
+    await expect(row(page, PLAIN).locator('[data-row-chips]')).toHaveCount(0);
+    await expect(row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` })).toBeVisible();
+    // Show all says each need in a whole sentence, with what to do.
+    await showAll(page, NO_PICTURE).click();
     await expect(row(page, NO_PICTURE).locator('[data-row-needs]')).toHaveText('Instagram needs a video or images.Press Edit to change it.');
-    await expect(row(page, PLAIN).locator('[data-row-needs]')).toHaveCount(0);
+    // And the post as each chosen network shows it, one network at a time, by keyboard too.
+    const previews = row(page, NO_PICTURE).getByRole('tablist', { name: `Preview: ${NO_PICTURE}` });
+    await expect(previews.getByRole('tab')).toHaveText(['Bluesky', 'Instagram']);
+    await previews.getByRole('tab', { name: 'Bluesky' }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(previews.getByRole('tab', { name: 'Instagram' })).toHaveAttribute('aria-selected', 'true');
+    await expect(row(page, NO_PICTURE).getByRole('article', { name: 'Instagram preview' })).toBeVisible();
 
-    // YouTube: its choices show on the row that posts to a YouTube channel, with what is still missing.
+    // YouTube: its choices are one press away, with what is still missing; its row waits under Needs a change.
     const youtube = row(page, FOR_YOUTUBE);
-    await expect(youtube.getByText('On YouTube')).toBeVisible();
+    await expect(youtube.getByText("YouTube's choices")).toBeVisible();
+    await expect(youtube.getByText('On YouTube', { exact: true })).toHaveCount(0);
+    await showAll(page, FOR_YOUTUBE).click();
+    await expect(youtube.getByText('On YouTube', { exact: true })).toBeVisible();
     await expect(youtube.getByText('Title: One minute of shipping')).toBeVisible();
     await expect(youtube.getByText('Made for kids: not answered yet')).toBeVisible();
     await expect(youtube.locator('[data-row-needs]')).toHaveText('YouTube asks whether the video is made for kids.Press Edit to change it.');
     // The same choices saved on a draft that posts to no YouTube channel: no box, and nothing asked.
-    await expect(row(page, NO_CHANNEL).getByText('On YouTube')).toHaveCount(0);
+    await showAll(page, NO_CHANNEL).click();
+    await expect(row(page, NO_CHANNEL).getByText('On YouTube', { exact: true })).toHaveCount(0);
     await expect(row(page, NO_CHANNEL).locator('[data-row-needs]')).toHaveCount(0);
 
-    // Its video is drawn as a video with a play mark and its length, never as a picture.
+    // Its video is drawn as a video with a play mark and its length, never as a picture, without opening the row.
     const files = youtube.getByRole('list', { name: '1 video' });
     await expect(files.locator('li[data-kind="video"] video')).toBeAttached();
     await expect(files.locator('img')).toHaveCount(0);
@@ -109,13 +138,22 @@ test.describe('Approvals', () => {
     await expect(files.getByText('Video 1, no description')).toBeAttached();
 
     // Four of the six can go: the button says so before the press.
-    await expect(page.getByRole('button', { name: 'Approve 4', exact: true })).toBeVisible();
+    await expect(approveAll(page)).toHaveText('Approve 4');
     await page.screenshot({ path: info.outputPath('approvals-wide.png'), fullPage: true });
   });
 
   test('one row is approved alone with the keyboard, and its Undo brings it back', async ({ page }) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(6);
+    // A time chosen from the row's menu: when its sheet closes, the keyboard is back on that menu's button, never lost.
+    const more = row(page, ALONE).getByRole('button', { name: `More for ${ALONE}` });
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Change time' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Change time' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
     await row(page, ALONE).getByRole('button', { name: `Approve: ${ALONE}` }).focus();
     await page.keyboard.press('Enter');
     await expect(message(page)).toContainText('Scheduled 1 post.');
@@ -124,12 +162,10 @@ test.describe('Approvals', () => {
     await expect(menuCount(page)).toHaveText('5');
     expect(postsOf(ALONE)).toBe(1);
     // The row the keyboard was in is gone: it is on the list's heading, never lost on the page.
-    await expect(page.locator('section[aria-label="Drafts from your AI assistants"] [tabindex="-1"]').first()).toBeFocused();
+    await expect(page.locator('section[data-group="ready"] > [tabindex="-1"]')).toBeFocused();
 
-    // While that Undo shows, a press on a row that cannot go keeps the Undo and takes the keyboard to the row's reason.
-    await row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` }).click();
-    await expect(row(page, NO_PICTURE).locator('[data-row-needs]')).toBeFocused();
-    await expect(message(page).getByRole('button', { name: 'Undo' })).toBeVisible();
+    // A row that cannot go has no Approve: its button is the fix.
+    await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` })).toHaveCount(0);
     expect(postsOf(NO_PICTURE)).toBe(0);
 
     await message(page).getByRole('button', { name: 'Undo' }).click();
@@ -138,16 +174,13 @@ test.describe('Approvals', () => {
     await expect(menuCount(page)).toHaveText('6');
     expect(postsOf(ALONE)).toBe(0);
 
-    // A row a network still needs something for: Approve on it says why and schedules nothing.
-    await row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` }).click();
-    await expect(message(page)).toContainText('This draft needs a change first. Its reason is under it. Nothing was scheduled.');
-    expect(postsOf(NO_PICTURE)).toBe(0);
+    await expect(group(page, 'ready')).toHaveCount(4);
   });
 
   test('one row is deleted at once, and its Undo brings it back to the list and the count', async ({ page }) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(6);
-    await row(page, TO_DELETE).getByRole('button', { name: `Delete: ${TO_DELETE}` }).click();
+    await deleteRow(page, TO_DELETE);
     await expect(message(page)).toContainText('Draft deleted.');
     await expect(row(page, TO_DELETE)).toHaveCount(0);
     await expect(menuCount(page)).toHaveText('5');
@@ -159,7 +192,7 @@ test.describe('Approvals', () => {
     expect(sql(`select deleted_at is null from drafts where id = '${ids.get(TO_DELETE)}'`)).toBe('t');
 
     // Deleted for good this time: Approve all below never sees it.
-    await row(page, TO_DELETE).getByRole('button', { name: `Delete: ${TO_DELETE}` }).click();
+    await deleteRow(page, TO_DELETE);
     await expect(row(page, TO_DELETE)).toHaveCount(0);
     await expect(menuCount(page)).toHaveText('5');
   });
@@ -167,17 +200,20 @@ test.describe('Approvals', () => {
   test('Approve all leaves out the rows a network still needs something for, names them, and its Undo moves the batch back', async ({ page }, info) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(5);
-    await page.getByRole('button', { name: 'Approve 3', exact: true }).click();
+    await expect(approveAll(page)).toHaveText('Approve 3');
+    await approveAll(page).click();
     await expect(message(page)).toContainText(`Scheduled 3 posts. Left out: "${NO_PICTURE}" and "${FOR_YOUTUBE}". What each needs is under it.`);
     // The two left out stay, each with its reason; nothing was scheduled for them.
     await expect(rows(page)).toHaveCount(2);
-    await expect(row(page, NO_PICTURE).locator('[data-row-needs]')).toContainText('Instagram needs a video or images.');
-    await expect(row(page, FOR_YOUTUBE).locator('[data-row-needs]')).toContainText('YouTube asks whether the video is made for kids.');
+    await expect(group(page, 'needs')).toHaveCount(2);
+    await expect(row(page, NO_PICTURE).locator('[data-row-chips]')).toContainText('Instagram needs a video or images.');
+    await expect(row(page, FOR_YOUTUBE).locator('[data-row-chips]')).toContainText('YouTube asks whether the video is made for kids.');
     await expect(menuCount(page)).toHaveText('2');
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) expect(postsOf(title)).toBe(1);
     for (const title of [NO_PICTURE, FOR_YOUTUBE]) expect(postsOf(title)).toBe(0);
-    // Nothing left that can go: the button is quiet, and a press says why without taking the Undo away.
-    await expect(page.getByRole('button', { name: 'Approve all', exact: true })).toBeVisible();
+    // Nothing left that can go: Ready says why, and there is no button to press.
+    await expect(page.locator('section[data-group="ready"]')).toContainText('Nothing is ready yet. Each draft below needs a change first.');
+    await expect(approveAll(page)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('approvals-left-out.png'), fullPage: true });
 
     await message(page).getByRole('button', { name: 'Undo' }).click();
@@ -194,15 +230,18 @@ test.describe('Approvals', () => {
     await expect(menuCount(page)).toHaveText('5');
     await expect(menuCount(page)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    // Every button of a row is whole on the screen.
-    for (const name of ['Approve', 'Change time', 'Edit', 'Skip', 'Delete']) {
-      const box = await row(page, NO_PICTURE).getByRole(name === 'Edit' ? 'link' : 'button', { name: `${name}: ${NO_PICTURE}` }).boundingBox();
-      expect(box && box.x >= 0 && box.x + box.width <= 375).toBe(true);
+    // Every button of a row is whole on the screen, and Approve all sits at the foot, in reach of a thumb.
+    for (const [title, control] of [
+      [NO_PICTURE, row(page, NO_PICTURE).getByRole('link', { name: `Edit: ${NO_PICTURE}` })],
+      [NO_PICTURE, row(page, NO_PICTURE).getByRole('button', { name: `More for ${NO_PICTURE}` })],
+      [PLAIN, row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` })],
+      [PLAIN, showAll(page, PLAIN)],
+    ] as const) {
+      const box = await control.boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= 375, title).toBe(true);
     }
-    // The two lines of buttons sit as close as two buttons do: one gap, not two.
-    const edit = await row(page, NO_PICTURE).getByRole('link', { name: `Edit: ${NO_PICTURE}` }).boundingBox();
-    const skip = await row(page, NO_PICTURE).getByRole('button', { name: `Skip: ${NO_PICTURE}` }).boundingBox();
-    expect(Math.round(skip!.y - (edit!.y + edit!.height))).toBe(8);
+    const foot = await approveAll(page).boundingBox();
+    expect(foot!.y + foot!.height).toBeGreaterThan(812 - 80);
     await page.screenshot({ path: info.outputPath('approvals-narrow.png'), fullPage: true });
   });
 
@@ -210,7 +249,7 @@ test.describe('Approvals', () => {
     await page.goto('/approvals');
     await expect(rows(page).first()).toBeVisible();
     const before = await rows(page).count();
-    const button = await page.locator('[data-approve-bar] button').first().textContent();
+    const button = await approveAll(page).textContent();
     const account = sql('select id from accounts order by created_at limit 1');
     const id = sql(`insert into drafts (account_id, title, assistant_id, proposed_publish_at) values ('${account}', '${ARRIVES}', '${ASSISTANT}', now() + interval '1 day') returning id`).split('\n')[0]!;
     ids.set(ARRIVES, id);
@@ -223,10 +262,20 @@ test.describe('Approvals', () => {
     // Nothing joined the list by itself: Approve all still names what the person has read.
     await expect(rows(page)).toHaveCount(before);
     await expect(row(page, ARRIVES)).toHaveCount(0);
-    await expect(page.locator('[data-approve-bar] button').first()).toHaveText(button ?? '');
+    await expect(approveAll(page)).toHaveText(button ?? '');
     await page.getByRole('button', { name: 'Show the newest list' }).click();
     await expect(row(page, ARRIVES)).toHaveCount(1);
     await expect(rows(page)).toHaveCount(before + 1);
     await expect(page.locator('[data-list-behind]')).toHaveCount(0);
+  });
+
+  test('with nothing waiting and an assistant connected, the empty screen says to ask it, never to connect one', async ({ page }) => {
+    const drafts = [...ids.values()].map((id) => `'${id}'`).join(', ');
+    sql(`update drafts set deleted_at = now() where id in (${drafts})`);
+    await page.goto('/approvals');
+    await expect(page.getByText('Nothing waits for your approval')).toBeVisible();
+    await expect(page.getByText('Ask Claude to draft a post. It waits here until you approve it.')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'New post' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Connect an AI assistant' })).toHaveCount(0);
   });
 });

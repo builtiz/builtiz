@@ -85,7 +85,7 @@ const order = (network: SocialNetwork) => SOCIAL_NETWORKS.indexOf(network);
 /** A post that waits for its time or went out: its account stays on this post whatever the rail does. */
 const livePost = (post: RailPost) => post.state !== 'failed' && post.state !== 'on_hold';
 
-function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[]): NetworkProblem | null {
+export function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[]): NetworkProblem | null {
   const free = pressed.filter((chip) => !chip.locked).map((chip) => chip.account);
   if (free.length === 0) return null;
   // The same answer the main button reads, so the rail and the button never disagree.
