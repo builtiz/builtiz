@@ -1,6 +1,7 @@
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
+import { HEARTBEAT_SECONDS, recordRun, startHeartbeat, VIDEO_WORKER_JOB } from './job-runs.js';
 import { closeErrorReports, isStopAbort, reportedJob, startErrorReports } from './error-reports.js';
 import { storageFromEnv } from './media/storage.js';
 import { videoConverterFromEnv } from './media/video-converter.js';
@@ -11,6 +12,9 @@ import { refuseTransactionPooler, waitForDatabase } from './startup.js';
  * The video worker: converts uploaded videos and does nothing else (Register 14 Dec: a worker of its own, so a long
  * conversion never shares a CPU with posting, and an untrusted file is never opened where the networks' keys are).
  * Same image as the API, its own command: `node apps/api/dist/video-worker.js`.
+ *
+ * It reports every 30 seconds (`job_runs`, name `video-worker`), and `/api/status` fails when it has been silent for
+ * 2 minutes. A copy that stops running a video worker for good deletes that row, or the status check keeps failing.
  *
  * It needs only the database and the storage: DATABASE_URL (a direct connection, as the worker's), the four STORAGE_
  * values, and FFmpeg in the image. It holds no TOKEN_KEYS and no network's app keys. Where it runs, the main worker
@@ -38,13 +42,18 @@ async function main(): Promise<void> {
   await queue.startVideoWorker(async ({ mediaId }, signal) => {
     await reportedJob('video', () => checkVideo({ db, storage, converter }, mediaId, signal), (error) => isStopAbort(stopping, error, signal));
   });
+  // The status check reads this heartbeat (status.ts): a video worker that has reported and goes silent is a problem
+  // there, since uploads are still taken while none converts. A row of its own, never the posting worker's.
+  const stopHeartbeat = startHeartbeat(db, HEARTBEAT_SECONDS * 1000, (database) => recordRun(database, VIDEO_WORKER_JOB, HEARTBEAT_SECONDS));
   console.log(`[video-worker] started: converting with ${converter.name}`);
 
   const shutdown = async (signal: string) => {
     console.log(`[video-worker] ${signal} received, stopping the video in progress`);
     stopping = true;
     // A video stopped part way is converted again from the start by the next run: nothing is stored until it is done.
+    const heartbeatStopped = stopHeartbeat();
     await queue.stop();
+    await heartbeatStopped;
     await closeErrorReports();
     await pool.end();
     process.exit(0);

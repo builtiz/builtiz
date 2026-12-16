@@ -143,7 +143,7 @@ const SWEEP_SETTINGS = { policy: 'singleton', retryLimit: 0, expireInSeconds: 24
 export const SWEEP_CRON = '*/5 * * * *';
 
 /** Seconds a stopping worker waits for runs in flight; inside the host's 90 s window. */
-const STOP_TIMEOUT_MS = 80_000;
+export const STOP_TIMEOUT_MS = 80_000;
 
 function bossOptions(
   connectionString: string,

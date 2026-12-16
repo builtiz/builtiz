@@ -7,6 +7,7 @@ import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { closeErrorReports, errorReportsOn, reportError, startErrorReports } from './error-reports.js';
+import { sayBillingMode } from './billing/billing-agree.js';
 import { refuseUnreadableKeys } from './networks/keys-check.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
@@ -62,6 +63,11 @@ async function main(): Promise<void> {
   // can (analytics-ready.ts). At start, then hourly.
   await markDeletionReady(db, deleter, analyticsOn());
   setInterval(() => void markDeletionReady(db, deleter, analyticsOn()), 60 * 60 * 1000).unref();
+  // BILLING as this API reads it, said to the worker through the database: the status check fails while the two
+  // differ (billing/billing-agree.ts). At start, then hourly, so it is never read as a service that stopped.
+  const billingMode = networks.billing?.mode ?? 'off';
+  await sayBillingMode(db, 'api', billingMode);
+  setInterval(() => void sayBillingMode(db, 'api', billingMode), 60 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();

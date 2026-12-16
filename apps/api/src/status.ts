@@ -1,6 +1,9 @@
 import { isNetwork, RULES } from '@builtiz/connectors/rules';
 import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
+import { billingDisagreement, MODE_HOURS, modesFrom } from './billing/billing-agree.js';
+import { SWEEP_STEPS_JOB } from './sweep-steps.js';
+import { VIDEO_WORKER_JOB } from './job-runs.js';
 
 /** Seconds of silence from the worker before posting counts as stopped. */
 const WORKER_SILENT_SECONDS = 120;
@@ -13,6 +16,12 @@ export interface Snapshot {
   workerAge: number | null;
   workerFirstAge: number | null;
   sweepAge: number | null;
+  /** Seconds since a sweep last finished every step after the check for stuck posts. Null: no worker has recorded one yet. */
+  stepsAge?: number | null;
+  /** Seconds since the video worker last reported. Null: this copy never ran one (the main worker converts, or nobody). */
+  videoAge?: number | null;
+  /** What the API and the worker each last said BILLING is, as `billing-mode:<service>:<mode>`, oldest first. */
+  billingModes?: string[];
   oldestDueLate: number | null;
   /** Posts past their time that wait for a later moment: one the sweeper gave a late post, or a back-off. They are not in `oldestDueLate`. */
   waitingLate?: number;
@@ -27,7 +36,9 @@ export interface Status {
   /** Plain sentences, for a person reading an uptime alert. Empty when all is well. */
   problems: string[];
   postingService: { lastReportedSecondsAgo: number | null };
-  cleanUp: { lastRanSecondsAgo: number | null };
+  cleanUp: { lastRanSecondsAgo: number | null; everyStepLastFinishedSecondsAgo: number | null };
+  /** The video worker, where one runs. Null: none has ever reported here. */
+  videoService: { lastReportedSecondsAgo: number | null };
   posts: { oldestWaitingSecondsLate: number; waitingForALaterTry: number; postingNow: number; checking: number };
   /** Networks where Builtiz's own account cannot post for now, by name. */
   heldNetworks: string[];
@@ -40,6 +51,10 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = 'worker') as worker_age,
       (select extract(epoch from now() - first_run_at)::float8 from job_runs where name = 'worker') as worker_first_age,
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = 'sweep') as sweep_age,
+      (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${SWEEP_STEPS_JOB}) as steps_age,
+      (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${VIDEO_WORKER_JOB}) as video_age,
+      (select coalesce(json_agg(name order by last_run_at), '[]'::json) from job_runs
+         where name like 'billing-mode:%' and last_run_at > now() - make_interval(hours => ${MODE_HOURS})) as billing_modes,
       (select extract(epoch from now() - min(greatest(publish_at, coalesce(not_before, publish_at))))::float8
          from posts
          where status = 'scheduled' and publish_at <= now() and (not_before is null or not_before <= now())) as oldest_due_late,
@@ -49,11 +64,14 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select coalesce(json_agg(json_build_object('network', h.network, 'waiting',
          (select count(*)::int from posts p where p.network = h.network and p.status = 'scheduled' and p.problem = 'held_by_builtiz'))
          order by h.network), '[]'::json) from held_networks h) as held`);
-  const row = result.rows[0] as Record<string, number | null> & { held: Snapshot['held'] | string };
+  const row = result.rows[0] as Record<string, number | null> & { held: Snapshot['held'] | string; billing_modes: string[] | string | null };
   return {
     workerAge: row.worker_age ?? null,
     workerFirstAge: row.worker_first_age ?? null,
     sweepAge: row.sweep_age ?? null,
+    stepsAge: row.steps_age ?? null,
+    videoAge: row.video_age ?? null,
+    billingModes: typeof row.billing_modes === 'string' ? (JSON.parse(row.billing_modes) as string[]) : (row.billing_modes ?? []),
     oldestDueLate: row.oldest_due_late ?? null,
     waitingLate: row.waiting_late ?? 0,
     publishing: row.publishing ?? 0,
@@ -84,6 +102,15 @@ export function judge(s: Snapshot): Status {
         : `The clean-up check for stuck posts last ran ${whole(s.sweepAge)} seconds ago.`,
     );
   }
+  // The steps after that check (renewals, clean-ups, billing, files): one that keeps throwing is seen here. A copy
+  // whose worker has not recorded them yet (an older worker, or the first minutes) is not failing for that.
+  const stepsAge = s.stepsAge ?? null;
+  if (stepsAge !== null && stepsAge > SWEEP_LATE_SECONDS) problems.push(`A step of the regular clean-up is failing: every step last finished ${whole(stepsAge)} seconds ago.`);
+  // A video worker that has reported and went silent. One that never ran here has no row and is not looked for.
+  const videoAge = s.videoAge ?? null;
+  if (videoAge !== null && videoAge > WORKER_SILENT_SECONDS) problems.push(`The video service last reported ${whole(videoAge)} seconds ago. Uploaded videos are not being converted.`);
+  const billing = billingDisagreement(modesFrom(s.billingModes ?? []));
+  if (billing) problems.push(billing);
   // Builtiz's own account at a network cannot post (X out of credit): its posts wait until someone fixes it.
   for (const { network, waiting } of s.held) {
     const name = isNetwork(network) ? RULES[network].name : network;
@@ -94,7 +121,8 @@ export function judge(s: Snapshot): Status {
     status: problems.length ? 'failing' : 'ok',
     problems,
     postingService: { lastReportedSecondsAgo: whole(s.workerAge) },
-    cleanUp: { lastRanSecondsAgo: whole(s.sweepAge) },
+    cleanUp: { lastRanSecondsAgo: whole(s.sweepAge), everyStepLastFinishedSecondsAgo: whole(stepsAge) },
+    videoService: { lastReportedSecondsAgo: whole(videoAge) },
     posts: { oldestWaitingSecondsLate: whole(s.oldestDueLate) ?? 0, waitingForALaterTry: s.waitingLate ?? 0, postingNow: s.publishing, checking: s.unconfirmed },
     heldNetworks: s.held.map(({ network }) => network),
   };

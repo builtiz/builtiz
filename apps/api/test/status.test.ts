@@ -122,6 +122,46 @@ describe('GET /api/status', () => {
 });
 
 describe('recording runs', () => {
+  it('fails when a step after the clean-up check has not finished for over 10 minutes, and says so apart from the check', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('sweep-steps', 700);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing: every step last finished 70\d seconds ago\.$/)]);
+    expect(response.body.cleanUp.everyStepLastFinishedSecondsAgo).toBeGreaterThanOrEqual(700);
+  });
+
+  it('is healthy while the steps finish, and before a worker that records them has ever run', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    expect((await status().expect(200)).body.cleanUp.everyStepLastFinishedSecondsAgo).toBeNull();
+    await ran('sweep-steps', 100);
+    await status().expect(200);
+  });
+
+  it('fails when a video worker that has reported goes silent for over 2 minutes; a copy with none is healthy', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    expect((await status().expect(200)).body.videoService).toEqual({ lastReportedSecondsAgo: null });
+    await ran('video-worker', 20);
+    expect((await status().expect(200)).body.videoService.lastReportedSecondsAgo).toBeGreaterThanOrEqual(20);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '130 seconds' where name = 'video-worker'`);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^The video service last reported 13\d seconds ago\. Uploaded videos are not being converted\.$/)]);
+  });
+
+  it('fails when BILLING is set differently on the API and the worker, and not while only one has said', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('billing-mode:api:sandbox', 30);
+    await status().expect(200);
+    await ran('billing-mode:worker:off', 30);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual(['BILLING is "sandbox" on the API and "off" on the worker. Plans are not applied until both are set the same.']);
+    await handle.pool.query(`update job_runs set name = 'billing-mode:worker:sandbox' where name = 'billing-mode:worker:off'`);
+    await status().expect(200);
+  });
+
   it('keeps the first time a job ran and moves the last', async () => {
     await ran('worker', 500, 500);
     await recordRun(handle.db, 'worker', 30);
