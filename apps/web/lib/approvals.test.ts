@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { emptyWords, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -60,9 +60,9 @@ describe('Approve all', () => {
     expect(approveLabel(2, 5)).toBe('Approve 2');
     expect(approveLabel(0, 5)).toBe('Approve all');
     expect(moreWords(1)).toBe('1 more waits. They appear here after you approve these.');
-    expect(nothingReady(2, 2)).toBe('You skipped every draft. Nothing was scheduled.');
-    expect(nothingReady(2, 0)).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
-    expect(nothingReady(2, 1, 1)).toBe('Each draft left needs a change first. Its reason is under it. Nothing was scheduled.');
+    expect(nothingReady({ ready: 2, skipped: 2, needing: 0, out: 0 })).toBe('You skipped every draft. Nothing was scheduled.');
+    expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 0 })).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
+    expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 2 })).toBe('Each draft left needs a change first. Its reason is under it. Nothing was scheduled.');
   });
 
   it('says how many were scheduled and how many need the person', () => {
@@ -332,12 +332,47 @@ describe('the empty screen', () => {
   it('offers to connect an AI assistant only when none is connected', () => {
     expect(emptyWords([])).toEqual({ title: 'Nothing waits for your approval', line: 'When an AI assistant writes drafts for you, they appear here. You approve them all with one press.', action: { label: 'Connect an AI assistant', href: '/settings' } });
     // Not known (the read failed): the same as before, never a wrong promise.
-    expect(emptyWords(null).action.label).toBe('Connect an AI assistant');
+    expect(emptyWords(null).action?.label).toBe('Connect an AI assistant');
     expect(emptyWords(['Claude Code'])).toEqual({ title: 'Nothing waits for your approval', line: 'Ask Claude Code to draft a post. It waits here until you approve it.', action: { label: 'New post', href: '/' } });
     expect(emptyWords(['Claude Code', 'ChatGPT']).line).toBe('Ask one of your AI assistants to draft a post. It waits here until you approve it.');
   });
 
+  it('says only its title until the assistants are read, so a connected one is never told to connect', () => {
+    expect(emptyWords(undefined)).toEqual({ title: 'Nothing waits for your approval', line: null, action: null });
+  });
+
   it('says why Ready is empty while drafts wait below', () => {
     expect(NOTHING_READY_YET).toBe('Nothing is ready yet. Each draft below needs a change first.');
+  });
+});
+
+describe('what Approve all sends is the Ready card, less the rows skipped', () => {
+  it('says the person skipped every draft when every Ready row is skipped, whatever waits under Needs a change', () => {
+    // Counted over the Ready card: 2 ready, both skipped, while 3 more wait with a change to make.
+    expect(nothingReady({ ready: 2, skipped: 2, needing: 3, out: 1 })).toBe('You skipped every draft. Nothing was scheduled.');
+  });
+
+  it('puts a row in Ready exactly when a press would send it (every shape of a row)', () => {
+    const at = { none: null, passed: NOW - 60_000, soon: NOW + 60_000, later: NOW + 3_600_000 };
+    let shapes = 0;
+    for (const accounts of [[], ['s1']] as string[][])
+      for (const [timeName, time] of Object.entries(at))
+        for (const refused of [false, true])
+          for (const needy of [false, true])
+            for (const skip of [false, true]) {
+              const one = draft(`${accounts.length}-${timeName}-${refused}-${needy}-${skip}`, { socialAccountIds: accounts });
+              const times = new Map([[one.id, time]]);
+              const problems = new Map(refused ? [[one.id, 'This draft changed after this page loaded.']] : []);
+              const needs = new Map([[one.id, needy ? ['Instagram needs a video or images.'] : []]]);
+              const skipped = new Set(skip ? [one.id] : []);
+              const out = rowsOut(problems, needs);
+              const state = rowState(one, { at: time, now: NOW, problems, out, accounts: null });
+              const sent = approveItems([one], times, skipped, NOW, out).map((item) => item.id);
+              expect(sent, one.id).toEqual(state.ready && !skip ? [one.id] : []);
+              // A row that cannot go always has a press that fixes it; one that can, none.
+              expect(state.fix === null, one.id).toBe(state.ready);
+              shapes += 1;
+            }
+    expect(shapes).toBe(64);
   });
 });

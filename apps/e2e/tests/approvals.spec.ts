@@ -42,6 +42,8 @@ const deleteRow = async (page: Page, title: string) => {
   await page.getByRole('menuitem', { name: 'Delete' }).click();
 };
 const row = (page: Page, title: string) => rows(page).filter({ hasText: title });
+/** The keyboard is on a row's own main button (Approve, Edit or a time): where it goes when the row it was in leaves. */
+const onARowsButton = (page: Page) => page.evaluate(() => document.activeElement?.hasAttribute('data-row-main') === true && document.activeElement.closest('[data-approval-row]') !== null);
 const menuCount = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /Approvals/ }).locator('[data-slot="menu-count"]');
 const message = (page: Page) => page.locator('[data-sonner-toast]').last();
 const postsOf = (title: string) => Number(sql(`select count(*) from posts where draft_id = '${ids.get(title)}' and status <> 'canceled'`));
@@ -124,6 +126,8 @@ test.describe('Approvals', () => {
     await expect(youtube.getByText('On YouTube', { exact: true })).toBeVisible();
     await expect(youtube.getByText('Title: One minute of shipping')).toBeVisible();
     await expect(youtube.getByText('Made for kids: not answered yet')).toBeVisible();
+    // Its preview is the post as YouTube shows it: the video under the words, as in the composer.
+    await expect(youtube.locator('[data-preview-images]')).toBeVisible();
     await expect(youtube.locator('[data-row-needs]')).toHaveText('YouTube asks whether the video is made for kids.Press Edit to change it.');
     // The same choices saved on a draft that posts to no YouTube channel: no box, and nothing asked.
     await showAll(page, NO_CHANNEL).click();
@@ -163,8 +167,8 @@ test.describe('Approvals', () => {
     await expect(rows(page)).toHaveCount(5);
     await expect(menuCount(page)).toHaveText('5');
     expect(postsOf(ALONE)).toBe(1);
-    // The row the keyboard was in is gone: it is on the list's heading, never lost on the page.
-    await expect(page.locator('section[data-group="ready"] > [tabindex="-1"]')).toBeFocused();
+    // The row the keyboard was in is gone: it is on the next row's button, never lost on the page.
+    await expect.poll(() => onARowsButton(page)).toBe(true);
 
     // A row that cannot go has no Approve: its button is the fix.
     await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` })).toHaveCount(0);
@@ -187,6 +191,7 @@ test.describe('Approvals', () => {
     await expect(row(page, TO_DELETE)).toHaveCount(0);
     await expect(menuCount(page)).toHaveText('5');
     expect(sql(`select deleted_at is not null from drafts where id = '${ids.get(TO_DELETE)}'`)).toBe('t');
+    await expect.poll(() => onARowsButton(page)).toBe(true);
 
     await message(page).getByRole('button', { name: 'Undo' }).click();
     await expect(row(page, TO_DELETE)).toHaveCount(1);
@@ -225,6 +230,31 @@ test.describe('Approvals', () => {
     await expect(rows(page)).toHaveCount(5);
     await expect(menuCount(page)).toHaveText('5');
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) expect(postsOf(title)).toBe(0);
+  });
+
+  test('with every Ready row skipped, Approve all says so, and a lone row leaves the card its one Approve', async ({ page }) => {
+    await page.goto('/approvals');
+    await expect(group(page, 'ready')).toHaveCount(3);
+    const skip = async (title: string, item: 'Skip' | 'Include') => {
+      await row(page, title).getByRole('button', { name: `More for ${title}` }).click();
+      await page.getByRole('menuitem', { name: item }).click();
+      // While a menu is open the rest of the page is hidden from the reader: wait until it has closed, or a check of
+      // what the page holds would see nothing and pass.
+      await expect(page.getByRole('menu')).toHaveCount(0);
+    };
+    await skip(PLAIN, 'Skip');
+    await skip(NO_CHANNEL, 'Skip');
+    // One row left to send: the card's button is its Approve, so the row has none of its own.
+    await expect(approveAll(page)).toHaveText('Approve 1');
+    await expect(row(page, ALONE).getByRole('button', { name: `Approve: ${ALONE}` })).toHaveCount(0);
+    await skip(ALONE, 'Skip');
+    await expect(page.locator('section[data-group="ready"] h2')).toHaveText('Ready · 3, 3 skipped');
+    // Counted over the Ready card: the two under Needs a change are not the person's skips.
+    await approveAll(page).click();
+    await expect(message(page)).toContainText('You skipped every draft. Nothing was scheduled.');
+    for (const title of [PLAIN, NO_CHANNEL, ALONE]) expect(postsOf(title)).toBe(0);
+    for (const title of [PLAIN, NO_CHANNEL, ALONE]) await skip(title, 'Include');
+    await expect(approveAll(page)).toHaveText('Approve all 3');
   });
 
   test('on a phone nothing runs past the edge, and the menu still shows its count', async ({ page }, info) => {

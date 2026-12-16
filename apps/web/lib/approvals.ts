@@ -149,13 +149,18 @@ export function ownWordsHint(draft: ApprovalDraft, accounts: readonly SocialAcco
   return own.length === 1 ? `${RULES[own[0]!].name} has its own words` : `Own words for ${own.length} networks`;
 }
 
+/** Delete pressed while a press is scheduling: nothing is deleted until that ends. */
+export const DELETE_WAITS = 'Builtiz is scheduling your drafts. Delete it once that ends.';
+
 export const READY_HEADING = 'Ready';
 export const NEEDS_HEADING = 'Needs a change';
 export const NOTHING_READY_YET = 'Nothing is ready yet. Each draft below needs a change first.';
 
-/** The empty screen: connecting an AI assistant is offered only when none is connected (or that could not be read). */
-export function emptyWords(assistants: readonly string[] | null): { title: string; line: string; action: { label: string; href: string } } {
+/** The empty screen: connecting an AI assistant is offered only when none is connected (null: that could not be read; undefined: not read yet). */
+export function emptyWords(assistants: readonly string[] | null | undefined): { title: string; line: string | null; action: { label: string; href: string } | null } {
   const title = 'Nothing waits for your approval';
+  // Not read yet: the title alone, so a person with an assistant connected is never first told to connect one.
+  if (assistants === undefined) return { title, line: null, action: null };
   if (!assistants || assistants.length === 0) {
     return { title, line: 'When an AI assistant writes drafts for you, they appear here. You approve them all with one press.', action: { label: 'Connect an AI assistant', href: '/settings' } };
   }
@@ -211,11 +216,34 @@ export function approveItems(
   refused: ReadonlySet<string> = new Set(),
 ): ApproveItem[] {
   return drafts.flatMap((draft) => {
-    if (skipped.has(draft.id) || refused.has(draft.id)) return [];
+    if (skipped.has(draft.id)) return [];
     const at = times.get(draft.id) ?? null;
-    if (rowProblem(draft, at, now) !== null || at === null) return [];
+    if (!canGo(draft, at, now, refused) || at === null) return [];
     return [{ id: draft.id, revision: draft.revision, publishAt: new Date(at).toISOString(), socialAccountIds: draft.socialAccountIds }];
   });
+}
+
+/**
+ * The one rule of whether a row can go as it is: a social account, a time Builtiz takes, and nothing keeping it out
+ * (`out`: refused at the last press, or a network still needs something). Ready on the screen and what a press sends
+ * both come from here, so the card never shows a row the press leaves behind, or the reverse.
+ */
+export function canGo(draft: Pick<ApprovalDraft, 'id' | 'socialAccountIds'>, at: number | null, now: number, out: ReadonlySet<string>): boolean {
+  return !out.has(draft.id) && at !== null && rowProblem(draft, at, now) === null;
+}
+
+/**
+ * A row as the screen draws it: its problem, its marks, the press that fixes it and whether it waits under Ready.
+ * Ready is `canGo`; a row that cannot go always has a fix (Edit when only a network's need keeps it out).
+ */
+export function rowState(
+  draft: ApprovalDraft,
+  { at, now, problems, out, accounts }: { at: number | null; now: number; problems: ReadonlyMap<string, string>; out: ReadonlySet<string>; accounts: readonly SocialAccount[] | null },
+): { problem: string | null; chips: RowChip[]; fix: NonNullable<ReturnType<typeof rowFix>> | null; ready: boolean } {
+  const problem = problems.get(draft.id) ?? rowProblem(draft, at, now);
+  const chips = rowChips(draft, accounts, problem);
+  const ready = canGo(draft, at, now, out);
+  return { problem, chips, fix: ready ? null : (rowFix(chips, problem) ?? 'edit'), ready };
 }
 
 /**
@@ -229,9 +257,10 @@ export function approveLabel(ready: number, rows: number): string {
 }
 
 /** Said when the button is pressed with nothing ready. */
-export function nothingReady(waiting: number, skipped: number, refused = 0): string {
-  if (waiting > 0 && waiting === skipped) return 'You skipped every draft. Nothing was scheduled.';
-  if (refused > 0 && waiting === skipped + refused) return 'Each draft left needs a change first. Its reason is under it. Nothing was scheduled.';
+export function nothingReady(card: { ready: number; skipped: number; needing: number; out: number }): string {
+  // Counted over the Ready card: rows under Needs a change are not the person's skips.
+  if (card.ready > 0 && card.skipped === card.ready) return 'You skipped every draft. Nothing was scheduled.';
+  if (card.out > 0 && card.out === card.needing) return 'Each draft left needs a change first. Its reason is under it. Nothing was scheduled.';
   return 'Choose a time and where each post goes first. Nothing was scheduled.';
 }
 

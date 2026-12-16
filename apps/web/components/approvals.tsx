@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '@/components/empty-state';
 import { NetworkIcon } from '@/components/network-mark';
 import { ScheduleSheet } from '@/components/schedule-sheet-lazy';
-import { Section, SectionBody } from '@/components/section';
+import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { CardMessage } from '@/components/sign-in/pieces';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,7 +23,8 @@ import {
   NOTHING_READY_YET,
   ownWordsHint,
   READY_HEADING,
-  rowChips,
+  DELETE_WAITS,
+  rowState,
   rowFix,
   type RowChip,
   approveLabel,
@@ -177,6 +178,19 @@ export function Approvals() {
       const target = what === 'why' ? document.getElementById(whyId(id)) : row?.querySelector<HTMLElement>('[data-row-main]');
       (target ?? heading.current)?.focus();
     }, 0);
+  /**
+   * After a row leaves (its own Approve, or Delete): the keyboard goes to the next row's main button, else the one
+   * before, else the list's heading. `order` is the rows as drawn before it left.
+   */
+  const focusAfter = (id: string, order: readonly string[]) =>
+    window.setTimeout(() => {
+      const place = order.indexOf(id);
+      for (const other of [...order.slice(place + 1), ...order.slice(0, Math.max(place, 0)).reverse()]) {
+        const main = document.querySelector<HTMLElement>(`[data-approval-row="${CSS.escape(other)}"] [data-row-main]`);
+        if (main) return main.focus();
+      }
+      heading.current?.focus();
+    }, 0);
   /** The rows whose "Show all" is open, kept here so a row that moves to the other card stays open. */
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
   const toggleOpen = (id: string) =>
@@ -203,9 +217,11 @@ export function Approvals() {
         return;
       }
       if (only) say(oneNotReady(out.has(only.id) ? null : rowProblem(only, times.get(only.id) ?? null, at)), { tone: 'first' });
-      else say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length, drafts.filter((draft) => out.has(draft.id) && !skipped.has(draft.id)).length), { tone: 'first' });
+      else say(nothingReady({ ready: readyRows.length, skipped: skippedReady, needing: needRows.length, out: needRows.filter((one) => out.has(one.draft.id)).length }), { tone: 'first' });
       return;
     }
+    // The rows as drawn now: where the keyboard goes once a row's own press takes it away.
+    const order = shown.map((one) => one.draft.id);
     setWaiting(true);
     // The first post scheduled gives the account its time zone, as Schedule does.
     try {
@@ -229,8 +245,9 @@ export function Approvals() {
     setDrafts(stay);
     // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
     if (stay.length === 0) setAllApproved(true);
-    // Approve all may leave no row ready, and its button goes with them; a row's own press its row.
-    if (!only || done.has(only.id)) window.setTimeout(() => heading.current?.focus(), 0);
+    // Approve all may leave no row ready, and its button goes with them: the heading. A row's own press: the next row.
+    if (!only) window.setTimeout(() => heading.current?.focus(), 0);
+    else if (done.has(only.id)) focusAfter(only.id, order);
     else focusRow(only.id, 'why');
     count(Math.max(0, (counted.current ?? total) - done.size));
     if (only && done.has(only.id)) setSkipped((before) => new Set([...before].filter((id) => id !== only.id)));
@@ -267,7 +284,11 @@ export function Approvals() {
 
   /** Delete on a row: at once, with the Undo every deleted draft gets (lib/delete-draft.ts). Its Undo reads the list again, so the row comes back. */
   const remove = async (draft: ApprovalDraft) => {
-    if (waiting) return;
+    if (waiting) {
+      say(DELETE_WAITS, { tone: 'first' });
+      return;
+    }
+    const order = shown.map((one) => one.draft.id);
     const back = () => {
       count((counted.current ?? 0) + 1);
       void load();
@@ -280,8 +301,8 @@ export function Approvals() {
       next.delete(draft.id);
       return next;
     });
-    // The button pressed went with its row: the keyboard goes to the list's heading.
-    window.setTimeout(() => heading.current?.focus(), 0);
+    // The button pressed went with its row: the keyboard goes to the next row.
+    focusAfter(draft.id, order);
   };
 
   const toggleSkip = (id: string) =>
@@ -294,13 +315,7 @@ export function Approvals() {
 
   /** Each row's marks, its fix and its group: a row that can go as it is waits under Ready, any other under Needs a change. */
   const shown = useMemo(
-    () =>
-      (drafts ?? []).map((draft) => {
-        const problem = problems.get(draft.id) ?? rowProblem(draft, times.get(draft.id) ?? null, now);
-        const chips = rowChips(draft, accounts, problem);
-        const fix = rowFix(chips, problem);
-        return { draft, problem, chips, fix, ready: fix === null && !out.has(draft.id) };
-      }),
+    () => (drafts ?? []).map((draft) => ({ draft, ...rowState(draft, { at: times.get(draft.id) ?? null, now, problems, out, accounts }) })),
     [drafts, problems, times, now, accounts, out],
   );
   const readyRows = shown.filter((one) => one.ready);
@@ -308,7 +323,7 @@ export function Approvals() {
   const skippedReady = readyRows.filter((one) => skipped.has(one.draft.id)).length;
 
   // Only with nothing waiting: the empty screen offers to connect an AI assistant only when none is connected.
-  const [assistants, setAssistants] = useState<string[] | null>(null);
+  const [assistants, setAssistants] = useState<string[] | null | undefined>(undefined);
   const empty = drafts !== undefined && drafts !== null && drafts.length === 0;
   useEffect(() => {
     if (!empty) return;
@@ -354,6 +369,7 @@ export function Approvals() {
       fix={fix}
       needs={needs.get(draft.id) ?? []}
       waiting={waiting}
+      alone={items.length === 1 && items[0]!.id === draft.id}
       onApprove={() => void approve(draft)}
       onDelete={() => void remove(draft)}
       onSkip={() => toggleSkip(draft.id)}
@@ -402,12 +418,14 @@ export function Approvals() {
             <EmptyState
               title={words.title}
               action={
-                <Button variant="secondary" asChild>
-                  <Link href={words.action.href}>{words.action.label}</Link>
-                </Button>
+                words.action ? (
+                  <Button variant="secondary" asChild>
+                    <Link href={words.action.href}>{words.action.label}</Link>
+                  </Button>
+                ) : undefined
               }
             >
-              <p>{words.line}</p>
+              {words.line ? <p>{words.line}</p> : null}
             </EmptyState>
           )}
         </Section>
@@ -425,15 +443,23 @@ export function Approvals() {
           {/* Ready first: what one press of Approve all sends is this card, less the rows skipped. */}
           <Section aria-labelledby="approvals-ready" data-group="ready">
             {/* On a wide window its header stays in view while the rows scroll, so Approve all is always in reach. */}
-            <div ref={heading} tabIndex={-1} className="flex min-h-pane-header items-center justify-between gap-3 rounded-t-2xl border-b bg-card px-4 py-2 focus:outline-hidden sm:sticky sm:top-0 sm:z-10 sm:px-[22px]">
-              <h2 id="approvals-ready" className="text-lead font-bold">
-                {READY_HEADING} <span className="font-normal text-ink-secondary">· {readyRows.length}{skippedReady > 0 ? `, ${skippedReady} skipped` : ''}</span>
-              </h2>
+            <SectionHeader
+              ref={heading}
+              tabIndex={-1}
+              titleId="approvals-ready"
+              className="rounded-t-2xl bg-card focus:outline-hidden sm:sticky sm:top-0 sm:z-10"
+              title={
+                <>
+                  {READY_HEADING} <span className="font-normal text-ink-secondary">· {readyRows.length}{skippedReady > 0 ? `, ${skippedReady} skipped` : ''}</span>
+                </>
+              }
+            >
               {/* On a wide window the one main button sits on this card; on a phone, at the foot of the screen. */}
               {readyRows.length > 0 ? <div className="max-sm:hidden">{approveAll('head')}</div> : null}
-            </div>
+            </SectionHeader>
             {readyRows.length > 0 ? (
-              <ul className="flex flex-col divide-y px-4 sm:px-[26px]" aria-label="Ready to approve" data-approval-list>
+              // On a wide window the header above stays in view: what the keyboard reaches is scrolled clear of it.
+              <ul className="flex flex-col divide-y px-4 sm:px-[26px] sm:[&_:is(a,button,[tabindex])]:scroll-mt-[calc(var(--spacing-pane-header)+0.5rem)]" aria-label="Ready to approve" data-approval-list>
                 {readyRows.map(rowOf)}
               </ul>
             ) : (
@@ -442,11 +468,14 @@ export function Approvals() {
           </Section>
           {needRows.length > 0 ? (
             <Section aria-labelledby="approvals-needs" data-group="needs">
-              <div className="flex min-h-pane-header items-center gap-3 border-b px-4 py-2 sm:px-[22px]">
-                <h2 id="approvals-needs" className="text-lead font-bold">
-                  {NEEDS_HEADING} <span className="font-normal text-ink-secondary">· {needRows.length}</span>
-                </h2>
-              </div>
+              <SectionHeader
+                titleId="approvals-needs"
+                title={
+                  <>
+                    {NEEDS_HEADING} <span className="font-normal text-ink-secondary">· {needRows.length}</span>
+                  </>
+                }
+              />
               <ul className="flex flex-col divide-y px-4 sm:px-[26px]" aria-label="Drafts that need a change" data-approval-list>
                 {needRows.map(rowOf)}
               </ul>
@@ -540,6 +569,7 @@ function ApprovalRow({
   onChooseTime,
   open,
   onToggle,
+  alone,
 }: {
   draft: ApprovalDraft;
   accounts: SocialAccount[] | null;
@@ -560,6 +590,8 @@ function ApprovalRow({
   /** "Show all" is open: kept by the screen, so a row that moves to the other card stays open. */
   open: boolean;
   onToggle: () => void;
+  /** The only row Approve all sends: the card's button is its Approve, so the row has none of its own. */
+  alone: boolean;
 }) {
   const more = useRef<HTMLButtonElement>(null);
   // In the order the draft chose them.
@@ -573,8 +605,7 @@ function ApprovalRow({
   const details = `details-${draft.id}`;
   // A refusal with no chip of its own (Builtiz's answer at the last press) is said in its sentence, always.
   const said = problem && !chips.some((chip) => chip.sentence === problem) ? problem : null;
-  const main =
-    fix === null ? (
+  const main = alone ? null : fix === null ? (
       <Button data-row-main variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve: ${name}`}>
         Approve
       </Button>
@@ -641,14 +672,14 @@ function ApprovalRow({
               ) : null}
               {fix !== 'choose_time' && fix !== 'change_time' ? <DropdownMenuItem onSelect={() => onChooseTime(more.current)}>{timeLabel}</DropdownMenuItem> : null}
               <DropdownMenuItem onSelect={onSkip}>{skipped ? 'Include' : 'Skip'}</DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" aria-disabled={waiting || undefined} onSelect={onDelete}>
+              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
                 Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </span>
       </div>
-      {draft.title ? <p className="line-clamp-2 text-body font-semibold [overflow-wrap:anywhere]">{draft.title}</p> : null}
+      {draft.title ? <p className={`text-body font-semibold [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.title}</p> : null}
       {/* Two lines, then "Show all": every word that will post is one press away. */}
       {draft.text.trim() ? <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.text}</p> : null}
       {/* Its files, in the order they post, always in view: a video is its first frame with a play mark, and its length once open. */}
@@ -703,7 +734,7 @@ function ApprovalRow({
         {!open && youtube ? <span className="text-xs text-muted-foreground">{"YouTube's choices"}</span> : null}
         <button
           type="button"
-          aria-expanded={open}
+          // Its words say open or closed ("Show all", "Show less"), so no expanded state is said a second time.
           aria-controls={open ? details : undefined}
           aria-label={`${open ? 'Show less' : 'Show all'}: ${name}`}
           onClick={onToggle}
