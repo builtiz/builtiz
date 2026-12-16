@@ -39,6 +39,7 @@ As of 16 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 16 Dec | Nothing new to use. Dependabot's first seven pull requests are settled: the actions and the minor-and-patch group checked against their release notes; Node 25, `@types/node` 26, TypeScript 7 and NestJS 12 closed. Dependabot now never mixes a major with anything else, keeps Node.js on 22, sends the NestJS packages together and pg-boss alone, and holds TypeScript and NestJS majors until the founder decides (`docs/research/2026-12-16-dependency-majors/note.md`) | this one |
 | 16 Dec | Nothing new to use. A database migration that cannot get its lock now fails the deploy in about a minute and the running version keeps serving, where every request on that table used to wait behind it; a merge of docs alone no longer restarts the API, the worker or the video worker, or builds the web app (`scripts/deploy-paths.mjs`); the image's base and CI's images are pinned by digest (`pnpm check:pins`); Dependabot opens its weekly pull requests and CodeQL scans each pull request. Settings on Render, Vercel and GitHub that go with it are the coordinator's, and making deploys wait for CI is its own pull request | #204 |
 | 16 Dec | In Approvals the menu counts the drafts that wait; each row shows its files (a video as a video) and says what a chosen network still needs before it can post; each row has its own Approve and Delete (with Undo); Approve all leaves out a row that is not ready and names it; a draft an assistant writes while the list is open is announced and joins only on a press. An assistant is told when its YouTube choices sit on a draft with no YouTube account. | #208 |
 | 15 Dec | A wrong server setting no longer sends people to reconnect: a stored sign-in the keys cannot read marks no account (the post waits; the API and the worker refuse to start on keys that read nothing), while one damaged sign-in still asks its own account to reconnect. The pause switch takes `on`, the worker's 5-minute steps no longer stop each other unseen, and `/api/status` also fails on a step that keeps failing, a silent video worker, or `BILLING` set differently on the API and the worker. No Builtiz page can be drawn inside another site's frame. | #203 |
@@ -145,6 +146,7 @@ Alongside, when due:
 
 ## Open decisions
 
+- Three dependency majors, each with what it takes in `docs/research/2026-12-16-dependency-majors/note.md`: TypeScript 7 (wait for 7.1 or move to 6.0 first), NestJS 12 (the API's tests passed with it), and moving Node.js from 22, whose support ends 30 Apr 2027, to 24 or 26. Dependabot holds the first two until decided.
 - A keyboard shortcut for "New draft". A single letter fires by accident for people who use voice input, and Alt+N is how a Mac types ñ, so none is set until there is a setting to change or turn it off.
 - Whether to keep a history of a draft's earlier words. Today each save replaces the text; `revision` only counts saves.
 - How long a deleted draft's row is kept before it is removed for good. Today it is kept without limit.
