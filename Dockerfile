@@ -1,7 +1,7 @@
 # One image runs the API (default), the worker and the video worker (each overrides the command: render.yaml).
 # The base is pinned by digest, so a build pulls the same bytes until a pull request changes this line: Dependabot
 # offers the newer digest each week (.github/dependabot.yml), and scripts/check-pins.mjs fails a base without one.
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS build
 WORKDIR /app
 RUN corepack enable
 COPY . .
@@ -11,7 +11,7 @@ RUN pnpm install --frozen-lockfile \
  && pnpm --filter @builtiz/api... run build \
  && rm packages/analytics/dist/testing.*
 
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs ./
