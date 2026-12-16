@@ -245,7 +245,7 @@ test.describe('a file still uploading', () => {
   const uploading = (page: Page) => page.getByRole('group', { name: 'blue.png, uploading' });
   const draftAddress = /\/drafts\/[0-9a-f-]{36}/;
 
-  test('Schedule waits: its button says to wait for the file, pressing it schedules nothing, and it is offered once the file is on the post', async ({ page }) => {
+  test('Schedule waits: its button says to wait for the file and cannot be pressed, and it is offered once the file is on the post', async ({ page }) => {
     await newPostOnBluesky(page);
     await page.getByRole('textbox', { name: 'Text' }).fill('One picture, on its way.');
     await expect(page.getByRole('button', { name: /Schedule on Bluesky/ })).toBeVisible();
@@ -253,8 +253,8 @@ test.describe('a file still uploading', () => {
     await addImages(page, [BLUE]);
     await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Wait for 1 file to finish uploading.').first()).toBeVisible();
-    // Pressed anyway: no check opens, and no post is made.
-    await page.getByRole('button', { name: /Schedule/ }).first().click();
+    // It cannot be pressed: no check opens, and no post is made.
+    await expect(page.getByRole('button', { name: /^Schedule/ }).first()).toBeDisabled();
     await expect(page.getByRole('dialog', { name: /Schedule on Bluesky\?/ })).toHaveCount(0);
     expect(sql(`select count(*) from posts where social_account_id = '${SKY}'`)).toBe('0');
     release();
@@ -312,13 +312,13 @@ test.describe('a file still uploading', () => {
     await addImages(page, [BLUE]);
     await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
     const asked: string[] = [];
-    page.on('dialog', (dialog) => {
-      asked.push(dialog.type());
-      // Stay: the upload goes on.
-      void dialog.dismiss();
-    });
-    await page.reload().catch(() => undefined);
-    expect(asked).toEqual(['beforeunload']);
+    page.on('dialog', (dialog) => asked.push(dialog.type()));
+    // A reload, as the person's own key would start it: the browser asks, and "stay" keeps the upload going.
+    const question = page.waitForEvent('dialog');
+    await page.evaluate(() => void setTimeout(() => window.location.reload(), 0));
+    const dialog = await question;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
     await expect(uploading(page)).toBeVisible();
     release();
     await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
