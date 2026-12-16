@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +27,43 @@ function clip(name: string, options: { seconds?: number; size?: string; codec?: 
 
 function described(path: string): { streams: Array<Record<string, unknown>>; format: { format_name: string; tags?: Record<string, string> } } {
   return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=format_name:format_tags:stream=codec_type,codec_name,width,height,pix_fmt:stream_tags', '-of', 'json', path]).toString());
+}
+
+/**
+ * A clip whose picture carries TV captions (ATSC A53, as a broadcast recording or some cameras write them): an H.264
+ * picture in 4:4:4, so Builtiz converts it rather than copying it, with a caption note before each frame.
+ */
+function captioned(name: string): string {
+  const raw = at(`${name}.h264`);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=1', '-c:v', 'libx264', '-pix_fmt', 'yuv444p', '-bsf:v', 'filter_units=remove_types=6', '-f', 'h264', raw]);
+  const stream = readFileSync(raw);
+  const starts: number[] = [];
+  for (let i = 0; i + 3 < stream.length; i++) {
+    if (stream[i] === 0 && stream[i + 1] === 0 && stream[i + 2] === 1) {
+      starts.push(i);
+      i += 2;
+    }
+  }
+  // A registered user data note (SEI type 4): USA, ATSC, "GA94", captions, two caption pairs.
+  const caption = Buffer.from([0xb5, 0x00, 0x31, 0x47, 0x41, 0x39, 0x34, 0x03, 0x42, 0xff, 0xfc, 0x94, 0x20, 0xfc, 0xc8, 0xc1, 0xff]);
+  const note = Buffer.concat([Buffer.from([0, 0, 0, 1, 0x06, 0x04, caption.length]), caption, Buffer.from([0x80])]);
+  const units: Buffer[] = [];
+  starts.forEach((start, index) => {
+    const unit = stream.subarray(start + 3, starts[index + 1] ?? stream.length);
+    // Before each slice of a picture.
+    if ([1, 5].includes(unit[0]! & 0x1f)) units.push(note);
+    units.push(Buffer.concat([Buffer.from([0, 0, 0, 1]), unit]));
+  });
+  writeFileSync(`${raw}.captioned`, Buffer.concat(units));
+  const path = at(name);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-r', '30', '-f', 'h264', '-i', `${raw}.captioned`, '-c', 'copy', path]);
+  return path;
+}
+
+/** How many of a video's frames carry captions, as FFmpeg's decoder reads them. */
+function captionFrames(path: string): number {
+  const frames = execFileSync('ffprobe', ['-v', 'error', '-show_frames', '-show_entries', 'frame_side_data=side_data_type', '-of', 'csv', path]).toString();
+  return frames.split('\n').filter((line) => /closed captions/i.test(line)).length;
 }
 
 beforeAll(async () => {
@@ -75,6 +113,23 @@ describe('FFmpeg on the worker', () => {
     const out = JSON.stringify(described(at('ready-out.mp4')));
     expect(out).not.toContain('48.8566');
     expect(out).not.toContain('My trip');
+  });
+
+  it('copies a ready video without the notes written inside its picture, like the camera or encoder that made it', async () => {
+    const input = clip('notes.mp4');
+    expect((await readFile(input)).includes('x264 - core')).toBe(true);
+    await converter.convert(input, at('notes-out.mp4'), (await converter.probe(input))!);
+    const out = await readFile(at('notes-out.mp4'));
+    expect(out.includes('x264 - core')).toBe(false);
+    expect(described(at('notes-out.mp4')).streams.map((stream) => stream.codec_name)).toEqual(['h264', 'aac']);
+  });
+
+  it('converts a video without the captions written inside its picture (ATSC A53)', async () => {
+    const input = captioned('captioned.mp4');
+    expect(captionFrames(input)).toBeGreaterThan(0);
+    await converter.convert(input, at('captioned-out.mp4'), (await converter.probe(input))!);
+    expect(described(at('captioned-out.mp4')).streams.map((stream) => stream.codec_name)).toEqual(['h264']);
+    expect(captionFrames(at('captioned-out.mp4'))).toBe(0);
   });
 
   it('makes a large video at most 1,920 px on its longest side, keeping its shape', async () => {

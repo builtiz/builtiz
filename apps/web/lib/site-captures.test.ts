@@ -23,6 +23,8 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/schedule-sheet-lazy.tsx': 'the Schedule sheet, opened by a press',
   'apps/web/components/ui/sheet.tsx': 'the Schedule sheet, opened by a press',
   'apps/web/components/ui/alert-dialog.tsx': 'a question before an action, opened by a press',
+  'apps/web/components/approval-previews.tsx': 'the previews under an Approvals row, opened by Show all',
+  'apps/web/components/ui/dropdown-menu.tsx': 'a row\'s "…" menu, opened by a press',
   'apps/web/components/empty-state.tsx': 'drawn only when there is nothing to show; every picture has its sample rows',
   // The app's layout: pieces that draw nothing in a picture.
   'apps/web/components/reconnect-banner.tsx': 'drawn only when an account needs reconnecting; none does in the sample data',

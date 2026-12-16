@@ -6,10 +6,13 @@ export function Section({ className, ...props }: ComponentProps<'section'>) {
   return <section className={cn('flex min-w-0 flex-col rounded-2xl bg-card shadow-card', className)} {...props} />;
 }
 
-export function SectionHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** A card's header: its title, and what acts on the whole card at the right. `titleId` names the card (`aria-labelledby`). */
+export function SectionHeader({ title, titleId, children, className, ...props }: Omit<ComponentProps<'div'>, 'title'> & { title: ReactNode; titleId?: string }) {
   return (
-    <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-4 py-2 sm:px-[22px]">
-      <h2 className="text-lead font-bold">{title}</h2>
+    <div className={cn('flex min-h-pane-header items-center justify-between gap-3 border-b px-4 py-2 sm:px-[22px]', className)} {...props}>
+      <h2 id={titleId} className="text-lead font-bold">
+        {title}
+      </h2>
       {children}
     </div>
   );
