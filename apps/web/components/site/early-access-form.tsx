@@ -127,7 +127,7 @@ export function EarlyAccessForm({ className }: { className?: string }) {
           onInput={(event) => onInput(event.currentTarget.value)}
           className="h-12 rounded-xl px-4 text-title md:text-title"
         />
-        <Button type="submit" size="hero" data-main="" disabled={!ready} aria-disabled={sending ? true : undefined} className="shadow-main sm:w-auto">
+        <Button type="submit" size="hero" data-main="" disabled={!ready} aria-disabled={sending ? true : undefined} className="shadow-main transition-colors sm:w-auto">
           {sending ? EARLY_ACCESS_WORDS.sending : EARLY_ACCESS_WORDS.button}
         </Button>
       </div>

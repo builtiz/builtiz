@@ -1,4 +1,4 @@
-# One image runs both the API (default) and the worker (override the command).
+# One image runs the API (default), the worker and the video worker (each overrides the command: render.yaml).
 # The base is pinned by digest, so a build pulls the same bytes until a pull request changes this line: Dependabot
 # offers the newer digest each week (.github/dependabot.yml), and scripts/check-pins.mjs fails a base without one.
 FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build

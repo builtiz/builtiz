@@ -5,6 +5,7 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { PlanTable } from '@/components/site/plan-table';
 import { Question, Questions } from '@/components/site/questions';
+import { H2, H2_REFERENCE, LEAD } from '@/components/site/site-pieces';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -25,8 +26,6 @@ export const metadata: Metadata = pageMetadata('/pricing');
 
 const siteHost = readSiteSettings(process.env).siteHost;
 
-const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
-const LEAD = 'text-title leading-7 text-ink-secondary';
 const SMALL = 'text-body text-ink-secondary';
 
 export default function PricingPage() {
@@ -97,7 +96,7 @@ export default function PricingPage() {
 
         <div className="grid grid-cols-[minmax(0,1fr)] gap-12 py-14 lg:grid-cols-2 lg:gap-24 lg:py-16">
           <section aria-labelledby="x-limit">
-            <h2 id="x-limit" className="text-step font-bold sm:text-display">
+            <h2 id="x-limit" className={H2_REFERENCE}>
               {words.xTitle}
             </h2>
             {xLimitLines().map((line) => (
@@ -107,7 +106,7 @@ export default function PricingPage() {
             ))}
           </section>
           <section aria-labelledby="promise">
-            <h2 id="promise" className="max-w-[26rem] text-step font-bold sm:text-display">
+            <h2 id="promise" className={`max-w-[26rem] ${H2_REFERENCE}`}>
               {words.promise}
             </h2>
             <p className={`mt-3 max-w-[34rem] ${LEAD}`}>
