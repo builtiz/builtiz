@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VIDEO_MAX_DURATION_MS, VIDEO_MIN_DURATION_MS, VIDEO_UPLOAD_MAX_BYTES, type MediaProblem } from '@builtiz/contracts';
 import { inTransaction, media, storageDeletions, type Database } from '@builtiz/db';
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { fitsInAccount, refuse, uploadKey } from './media.js';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { oneAtATime, smallCopy } from './convert.js';
+import { fitsInAccount, newSmallKey, refuse, uploadKey } from './media.js';
 import { FILE_CALL_MS, ObjectTooLarge, type Storage } from './storage.js';
 import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
@@ -74,30 +75,36 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
     const [still] = await db.select({ deletedAt: media.deletedAt }).from(media).where(eq(media.id, id));
     if (!still || still.deletedAt) return;
 
+    // The video's small copy, for tiles and previews: its first frame as a picture. A video is kept without one.
+    const frame = join(folder, 'frame.jpg');
+    const small = (await converter.poster(output, frame, signal).catch(() => false)) ? await oneAtATime(async () => smallCopy(await readFile(frame))).catch(() => null) : null;
     const storageKey = `videos/${randomUUID()}.mp4`;
+    const smallKey = small ? newSmallKey(small) : null;
+    const keys = [storageKey, ...(smallKey ? [smallKey] : [])];
     // Not due until the write to storage has had all its time (`FILE_CALL_MS`), so the sweep never removes the key
     // before the file is there and leaves the file with nothing pointing at it.
-    await db.insert(storageDeletions).values({ storageKey, createdAt: sql`now() + make_interval(secs => ${FILE_CALL_MS / 1000})` });
+    await db.insert(storageDeletions).values(keys.map((key) => ({ storageKey: key, createdAt: sql`now() + make_interval(secs => ${FILE_CALL_MS / 1000})` })));
     const etag = await storage.putFile(storageKey, output, 'video/mp4');
+    if (small && smallKey) await storage.put(smallKey, small.bytes, small.contentType);
     const kept = await inTransaction(db, async ({ db: tx }) => {
       // The account's 5 GB counts what is kept, and several videos can be checked at once: the stored file must fit.
       if (!(await fitsInAccount(tx, row.accountId, id, size))) return 'full' as const;
       const done = await tx
         .update(media)
-        .set({ contentType: 'video/mp4', bytes: size, width: stored.width, height: stored.height, durationMs: Math.round(stored.durationMs), etag, storageKey, uploadedAt: sql`now()` })
+        .set({ contentType: 'video/mp4', bytes: size, width: stored.width, height: stored.height, durationMs: Math.round(stored.durationMs), etag, storageKey, smallKey, uploadedAt: sql`now()` })
         .where(and(eq(media.id, id), isNull(media.deletedAt), isNull(media.uploadedAt), isNull(media.problem)))
         .returning({ id: media.id });
       if (done.length === 0) return false;
       const taken = await tx
         .delete(storageDeletions)
-        .where(and(eq(storageDeletions.storageKey, storageKey), isNull(storageDeletions.removedAt)))
+        .where(and(inArray(storageDeletions.storageKey, keys), isNull(storageDeletions.removedAt)))
         .returning({ id: storageDeletions.id });
-      if (taken.length === 0) throw new Error('the stored video was swept while it was being checked');
+      if (taken.length !== keys.length) throw new Error('the stored video was swept while it was being checked');
       return true;
     });
     if (kept !== true) {
       // Not kept (the account is full, or the file was refused or deleted meanwhile): the stored copy can go now.
-      await db.update(storageDeletions).set({ createdAt: sql`now()` }).where(and(eq(storageDeletions.storageKey, storageKey), isNull(storageDeletions.removedAt)));
+      await db.update(storageDeletions).set({ createdAt: sql`now()` }).where(and(inArray(storageDeletions.storageKey, keys), isNull(storageDeletions.removedAt)));
       if (kept === 'full') return refuse(db, storage, id, 'account_full');
       return;
     }

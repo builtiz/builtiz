@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, cappedRange, RANGE_MAX_BYTES, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
+import { authorizeAgain, authorizeFallback, CALL_WAIT_MS, cappedRange, keptFor, plainMark, RANGE_MAX_BYTES, callersCountedTogether, clientAddress, isAssistantAnswer, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, SIGN_IN_WAIT_MS, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -43,6 +43,11 @@ describe('what the proxy passes on', () => {
     expect(planCall(call('GET', `media/${ID}`))).toEqual({ kind: 'forward', path: `/api/media/${ID}`, hasBody: false, search: 'none' });
     // The file is the one answer that is not JSON: an image, passed back only as an image.
     expect(planCall(call('GET', `media/${ID}/file`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/file`, hasBody: false, search: 'none', answers: 'image' });
+    // The small copy for a tile or a preview, and which parts of a video are still to send.
+    expect(planCall(call('GET', `media/${ID}/small`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/small`, hasBody: false, search: 'none', answers: 'image' });
+    expect(planCall(call('POST', `media/${ID}/parts`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/parts`, hasBody: true, search: 'none' });
+    expect(forwarded('POST', `media/${ID}/small`)).toBe('refused 404');
+    expect(forwarded('GET', `media/${ID}/parts`)).toBe('refused 404');
     expect(planCall(call('DELETE', `media/${ID}`))).toEqual({ kind: 'forward', path: `/api/media/${ID}`, hasBody: false, search: 'none' });
     expect(forwarded('GET', 'media')).toBe('refused 404');
     expect(forwarded('GET', 'media/not-an-id')).toBe('refused 404');
@@ -624,5 +629,22 @@ describe('Names and tags for the editor', () => {
   it('checks the name search like every call that sends a body', () => {
     expect(forwarded('POST', 'name-suggestions', { clientHeader: null })).toBe('refused 403');
     expect(forwarded('POST', 'name-suggestions', { origin: 'https://evil.example' })).toBe('refused 403');
+  });
+});
+
+describe('how long a browser keeps a stored file', () => {
+  it('is an hour, in that browser only, whatever the API said', () => {
+    expect(keptFor('private, max-age=31536000, immutable')).toBe('private, max-age=3600');
+    expect(keptFor('private, max-age=3600')).toBe('private, max-age=3600');
+    expect(keptFor('public, max-age=31536000')).toBe('private, max-age=3600');
+    expect(keptFor(null)).toBe('private, max-age=3600');
+  });
+
+  it('passes on a mark only when it is one plain mark', () => {
+    expect(plainMark('"abc123-2"')).toBe('"abc123-2"');
+    expect(plainMark('W/"abc"')).toBe('W/"abc"');
+    expect(plainMark('"a", "b"')).toBeNull();
+    expect(plainMark('"a\r\nx: y"')).toBeNull();
+    expect(plainMark(null)).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import sharp from 'sharp';
 import type { MediaProblem } from '@builtiz/contracts';
 import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
 
@@ -49,6 +50,14 @@ export function videoStandIn(): VideoConverter {
       if (facts.refuse) throw new VideoRefused(facts.refuse);
       await writeFile(output, Buffer.from(`STAND-IN MP4 ${JSON.stringify(facts)}\n`));
       return { durationMs: facts.durationMs, width: facts.width, height: facts.height };
+    },
+    async poster(video, output): Promise<boolean> {
+      // The "MP4" made above carries its facts: its first frame is a flat picture of the video's shape.
+      const made = (await readFile(video)).toString('latin1');
+      if (!made.startsWith('STAND-IN MP4 ')) return false;
+      const facts = JSON.parse(made.slice('STAND-IN MP4 '.length, made.indexOf('\n'))) as StandInFacts;
+      await sharp({ create: { width: Math.min(facts.width, 320), height: Math.max(1, Math.round((Math.min(facts.width, 320) * facts.height) / facts.width)), channels: 3, background: '#336699' } }).jpeg().toFile(output);
+      return true;
     },
   };
 }

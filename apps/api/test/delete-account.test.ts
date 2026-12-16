@@ -174,7 +174,7 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, person.accountId)).limit(1);
   await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome) values ($1, 'done', 'posted')`, [post!.id]);
   // Two images: one stored and on the draft (chosen for Bluesky) and on a post, one whose upload never finished.
-  const stored = await handle.pool.query(`insert into media (account_id, content_type, bytes, width, height, etag, storage_key, received_at, uploaded_at) values ($1, 'image/jpeg', 10, 1, 1, 'e', $2, now(), now()) returning id`, [person.accountId, `images/${randomUUID()}.jpg`]);
+  const stored = await handle.pool.query(`insert into media (account_id, content_type, bytes, width, height, etag, storage_key, small_key, received_at, uploaded_at) values ($1, 'image/jpeg', 10, 1, 1, 'e', $2, $3, now(), now()) returning id`, [person.accountId, `images/${randomUUID()}.jpg`, `small/${randomUUID()}.jpg`]);
   await handle.pool.query(`insert into media (account_id) values ($1)`, [person.accountId]);
   await handle.pool.query(`insert into draft_media (draft_id, media_id, position) values ($1, $2, 0)`, [draft.body.id, stored.rows[0].id]);
   await handle.pool.query(`insert into draft_media_choices (draft_id, network, mode) values ($1, 'bluesky', 'chosen')`, [draft.body.id]);
@@ -224,8 +224,8 @@ describe('delete-account', () => {
     for (const [table, count] of Object.entries(adaBefore)) expect(count, table).toBeGreaterThan(0);
     const signOut = vi.spyOn(networks.connectors.bluesky, 'signOut');
     const totalBefore = await totals();
-    const adaFiles = (await handle.pool.query(`select 'uploads/' || id::text as key from media where account_id = $1 union all select storage_key from media where account_id = $1 and storage_key is not null`, [ada.accountId])).rows.map((row: { key: string }) => row.key);
-    expect(adaFiles).toHaveLength(3);
+    const adaFiles = (await handle.pool.query(`select 'uploads/' || id::text as key from media where account_id = $1 union all select storage_key from media where account_id = $1 and storage_key is not null union all select small_key from media where account_id = $1 and small_key is not null`, [ada.accountId])).rows.map((row: { key: string }) => row.key);
+    expect(adaFiles).toHaveLength(4);
 
     // The dry run marks no file.
     await deleteAccount(handle.db, networks, ada.email, { confirm: false });
