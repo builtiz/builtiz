@@ -167,7 +167,7 @@ describe('keeping a TikTok sign-in alive', () => {
 
     // The saved one renews again.
     await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(account!.status).toBe('connected');
   });
@@ -177,7 +177,7 @@ describe('keeping a TikTok sign-in alive', () => {
     const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
     stand.liveRefreshTokens.clear();
     await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1, unread: 0 });
     const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(account!.status).toBe('needs_reconnecting');
   });

@@ -18,14 +18,15 @@ import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
-import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
+import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS, UNREAD_JOB } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
 import { readPaused, refuseTransactionPooler, waitForDatabase } from './startup.js';
-import { runSweepSteps, type SweepStep } from './sweep-steps.js';
+import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS, type SweepStep } from './sweep-steps.js';
+import { KeysCannotRead } from './networks/secrets.js';
 import { sayBillingMode } from './billing/billing-agree.js';
 import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
@@ -176,6 +177,12 @@ async function main(): Promise<void> {
       run: async () => {
         const quiet = await renewQuietSignIns(db, networks);
         if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
+        // Not a failure of this step: the others it renewed are done. Said on its own, with the way out (status.ts).
+        if (quiet.unread > 0) {
+          console.error(`[worker] stored sign-ins the keys in TOKEN_KEYS cannot read: ${quiet.unread}. Their rows are left as they are.`);
+          reportError(new KeysCannotRead(`${quiet.unread} stored sign-ins could not be read with the keys in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
+          await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
+        }
       },
     },
     {
@@ -299,13 +306,21 @@ async function main(): Promise<void> {
   const sweepOnce = async () => {
     // The sweep for stuck posts, and its record, which the status check reads as "the clean-up check ran": first, and
     // recorded before anything else, so a slow or failing step after it never reads as posts left stuck.
+    const began = Date.now();
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
-    await runSweepSteps(db, steps, (step, error) => {
-      if (!endedByStop(error)) reportError(error, { where: 'worker', route: step.route ?? `sweep: ${step.name}` });
-    });
+    await runSweepSteps(
+      db,
+      steps,
+      (step, error) => {
+        if (!endedByStop(error)) reportError(error, { where: 'worker', route: step.route ?? `sweep: ${step.name}` });
+      },
+      { until: began + SWEEP_STEPS_SECONDS * 1000, now: Date.now },
+    );
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   };
+  // Written once, at the first start: a step that fails from the very first sweep then ages like any other (status.ts).
+  await startRun(db, SWEEP_STEPS_JOB, SWEEP_SECONDS);
   await queue.startSweeper(() => reportedJob('sweep', sweepOnce, endedByStop));
   // The status check reads this heartbeat to tell that the worker is alive.
   const stopHeartbeat = startHeartbeat(db);

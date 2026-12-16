@@ -20,10 +20,12 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, not, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
+import { reencryptConnectStarts } from './connect-start-keys.js';
+import { keyStanding, recordKey } from './key-records.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
@@ -187,6 +189,7 @@ async function keepOtherSignIn(db: Database, networks: Networks, accountId: stri
       .update(socialAccountSecrets)
       .set({ secrets: keys.encrypt(JSON.stringify(connection.secrets), boundTo(other.id)), renewedAt: sql`now()` })
       .where(eq(socialAccountSecrets.socialAccountId, other.id));
+    await recordKey(tx, keys, keys.ids()[0]!);
     return true;
   });
   // Kept nowhere: ended at the network, so Builtiz holds no sign-in nobody chose.
@@ -312,6 +315,7 @@ export async function saveConnection(
       ? await tx.select({ secrets: socialAccountSecrets.secrets }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update')
       : [];
     const encrypted = keys.encrypt(JSON.stringify(secrets), boundTo(row.id));
+    await recordKey(tx, keys, keys.ids()[0]!);
     await tx
       .insert(socialAccountSecrets)
       .values({ socialAccountId: row.id, secrets: encrypted })
@@ -684,16 +688,24 @@ const SAME_KEY_SAMPLE = 5;
  *   will never read again, and only the person can mend it: `SignInEnded`, as when the network ends a sign-in.
  */
 async function unreadableAs(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<KeysCannotRead | SignInEnded> {
-  if (keys.holds(stored)) {
-    const sameKey = await tx
-      .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
-      .from(socialAccountSecrets)
-      .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${stored.split('.')[0]}.`})`))
-      .orderBy(desc(socialAccountSecrets.renewedAt))
-      .limit(SAME_KEY_SAMPLE);
-    if (sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined)) return new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read');
-  }
-  return new KeysCannotRead(UNREAD_BY_KEYS);
+  const damaged = () => new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read');
+  if (!keys.holds(stored)) return new KeysCannotRead(UNREAD_BY_KEYS);
+  // The record of which key this id stood for (key-records.ts) settles it where there is one: the same key, so the
+  // row was damaged; another key under the same id, so the setting is wrong, whatever else reads with it.
+  const standing = await keyStanding(tx, keys, stored);
+  if (standing === 'recorded') return damaged();
+  if (standing === 'changed') return new KeysCannotRead(UNREAD_BY_KEYS);
+  // No record yet (sign-ins stored before records were kept): another sign-in under the same key that reads shows it.
+  const id = stored.split('.')[0]!;
+  const sameKey = await tx
+    .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+    .from(socialAccountSecrets)
+    .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`))
+    .orderBy(desc(socialAccountSecrets.renewedAt))
+    .limit(SAME_KEY_SAMPLE);
+  if (!sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined)) return new KeysCannotRead(UNREAD_BY_KEYS);
+  await recordKey(tx, keys, id);
+  return damaged();
 }
 
 /** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
@@ -821,8 +833,8 @@ const RENEW_AFTER_DAYS = 25;
  * details are that old), so an account a person posts to rarely never needs
  * reconnecting only because time passed. A refusal for good marks the account; any other failure waits for the next run.
  */
-export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number }> {
-  if (!networks.keys) return { renewed: 0, ended: 0 };
+export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number; unread: number }> {
+  if (!networks.keys) return { renewed: 0, ended: 0, unread: 0 };
   const due = await db
     .select({ account: socialAccounts })
     .from(socialAccountSecrets)
@@ -852,7 +864,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     .limit(limit);
   let renewed = 0;
   let ended = 0;
-  let unread: KeysCannotRead | undefined;
+  let unread = 0;
   for (const { account } of due) {
     try {
       // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
@@ -876,9 +888,10 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       });
     } catch (error) {
       // The keys cannot read this stored sign-in: a setting to put right, so its row is left exactly as it was (putting
-      // it off a day would be a change made for a wrong setting). The others are still tried; the run fails at its end.
+      // it off a day would be a change made for a wrong setting). The others are still tried, and the count is
+      // answered: the worker reports it and the status check says what to do (`UNREAD_JOB`).
       if (error instanceof KeysCannotRead) {
-        unread = error;
+        unread += 1;
         continue;
       }
       if (error instanceof SignInEnded) {
@@ -894,9 +907,24 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       }
     }
   }
-  // Thrown once every other account was tried, so the sweep reports it and the status check shows a step failing.
-  if (unread) throw unread;
-  return { renewed, ended };
+  return { renewed, ended, unread };
+}
+
+/**
+ * The way out when a key was removed from `TOKEN_KEYS` before `rekey` ran and cannot be put back: every connected
+ * account whose stored sign-in names a key that is not loaded is asked to reconnect, and its posts wait for that.
+ * Only a person runs it (`rekey --ask-to-reconnect`), never the worker: with the key back, nothing here was needed.
+ * A sign-in under a loaded key is never touched. Answers how many accounts were asked.
+ */
+export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, onMarked?: (socialAccountId: string) => void): Promise<number> {
+  const lost = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(and(eq(socialAccounts.status, 'connected'), not(heldKey(keys))));
+  let asked = 0;
+  for (const { id } of lost) if (await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, onMarked)) asked += 1;
+  return asked;
 }
 
 /** The networks whose accounts' name, handle and picture are kept only `profileDays` without being read again. */
@@ -1155,12 +1183,11 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
 
 /**
  * Stores every sign-in, Builtiz's app secret on each server and each open video upload again under the newest key in
- * TOKEN_KEYS, so an older key can then be removed from it. Not stored again, because they end by themselves: a
- * connect in progress (`connect_starts.code_verifier`, 10 minutes) and the Undo of a move of test posts (sealed into
- * the page that offers it). The codes of forgotten accounts are marks, checked against every key still held. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
+ * TOKEN_KEYS, so an older key can then be removed from it; so is each connect in progress. Not stored again, because
+ * it ends by itself: the Undo of a move of test posts (sealed into the page that offers it). The codes of forgotten accounts are marks, checked against every key still held. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
  * and left as it is. Never prints a value.
  */
-export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number } }> {
+export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number }; connectStarts: { stored: number; unreadable: number } }> {
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;
@@ -1179,5 +1206,6 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
   }
   // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
   // And each open video upload (`posts.upload_session_url`): under the old key it could not be read once that key goes.
-  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys) };
+  // And each connect a person is in the middle of (`connect_starts.code_verifier`, 10 minutes): they come back to one that still finishes.
+  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys), connectStarts: await reencryptConnectStarts(db, keys) };
 }

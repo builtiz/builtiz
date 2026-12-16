@@ -139,7 +139,9 @@ const MEDIA_SETTINGS = { retryLimit: 4, retryDelay: 15, retryBackoff: true, retr
 // 7-video-base.md). A run whose worker died is seen by its missed heartbeat; one that runs past the ceiling is
 // aborted. A repeat is harmless: a video already checked is left alone.
 const VIDEO_SETTINGS = { retryLimit: 2, retryDelay: 60, retryBackoff: true, retryDelayMax: 600, expireInSeconds: 3600, heartbeatSeconds: 120 } as const;
-const SWEEP_SETTINGS = { policy: 'singleton', retryLimit: 0, expireInSeconds: 240 } as const;
+/** The queue's ceiling for one sweep: past it the sweep is called lost. The worker stops starting steps before it (sweep-steps.ts). */
+export const SWEEP_EXPIRE_SECONDS = 240;
+const SWEEP_SETTINGS = { policy: 'singleton', retryLimit: 0, expireInSeconds: SWEEP_EXPIRE_SECONDS } as const;
 export const SWEEP_CRON = '*/5 * * * *';
 
 /** Seconds a stopping worker waits for runs in flight; inside the host's 90 s window. */

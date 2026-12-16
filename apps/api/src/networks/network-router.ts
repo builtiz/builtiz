@@ -8,6 +8,7 @@ import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, readPostVideo, saveUploads, videoToSend } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { KeysCannotRead } from './secrets.js';
+import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
 import { sessionContext } from './upload-session.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
@@ -240,6 +241,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (error instanceof KeysCannotRead) {
         console.error(`[publish] social account ${account.id}: ${error.message}`);
         reportError(error, { where: 'worker', route: 'token-keys', network: account.network });
+        // The status check says so, with the way out, while this is fresh (status.ts). Never in the way of the post's own answer.
+        await recordRun(db, UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
         throw new SendError('not_sent', 'the stored sign-in could not be read with the keys in TOKEN_KEYS');
       }
       // A renewal that failed for another reason sent no post: try again later.

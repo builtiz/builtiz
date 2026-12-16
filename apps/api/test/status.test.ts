@@ -4,7 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { recordRun, startHeartbeat } from '../src/job-runs.js';
+import { recordRun, startHeartbeat, startRun } from '../src/job-runs.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
@@ -151,6 +151,42 @@ describe('recording runs', () => {
     await handle.pool.query(`update job_runs set last_run_at = now() - interval '130 seconds' where name = 'video-worker'`);
     const response = await status().expect(503);
     expect(response.body.problems).toEqual([expect.stringMatching(/^The video service last reported 13\d seconds ago\. Uploaded videos are not being converted\.$/)]);
+  });
+
+  it('a step that fails from a worker\'s very first sweep shows too: the worker records its start, once', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await startRun(handle.db, 'sweep-steps', 300);
+    await status().expect(200);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '1300 seconds' where name = 'sweep-steps'`);
+    // A restart never moves the record: only a sweep whose every step finished does.
+    await startRun(handle.db, 'sweep-steps', 300);
+    expect((await status().expect(503)).body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing/)]);
+  });
+
+  it('a video worker silent for over a day counts only while a video waits: a retired one stops failing the check by itself', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('video-worker', 86_000);
+    await status().expect(503);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '90000 seconds' where name = 'video-worker'`);
+    await status().expect(200);
+    const account = await handle.pool.query(`insert into accounts default values returning id`);
+    await handle.pool.query(`insert into media (account_id, kind, received_at) values ($1, 'video', now())`, [account.rows[0].id]);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^The video service last reported 9000\d seconds ago\. Uploaded videos are not being converted\.$/)]);
+    await handle.pool.query(`delete from accounts where id = $1`, [account.rows[0].id]);
+  });
+
+  it('says so while stored sign-ins cannot be read with the keys, with the way out, and stops once that is mended', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('sign-ins-unread', 100);
+    expect((await status().expect(503)).body.problems).toEqual([
+      'Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect, which asks those accounts to reconnect.',
+    ]);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'sign-ins-unread'`);
+    await status().expect(200);
   });
 
   it('fails when BILLING is set differently on the API and the worker, and not while only one has said', async () => {

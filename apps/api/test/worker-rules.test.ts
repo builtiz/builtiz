@@ -6,7 +6,8 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { billingModesSeen, markBillingMode } from '../src/billing/billing-agree.js';
 import { readPaused } from '../src/startup.js';
-import { runSweepSteps, SWEEP_STEPS_JOB } from '../src/sweep-steps.js';
+import { SWEEP_EXPIRE_SECONDS } from '@builtiz/queue';
+import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS } from '../src/sweep-steps.js';
 import { freshDb } from './helpers.js';
 
 let handle: DbHandle;
@@ -53,13 +54,36 @@ describe('the steps after the sweep for stuck posts', () => {
     );
     expect(ran).toEqual(['first', 'third']);
     expect(reported).toEqual([['second', broken]]);
-    expect(failed).toEqual(['second']);
+    expect(failed).toEqual({ failed: ['second'], notStarted: [] });
     expect(await names()).toEqual([]);
   });
 
   it('records the steps as run only when each of them finished', async () => {
-    expect(await runSweepSteps(handle.db, [{ name: 'first', run: async () => undefined }], () => undefined)).toEqual([]);
+    expect(await runSweepSteps(handle.db, [{ name: 'first', run: async () => undefined }], () => undefined)).toEqual({ failed: [], notStarted: [] });
     expect(await names()).toEqual([SWEEP_STEPS_JOB]);
+  });
+
+  it('starts no further step once the sweep\'s time is up, so a slow sweep ends before the queue gives up on it; the steps are then not recorded as run', async () => {
+    let clock = 0;
+    const ran: string[] = [];
+    const outcome = await runSweepSteps(
+      handle.db,
+      [
+        { name: 'quick', run: async () => void ran.push('quick') },
+        { name: 'slow', run: async () => void ((clock += 250_000), ran.push('slow')) },
+        { name: 'after', run: async () => void ran.push('after') },
+        { name: 'last', run: async () => void ran.push('last') },
+      ],
+      () => undefined,
+      { until: 200_000, now: () => clock },
+    );
+    expect(ran).toEqual(['quick', 'slow']);
+    expect(outcome).toEqual({ failed: [], notStarted: ['after', 'last'] });
+    expect(await names()).toEqual([]);
+  });
+
+  it('the time a sweep gives its steps ends before the queue\'s ceiling for one sweep', () => {
+    expect(SWEEP_STEPS_SECONDS).toBeLessThan(SWEEP_EXPIRE_SECONDS);
   });
 });
 
