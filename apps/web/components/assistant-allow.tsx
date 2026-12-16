@@ -86,7 +86,7 @@ export function AssistantAllowScreen() {
   }, [screen]);
 
   const frame = (title: string, body: ReactNode) => (
-    <div ref={card} className="min-w-0 [&_h1]:outline-none [&_h1]:[overflow-wrap:anywhere]">
+    <div ref={card} className="min-w-0 [&_h1]:outline-hidden [&_h1]:[overflow-wrap:anywhere]">
       <SignInCard title={title}>{body}</SignInCard>
     </div>
   );
@@ -180,10 +180,10 @@ export function AssistantAllowScreen() {
 export function EmailBeforePostsBox({ name, canPost, emails, onChange, disabled }: { name: string; canPost: boolean; emails: EmailBox; onChange: (box: EmailBox) => void; disabled: boolean }) {
   if (!canPost || emails.ticked === null) return null;
   return (
-    <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+    <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11">
       <input
         type="checkbox"
-        className="mt-0.5 size-4 shrink-0 accent-foreground outline-none pointer-coarse:mt-0"
+        className="mt-0.5 size-4 shrink-0 accent-foreground pointer-coarse:mt-0"
         checked={emails.ticked}
         disabled={disabled}
         onChange={(event) => onChange({ read: emails.read, ticked: event.target.checked })}

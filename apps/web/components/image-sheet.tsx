@@ -145,7 +145,7 @@ export function ImageSheet({
                       if (lastOne) onClose();
                       else go(shown.index + 1);
                     }}
-                    className="min-h-24 resize-y rounded-lg border border-input-edge bg-card px-3 py-2 text-body outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className="min-h-24 resize-y rounded-lg border border-input-edge bg-card px-3 py-2 text-body placeholder:text-muted-foreground"
                   />
                   <p className="text-xs text-muted-foreground">{lastOne ? 'Enter closes this. Shift with Enter makes a new line.' : `Enter goes to the next ${media[shown.index + 1]?.kind === 'video' ? 'video' : 'image'}. Shift with Enter makes a new line.`}</p>
                 </>

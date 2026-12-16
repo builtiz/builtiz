@@ -10,7 +10,7 @@ export function TikTokConsent({ branded }: { branded: boolean }) {
     <>
       {consentParts(branded).map((part) =>
         part.href ? (
-          <a key={part.text} href={part.href} target="_blank" rel="noopener noreferrer" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <a key={part.text} href={part.href} target="_blank" rel="noopener noreferrer" className="rounded-sm underline underline-offset-2">
             {part.text}
           </a>
         ) : (

@@ -252,7 +252,7 @@ export function NetworkRail({
               aria-label={lo.label}
               data-left-out
               onClick={() => onDock(loOpen ? null : { kind: 'left-out' })}
-              className={`inline-flex items-center gap-1 rounded-sm py-1 font-medium whitespace-nowrap outline-none hover:[&>span]:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${fixable ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}
+              className={`inline-flex items-center gap-1 rounded-sm py-1 font-medium whitespace-nowrap hover:[&>span]:underline pointer-coarse:min-h-11 ${fixable ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}
             >
               <AlertTriangle aria-hidden="true" className="size-3.5" />
               <span className="tabular-nums">{lo.words}</span>
@@ -275,7 +275,7 @@ export function NetworkRail({
         </div>
       </div>
       {searchable ? (
-        <label className="mx-4 mt-1.5 flex h-9 flex-none items-center gap-2 rounded-[10px] border border-input-edge bg-card px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring pointer-coarse:h-11">
+        <label className="mx-4 mt-1.5 flex h-9 flex-none items-center gap-2 rounded-lg outline-within border border-input-edge bg-card px-2.5 text-muted-foreground pointer-coarse:h-11">
           <Search aria-hidden="true" className="size-4 flex-none" />
           <input
             ref={searchField}
@@ -295,7 +295,7 @@ export function NetworkRail({
               setActive(firstFound(searchRail(event.target.value, rail, choices), event.target.value));
             }}
             onKeyDown={onSearchKey}
-            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
           />
           {query ? (
             <button
@@ -306,7 +306,7 @@ export function NetworkRail({
                 setQuery('');
                 searchField.current?.focus();
               }}
-              className="flex size-6 flex-none items-center justify-center rounded-md text-ink-secondary outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+              className="flex size-6 flex-none items-center justify-center rounded-md text-ink-secondary hover:bg-secondary pointer-coarse:size-11"
             >
               <X aria-hidden="true" className="size-3.5" />
             </button>
@@ -511,7 +511,7 @@ function Mark({
         onFocus={() => showHint('focus', true)}
         onBlur={() => showHint('focus', false)}
         onClick={(event) => onPress(event.shiftKey)}
-        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${one.tag && on ? 'gap-1' : 'gap-1.5'}`}
       >
         <span className="relative flex">
           <NetworkIcon
@@ -545,7 +545,7 @@ function Mark({
           onPointerEnter={() => onHint(single ? `${name} takes one account per post. Press to change the account.` : `${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
           // In the tile's corner, clear of the mark: 24 px with a mouse; on touch 32 px, reaching out no further than
           // the 8 px gap, so a tap on the mark itself still turns the network on or off and never lands on the next.
-          className="absolute -top-1.5 -right-1.5 z-10 flex h-6 min-w-7 items-center justify-center outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-0.5 pointer-coarse:after:-right-0.5 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"
+          className="absolute -top-1.5 -right-1.5 z-10 flex h-6 min-w-7 items-center justify-center pointer-coarse:after:absolute pointer-coarse:after:-top-0.5 pointer-coarse:after:-right-0.5 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"
         >
           <i
             className={`block h-4 min-w-6 rounded-full px-1 text-center text-xs leading-4 font-semibold not-italic shadow-[0_0_0_2px_var(--rail)] ${open ? 'bg-foreground text-card' : `bg-card ring-1 ring-input-edge hover:bg-foreground hover:text-card hover:ring-foreground ${on ? 'text-foreground' : 'text-muted-foreground'}`}`}

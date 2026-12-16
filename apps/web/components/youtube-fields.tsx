@@ -48,8 +48,8 @@ export function YoutubeFields({ details, video, onChange }: { details: Details; 
         <legend className="text-body font-semibold">Who can watch</legend>
         <div className="flex flex-col gap-y-1">
           {WHO_CAN_WATCH.map((one) => (
-            <label key={one.value} className="flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring rounded-md">
-              <input type="radio" name={`${ids}-who`} value={one.value} className="size-4 accent-foreground outline-none" checked={details.visibility === one.value} onChange={() => set({ visibility: one.value })} />
+            <label key={one.value} className="flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 rounded-md">
+              <input type="radio" name={`${ids}-who`} value={one.value} className="size-4 accent-foreground" checked={details.visibility === one.value} onChange={() => set({ visibility: one.value })} />
               {one.label}
             </label>
           ))}
@@ -64,16 +64,16 @@ export function YoutubeFields({ details, video, onChange }: { details: Details; 
             { value: false, label: 'No, not made for kids' },
             { value: true, label: 'Yes, made for kids' },
           ].map((one) => (
-            <label key={String(one.value)} className="flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring rounded-md">
-              <input type="radio" name={`${ids}-kids`} className="size-4 accent-foreground outline-none" checked={details.madeForKids === one.value} onChange={() => set({ madeForKids: one.value })} />
+            <label key={String(one.value)} className="flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 rounded-md">
+              <input type="radio" name={`${ids}-kids`} className="size-4 accent-foreground" checked={details.madeForKids === one.value} onChange={() => set({ madeForKids: one.value })} />
               {one.label}
             </label>
           ))}
         </div>
       </fieldset>
 
-      <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground outline-none" checked={details.madeWithAi === true} onChange={(event) => set({ madeWithAi: event.target.checked })} />
+      <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11">
+        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground" checked={details.madeWithAi === true} onChange={(event) => set({ madeWithAi: event.target.checked })} />
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-body font-semibold">Made with AI</span>
           <span className="text-xs text-muted-foreground">Tick it when the video shows realistic people, places or events that were made or changed with AI. YouTube labels it.</span>

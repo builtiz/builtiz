@@ -1168,7 +1168,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       aria-describedby={countId}
       placeholder="Write what you want to say."
       rows={6}
-      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 outline-none placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
     />
   );
 
@@ -1204,7 +1204,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <Link
       href={connectLinkOf(social.offered).href}
       data-slot="quiet-link"
-      className="rounded-sm text-xs text-link underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className="rounded-sm text-xs text-link underline-offset-2 underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
       {connectLinkOf(social.offered).words}
     </Link>
@@ -1556,10 +1556,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             <TabsTrigger value="choose">{railHead}</TabsTrigger>
             <TabsTrigger value="preview">Preview</TabsTrigger>
           </TabsList>
-          <TabsContent value="preview" className="mt-2.5 border-t">
+          <TabsContent value="preview" tabIndex={-1} className="mt-2.5 border-t">
             {previewPane}
           </TabsContent>
-          <TabsContent value="choose">{networkRail}</TabsContent>
+          <TabsContent value="choose" tabIndex={-1}>{networkRail}</TabsContent>
         </Tabs>
       </div>
     ));
@@ -1571,7 +1571,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const soloLeftOut =
     solo && rail[0]!.problem?.leftOut ? (
       // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
-      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs outline-none">
+      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs outline-hidden">
         <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
         {rail[0]!.problem.accounts.length < rail[0]!.on ? (
           <div>
@@ -1665,7 +1665,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           type="button"
           aria-haspopup="dialog"
           onClick={() => openRailSheet(null)}
-          className="flex h-15 min-w-0 flex-1 items-center gap-2.5 px-4 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="flex h-15 min-w-0 flex-1 items-center gap-2.5 px-4 text-left -outline-offset-2 hover:bg-muted/60"
         >
           <span className="flex flex-none items-center gap-1.5">
             {line.marks.length > 0 ? (
@@ -1701,7 +1701,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               sheetFocus.current = null;
               setSheet('preview');
             }}
-            className="flex h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary -outline-offset-2 hover:bg-muted/60"
           >
             <Eye aria-hidden="true" className="size-4" />
             Preview
@@ -1883,7 +1883,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               aria-describedby={titleId}
               placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
               autoComplete="off"
-              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] outline-none placeholder:font-normal placeholder:text-muted-foreground"
+              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] outline-hidden placeholder:font-normal placeholder:text-muted-foreground"
               onChange={(event) => saver.change({ title: event.target.value })}
             />
             <span id={titleId} className="sr-only">
@@ -1909,7 +1909,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 </p>
                 )
               ) : null}
-              <TabsContent value={activeTab} forceMount className="mt-5">
+              <TabsContent value={activeTab} forceMount tabIndex={-1} className="mt-5">
                 {wordsField}
                 {strip}
                 {stripNote}

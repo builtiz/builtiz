@@ -62,7 +62,7 @@ export function AccountMenu() {
           ref={trigger}
           aria-busy={signingOut || undefined}
           aria-disabled={signingOut || undefined}
-          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
+          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary hover:bg-accent hover:text-foreground aria-disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
         >
           {/* The first letter is drawn by CSS, not written in the button, so the button's visible words stay the email its name holds. */}
           <span

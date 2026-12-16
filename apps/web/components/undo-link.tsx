@@ -38,7 +38,7 @@ export function UndoLinkScreen({ id }: { id: string }) {
   };
 
   const frame = (title: string, body: React.ReactNode) => (
-    <div ref={card} className="min-w-0 [&_h1]:outline-none">
+    <div ref={card} className="min-w-0 [&_h1]:outline-hidden">
       <SignInCard title={title}>{body}</SignInCard>
     </div>
   );

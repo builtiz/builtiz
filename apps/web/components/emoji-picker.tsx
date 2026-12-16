@@ -16,12 +16,12 @@ export default function EmojiPanel({ skinTone, onSkinTone, onChoose }: { skinTon
           autoFocus
           aria-label="Search emoji"
           placeholder="Search emoji"
-          className="h-8 min-w-0 flex-1 appearance-none rounded-lg border border-input-edge bg-card px-2.5 text-body outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-8 min-w-0 flex-1 appearance-none rounded-lg border border-input-edge bg-card px-2.5 text-body placeholder:text-muted-foreground"
         />
-        <EmojiPicker.SkinToneSelector aria-label="Change skin tone" title="Change skin tone" className="flex size-8 flex-none items-center justify-center rounded-lg text-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring" />
+        <EmojiPicker.SkinToneSelector aria-label="Change skin tone" title="Change skin tone" className="flex size-8 flex-none items-center justify-center rounded-lg text-lg hover:bg-muted" />
         <EmojiPicker.SkinTone>{({ skinTone: now }) => <Remember tone={now} onTone={onSkinTone} />}</EmojiPicker.SkinTone>
       </div>
-      <EmojiPicker.Viewport className="relative mt-2 min-h-0 flex-1 outline-none">
+      <EmojiPicker.Viewport className="relative mt-2 min-h-0 flex-1 outline-hidden">
         <EmojiPicker.Loading className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">Loading emoji…</EmojiPicker.Loading>
         <EmojiPicker.Empty className="absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-muted-foreground">{({ search }) => `No emoji is named "${search}".`}</EmojiPicker.Empty>
         <EmojiPicker.List

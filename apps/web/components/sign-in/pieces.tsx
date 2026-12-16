@@ -88,7 +88,7 @@ export function PasswordInput({ showLabel = 'Show password', ...props }: Compone
         onClick={() => setShown(!shown)}
         aria-pressed={shown}
         aria-label={showLabel}
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-lg text-muted-foreground -outline-offset-2 hover:text-foreground"
       >
         {shown ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
       </button>
@@ -190,4 +190,4 @@ export function CardLoading() {
   );
 }
 
-export const quietLink = 'text-body text-link underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+export const quietLink = 'text-body text-link underline underline-offset-2 rounded-sm';

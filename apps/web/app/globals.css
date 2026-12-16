@@ -231,6 +231,21 @@ body:has(> [data-site]) {
   }
 }
 
+/* A box that holds its field with an icon or a button beside it (the rail's search): the page's focus outline goes
+   round the box, as the field's own would, so focus has one look. */
+@utility outline-within {
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* A button and a media tile show their own pressed state, so a phone's grey tap flash is not drawn over them. */
+[data-slot='button'],
+[data-tile-button] {
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* A button that waits for an answer looks like it waits. It keeps the keyboard's place, so it is not switched off. */
 [data-slot='button'][aria-disabled='true'] {
   opacity: 0.6;

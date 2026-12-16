@@ -130,7 +130,7 @@ export function QuietLink({ onClick, children }: { onClick: () => void; children
       type="button"
       data-slot="quiet-link"
       onClick={onClick}
-      className="rounded-sm font-medium text-link underline decoration-link/45 underline-offset-2 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className="rounded-sm font-medium text-link underline decoration-link/45 underline-offset-2 hover:decoration-current pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
       {children}
     </button>

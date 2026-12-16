@@ -94,7 +94,7 @@ export function TikTokFields({
 
   const offered = TIKTOK_VISIBILITIES.filter((one) => joined.visibilities.includes(one));
   const branded = brandedLines(details, offered);
-  const row = 'flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring rounded-md has-[:disabled]:cursor-not-allowed has-[:disabled]:text-muted-foreground';
+  const row = 'flex cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 rounded-md has-[:disabled]:cursor-not-allowed has-[:disabled]:text-muted-foreground';
   return (
     <div className="mt-5 flex flex-col gap-4 border-t pt-4" aria-label="TikTok details" role="group">
       <p className="text-body">
@@ -128,7 +128,7 @@ export function TikTokFields({
                   type="radio"
                   name={`${ids}-who`}
                   value={one}
-                  className="size-4 accent-foreground outline-none"
+                  className="size-4 accent-foreground"
                   checked={details.visibility === one}
                   // "Branded content visibility cannot be set to private."
                   disabled={one === 'SELF_ONLY' && details.discloseBranded === true}
@@ -144,14 +144,14 @@ export function TikTokFields({
 
       <div className="flex flex-col gap-1.5">
         <label className={`${row} font-semibold`}>
-          <input type="checkbox" className="size-4 accent-foreground outline-none" checked={details.allowComments === true} disabled={joined.commentsOff} onChange={(event) => set({ allowComments: event.target.checked })} />
+          <input type="checkbox" className="size-4 accent-foreground" checked={details.allowComments === true} disabled={joined.commentsOff} onChange={(event) => set({ allowComments: event.target.checked })} />
           Allow comments
         </label>
         {joined.commentsOff ? <p className="text-xs text-muted-foreground">Comments are off for this account in TikTok.</p> : null}
       </div>
 
-      <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground outline-none" checked={details.madeWithAi === true} onChange={(event) => set({ madeWithAi: event.target.checked })} />
+      <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11">
+        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground" checked={details.madeWithAi === true} onChange={(event) => set({ madeWithAi: event.target.checked })} />
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-body font-semibold">Made with AI</span>
           <span className="text-xs text-muted-foreground">Tick it when the post shows realistic people, places or events made or changed with AI. TikTok labels it.</span>
@@ -159,10 +159,10 @@ export function TikTokFields({
       </label>
 
       <fieldset className="flex flex-col gap-1.5">
-        <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+        <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11">
           <input
             type="checkbox"
-            className="mt-0.5 size-4 shrink-0 accent-foreground outline-none"
+            className="mt-0.5 size-4 shrink-0 accent-foreground"
             checked={disclosing}
             onChange={(event) => set(event.target.checked ? { disclose: true } : { disclose: false, discloseYourBrand: false, discloseBranded: false })}
           />
@@ -174,7 +174,7 @@ export function TikTokFields({
         {disclosing ? (
           <div className="flex flex-col gap-y-1 pl-7">
             <label className={row}>
-              <input type="checkbox" className="size-4 accent-foreground outline-none" checked={details.discloseYourBrand === true} onChange={(event) => set({ discloseYourBrand: event.target.checked })} />
+              <input type="checkbox" className="size-4 accent-foreground" checked={details.discloseYourBrand === true} onChange={(event) => set({ discloseYourBrand: event.target.checked })} />
               <span>
                 Your brand <span className="text-xs text-muted-foreground">· TikTok labels it Promotional content</span>
               </span>
@@ -182,7 +182,7 @@ export function TikTokFields({
             <label className={row}>
               <input
                 type="checkbox"
-                className="size-4 accent-foreground outline-none"
+                className="size-4 accent-foreground"
                 checked={details.discloseBranded === true}
                 // Greyed only to tick: one ticked earlier can always be unticked.
                 disabled={branded.brandedOff && details.discloseBranded !== true}
