@@ -22,7 +22,7 @@ pnpm --filter @builtiz/api start    # API on :3000
 pnpm --filter @builtiz/api worker   # worker
 ```
 
-**Tests empty the tables they use.** `pnpm test` reads `DATABASE_URL` and empties tables (posts, queued jobs and more) in the database it names, and `.env.example` names the one the app above runs on. Give tests a database of their own, never the one you are trying the app on: make a second one in the same Postgres (`docker compose exec postgres createdb -U postgres builtiz_test`) and run `DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz_test pnpm test`. The tests migrate it themselves. The web app's tests, which `pnpm test` also runs, need no database.
+**Tests empty the tables they use.** `pnpm test` reads `DATABASE_URL` and empties tables (posts, queued jobs and more) in the database it names, and `.env.example` names the one the app above runs on. Give tests a database of their own, never the one you are trying the app on: make a second one in the same Postgres (`docker compose exec postgres createdb -U postgres builtiz_test`) and run `DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz_test pnpm test`. The tests migrate it themselves. The API's tests also run FFmpeg for real, so they need `ffmpeg` (with libx264) and `ffprobe` on the PATH. The web app's tests, which `pnpm test` also runs, need no database.
 
 The web app (`pnpm --filter @builtiz/web dev`, on :3001) calls the API at `API_URL`.
 
@@ -82,12 +82,13 @@ The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_H
 ## Layout
 
 - `apps/web`: web app (Next.js)
-- `apps/api`: API and worker (NestJS)
+- `apps/api`: API, worker and video worker (NestJS)
 - `apps/e2e`: browser tests (Playwright)
 - `packages/db`: schema and migrations (Drizzle, Postgres)
 - `packages/queue`: job queue in Postgres (pg-boss)
 - `packages/connectors`: one connector per social network, with each network's rules and test stand-ins
 - `packages/contracts`: the shapes of the API's answers, shared by the API and the web app
+- `packages/analytics`: what the API and the worker count, off without a key
 
 How it fits together: `docs/architecture.md`.
 
