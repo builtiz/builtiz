@@ -74,8 +74,8 @@ describe('Schedule copies the images onto the post', () => {
     expect(contracts.isScheduled(answer.body)).toBe(true);
     const [post] = answer.body.posts as contracts.Post[];
     expect(post!.media).toEqual([
-      { id: b, kind: 'image', url: `/api/media/${b}/file`, description: 'Image 1', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
-      { id: a, kind: 'image', url: `/api/media/${a}/file`, description: 'Image 2', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
+      { id: b, kind: 'image', url: `/api/media/${b}/file`, smallUrl: `/api/media/${b}/small`, description: 'Image 1', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
+      { id: a, kind: 'image', url: `/api/media/${a}/file`, smallUrl: `/api/media/${a}/small`, description: 'Image 2', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
     ]);
     expect(post!.changed).toBe(false);
     expect(idsOf((await http().get(`/api/posts/${post!.id}`).expect(200)).body)).toEqual([b, a]);

@@ -180,6 +180,10 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (action === undefined) return method === 'GET' || method === 'DELETE' ? { kind: 'forward', path: `/api/media/${id}`, hasBody: false, search: 'none' } : MEDIA_NOT_FOUND;
     if (action === 'done' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/done`, hasBody: true, search: 'none' };
     if (action === 'file' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/file`, hasBody: false, search: 'none', answers: 'image' };
+    // The file's small copy, for a tile or a preview.
+    if (action === 'small' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/small`, hasBody: false, search: 'none', answers: 'image' };
+    // A video upload that stopped: which of its parts are still to send.
+    if (action === 'parts' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/parts`, hasBody: true, search: 'none' };
     return MEDIA_NOT_FOUND;
   }
   // A post's image, for the network that fetches it while the post is sent (Threads): no sign-in, the mark in the
@@ -510,6 +514,19 @@ export const RANGE_MAX_BYTES = 4 * 1024 * 1024;
  * `RANGE_MAX_BYTES`, and the player asks for the next part itself (a 206 says where this one ends). A range from
  * the end (`bytes=-500`) and anything else that is not one plain range is not passed on.
  */
+/**
+ * How long the browser keeps a stored file it was answered: the API's own word when it is one of the two it gives (a
+ * small copy never changes, a stored file is asked for again after an hour), else an hour. Always `private`.
+ */
+export function keptFor(upstream: string | null): string {
+  return upstream === 'private, max-age=31536000, immutable' ? upstream : 'private, max-age=3600';
+}
+
+/** A file's mark (`ETag`, `If-None-Match`) as passed on: one plain mark, or nothing. */
+export function plainMark(mark: string | null): string | null {
+  return mark !== null && /^(W\/)?"[\x21\x23-\x7e]{1,200}"$/.test(mark) ? mark : null;
+}
+
 export function cappedRange(range: string | null): string | null {
   const asked = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
   if (!asked) return null;

@@ -2,6 +2,7 @@
 
 import type { AttachedMedia } from '@builtiz/contracts';
 import { barsFor, carouselRatio } from '@builtiz/connectors/rules';
+import { smallPicture } from '../../lib/draft-images';
 
 /**
  * A post's images (or its video) in a preview, under its words: one image whole, two side by side, three or more in a grid of four
@@ -24,7 +25,16 @@ export function PreviewImages({ images, fit: range }: { images: readonly Attache
           <div key={image.id} className={`relative bg-muted ${shown.length === 1 ? 'max-h-72' : shown.length === 3 && index === 0 && !fit ? 'row-span-2' : 'aspect-[4/3]'}`}>
             {image.kind !== 'video' && fit && hasBars(image, fit) ? (
               <BarredImage image={image} index={index} fit={fit} single={shown.length === 1} />
-            ) : image.kind === 'video' ? (
+            ) : image.kind === 'video' && smallPicture(image) ? (
+            // Its first frame as a picture (the small copy), as the network shows a video before it plays.
+            <img
+              src={smallPicture(image)!}
+              alt={image.description.trim() === '' ? `Video ${index + 1}` : image.description}
+              loading="lazy"
+              decoding="async"
+              className={shown.length === 1 ? 'max-h-72 w-full object-contain' : 'absolute inset-0 size-full object-cover'}
+            />
+          ) : image.kind === 'video' ? (
             // Its first frame, as the network shows a video before it plays; it plays in the composer's own panel.
             <video
               src={image.url}
@@ -36,7 +46,7 @@ export function PreviewImages({ images, fit: range }: { images: readonly Attache
             />
           ) : (
             <img
-              src={image.url}
+              src={smallPicture(image) ?? image.url}
               alt={image.description.trim() === '' ? `Image ${index + 1}, no description` : image.description}
               loading="lazy"
               decoding="async"
@@ -81,7 +91,7 @@ function BarredImage({ image, index, fit, single }: { image: AttachedMedia; inde
     <div className={single ? 'flex justify-center' : 'absolute inset-0 flex items-center justify-center'}>
       <div data-white-bars className="flex items-center justify-center bg-white" style={{ aspectRatio: `${image.width + across} / ${image.height + down}`, width }}>
         <img
-          src={image.url}
+          src={smallPicture(image) ?? image.url}
           alt={image.description.trim() === '' ? `Image ${index + 1}, no description` : image.description}
           loading="lazy"
           decoding="async"

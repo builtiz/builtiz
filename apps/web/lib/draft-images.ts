@@ -276,3 +276,13 @@ export const dropWords = (count: number, videos = false) =>
   videos ? (count === 1 ? 'Drop to add 1 file' : count > 1 ? `Drop to add ${number(count)} files` : 'Drop to add files') : count === 1 ? 'Drop to add 1 image' : count > 1 ? `Drop to add ${number(count)} images` : 'Drop to add images';
 /** The count of the strip once it is full: "10 of 10 images". */
 export const fullWords = (total: number, max: number) => (total >= max ? `${number(total)} of ${number(max)} images` : null);
+
+/**
+ * The picture a tile or a preview shows for a file: its small copy (at most 640 px), so a screen of tiles never
+ * reads the stored files. An image answered without one (text kept in this browser from before small copies) shows
+ * its stored file; a video without one has no picture, and the screen shows the video's own first frame.
+ */
+export function smallPicture(media: Pick<AttachedMedia, 'kind' | 'url' | 'smallUrl'>): string | null {
+  if (media.smallUrl) return media.smallUrl;
+  return media.kind === 'video' ? null : media.url;
+}

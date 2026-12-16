@@ -135,6 +135,7 @@ describe('the check of an upload stores a small copy too', () => {
   it('a file deleted takes its small copy with it, and so does a deleted upload that was never kept', async () => {
     const image = await ready(await photo(1200, 800));
     const row = await rowOf(image.id);
+    expect(files().has(row.smallKey!)).toBe(true);
     await me.agent.delete(`/api/media/${image.id}`).expect(204);
     await me.agent.get(`/api/media/${image.id}/small`).expect(404);
     await removeDeletedFiles({ db: handle.db, storage }, 0);

@@ -273,7 +273,8 @@ describe('the check of an upload (the worker job)', () => {
     expect((await http().get(`/api/media/${sent.id}`).expect(200)).body.state).toBe('ready');
     await removeDeletedFiles({ db: handle.db, storage }, 0);
     const [row] = await handle.db.select().from(media).where(eq(media.id, sent.id));
-    expect([...files().keys()]).toEqual([row!.storageKey]);
+    // What stays is the stored file and its small copy, and nothing of the first try.
+    expect([...files().keys()].sort()).toEqual([row!.storageKey!, row!.smallKey!].sort());
   });
 });
 
@@ -411,10 +412,10 @@ describe('the sweep of files', () => {
   it('keeps the deletion when storage fails, and removes the file at the next sweep', async () => {
     const image = await ready();
     await http().delete(`/api/media/${image.id}`).expect(204);
-    // Two keys (the upload's and the stored file's), three tries each.
-    stand.failNext(/^DELETE /, 500, 6);
+    // Three keys (the upload's, the stored file's and its small copy's), three tries each.
+    stand.failNext(/^DELETE /, 500, 9);
     expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBe(0);
-    expect(await dueNow()).toHaveLength(2);
+    expect(await dueNow()).toHaveLength(3);
     await removeDeletedFiles({ db: handle.db, storage }, 0);
     // With a backup bucket the rows stay, marked removed, until the copies' 7 days end (media-backup.test.ts).
     expect(await dueNow()).toHaveLength(0);
@@ -434,8 +435,8 @@ describe('images on a draft', () => {
     expect(contracts.isDraft(saved)).toBe(true);
     expect(saved.revision).toBe(draft.revision + 1);
     expect(saved.media).toEqual([
-      { id: b.id, kind: 'image', url: `/api/media/${b.id}/file`, description: 'A harbour at dusk', contentType: 'image/jpeg', width: 64, height: 48, bytes: b.bytes },
-      { id: a.id, kind: 'image', url: `/api/media/${a.id}/file`, description: '', contentType: 'image/jpeg', width: 64, height: 48, bytes: a.bytes },
+      { id: b.id, kind: 'image', url: `/api/media/${b.id}/file`, smallUrl: `/api/media/${b.id}/small`, description: 'A harbour at dusk', contentType: 'image/jpeg', width: 64, height: 48, bytes: b.bytes },
+      { id: a.id, kind: 'image', url: `/api/media/${a.id}/file`, smallUrl: `/api/media/${a.id}/small`, description: '', contentType: 'image/jpeg', width: 64, height: 48, bytes: a.bytes },
     ]);
     // Reordered and described again: the same rows, in the new order.
     const before = await handle.db.select().from(draftMedia).where(eq(draftMedia.draftId, draft.id));

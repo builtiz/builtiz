@@ -5,7 +5,7 @@ import type { AttachedMedia, SocialNetwork } from '@builtiz/contracts';
 import { Check, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { movedSaid, notOn, pickedUpSaid, putBackSaid, tickName, tileName } from '../lib/draft-images';
+import { movedSaid, notOn, pickedUpSaid, putBackSaid, smallPicture, tickName, tileName } from '../lib/draft-images';
 import type { Upload } from '../lib/image-uploads';
 import { createPointerDrag } from '../lib/pointer-drag';
 
@@ -393,10 +393,16 @@ function Ring({ part }: { part: number }) {
 
 /** A tile's picture: the image, or a video's first frame with its length in the corner. */
 function Thumb({ media, className = '' }: { media: AttachedMedia; className?: string }) {
-  if (media.kind !== 'video') return <img src={media.url} alt="" draggable={false} className={`size-full object-contain ${className}`} />;
+  // The small copy (lib/draft-images.ts `smallPicture`): a tile never reads the stored file.
+  const picture = smallPicture(media);
+  if (media.kind !== 'video') return <img src={picture ?? media.url} alt="" decoding="async" draggable={false} className={`size-full object-contain ${className}`} />;
   return (
     <>
-      <video src={media.url} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
+      {picture ? (
+        <img src={picture} alt="" decoding="async" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
+      ) : (
+        <video src={media.url} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
+      )}
       {typeof media.durationMs === 'number' ? (
         <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums group-focus-within/tile:hidden">
           {lengthOf(media.durationMs)}

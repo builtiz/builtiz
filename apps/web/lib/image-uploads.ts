@@ -290,7 +290,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
         refuse(item, refusedWords(item.name, media.problem), false);
       } else {
         item.busy = false;
-        item.ready = { id: media.id, kind: media.kind, url: media.url, description: '', contentType: media.contentType ?? '', width: media.width ?? 0, height: media.height ?? 0, bytes: media.bytes ?? 0, ...(typeof media.durationMs === 'number' ? { durationMs: media.durationMs } : {}) };
+        item.ready = { id: media.id, kind: media.kind, url: media.url, ...(media.smallUrl ? { smallUrl: media.smallUrl } : {}), description: '', contentType: media.contentType ?? '', width: media.width ?? 0, height: media.height ?? 0, bytes: media.bytes ?? 0, ...(typeof media.durationMs === 'number' ? { durationMs: media.durationMs } : {}) };
       }
     } catch (problem) {
       if (!current()) return;

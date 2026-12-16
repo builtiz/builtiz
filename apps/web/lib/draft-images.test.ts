@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AttachedMedia, MediaChoices } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
+import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, smallPicture, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
 import { fixesFor, fixWords, leftOutOf, railNetworks } from './network-rail';
 import { chipStates } from './post-targets';
 import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
@@ -216,5 +216,17 @@ describe('a post that holds a video, on a network that takes no video yet', () =
 
   it('with only a video, the network posts the words alone', () => {
     expect(withoutVideos(draft([video('v')]), 'bluesky')).toEqual({ bluesky: { mode: 'none' } });
+  });
+});
+
+describe('the picture a tile or a preview shows', () => {
+  it('is the small copy, never the stored file, when the file has one', () => {
+    expect(smallPicture(image('a', { smallUrl: '/api/media/a/small' }))).toBe('/api/media/a/small');
+    expect(smallPicture(image('v', { kind: 'video', smallUrl: '/api/media/v/small' }))).toBe('/api/media/v/small');
+  });
+
+  it('is the stored image for a file answered before small copies existed, and nothing for a video without one', () => {
+    expect(smallPicture(image('a'))).toBe('/api/media/a/file');
+    expect(smallPicture(image('v', { kind: 'video' }))).toBeNull();
   });
 });
