@@ -8,7 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { fieldOf, shownAsWrong, type DetailsField } from '../lib/details-fields';
 import { focusField } from './youtube-fields';
 import { readAccountChoices, SocialAccountsProblem } from '../lib/social-accounts-api';
-import { brandedLines, joinChoices, sameTikTok, tiktokWhoLabel, withChoices } from '../lib/tiktok-tab';
+import { brandedLines, fieldToFix, joinChoices, sameTikTok, tiktokWhoLabel, withChoices } from '../lib/tiktok-tab';
 import { privateOnlyNote } from '../lib/network-sign-in';
 import { QuietLink } from './network-rail-panels';
 
@@ -34,12 +34,15 @@ export function TikTokFields({
   waiting,
   ask = 0,
   onAsked,
+  onNothingToFix,
   onChange,
 }: {
   /** Changes when the keyboard is to go to the field that stops Schedule. */
   ask?: number;
   /** The request was taken: a tab opened again later does not take it twice. */
   onAsked?: () => void;
+  /** The request found nothing left to fix (fixed meanwhile): the keyboard goes back to Schedule. */
+  onNothingToFix?: () => void;
   /** A TikTok post of this draft is scheduled: opening the tab changes nothing (TikTok's choices were agreed with it). */
   waiting: boolean;
   details: Details;
@@ -101,8 +104,12 @@ export function TikTokFields({
     handled.current = ask;
     setAsked(true);
     onAsked?.();
-    if (problem) focusField(fields.current[fieldOf({ network: 'tiktok', problem })]);
-    // Once per request, when the fields are there; `problem` is read as it is at that moment.
+    // The problem as it is once the tab has kept the choices true to the accounts: another account's choices are
+    // rewritten in this same draw, and a line about to go cannot hold the keyboard.
+    const field = joined ? fieldToFix(details, joined, accountIds, waiting) : null;
+    if (field) focusField(fields.current[field]);
+    else onNothingToFix?.();
+    // Once per request, when the fields are there; the choices are read as they are at that moment.
   }, [ask, drawn]);
 
   if (accountIds.length === 0) return null;

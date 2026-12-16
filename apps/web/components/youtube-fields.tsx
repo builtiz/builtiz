@@ -31,6 +31,7 @@ export function YoutubeFields({
   video,
   ask = 0,
   onAsked,
+  onNothingToFix,
   onChange,
 }: {
   details: Details;
@@ -39,6 +40,8 @@ export function YoutubeFields({
   ask?: number;
   /** The request was taken: a tab opened again later does not take it twice. */
   onAsked?: () => void;
+  /** The request found nothing left to fix (fixed meanwhile): the keyboard goes back to Schedule. */
+  onNothingToFix?: () => void;
   onChange: (next: Details) => void;
 }) {
   const ids = useId();
@@ -58,6 +61,7 @@ export function YoutubeFields({
     onAsked?.();
     const now = youtubeDetailsProblem(details);
     if (now) focusField(fields.current[fieldOf({ network: 'youtube', problem: now })]);
+    else onNothingToFix?.();
     // Once per request; `details` is read as it is at that moment.
   }, [ask]);
 
@@ -184,6 +188,8 @@ export function YoutubeFields({
 export function focusField(field: HTMLElement | null | undefined): void {
   if (!field) return;
   const target = field.matches('input, textarea, button') ? field : (field.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? field.querySelector<HTMLElement>('input:not(:disabled)') ?? field);
+  // A set with no choice that can take the keyboard: its box takes it, reached by the page only, never by Tab.
+  if (target === field && !field.hasAttribute('tabindex')) field.tabIndex = -1;
   // Shown as a keyboard's focus even after a click on Schedule, so the eye finds the field too (FocusOptions has no
   // `focusVisible` in TypeScript's types yet; browsers without it ignore it).
   target.focus({ focusVisible: true } as FocusOptions);

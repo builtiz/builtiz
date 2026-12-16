@@ -1475,7 +1475,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
     <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
-      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
+      {/* It scrolls, so it clips: 4 px of room round each tab (its margin gives it back) keeps the focus outline whole. */}
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="-mx-1 h-auto min-w-0 shrink overflow-x-auto px-1 pt-1 pb-1.5 pointer-coarse:h-11">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
@@ -1940,6 +1941,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     video={imagesOn('youtube', { media, mediaChoices }).find((one) => one.kind === 'video')}
                     ask={detailsAsk?.network === 'youtube' ? detailsAsk.n : 0}
                     onAsked={() => setDetailsAsk(null)}
+                    onNothingToFix={focusMain}
                     onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
                   />
                 ) : null}
@@ -1952,6 +1954,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}
                     ask={detailsAsk?.network === 'tiktok' ? detailsAsk.n : 0}
                     onAsked={() => setDetailsAsk(null)}
+                    onNothingToFix={focusMain}
                     onChange={changeTikTok}
                   />
                 ) : null}

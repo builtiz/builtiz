@@ -43,7 +43,7 @@ export function offerUndo(id: string, onBack?: () => void, lost = 0): void {
 export async function deleteWithUndo(id: string, onBack?: () => void): Promise<boolean> {
   // The open draft is deleted through its composer, which saves what was typed first and
   // decides what kept text may be forgotten.
-  // Counted before the delete: the composer's delete ends them, and so does the one below.
+  // Through the composer, the files still uploading end when its screen closes after the delete: counted first.
   const lost = keptUploadsFor(id);
   const throughComposer = deleteOpenDraft(id);
   if (throughComposer) {
@@ -65,9 +65,10 @@ export async function deleteWithUndo(id: string, onBack?: () => void): Promise<b
     }
   }
   forgetKept(id);
-  // No screen shows this draft, so nothing else ends its uploads: they could never join it.
-  forgetKeptUploads(id);
+  // No screen shows this draft, so nothing else ends its uploads: they could never join it. Counted now, after the
+  // delete, so a file that joined the draft while it was being deleted is not said to be lost.
+  const ended = forgetKeptUploads(id);
   draftDeleted(id);
-  offerUndo(id, onBack, lost);
+  offerUndo(id, onBack, ended);
   return true;
 }

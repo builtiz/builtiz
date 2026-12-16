@@ -231,10 +231,10 @@ body:has(> [data-site]) {
   }
 }
 
-/* A box that holds its field with an icon or a button beside it (the rail's search): the page's focus outline goes
-   round the box, as the field's own would, so focus has one look. */
+/* A box that holds its field with an icon, a button or a count beside it (the rail's search, the home page's demo):
+   the page's focus outline goes round the box, as the field's own would, so focus has one look. */
 @utility outline-within {
-  &:has(input:focus-visible) {
+  &:has(:is(input, textarea):focus-visible) {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
@@ -348,4 +348,12 @@ body:has(> [data-site]) {
 /* A page whose bar stays on top: a link to a place on the page stops under the bar, not behind it. */
 html:has([data-site-bar]) {
   scroll-padding-top: 5rem;
+}
+
+/* A message takes the keyboard (sonner's list): the page's outline, not sonner's faint grey ring. Outside any layer,
+   as sonner's own rule is, and one attribute stronger. */
+[data-sonner-toaster] [data-sonner-toast]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
 }

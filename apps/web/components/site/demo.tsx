@@ -223,7 +223,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
         </div>
         <div
           ref={writeCard}
-          className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 transition-shadow duration-200 has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-foreground sm:px-7 sm:pt-6 sm:pb-4"
+          className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-7 sm:pt-6 sm:pb-4"
         >
           <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
             Type your own post

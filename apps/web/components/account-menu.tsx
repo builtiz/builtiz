@@ -57,6 +57,8 @@ export function AccountMenu() {
     setSigningOut(false);
     setPageInert(false);
     trigger.current?.focus();
+    // The last file finished while signing out saved: nothing is left to ask about, so sign out as asked.
+    if (result === 'uploading' && theSession().uploading() === 0) return void signOut(answer);
     if (result === 'unsaved' || result === 'uploading') {
       setAsking({ unsaved: result === 'unsaved' ? theSession().unsavedTitles() : null, uploading: theSession().uploading() });
       return setAskOpen(true);
