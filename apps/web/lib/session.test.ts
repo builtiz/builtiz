@@ -1,6 +1,6 @@
 import type { Me } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { NOBODY } from './browser-keys';
+import { NOBODY, SIGN_UP_PLACE_KEY } from './browser-keys';
 import { ACCOUNT_KEY, createSession, type SessionDeps, type SessionMessage, type UnsavedWork } from './session';
 
 const sam: Me = { user: { id: 'u-sam', email: 'sam@builtiz.test', name: '' }, accountId: 'acct-sam', timeZone: null };
@@ -288,6 +288,15 @@ describe('signing out', () => {
     b.storage.setItem('builtiz:draft:acct-sam:broken', 'not what the saver writes');
     expect(tab.session.unsavedTitles()).toEqual([]);
     expect(await tab.session.signOut()).toBe('signed_out');
+  });
+
+  it('a sign-out also forgets the email and place kept for a sign-up on this browser', async () => {
+    const { b, tab } = await signedInTab();
+    b.storage.setItem(SIGN_UP_PLACE_KEY, JSON.stringify({ email: 'maya@builtiz.test', next: '/settings', at: Date.now() }));
+    b.storage.removeItem('builtiz:draft:acct-sam:d1');
+    b.storage.removeItem('builtiz:draft:acct-sam:new');
+    expect(await tab.session.signOut()).toBe('signed_out');
+    expect(b.storage.getItem(SIGN_UP_PLACE_KEY)).toBeNull();
   });
 
   it('names the drafts whose text signing out would delete', async () => {

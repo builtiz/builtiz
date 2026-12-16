@@ -7,6 +7,8 @@
  * dots: `/x/..//evil.example` reads as `//evil.example`, which is another site.
  */
 const HERE = 'https://builtiz.invalid';
+/** Addresses that answer a program, not a person: the API, the MCP server and the files read by sign-in clients. */
+const MACHINE = /^\/(api|mcp|\.well-known)(\/|$)/;
 const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|forgot-password|new-password|set-up)(\/|$)/;
 
 export function nextPlace(asked: string | null | undefined): string {
@@ -21,6 +23,13 @@ export function nextPlace(asked: string | null | undefined): string {
   }
   const place = `${read.pathname}${read.search}`;
   if (read.origin !== HERE || !/^\/(?!\/)/.test(place) || place.includes('\\')) return '/';
-  if (read.pathname === '/api' || read.pathname.startsWith('/api/') || SIGN_IN_SCREENS.test(read.pathname)) return '/';
+  // Judged as a server may read it: letters written as %xx, and in any case. A path that cannot be read is refused.
+  let path: string;
+  try {
+    path = decodeURIComponent(read.pathname).toLowerCase();
+  } catch {
+    return '/';
+  }
+  if (MACHINE.test(path) || SIGN_IN_SCREENS.test(path)) return '/';
   return place;
 }

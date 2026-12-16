@@ -12,8 +12,8 @@ export { SIGN_UP_PLACE_KEY };
  * cannot make Builtiz email a link that ends on their own Allow request (apps/api/src/sign-in/auth.ts). That link
  * opens in a new tab, so this browser keeps the place under one key for the email that made the account, for as long
  * as the link works (1 day). It is read only on the screen the link opens (`/sign-in?confirmed=1`), by that email's
- * sign-in, and every sign-in forgets it, used or not; a record too old or broken is removed when read. Every place,
- * kept or read, goes through `nextPlace`: only a place in this app.
+ * sign-in; a password sign-in or a sign-out forgets it, used or not, and a record too old or broken is removed when
+ * read. Every place, kept or read, goes through `nextPlace`: only a place in this app.
  */
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;

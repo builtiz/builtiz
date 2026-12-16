@@ -27,6 +27,8 @@ function useLeaveWhenSignedIn(to: string, active = true): void {
   const { status } = useSession();
   useEffect(() => {
     void theSession().check();
+    // Reading the record removes it once it is past its day, so an email never stays longer on this browser.
+    signUpEmail(browserStorage(), Date.now());
   }, []);
   useEffect(() => {
     if (!active || status !== 'signed_in') return;

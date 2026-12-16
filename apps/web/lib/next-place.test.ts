@@ -14,4 +14,13 @@ describe('where to go after signing in', () => {
       expect([asked, nextPlace(asked)]).toEqual([asked, '/']);
     }
   });
+
+  it('is the start for an address that answers as a machine, not a screen, however it is spelled', () => {
+    for (const asked of ['/mcp', '/mcp/x', '/.well-known/oauth-authorization-server', '/%61pi/auth/sign-out', '/API/drafts', '/%41pi/x', '/%6Dcp', '/%2Ewell-known/x', '/%73ign-in', '/Sign-In', '/%zz']) {
+      expect([asked, nextPlace(asked)]).toEqual([asked, '/']);
+    }
+    // A screen whose address only looks like one of them stays.
+    expect(nextPlace('/mcpx')).toBe('/mcpx');
+    expect(nextPlace('/assistants/allow?client_id=a%2Fb')).toBe('/assistants/allow?client_id=a%2Fb');
+  });
 });
