@@ -93,6 +93,8 @@ export interface ImageUploads<F extends PickedFile = PickedFile> {
   resume(): void;
   /** How many files it still holds: under way, ready and waiting for the draft, or refused. */
   held(): number;
+  /** How many of them are not refused: under way, or ready and waiting for a draft that is still loading. */
+  pending(): number;
   /** Every upload ends and its file is deleted: nothing more is handed to the draft. */
   stop(): void;
 }
@@ -412,6 +414,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       pump();
     },
     held: () => items.length,
+    pending: () => items.filter((item) => item.state !== 'refused').length,
     stop() {
       stopped = true;
       // Every upload still under way ends, and its file is deleted.

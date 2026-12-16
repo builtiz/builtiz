@@ -359,7 +359,9 @@ test.describe('a file still uploading', () => {
     await page.reload();
     await expect(tiles(page)).toHaveCount(1);
     await expect(tiles(page).first().locator('img')).toHaveAttribute('src', /\/api\/media\/[0-9a-f-]{36}\/small$/);
-    await expect.poll(() => asked).toContain('small');
+    // The picture is on screen and came from the small copy (a browser may answer it from its own memory, with no
+    // request at all); the stored file is never asked for.
+    await expect.poll(() => tiles(page).first().locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     expect(asked).not.toContain('file');
   });
 });

@@ -1,6 +1,7 @@
+import { DRAFT_IMAGES_MAX } from '@builtiz/connectors/rules';
 import type { AttachedMedia } from '@builtiz/contracts';
 import type { DraftSaver } from './draft-saver';
-import { filesNotReady, notAddedSaid, type ImageUploads, type PickedFile, type Upload } from './image-uploads';
+import { notAddedSaid, type ImageUploads, type PickedFile, type Upload } from './image-uploads';
 
 /**
  * Uploads outlive the composer. A person who leaves the screen while a file uploads loses nothing: the upload goes
@@ -16,8 +17,16 @@ export interface DraftWork {
   /** The account the draft was opened for. Uploads never move to another account's screen. */
   owner: string | null;
   draftId(): string | null;
-  /** Adds a checked file to the draft. False: the draft cannot take it, and the file is deleted. `later`: the draft is still loading. */
-  take(image: AttachedMedia): boolean | 'later';
+  /**
+   * Adds a checked file to the draft. False: the draft cannot take it (deleted, or another account's now), and the
+   * file is deleted without a word. `full`: the post holds all it can; the file is deleted and the person is told.
+   * `later`: the draft is still loading.
+   */
+  take(image: AttachedMedia): boolean | 'later' | 'full';
+  /** True once the person deleted the draft: its uploads end with it. */
+  deleted(): boolean;
+  /** Runs `run` when the draft has loaded, so a file that waited for it joins. Answers how to stop. */
+  watch(run: () => void): () => void;
   /** Sends the draft's changes now. */
   flush(): Promise<void>;
   /** After a flush: whether the draft the API holds has the file, could not be saved, or is gone. */
@@ -42,6 +51,7 @@ export interface UploadKeeper<F extends PickedFile> {
 export const stillUploadingAway = (count: number) =>
   count === 1 ? '1 file is still uploading. Builtiz adds it to your draft when it is ready.' : `${count} files are still uploading. Builtiz adds them to your draft when they are ready.`;
 export const addedAway = (name: string) => `${name} was added to your draft.`;
+export const postFullAway = (name: string) => `${name} was not added. Your post already holds ${DRAFT_IMAGES_MAX} files.`;
 export const notSavedAway = (name: string) => `${name} is ready, but Builtiz couldn't save your draft. Open the draft to check it.`;
 export const notFinishedAway = (name: string) => `${name} did not finish uploading. Open its draft and press Try again.`;
 
@@ -52,6 +62,8 @@ interface Kept<F extends PickedFile> {
   onAdded: ((image: AttachedMedia, upload: Upload) => void) | null;
   /** While away: stops listening to the uploads. */
   unwatch: (() => void) | null;
+  /** Stops listening for the draft to load. */
+  unwatchWork: (() => void) | null;
   /** Refused files the person has been told of. */
   told: Set<string>;
 }
@@ -63,7 +75,14 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
     kept = kept.filter((other) => other !== one);
     one.unwatch?.();
     one.unwatch = null;
+    one.unwatchWork?.();
+    one.unwatchWork = null;
     one.uploads.stop();
+  };
+  /** The draft's saver is followed for as long as its uploads are kept, on screen or not. */
+  const follow = (one: Kept<F>) => {
+    one.unwatchWork?.();
+    one.unwatchWork = one.work.watch(() => one.uploads.resume());
   };
 
   /** While away: a refused file is said once; one that trying again cannot help is let go; with nothing left, nothing is kept. */
@@ -72,7 +91,8 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
     for (const upload of one.uploads.snapshot()) {
       if (upload.state !== 'refused' || one.told.has(upload.key)) continue;
       one.told.add(upload.key);
-      if (upload.canRetry) deps.say(notFinishedAway(upload.name), 'failed');
+      // Try again needs the draft's screen: a new draft that was never saved has none to open again.
+      if (upload.canRetry && one.work.draftId() !== null) deps.say(notFinishedAway(upload.name), 'failed');
       else {
         deps.say(notAddedSaid(upload.name, upload.problem ?? ''), 'failed');
         one.uploads.remove(upload.key);
@@ -90,13 +110,19 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
         found.unwatch = null;
         found.work = work;
         found.onAdded = onAdded;
+        follow(found);
         // A file that was ready while no screen could take it joins now.
         found.uploads.resume();
         return found.uploads;
       }
-      const one: Kept<F> = { work, onAdded, unwatch: null, told: new Set(), uploads: null as never };
+      const one: Kept<F> = { work, onAdded, unwatch: null, unwatchWork: null, told: new Set(), uploads: null as never };
       one.uploads = make((image, upload) => {
         const taken = one.work.take(image);
+        if (taken === 'full') {
+          // On screen the strip already shows the post is full; away, the person was told the file would be added.
+          if (!one.onAdded) deps.say(postFullAway(upload.name), 'failed');
+          return false;
+        }
         if (taken !== true) return taken;
         if (one.onAdded) one.onAdded(image, upload);
         else {
@@ -113,27 +139,33 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
         return true;
       });
       kept.push(one);
+      follow(one);
       return one.uploads;
     },
     leave(work) {
       const one = kept.find((other) => other.work.key === work.key);
       if (!one) return;
       one.onAdded = null;
+      // The person deleted the draft: its uploads end with it, and nothing is promised.
+      if (one.work.deleted()) {
+        drop(one);
+        return;
+      }
       // What the person saw refused is told; a refusal trying again cannot help is let go with the screen.
       for (const upload of one.uploads.snapshot()) {
         if (upload.state !== 'refused') continue;
         one.told.add(upload.key);
-        if (!upload.canRetry) one.uploads.remove(upload.key);
+        if (!upload.canRetry || one.work.draftId() === null) one.uploads.remove(upload.key);
       }
       if (one.uploads.held() === 0) {
         drop(one);
         return;
       }
-      const under = filesNotReady(one.uploads.snapshot());
+      const under = one.uploads.pending();
       if (under > 0) deps.say(stillUploadingAway(under), 'news');
       one.unwatch = one.uploads.subscribe(() => tidy(one));
     },
-    notReady: () => kept.reduce((sum, one) => sum + filesNotReady(one.uploads.snapshot()), 0),
+    notReady: () => kept.reduce((sum, one) => sum + one.uploads.pending(), 0),
     resume() {
       for (const one of kept) one.uploads.resume();
     },
@@ -147,14 +179,14 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
  * How a draft's saver takes a checked file. `theirs`: the browser is still signed in as the account the draft was
  * opened for. A draft still loading answers `later`; one that is full, missing or gone refuses, and the file is deleted.
  */
-export function takeInto(saver: Pick<DraftSaver, 'snapshot' | 'change' | 'deleted'>, theirs: () => boolean, max: number): (image: AttachedMedia) => boolean | 'later' {
+export function takeInto(saver: Pick<DraftSaver, 'snapshot' | 'change' | 'deleted'>, theirs: () => boolean, max: number): (image: AttachedMedia) => boolean | 'later' | 'full' {
   return (image) => {
     if (!theirs() || saver.deleted()) return false;
     const now = saver.snapshot();
     if (now.phase === 'loading' || now.phase === 'load_failed') return 'later';
     if (now.phase !== 'ready' || now.saveState === 'gone') return false;
     if (now.media.some((one) => one.id === image.id)) return true;
-    if (now.media.length >= max) return false;
+    if (now.media.length >= max) return 'full';
     saver.change({ media: [...now.media, image] });
     return true;
   };
@@ -165,4 +197,15 @@ export function outcomeOf(saver: Pick<DraftSaver, 'snapshot' | 'deleted'>, image
   const now = saver.snapshot();
   if (saver.deleted() || now.saveState === 'gone' || now.phase === 'missing') return 'gone';
   return now.saveState === 'saved' && now.media.some((one) => one.id === imageId) ? 'saved' : 'not_saved';
+}
+
+/** Tells `run` each time the draft finishes loading (`DraftWork.watch`). */
+export function whenLoaded(saver: Pick<DraftSaver, 'snapshot' | 'subscribe'>, run: () => void): () => void {
+  let phase = saver.snapshot().phase;
+  return saver.subscribe(() => {
+    const now = saver.snapshot().phase;
+    if (now === phase) return;
+    phase = now;
+    if (now === 'ready') run();
+  });
 }

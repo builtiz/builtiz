@@ -1,7 +1,7 @@
 import type { AttachedMedia, Media } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
 import { createImageUploads, type PickedFile, type UploadDeps } from './image-uploads';
-import { addedAway, createUploadKeeper, notFinishedAway, notSavedAway, outcomeOf, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
+import { addedAway, createUploadKeeper, postFullAway, notFinishedAway, notSavedAway, outcomeOf, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
 
 /**
  * Leaving the composer while a file uploads must lose nothing: the upload goes on, the file joins the draft it was
@@ -49,13 +49,23 @@ function world() {
   };
   const keeper = createUploadKeeper<PickedFile>({ say: (words) => said.push(words) });
   /** A draft's saver, as much as the keeper uses of it. */
-  const work = (id: string | null, owner = 'ada'): DraftWork & { media: AttachedMedia[]; flushed: number; answer: boolean | 'later' | null; ends: 'saved' | 'not_saved' | 'gone' } => {
+  const work = (id: string | null, owner = 'ada'): DraftWork & { media: AttachedMedia[]; flushed: number; answer: boolean | 'later' | 'full' | null; ends: 'saved' | 'not_saved' | 'gone'; gone: boolean; ready(): void } => {
     const one = {
       key: {},
       owner,
       media: [] as AttachedMedia[],
       flushed: 0,
-      answer: null as boolean | 'later' | null,
+      answer: null as boolean | 'later' | 'full' | null,
+      gone: false,
+      watchers: new Set<() => void>(),
+      deleted: () => one.gone,
+      watch(run: () => void) {
+        one.watchers.add(run);
+        return () => void one.watchers.delete(run);
+      },
+      ready() {
+        for (const run of [...one.watchers]) run();
+      },
       draftId: () => id,
       take(image: AttachedMedia) {
         if (one.answer !== null) return one.answer;
@@ -223,6 +233,80 @@ describe('leaving the composer while a file uploads', () => {
   });
 });
 
+describe('edges while away', () => {
+  it('a draft deleted while its file uploads: nothing is promised, the upload ends and its file is deleted', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    draft.gone = true;
+    t.keeper.leave(draft);
+    expect(t.said).toEqual([]);
+    expect(t.keeper.notReady()).toBe(0);
+    t.release('a.jpg');
+    await settle();
+    expect(draft.media).toEqual([]);
+    expect(t.calls).toEqual(['delete m1']);
+  });
+
+  it('a post that filled up meanwhile says the file was not added, never nothing', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    draft.answer = 'full';
+    t.release('a.jpg');
+    await settle();
+    expect(t.said).toEqual([stillUploadingAway(1), postFullAway('a.jpg')]);
+    expect(t.calls).toEqual(['delete m1']);
+  });
+
+  it('a file ready while its draft is still loading counts as under way, and joins by itself once the draft is there', async () => {
+    const t = world();
+    const first = t.work('d1');
+    const uploads = t.open(first);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(first);
+    const again = t.work('d1');
+    again.answer = 'later';
+    t.open(again);
+    t.release('a.jpg');
+    await settle();
+    // Not on the strip, not on the draft: still a file that closing the tab would lose.
+    expect(t.keeper.notReady()).toBe(1);
+    t.keeper.leave(again);
+    expect(t.said.at(-1)).toBe(stillUploadingAway(1));
+    again.answer = null;
+    again.ready();
+    await settle();
+    expect(again.media.map((image) => image.id)).toEqual(['m1']);
+    expect(t.keeper.notReady()).toBe(0);
+    expect(t.calls).toEqual([]);
+  });
+
+  it('a new draft that was never saved cannot be opened again: a stopped file says so and is let go', async () => {
+    const t = world();
+    const draft = t.work(null);
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    t.failing.add('b.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    uploads.add([file('b.jpg')], 10);
+    await settle();
+    expect(t.said[1]).toMatch(/^b\.jpg was not added\. /);
+    expect(uploads.snapshot().map((upload) => upload.name)).toEqual(['a.jpg']);
+  });
+});
+
 describe('what is said once the draft was sent', () => {
   const away = async (ends: 'saved' | 'not_saved' | 'gone') => {
     const t = world();
@@ -256,6 +340,7 @@ describe('the words', () => {
     expect(stillUploadingAway(1)).toBe('1 file is still uploading. Builtiz adds it to your draft when it is ready.');
     expect(stillUploadingAway(3)).toBe('3 files are still uploading. Builtiz adds them to your draft when they are ready.');
     expect(addedAway('a.jpg')).toBe('a.jpg was added to your draft.');
+    expect(postFullAway('a.jpg')).toBe('a.jpg was not added. Your post already holds 10 files.');
     expect(notFinishedAway('a.jpg')).toBe('a.jpg did not finish uploading. Open its draft and press Try again.');
     expect(notSavedAway('a.jpg')).toBe("a.jpg is ready, but Builtiz couldn't save your draft. Open the draft to check it.");
   });
@@ -298,7 +383,7 @@ describe('a file handed to a draft', () => {
   it('waits for a draft still loading, and is refused by a full draft, a draft that is gone, and another account', () => {
     expect(takeInto(saver('loading'), () => true, 10)(image)).toBe('later');
     expect(takeInto(saver('load_failed'), () => true, 10)(image)).toBe('later');
-    expect(takeInto(saver('ready', [{ ...image, id: 'm0' }]), () => true, 1)(image)).toBe(false);
+    expect(takeInto(saver('ready', [{ ...image, id: 'm0' }]), () => true, 1)(image)).toBe('full');
     expect(takeInto(saver('missing'), () => true, 10)(image)).toBe(false);
     expect(takeInto(saver('ready', [], 'gone'), () => true, 10)(image)).toBe(false);
     const other = saver('ready');

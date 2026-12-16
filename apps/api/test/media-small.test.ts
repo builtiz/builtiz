@@ -145,12 +145,12 @@ describe('the check of an upload stores a small copy too', () => {
 });
 
 describe('GET /api/media/:id/small', () => {
-  it('answers the small copy to its owner, kept by the browser for good, and "not changed" when asked again', async () => {
+  it('answers the small copy to its owner, kept by the browser for an hour, and "not changed" when asked again', async () => {
     const image = await ready(await photo(2400, 1200));
     const row = await rowOf(image.id);
     const answer = await bytesOf(me, `/api/media/${image.id}/small`).expect(200);
     expect(answer.headers['content-type']).toBe('image/jpeg');
-    expect(answer.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+    expect(answer.headers['cache-control']).toBe('private, max-age=3600');
     expect(answer.headers['x-content-type-options']).toBe('nosniff');
     expect(answer.headers.etag).toBeTruthy();
     expect((answer.body as Buffer).equals(files().get(row.smallKey!)!.body)).toBe(true);
@@ -177,6 +177,17 @@ describe('GET /api/media/:id/small', () => {
     expect(answer.headers['cache-control']).toBe('private, max-age=3600');
     // It still names a small copy: the address answers either way.
     expect((await me.agent.get(`/api/media/${image.id}`).expect(200)).body.smallUrl).toBe(`/api/media/${image.id}/small`);
+  });
+});
+
+describe('a small copy that storage lost', () => {
+  it('answers the stored file instead of a broken picture', async () => {
+    const image = await ready(await photo(300, 200));
+    const row = await rowOf(image.id);
+    files().delete(row.smallKey!);
+    const answer = await bytesOf(me, `/api/media/${image.id}/small`).expect(200);
+    expect((answer.body as Buffer).equals(files().get(row.storageKey!)!.body)).toBe(true);
+    expect(answer.headers['cache-control']).toBe('private, max-age=3600');
   });
 });
 

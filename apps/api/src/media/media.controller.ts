@@ -17,8 +17,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const notFound = () => new NotFoundException("Builtiz couldn't find this image. It may have been deleted.");
 /** A stored file never changes under its id, and only its owner may keep a copy: the browser asks again after an hour. */
 const KEPT_AN_HOUR = 'private, max-age=3600';
-/** A small copy never changes under its key, so its owner's browser need never ask again. */
-const KEPT_FOR_GOOD = 'private, max-age=31536000, immutable';
 
 /** Whether the marks a browser says it holds (`If-None-Match`) include storage's mark of the file. */
 function sameMark(held: string | string[] | undefined, etag: string): boolean {
@@ -147,8 +145,10 @@ export class MediaController {
 
   /**
    * The file's small copy (at most 640 px; a video's is its first frame), for a tile or a preview on its owner's
-   * screen. It never changes under its key, so the browser keeps it for good. An image stored before small copies
-   * existed answers its stored file here, for an hour; a video without one is not found.
+   * screen. Kept by the browser for an hour, as the stored file is, then asked about again with its mark (304, no
+   * bytes): a private picture does not outlive its file in a browser's cache by more than that. An image stored
+   * before small copies existed, or whose small copy storage lost, answers its stored file; a video without one is
+   * not found.
    */
   @Get(':id/small')
   async small(@Req() request: Request, @Param('id') id: string, @Res() response: Response): Promise<void> {
@@ -158,7 +158,14 @@ export class MediaController {
       .from(mediaTable)
       .where(and(eq(mediaTable.id, id), eq(mediaTable.accountId, currentAccount(request)), isNull(mediaTable.deletedAt), isNotNull(mediaTable.uploadedAt)));
     if (!row?.storageKey || !row.contentType) throw notFound();
-    if (row.smallKey) return this.stream(request, response, row.smallKey, row.smallKey.endsWith('.png') ? 'image/png' : 'image/jpeg', KEPT_FOR_GOOD);
+    if (row.smallKey) {
+      try {
+        return await this.stream(request, response, row.smallKey, row.smallKey.endsWith('.png') ? 'image/png' : 'image/jpeg', KEPT_AN_HOUR);
+      } catch (problem) {
+        // Storage no longer has the small copy: an image answers its stored file, never a broken picture.
+        if (!(problem instanceof NotFoundException) || response.headersSent) throw problem;
+      }
+    }
     if (row.kind === 'video') throw notFound();
     return this.stream(request, response, row.storageKey, row.contentType, KEPT_AN_HOUR);
   }
@@ -167,7 +174,7 @@ export class MediaController {
     const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
     const answer = await this.storage!.read(storageKey, asked ? { start: Number(asked[1]), ...(asked[2] ? { end: Number(asked[2]) } : {}) } : undefined);
     if (!answer) throw notFound();
-    // Storage's mark of the bytes: a browser that already holds them is told so, and nothing is read or sent.
+    // Storage's mark of the bytes: a browser that already holds them is told so, and no bytes are sent.
     const etag = answer.headers.get('etag');
     if (etag && !asked && sameMark(request.headers['if-none-match'], etag)) {
       await answer.body?.cancel().catch(() => undefined);

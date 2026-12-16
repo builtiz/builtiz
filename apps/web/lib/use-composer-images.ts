@@ -11,7 +11,7 @@ import { deleteMedia, partsToSend, putFile, putParts, readMedia, startUpload, up
 import { keptUploads } from './kept-uploads';
 import { theSession } from './session-store';
 import { say } from './toasts';
-import { outcomeOf, takeInto, type DraftWork } from './upload-keeper';
+import { outcomeOf, takeInto, whenLoaded, type DraftWork } from './upload-keeper';
 
 /**
  * The open draft's images for the composer: the upload store bound to the account the draft was opened for, and
@@ -58,6 +58,8 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
       take: takeInto(saver, () => theSession().stillSignedInAs(owner), DRAFT_IMAGES_MAX),
       flush: () => saver.flush(),
       outcome: (id) => outcomeOf(saver, id),
+      deleted: () => saver.deleted(),
+      watch: (run) => whenLoaded(saver, run),
     };
     const make = (onReady: Parameters<typeof createImageUploads<File>>[1]) => createImageUploads<File>(
         {
@@ -86,18 +88,7 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
       setSaid(addedSaid(upload.name, count, count, image.kind));
     });
     setStore(made);
-    // A file that was ready while the draft was still loading joins once the draft is there.
-    let phase = saver.snapshot().phase;
-    const unwatch = saver.subscribe(() => {
-      const now = saver.snapshot().phase;
-      if (now === phase) return;
-      phase = now;
-      if (now === 'ready') made.resume();
-    });
-    return () => {
-      unwatch();
-      keptUploads().leave(work);
-    };
+    return () => keptUploads().leave(work);
   }, [owner, saver]);
   useEffect(() => {
     if (online) store?.resume();

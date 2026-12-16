@@ -514,12 +514,9 @@ export const RANGE_MAX_BYTES = 4 * 1024 * 1024;
  * `RANGE_MAX_BYTES`, and the player asks for the next part itself (a 206 says where this one ends). A range from
  * the end (`bytes=-500`) and anything else that is not one plain range is not passed on.
  */
-/**
- * How long the browser keeps a stored file it was answered: the API's own word when it is one of the two it gives (a
- * small copy never changes, a stored file is asked for again after an hour), else an hour. Always `private`.
- */
-export function keptFor(upstream: string | null): string {
-  return upstream === 'private, max-age=31536000, immutable' ? upstream : 'private, max-age=3600';
+/** How long a browser keeps a stored file or its small copy: an hour, and only that browser (`private`), whatever the API said. */
+export function keptFor(_upstream: string | null): string {
+  return 'private, max-age=3600';
 }
 
 /** A file's mark (`ETag`, `If-None-Match`) as passed on: one plain mark, or nothing. */

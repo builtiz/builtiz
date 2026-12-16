@@ -633,8 +633,8 @@ describe('Names and tags for the editor', () => {
 });
 
 describe('how long a browser keeps a stored file', () => {
-  it('passes on the two answers the API gives, and nothing else', () => {
-    expect(keptFor('private, max-age=31536000, immutable')).toBe('private, max-age=31536000, immutable');
+  it('is an hour, in that browser only, whatever the API said', () => {
+    expect(keptFor('private, max-age=31536000, immutable')).toBe('private, max-age=3600');
     expect(keptFor('private, max-age=3600')).toBe('private, max-age=3600');
     expect(keptFor('public, max-age=31536000')).toBe('private, max-age=3600');
     expect(keptFor(null)).toBe('private, max-age=3600');
