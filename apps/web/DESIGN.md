@@ -293,7 +293,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **Quiet (the bar's button while the form is in view):** white fill, ink words, a 1px field-edge ring at 60%. The colour changes over 150ms and the width stays.
 
 ### Chips
-- **Note pill:** a white pill, 32px tall, 13px semibold ink, `shadow-card` and a 1px field-edge ring. It starts with an 8px dot in the state's dark colour, then the words ("Bluesky · 3 characters over"). A pill that can be pressed (over the list, to show a network's card) turns the canvas's grey under the pointer and the hover grey while pressed, and its ring darkens; the note on a card does neither. From 640px it hangs on the top right corner of its card. On a phone it sits above the card and may wrap.
+- **Note pill:** a white pill, 32px tall, 13px semibold ink, `shadow-card` and a 1px field-edge ring. It starts with an 8px dot in the state's dark colour, then the words ("Bluesky · 3 characters over"). A pill that can be pressed (over the list, to show a network's card) stays white under the pointer while its ring darkens, and takes the hover grey while pressed; the note on a card does neither. From 640px it hangs on the top right corner of its card. On a phone it sits above the card and may wrap.
 - **State badge:** the app's own badge. 22px tall, fully round, 12px semibold, in the state's pastel pair. Checking is grey.
 - **"Soon in Builtiz":** a 24px white pill with a hairline ring, under the card of a network not open yet.
 

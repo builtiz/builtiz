@@ -25,12 +25,16 @@ const BOX_ID = 'demo-post';
 /**
  * What a pressable thing in the demo does under the pointer and while pressed (15 Dec audits: none answered, so a
  * pill that shows a card looked like the note that hangs on one). Colour only, 150 ms (docs/design-system.md, "Motion
- * is small"): white at rest, the canvas's grey under the pointer, the hover grey while pressed. The chosen chip keeps
- * the hover grey and its tick, so a pointer over another chip never looks like a choice.
+ * is small"). On the white card ("See all", a row of the list): the canvas's grey under the pointer, the hover grey
+ * while pressed.
  */
 const PRESSABLE = 'transition-colors duration-150 hover:bg-secondary active:bg-accent';
-/** A pressable pill: its edge darkens too, which the note on a card never does. */
-const PILL = `${PRESSABLE} hover:ring-input-edge active:ring-input-edge`;
+/**
+ * A pressable pill sits on the grey canvas, where the canvas's grey would empty it: it stays white under the pointer
+ * and its edge darkens (a ring, so it is named for the fade), which the note on a card never does; the hover grey
+ * while pressed. The chosen chip keeps the hover grey and its tick, so a pointer over another chip never looks like a choice.
+ */
+const PILL = 'transition-[background-color,box-shadow] duration-150 hover:ring-input-edge active:bg-accent active:ring-input-edge';
 
 /** The box's text as the browser holds it, read during the first render: before React puts the server's text back. */
 function liveBoxText(): string | null {
@@ -210,7 +214,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
               type="button"
               aria-current={text === moment.text ? 'true' : undefined}
               onClick={() => act({ type: 'moment', moment })}
-              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent aria-[current=true]:hover:bg-accent pointer-coarse:min-h-11', PILL)}
+              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent pointer-coarse:min-h-11', PILL)}
             >
               {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
               {moment.label}

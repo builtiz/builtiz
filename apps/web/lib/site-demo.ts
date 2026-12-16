@@ -49,7 +49,7 @@ export interface DemoNetwork {
  * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet, which
  * the demo shows marked soon, and the page says are built. Threads (#44) is the only one today: Telegram (#92) left
  * the list by itself when it went live on 8 Dec 2026. YouTube, Instagram and TikTok are built too and are not here:
- * a network in `review` or `hidden` in `HOSTED_NETWORKS` stays out of the demo (docs/site-guide.md, "A new network").
+ * a network that is not live is in the demo only when this list names it (docs/site-guide.md, "A new network").
  * Add a network here, with its sample account, only when the demo may show it before it opens.
  */
 // A network leaves this list by itself when `HOSTED_NETWORKS` marks it live, so opening one is one line there.

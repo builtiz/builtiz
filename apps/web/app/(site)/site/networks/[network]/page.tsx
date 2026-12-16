@@ -92,8 +92,8 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </div>
           <figure className="m-0 w-full max-w-[22.5rem] justify-self-center lg:justify-self-end">
             {/* Beside the steps the picture is in the first screen, so the browser is told to fetch it early there, and only
-                there (React lifts the `link` into the head). Under 1024 px it sits below every step, so it loads when the
-                reader nears it and never competes with the fonts and the words. Its size is set, so nothing moves. */}
+                there (React lifts the `link` into the head). Under 1024 px it sits below every step, so it is fetched lazily,
+                at low priority, and never competes with the fonts and the words. Its size is set, so nothing moves. */}
             <link rel="preload" as="image" href={picture.src} media={PICTURE_BESIDE} fetchPriority="high" />
             <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized loading="lazy" className="h-auto w-full rounded-panel shadow-lift" />
             <figcaption className="mt-3 text-xs text-muted-foreground">
