@@ -8,7 +8,7 @@ import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { closeErrorReports, errorReportsOn, reportError, startErrorReports } from './error-reports.js';
 import { sayBillingMode } from './billing/billing-agree.js';
-import { refuseUnreadableKeys } from './networks/keys-check.js';
+import { checkKeysAtStart } from './networks/keys-held.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { liveNeedsErrorReports } from './billing/plans.js';
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   // A person is waiting on the API, so it gives up sooner than the worker does.
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The keys must read the sign-ins already stored, or the start stops here: nothing is served on a wrong TOKEN_KEYS.
-  await refuseUnreadableKeys(db, networks.keys);
+  await checkKeysAtStart(db, 'api', networks.keys);
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
   const { connectionString, ssl } = connectionSettings(databaseUrl);
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
