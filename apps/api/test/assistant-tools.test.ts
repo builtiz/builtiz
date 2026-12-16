@@ -377,6 +377,10 @@ describe('without sign-in', () => {
     const [row] = await handle.db.select().from(assistants);
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     for (let call = 0; call < 3; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+    // Its count is this one sign-in's alone (the app, the person, when it was given): an app's id is shared by everyone
+    // who uses that host, and one person's ended sign-in must never get another's refused.
+    const kept = await handle.db.execute<{ key: string }>(sql`select key from call_limits where key like 'mcp-gone:%'`);
+    expect(kept.rows.map((one) => one.key)).toEqual([expect.stringMatching(new RegExp(`^mcp-gone:[^:]+:${ada.userId}:\\d+$`))]);
     let status = 0;
     // Only the count against its address is written: the assistant is not read again.
     expect(await queriesDuring(async () => void (status = (await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status))).toBe(1);
