@@ -190,6 +190,9 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
     publishLate(containerId) {
       const container = stand.containers.get(containerId);
       if (!container) throw new Error(`no container ${containerId}`);
+      // Already published, and a container is published once (`secondPublish: 'refuse'`): the late publish adds nothing.
+      const published = stand.posts.find((post) => post.containerId === containerId);
+      if (published && stand.secondPublish === 'refuse') return published;
       return publishContainer(container);
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),

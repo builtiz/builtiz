@@ -458,7 +458,67 @@ describe('Instagram, the whole send through the API', () => {
     expect(await read(again)).toMatchObject({ status: 'posted', externalId: late.id, url: late.permalink, postKey: failed.postKey });
   });
 
-  it('Schedule again on a post Instagram still does not have publishes it once, in a container of its own', async () => {
+  /**
+   * A person's draft with one image, scheduled for Instagram through the API and due now; `again` is the person
+   * pressing Schedule again in the dialog, through the same route.
+   */
+  async function scheduledByRoute(text: string) {
+    const me = await api.person();
+    const connector = networks.connectors.instagram;
+    const returnTo = 'https://app.builtiz.test/api/social-accounts/instagram/return';
+    const page = await fetch(connector.signInAddress!({ state: 'instagram-state-0123456789', returnTo, codeChallenge: 'c' }), { redirect: 'manual' });
+    const saved = await saveConnection(handle.db, queue, networks, me.accountId, 'instagram', await connector.finishConnect!({ code: new URL(page.headers.get('location')!).searchParams.get('code')!, returnTo, codeVerifier: 'v' }, base));
+    if (saved.kind !== 'connected') throw new Error(saved.kind);
+    const bytes = await jpeg(500, 500);
+    const storageKey = `images/${randomUUID()}.jpg`;
+    const etag = await storage.put(storageKey, Buffer.from(bytes), 'image/jpeg');
+    const [file] = await handle.db.insert(media).values({ accountId: me.accountId, contentType: 'image/jpeg', bytes: bytes.length, width: 500, height: 500, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
+    const made = (await me.agent.post('/api/drafts').send({ title: '', text }).expect(201)).body;
+    await me.agent.patch(`/api/drafts/${made.id}`).send({ revision: made.revision, media: [{ id: file!.id, description: 'One image' }] }).expect(200);
+    const press = async () => {
+      const draft = (await me.agent.get(`/api/drafts/${made.id}`).expect(200)).body;
+      return me.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [saved.row.id] });
+    };
+    const due = async (id: string) => void (await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id)));
+    const first = await press();
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const id = first.body.posts[0].id as string;
+    await due(id);
+    return { me, id, draftId: made.id as string, press, due };
+  }
+  /** Long enough ago that no late answer of the send itself can still arrive: only then may a failed post be replaced. */
+  const longAgo = (id: string) => handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [id]);
+
+  it('Schedule again, pressed in the dialog after an unclear publish: refused for 15 minutes, then the new post publishes the same container, so a publish that lands late is not a second post', async () => {
+    const text = `Pressed again ${Math.random()}`;
+    const { id, press, due } = await scheduledByRoute(text);
+    const publishes = stand.creates;
+    stand.next('error_unsent');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    networks.base.now = () => new Date(Date.now() + 3 * 60_000);
+    expect(await checkPost(deps, id)).toBe('failed');
+    const failed = await read(id);
+    // While the send's own late answer could still arrive, the press writes nothing new.
+    const early = await press();
+    expect(early.status).not.toBe(201);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, failed.draftId))).map((one) => one.status)).toEqual(['failed']);
+    await longAgo(id);
+    const pressed = await press();
+    expect(pressed.status, JSON.stringify(pressed.body)).toBe(201);
+    const again = (pressed.body.posts as Array<{ id: string }>).find((one) => one.id !== id)!.id;
+    await due(again);
+    const containers = stand.containerCreates;
+    expect(await publishPost(deps, again)).toBe('posted');
+    // The earlier container was still ready to publish, with the same words and image: the new post published it, and
+    // made none of its own. One container is published once, so the earlier publish, landing now, adds nothing.
+    expect(stand.containerCreates - containers).toBe(0);
+    expect((await read(again)).postKey).toBe(failed.postKey);
+    stand.publishLate(failed.postKey!.split(':')[0]!);
+    expect(onInstagram(text)).toHaveLength(1);
+    expect(stand.creates - publishes).toBe(2);
+  });
+
+  it('Schedule again on a post Instagram still does not have, with other words: the new post makes a container of its own and publishes once', async () => {
     const row = await connected();
     stand.secondPublish = 'duplicate';
     const post = await postWith(row, [await jpeg(500, 500)]);
@@ -468,9 +528,11 @@ describe('Instagram, the whole send through the API', () => {
     networks.base.now = () => new Date(Date.now() + 3 * 60_000);
     expect(await checkPost(deps, post.id)).toBe('failed');
     const again = await scheduledAgain(row, post.id);
+    // The person changed the words before pressing: the earlier container holds the old ones, so it is not published.
+    await handle.db.update(posts).set({ text: `${post.text}, edited` }).where(eq(posts.id, again));
     expect(await publishPost(deps, again)).toBe('posted');
     expect(stand.creates - publishes).toBe(2);
-    expect(onInstagram(post.text)).toHaveLength(1);
+    expect([onInstagram(post.text).length, onInstagram(`${post.text}, edited`).length]).toEqual([0, 1]);
     expect((await read(again)).postKey).not.toBe((await read(post.id)).postKey);
   });
 

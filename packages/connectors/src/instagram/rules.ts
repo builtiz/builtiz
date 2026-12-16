@@ -90,6 +90,8 @@ export const INSTAGRAM_RULES: NetworkRules = {
   // The sign-in is a token of the person's business portfolio that does not end (Builtiz's configuration, 14 Dec
   // 2026): nothing to renew. It ends when the person removes Builtiz from the portfolio.
   renewal: 'builtiz',
+  // A container is what a publish names, and stays ready for 24 hours: see `sendsUnderEarlierKey`.
+  sendsUnderEarlierKey: true,
   checksBeforeSchedule: true,
   // Images and a carousel's items are waited for while the post is prepared; a Reel is processed after its upload.
   // Meta: "querying a container's status once per minute, for no more than 5 minutes". A Reel that is not ready in
