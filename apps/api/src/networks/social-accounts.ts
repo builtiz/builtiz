@@ -26,6 +26,7 @@ import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
+import { reencryptUploadSessions } from './upload-session.js';
 import { contextFor, reencryptServerApps } from './server-apps.js';
 
 /**
@@ -1118,11 +1119,13 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
 }
 
 /**
- * Stores every sign-in, and Builtiz's app secret on each server, again under the newest key in TOKEN_KEYS, so an
- * older key can then be removed from it. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
+ * Stores every sign-in, Builtiz's app secret on each server and each open video upload again under the newest key in
+ * TOKEN_KEYS, so an older key can then be removed from it. Not stored again, because they end by themselves: a
+ * connect in progress (`connect_starts.code_verifier`, 10 minutes) and the Undo of a move of test posts (sealed into
+ * the page that offers it). The codes of forgotten accounts are marks, checked against every key still held. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
  * and left as it is. Never prints a value.
  */
-export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number } }> {
+export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number } }> {
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;
@@ -1140,5 +1143,6 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
     });
   }
   // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
-  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys) };
+  // And each open video upload (`posts.upload_session_url`): under the old key it could not be read once that key goes.
+  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys) };
 }

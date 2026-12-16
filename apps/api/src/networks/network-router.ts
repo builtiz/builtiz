@@ -8,6 +8,7 @@ import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, readPostVideo, saveUploads, videoToSend } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { KeysCannotRead } from './secrets.js';
+import { sessionContext } from './upload-session.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
 import { nothingCanStillPost } from '../late-success.js';
@@ -757,10 +758,6 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
   };
 }
 
-/** What an upload address is encrypted with, so it can be read back only as this post's. */
-function sessionContext(postId: string): string {
-  return `posts:${postId}:upload_session_url`;
-}
 
 /** When the last try of a post went to the network (it was armed), or null when none did. */
 async function lastArmed(db: Database, postId: string): Promise<Date | null> {

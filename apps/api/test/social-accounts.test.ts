@@ -12,9 +12,10 @@ import { emailNeedsReconnecting, needsReconnectingEmail } from '../src/networks/
 import { refuseUnreadableKeys } from '../src/networks/keys-check.js';
 import { KeysCannotRead, readTokenKeys } from '../src/networks/secrets.js';
 import { markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { reencryptUploadSessions, sessionContext } from '../src/networks/upload-session.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /** A check by the post's key alone: Bluesky reads a post back by its key. */
 const byKey = (postKey: string) => ({ postKey, text: '', sentAfter: new Date(0) });
@@ -599,7 +600,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const { body } = await connect(person).expect(200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0, serverApps: { stored: 0, unreadable: 0 } });
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0, serverApps: { stored: 0, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 } });
     const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
     expect(stored!.secrets.startsWith('newer.')).toBe(true);
     // With only the new key, posting still works; with only the old one the row is counted as unreadable and left alone.
@@ -607,8 +608,44 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const scheduled = expectStatus(await schedule(person, 'after the key was replaced'), 201);
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
     expect(await publishPost({ ...deps, network: networkRouter(handle.db, onlyNew, new FakeNetwork()) }, scheduled.body.id)).toBe('posted');
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1, serverApps: { stored: 0, unreadable: 0 } });
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1, serverApps: { stored: 0, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 } });
     expect((await handle.db.select().from(socialAccountSecrets))[0]!.secrets.startsWith('newer.')).toBe(true);
+  });
+});
+
+describe('replacing a key while a video upload is open (posts.upload_session_url)', () => {
+  const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
+  const SESSION = 'https://upload.example.test/session/abc';
+
+  async function postWithUpload() {
+    const post = await seedPost(handle, { text: 'a video part way up', publishAt: new Date(), status: 'publishing' });
+    await handle.db.update(posts).set({ uploadSessionUrl: readTokenKeys(TEST_TOKEN_KEYS)!.encrypt(SESSION, sessionContext(post.id)) }).where(eq(posts.id, post.id));
+    return post.id;
+  }
+  const stored = async (id: string) => (await handle.db.select({ url: posts.uploadSessionUrl }).from(posts).where(eq(posts.id, id)))[0]!.url;
+
+  it('stores the open upload again under the newest key, so the old key can go and the upload is still read', async () => {
+    const id = await postWithUpload();
+    const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
+    expect((await reencryptAll(handle.db, both)).uploads).toEqual({ stored: 1, unreadable: 0 });
+    expect((await stored(id))!.startsWith('newer.')).toBe(true);
+    expect(readTokenKeys(newKey)!.decrypt((await stored(id))!, sessionContext(id))).toBe(SESSION);
+  });
+
+  it('counts an upload no key reads, and leaves it as it is', async () => {
+    const id = await postWithUpload();
+    const before = await stored(id);
+    expect((await reencryptAll(handle.db, readTokenKeys(newKey)!)).uploads).toEqual({ stored: 0, unreadable: 1 });
+    expect(await stored(id)).toBe(before);
+  });
+
+  it('never brings back an upload the post let go of meanwhile', async () => {
+    const id = await postWithUpload();
+    const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
+    // The post is posted, and its upload forgotten, between the read and the write.
+    const counts = await reencryptUploadSessions(handle.db, both, async () => void (await handle.db.update(posts).set({ uploadSessionUrl: null }).where(eq(posts.id, id))));
+    expect(counts).toEqual({ stored: 0, unreadable: 0 });
+    expect(await stored(id)).toBeNull();
   });
 });
 

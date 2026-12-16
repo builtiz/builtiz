@@ -224,13 +224,13 @@ describe('connect by address', () => {
     expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 1, unreadable: 0 } });
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 1, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 } });
     const [row] = await handle.db.select().from(serverApps);
     expect(row!.clientSecret.startsWith('newer.')).toBe(true);
     const onlyNew: Networks = { ...networks, keys: readTokenKeys(newKey)! };
     expect(await readServerApp(handle.db, onlyNew, 'mastodon', row!.serverUrl)).toMatchObject({ clientId: row!.clientId });
     // With only the old key the app is counted as unreadable and left as it is.
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 0, unreadable: 1 } });
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 0, unreadable: 1 }, uploads: { stored: 0, unreadable: 0 } });
   });
 
   it('connects through the server\'s own page with a PKCE verifier kept encrypted, and keeps the server\'s own limit', async () => {
