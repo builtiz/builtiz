@@ -161,6 +161,7 @@ try {
 
   const found = await connector.findPost(ctx, { postKey: '', text, sentAfter: started, uploadSession: session!, videoBytes: size, networkDetails: details }).catch((error: unknown) => {
     // An upload that holds every byte with no video: the check says "read again" for 10 minutes.
+    if (!cutAtEnd) throw error;
     note('the check said', error instanceof Error ? error.message : 'read again');
     return 'resume' as const;
   });
