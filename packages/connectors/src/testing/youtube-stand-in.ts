@@ -39,7 +39,17 @@ export type YoutubeBytesStep =
   /** 503 before any byte is kept. */
   | 'error'
   /** The session ends before the bytes arrive (404 from then on), and none is kept. */
-  | 'session_ends';
+  | 'session_ends'
+  /**
+   * Every byte is kept and no video is made yet: the session answers 308 with the whole range until `finishHeld`.
+   * Not seen from real YouTube, and Google's pages do not rule it out.
+   */
+  | 'held'
+  /**
+   * Every byte is kept and the upload ends refused for Builtiz's quota (403 `quotaExceeded`), with no video. A finished
+   * session answers "the same response that it sent when the upload originally completed", so every ask gets the same.
+   */
+  | 'quota_after';
 
 export interface YoutubeChannel {
   id: string;
@@ -73,12 +83,26 @@ export interface YoutubeStandIn {
   bytePuts: number;
   /** Status asks (empty PUTs). */
   asks: number;
+  /**
+   * What a DELETE of an upload's address does. `works`: the upload is ended (499, as Google documents for its older
+   * upload APIs and Cloud Storage; the YouTube v3 page names no way to cancel one), and every later ask answers 404.
+   * `ignored`: 405, and the upload goes on as it was. Unknown on real YouTube until the live check measures it.
+   */
+  cancels: 'works' | 'ignored';
+  /** DELETE calls received. */
+  deletes: number;
+  /** The next asks of an upload's state are refused with these, whatever the upload holds: a refusal of the ask itself (a limit), not the upload's own answer. */
+  nextAsks(...refusals: Array<{ status: number; reason: string }>): void;
+  /** Renewals Google answered with a new access. */
+  refreshes: number;
   addChannel(title: string): YoutubeChannel;
   signInAs(channelId: string): void;
   nextStart(...steps: YoutubeStartStep[]): void;
   nextBytes(...steps: YoutubeBytesStep[]): void;
   /** Every session ends (as after YouTube's unstated lifetime): each answers 404 from now on. */
   endSessions(): void;
+  /** YouTube finishes every upload that holds all its bytes and has no video yet (after a `held` step). */
+  finishHeld(): void;
   /** Every access and refresh token stops working, as when the person removes Builtiz at Google. */
   revokeAll(): void;
   /** The next revokes answer these statuses (a 503: Google failed; a 400: a request Google refuses, not an unknown token; 0: no answer at all), one each, before the token is touched. */
@@ -113,6 +137,8 @@ interface Session {
   received: number;
   ended: boolean;
   video: YoutubeVideo | null;
+  /** The reason the upload ended refused with, answered again at every ask. */
+  refused?: string;
 }
 
 export async function startYoutubeStandIn(options: { port?: number } = {}): Promise<YoutubeStandIn> {
@@ -126,6 +152,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
   let current: string | undefined;
   let denyRead = false;
   const channelsScript: Array<'quota' | { as: string }> = [];
+  const askScript: Array<{ status: number; reason: string }> = [];
   const revokeScript: number[] = [];
   let counter = 0;
   const token = (prefix: string) => `${prefix}-${randomBytes(12).toString('hex')}`;
@@ -138,6 +165,10 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     starts: 0,
     bytePuts: 0,
     asks: 0,
+    cancels: 'works',
+    deletes: 0,
+    nextAsks: (...refusals) => void askScript.push(...refusals),
+    refreshes: 0,
     listDelayMs: 0,
     addChannel(title) {
       counter += 1;
@@ -151,6 +182,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     nextStart: (...steps) => void startScript.push(...steps),
     nextBytes: (...steps) => void bytesScript.push(...steps),
     endSessions: () => sessions.forEach((session) => (session.ended = true)),
+    finishHeld: () => sessions.forEach((session) => void (session.total > 0 && session.received === session.total && !session.video && !session.refused && !session.ended && finish(session))),
     revokeAll: () => (access.clear(), refresh.clear()),
     nextRevokes: (...statuses) => void revokeScript.push(...statuses),
     revokes: 0,
@@ -235,6 +267,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
           if (!channelId) return send(res, 400, { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' });
           const accessToken = token('ya29');
           access.set(accessToken, channelId);
+          stand.refreshes += 1;
           return send(res, 200, { access_token: accessToken, expires_in: 3599, scope: SCOPES.join(' '), token_type: 'Bearer' });
         }
         return send(res, 400, { error: 'unsupported_grant_type' });
@@ -322,6 +355,17 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         return res.end();
       }
 
+      if (req.method === 'DELETE' && path === '/upload/youtube/v3/videos') {
+        stand.deletes += 1;
+        const session = sessions.get(url.searchParams.get('upload_id') ?? '');
+        if (!session || session.ended) return error(res, 404, 'notFound');
+        if (stand.cancels === 'ignored') return error(res, 405, 'httpMethodNotAllowed');
+        // A finished upload is what it is: its video stays.
+        if (!session.video) session.ended = true;
+        res.writeHead(499, { 'content-length': '0' });
+        return res.end();
+      }
+
       if (req.method === 'PUT' && path === '/upload/youtube/v3/videos') {
         const session = sessions.get(url.searchParams.get('upload_id') ?? '');
         const range = String(req.headers['content-range'] ?? '');
@@ -329,8 +373,11 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         if (/^bytes \*\/\d+$/.test(range)) {
           stand.asks += 1;
           await readBody(req);
+          const refusedAsk = askScript.shift();
+          if (refusedAsk) return error(res, refusedAsk.status, refusedAsk.reason);
           if (!session || session.ended) return error(res, 404, 'notFound');
           if (Number(range.split('/')[1]) !== session.total) return error(res, 400, 'badRequest');
+          if (session.refused) return error(res, 403, session.refused);
           if (session.video) return send(res, 201, videoResource(session.video));
           res.writeHead(308, session.received > 0 ? { range: `bytes=0-${session.received - 1}`, 'content-length': '0' } : { 'content-length': '0' });
           return res.end();
@@ -345,6 +392,10 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         if (step === 'error') {
           await readBody(req);
           return error(res, 503, 'backendError');
+        }
+        if (session.refused) {
+          await readBody(req);
+          return error(res, 403, session.refused);
         }
         // A resumed PUT names where it starts; it must be the next byte the session wants, or none of it is kept.
         const startsAt = range ? Number(/^bytes (\d+)-\d+\/\d+$/.exec(range)?.[1] ?? NaN) : 0;
@@ -361,6 +412,14 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         if (session.received !== session.total) {
           res.writeHead(308, { range: `bytes=0-${session.received - 1}`, 'content-length': '0' });
           return res.end();
+        }
+        if (step === 'held') {
+          res.writeHead(308, { range: `bytes=0-${session.received - 1}`, 'content-length': '0' });
+          return res.end();
+        }
+        if (step === 'quota_after') {
+          session.refused = 'quotaExceeded';
+          return error(res, 403, session.refused);
         }
         const video = finish(session);
         if (step === 'lost_reply') return void req.socket.destroy();

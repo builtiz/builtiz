@@ -62,6 +62,10 @@ const columns = {
   // approved ones: they have changes not in the post yet.
   changed: sql<boolean>`coalesce(${draftVersions.text}, ${draftTexts.text}, '') <> ${posts.text} or coalesce(${draftVersions.formatted}, ${draftTexts.formatted}, false) <> ${posts.formatted}`,
   scheduledBy: assistants.name,
+  // Asked of the person because an earlier post here may still become this one (`Post.earlierMayPost`): the engine
+  // sends nothing beside an upload an earlier post still holds (`earlierUpload`, network-router.ts), and that post
+  // keeps the upload until it is settled.
+  earlierMayPost: sql<boolean>`${posts.status} = 'unconfirmed' and ${posts.problem} = 'unclear' and exists (select 1 from posts earlier where earlier.draft_id = ${posts.draftId} and earlier.social_account_id = ${posts.socialAccountId} and earlier.id <> ${posts.id} and earlier.status in ('failed', 'canceled') and earlier.upload_session_url is not null)`,
 };
 
 type Row = {
@@ -82,6 +86,7 @@ type Row = {
   socialStatus: SocialAccountStatus | null;
   changed: boolean;
   scheduledBy: string | null;
+  earlierMayPost: boolean;
 };
 
 function toPost(row: Row): Post {
@@ -104,6 +109,7 @@ function toPost(row: Row): Post {
     problem: (POST_PROBLEMS as readonly string[]).includes(row.problem ?? '') && row.status !== 'posted' ? (row.problem as PostProblem) : null,
     changed: row.changed,
     scheduledBy: row.scheduledBy,
+    ...(row.earlierMayPost ? { earlierMayPost: true as const } : {}),
   };
 }
 
@@ -675,8 +681,10 @@ const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {
 export async function cancel(db: Database, accountId: string, id: string, /** The posts the caller just read as not on their network (read-before-new-post.ts). */ readAbsent: readonly string[] = []): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
-    // An upload opened for it is never finished: a post brought back opens a new one (no try made a video, publisher.ts).
-    .set({ status: 'canceled', canceledAt: sql`now()`, uploadSessionUrl: null })
+    // An upload opened for it is kept: it may hold every byte and still become a video, so the post that replaces
+    // this one asks it before sending anything (`earlierUpload`, network-router.ts), and a post brought back goes on
+    // with it.
+    .set({ status: 'canceled', canceledAt: sql`now()` })
     .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
@@ -705,7 +713,9 @@ export async function settle(db: Database, accountId: string, id: string, posted
     .set(
       posted
         ? { status: 'posted', postedAt: sql`now()`, problem: null, lastError: null, uploadSessionUrl: null }
-        : { status: 'failed', problem: 'not_on_network', lastError: 'The person found no such post on the network.', uploadSessionUrl: null },
+        : // Its upload is kept: the person looked, but an upload holding every byte may finish after they did, and the
+          // post that replaces this one asks it first (`earlierUpload`, network-router.ts).
+          { status: 'failed', problem: 'not_on_network', lastError: 'The person found no such post on the network.' },
     )
     .where(and(ownPost(accountId, id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear')))
     .returning({ id: posts.id, network: posts.network, assistantId: posts.assistantId, publishAt: posts.publishAt, attempts: posts.attempts, postedAt: posts.postedAt, at: sql<Date>`now()` });
