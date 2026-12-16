@@ -1,6 +1,6 @@
 # Dependency majors Dependabot offered on 16 Dec 2026: what each would take
 
-As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arrived, #204) offered four major releases. None is merged; this note is for the founder's decision on each. Sources are primary (the project's own release notes or docs, read 16 Dec) or our own measurement, marked as such. A point a reading tool only summarised is marked "secondhand".
+As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arrived, #204) offered four major releases (it opens at most five npm pull requests at a time, so more may follow). None is merged; this note is for the founder's decision on each. Sources are primary (the project's own release notes or docs, read 16 Dec) or our own measurement, marked as such. A point a reading tool only summarised is marked "secondhand".
 
 | Offered | Pull request | What it would take | Recommendation |
 |---|---|---|---|
@@ -53,7 +53,7 @@ As of 16 Dec 2026. Dependabot's first run (the day `.github/dependabot.yml` arri
 
 ## What `.github/dependabot.yml` now does
 
-A major never shares a pull request. `typescript` and `@nestjs/*` majors are ignored until decided (remove the line then); `@types/node` and the `node` image stay on 22. The three `@nestjs/*` packages come as one pull request. `pg-boss` comes alone (below).
+In version updates a major never shares a pull request (security fixes still come together). `typescript` and `@nestjs/*` majors are ignored until decided (remove the line then); `@types/node` and the `node` image stay on 22, the local Postgres on 17. The three `@nestjs/*` packages come as one pull request. `pg-boss` comes alone (below).
 
 ## Found on the way: pg-boss changes the queue's tables in a minor release
 

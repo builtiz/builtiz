@@ -5,9 +5,11 @@
 # A release must be 7 days old before it is offered: time for a bad one to be found and pulled.
 # Security updates skip that wait.
 #
-# A major release never shares a pull request with anything else: it needs reading. Majors the founder has not
-# decided are ignored below, each with its reason; closing Dependabot's pull request alone would not stop the next.
-# GitHub's docs say `update-types` limits version updates, not security updates, so a security fix may still come.
+# In version updates a major release never shares a pull request with anything else: it needs reading.
+# Majors the founder has not decided are ignored below, each with its reason; closing Dependabot's pull
+# request alone would not stop the next.
+# GitHub's docs do not say these lines hold back security updates, so one may still come. Security updates for
+# npm arrive together in the security group, whatever their kind: a fix is not held back to be split.
 version: 2
 updates:
   # The pnpm workspace: the root manifest and every package under apps/ and packages/, one lockfile.
@@ -57,14 +59,15 @@ updates:
       default-days: 7
     ignore:
       # Node.js 22 (the 18 Nov 2026 stack decision). Node 25 also ships without corepack, which the image needs (#210).
+      # A version range rather than "semver-major": how Dependabot reads a tag such as 22-slim is not documented.
       - dependency-name: "node"
-        update-types: ["version-update:semver-major"]
+        versions: [">= 23"]
     groups:
       docker:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # The local database (docker-compose.yml). A new Postgres major comes alone: production runs Postgres 17.
+  # The local database (docker-compose.yml).
   - package-ecosystem: docker-compose
     directory: /
     schedule:
@@ -72,6 +75,10 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    ignore:
+      # Production runs Postgres 17; a new major moves production, CI and this file together, by hand.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
     groups:
       docker-compose:
         patterns: ["*"]
