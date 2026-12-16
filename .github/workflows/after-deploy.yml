@@ -1,6 +1,6 @@
 name: After deploy
 
-# After each merge into dev: production runs the merged commit and is healthy (docs/testing.md, rule 2).
+# After each merge into dev: production runs what the merged commit needs and is healthy (docs/testing.md, rule 2).
 # scripts/check-deploy.mjs waits for Render's and Vercel's deploys, up to 20 minutes, and fails if it never sees them.
 on:
   push:
@@ -27,6 +27,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          # The whole history: the check works out, from the files each commit changed, which commit each part
+          # of production should be running (a docs-only merge deploys nothing).
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc

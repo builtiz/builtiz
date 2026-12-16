@@ -43,7 +43,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 ## Code rules
 
-- **Green before push:** `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy` and `pnpm check:captures` pass locally. CI runs the same, the browser tests and the Docker image; how regressions are caught from there to production is in `docs/testing.md`.
+- **Green before push:** `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures` and `pnpm check:pins` pass locally. CI runs the same, the browser tests and the Docker image; how regressions are caught from there to production is in `docs/testing.md`.
 - **Test first** for publishing, scheduling, auth and billing, and for any rule that protects a person's work. Tests run against real Postgres, never mocks of it.
 - **Exactly once:** a post goes out once or is marked failed, never twice. Publishing claims a post with a conditional status update before calling a network; keep that claim, and add a test for any new path to a network.
 - **Queue behind one module:** only `packages/queue` imports pg-boss. Everything else calls its functions.
