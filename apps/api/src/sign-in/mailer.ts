@@ -11,7 +11,7 @@ export interface Email {
    * An email anyone can make Builtiz send to any address, with no sign-in. A stranger can cause them at
    * will, so they have a budget of their own that no other email shares, and one address gets only a few an hour
    * (`cappedMailer`). Nobody can sign in without them, so they pass that budget's cap when it is reached. `link`:
-   * it carries the link the person needs (confirm, reset). `notice`: it only tells them ("you already have an
+   * it carries the link the person needs (finish creating the account, reset). `notice`: it only tells them ("you already have an
    * account"). One address's 5 an hour are counted apart for the two, so a stranger who sends notices to an address
    * cannot use up that person's links. Both kinds share the sign-in emails' budget.
    */
@@ -250,12 +250,6 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
 }
 
 export const emails = {
-  confirm: (to: string, link: string): Email => ({
-    to,
-    anyoneCanAsk: 'link',
-    subject: 'Confirm your email for Builtiz',
-    text: `Open this link to confirm your email and finish creating your Builtiz account:\n\n${link}\n\nThe link works for 24 hours. If you did not create a Builtiz account, you can ignore this email.`,
-  }),
   /** Create account's link (sign-up-by-link.ts): the account is made when the password is chosen there. */
   finishSignUp: (to: string, link: string): Email => ({
     to,

@@ -11,7 +11,7 @@ import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, finishSignUp, peekSignUp, requestReset, saveNewPassword, signIn, startSignUp } from '@/lib/sign-in-api';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
-import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { CANNOT_CREATE, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
@@ -50,8 +50,7 @@ export function SignInScreen() {
   const query = useSearchParams();
   const next = nextPlace(query.get('next'));
   const options = useSignInOptions();
-  // A confirmation link (a Microsoft sign-in's) that ran out also comes back here, marked as confirmed and with a reason it was not.
-  const [problem, setProblem] = useState<string | null>(query.get('confirmed') && query.get('error') ? CONFIRM_LINK_DEAD : returnProblem(query.get('error')));
+  const [problem, setProblem] = useState<string | null>(returnProblem(query.get('error')));
   const [waiting, setWaiting] = useState(false);
   useLeaveWhenSignedIn(next, !waiting);
 
@@ -62,11 +61,9 @@ export function SignInScreen() {
   const note =
     problem || query.get('error')
       ? null
-      : query.get('confirmed')
-        ? 'Your email is confirmed. Sign in to start.'
-        : query.get('reset')
-          ? 'Your new password is saved. Sign in with it.'
-          : null;
+      : query.get('reset')
+        ? 'Your new password is saved. Sign in with it.'
+        : null;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

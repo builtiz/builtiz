@@ -52,8 +52,6 @@ export function problemOf(outcome: Outcome, refused: string): string | null {
   }
 }
 
-/** A confirmation link that has run out or was used. */
-export const CONFIRM_LINK_DEAD = 'This link no longer works. Create your account again to get a new one.';
 /** Create account's emailed link, run out or used. */
 export const SIGN_UP_LINK_DEAD = 'A link works once, for 24 hours. If you already chose your password, sign in. If not, create your account again to get a new link.';
 /** Create account, refused for something about the email or the password. */

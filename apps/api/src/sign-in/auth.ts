@@ -212,16 +212,15 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       sendOnSignUp: false,
       // A password sign-in to an account never confirmed sends nothing: the screen asks Create account for a link.
       sendOnSignIn: false,
-      // Opening a confirmation link confirms the email and nothing more. If it also signed in, a link sent by a
-      // stranger could sign a person in to the stranger's account without their noticing.
+      // No confirmation link is sent; one sent before opens Create account (the before hook), never a session.
       autoSignInAfterVerification: false,
       expiresIn: DAY,
-      sendVerificationEmail: async ({ user, url }) => send(emails.confirm(user.email, url)),
     },
     socialProviders: {
       ...(networks.google ? { google: networks.google } : {}),
       ...(networks.github ? { github: networks.github } : {}),
-      // Microsoft does not say whether an email is confirmed, so a Microsoft sign-in confirms it with us.
+      // Microsoft says an email is confirmed only for some accounts (the library reads `email_verified` and the verified
+      // address lists); a sign-in it does not confirm makes no account here (`validateUserInfo`).
       ...(networks.microsoft ? { microsoft: { ...networks.microsoft, tenantId: 'common', requireEmailVerification: withMail } } : {}),
       ...(networks.twitter ? { twitter: networks.twitter } : {}),
       ...(networks.linkedin ? { linkedin: networks.linkedin } : {}),

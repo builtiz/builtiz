@@ -136,6 +136,21 @@ describe('create account with email only', () => {
     expect(await people()).toEqual([]);
   });
 
+  it("answers an older unconfirmed email like a new one on a copy that is not open: same status, nothing sent", async () => {
+    const before = await testApp(handle, queue, { signIn: { mail: undefined } });
+    await before.browser().post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: 'a stranger chose this', name: '' }).expect(200);
+    await before.close();
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
+    const older = await api.browser().post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' });
+    const fresh = await api.browser().post('/api/auth/sign-up/start').send({ email: 'new@builtiz.test' });
+    expect([older.status, older.body.code]).toEqual([fresh.status, fresh.body.code]);
+    expect(api.mailer.sent).toEqual([]);
+    await api.close();
+    api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
+    expect((await api.browser().post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' })).status).toBe(200);
+    expect(api.mailer.sent).toEqual([]);
+  });
+
   it('refuses a call from another site', async () => {
     api = await testApp(handle, queue);
     const answer = await api.browser().post('/api/auth/sign-up/start').set('origin', 'https://evil.example').send({ email: 'sam@builtiz.test' });

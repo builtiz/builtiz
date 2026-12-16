@@ -97,11 +97,10 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
           sendAlreadyHave(email);
           return ctx.json({});
         }
-        // An older account never confirmed is not a new account: its email's owner may always finish it, on a copy
-        // with sign-ups closed too (it may be the owner's from before the copy sent email). Every other email is a new
-        // account and passes the copy's rule.
-        if (!existing && may === 'needs_code') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
-        if (!existing && may === 'closed') return ctx.json({});
+        // Every email that has no confirmed account passes the copy's rule, an older unconfirmed one too: the answer
+        // is then the same for both, and a copy that is not open makes no account usable by a link.
+        if (may === 'needs_code') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
+        if (may === 'closed') return ctx.json({});
         const token = randomBytes(32).toString('base64url');
         const waiting: Waiting = { email };
         await db.insert(authOneTimeCodes).values({ identifier: PREFIX + hashOf(token), value: JSON.stringify(waiting), expiresAt: new Date(Date.now() + LINK_LIVES_MS) });
@@ -142,6 +141,13 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
 
         let user = found?.user;
         if (user) {
+          // The copy's rule again, as for a new account (`validateUserInfo` runs only when an account is made).
+          const may = await mayStart(ctx.headers);
+          if (may !== 'send') {
+            await giveBack();
+            if (may === 'closed') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.closed, code: 'sign_ups_closed' });
+            throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
+          }
           const userId = user.id;
           // One transaction, the person's row locked: of two links finished at once, the second finds it confirmed.
           const tookOver = await db.transaction(async (tx) => {
