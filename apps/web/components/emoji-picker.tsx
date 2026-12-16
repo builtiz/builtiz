@@ -21,7 +21,7 @@ export default function EmojiPanel({ skinTone, onSkinTone, onChoose }: { skinTon
         <EmojiPicker.SkinToneSelector aria-label="Change skin tone" title="Change skin tone" className="flex size-8 flex-none items-center justify-center rounded-lg text-lg hover:bg-muted" />
         <EmojiPicker.SkinTone>{({ skinTone: now }) => <Remember tone={now} onTone={onSkinTone} />}</EmojiPicker.SkinTone>
       </div>
-      <EmojiPicker.Viewport className="relative mt-2 min-h-0 flex-1 outline-hidden">
+      <EmojiPicker.Viewport className="relative mt-2 min-h-0 flex-1 focus:outline-hidden">
         <EmojiPicker.Loading className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">Loading emoji…</EmojiPicker.Loading>
         <EmojiPicker.Empty className="absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-muted-foreground">{({ search }) => `No emoji is named "${search}".`}</EmojiPicker.Empty>
         <EmojiPicker.List

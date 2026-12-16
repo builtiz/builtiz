@@ -62,7 +62,7 @@ function SheetContent({
         onPointerDownOutside={keepForMessages}
         onInteractOutside={keepForMessages}
         className={cn(
-          "fixed z-50 flex flex-col bg-background text-body shadow-card ring-1 ring-foreground/10 duration-150 outline-hidden data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+          "fixed z-50 flex flex-col bg-background text-body shadow-card ring-1 ring-foreground/10 duration-150 focus:outline-hidden data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
           SIDES[side],
           className
         )}

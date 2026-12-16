@@ -295,7 +295,7 @@ export function NetworkRail({
               setActive(firstFound(searchRail(event.target.value, rail, choices), event.target.value));
             }}
             onKeyDown={onSearchKey}
-            className="min-w-0 flex-1 bg-transparent text-foreground outline-hidden placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-foreground focus:outline-hidden placeholder:text-muted-foreground"
           />
           {query ? (
             <button

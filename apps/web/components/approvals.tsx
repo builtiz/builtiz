@@ -259,7 +259,7 @@ export function Approvals() {
   return (
     <>
       <Section className="w-full max-w-column" aria-label="Drafts from your AI assistants">
-        <div ref={heading} tabIndex={-1} className="outline-hidden">
+        <div ref={heading} tabIndex={-1} className="focus:outline-hidden">
           <SectionHeader title="Drafts from your AI assistants">
             {drafts && drafts.length > 0 ? <span className="text-body text-ink-secondary">{total === 1 ? '1 waits' : `${total} wait`}</span> : null}
           </SectionHeader>

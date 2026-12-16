@@ -119,7 +119,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
 
   return (
     <Section className="w-full max-w-column" aria-labelledby="ai-assistants">
-      <div ref={heading} tabIndex={-1} id="ai-assistants" className="outline-hidden">
+      <div ref={heading} tabIndex={-1} id="ai-assistants" className="focus:outline-hidden">
         <SectionHeader title="AI assistants" />
       </div>
       <SectionBody>

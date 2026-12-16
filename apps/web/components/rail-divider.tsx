@@ -48,7 +48,7 @@ export function RailDivider({
       aria-valuemax={room - RAIL_MIN}
       aria-valuetext={dividerWords(room - width, width)}
       data-drag={dragging ? '' : undefined}
-      className="group relative z-[6] w-0 flex-none cursor-col-resize touch-none outline-hidden before:absolute before:inset-y-0 before:-left-3 before:w-6 after:absolute after:inset-y-0 after:-left-px after:w-[3px] after:bg-foreground after:opacity-0 after:transition-opacity after:duration-150 hover:after:opacity-100 focus-visible:after:opacity-100 data-drag:after:opacity-100"
+      className="group relative z-[6] w-0 flex-none cursor-col-resize touch-none focus:outline-hidden before:absolute before:inset-y-0 before:-left-3 before:w-6 after:absolute after:inset-y-0 after:-left-px after:w-[3px] after:bg-foreground after:opacity-0 after:transition-opacity after:duration-150 hover:after:opacity-100 focus-visible:after:opacity-100 data-drag:after:opacity-100"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();

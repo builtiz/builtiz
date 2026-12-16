@@ -29,33 +29,35 @@ const scanned = ['app', 'components', 'lib']
  * `has-[:focus-visible]:ring-2`, `group-focus-visible/x:ring-ring`), an outline style under one, or the outline taken
  * away (`outline-none`, `outline-hidden`). Moving the outline in or out (`outline-offset`) keeps the look and is allowed.
  */
-const OWN_FOCUS = /(?<![\w-])(?:[\w-]*(?:\/[\w-]+)?:)*(?:[\w-]*focus[\w-]*|has-\[:focus[\w-]*\])(?:\/[\w-]+)?:(?:[\w-]+:)*-?(?:ring|border|shadow|underline|outline(?!-offset))[\w\-[\]/.]*|(?<![\w-])outline-(?:none|hidden)\b/g;
+const OWN_FOCUS = /(?<![\w-])(?:[\w-]+(?:\/[\w-]+)?:)*(?:[\w-]*focus[\w-]*|has-\[:focus[\w-]*\])(?:\/[\w-]+)?:(?:[\w-]+:)*-?(?:ring|border|shadow|underline|outline(?!-offset))[\w\-[\]/.]*|(?<![\w-])outline-(?:none|hidden)\b/g;
 
 /**
  * Where the outline is taken away on purpose, per file and how many times. A field whose caret is its focus mark, a
- * place the keyboard is sent to by the page (never reached with Tab), or a box whose own edge shows the focus.
+ * place the keyboard is sent to by the page (never reached with Tab), or a box whose own edge shows the focus. Always
+ * `focus:outline-hidden`, never a bare `outline-hidden`: in forced colours a bare one draws a box round the element
+ * all the time, while under `focus:` the box shows only while it has the keyboard.
  */
 const ALLOWED: Record<string, { token: string; count: number; why: string }[]> = {
   'components/composer.tsx': [
-    { token: 'outline-hidden', count: 3, why: 'the words before the editor loads, the left-out list sent the keyboard by the page, and the title: the caret and the line at the left show focus' },
+    { token: 'focus:outline-hidden', count: 3, why: 'the words before the editor loads, the left-out list sent the keyboard by the page, and the title: the caret and the line at the left show focus' },
     { token: 'focus-within:border-foreground', count: 1, why: 'the line at the left of a field on a page with no boxes (design system, "A list is one stop")' },
   ],
-  'components/post-editor.tsx': [{ token: 'outline-hidden', count: 1, why: 'the words: the caret and the line at the left show focus' }],
-  'components/network-rail.tsx': [{ token: 'outline-hidden', count: 1, why: 'the search field: its box draws the outline (`outline-within`)' }],
-  'components/rail-divider.tsx': [{ token: 'outline-hidden', count: 1, why: 'the divider draws its 3 px ink line on focus, as on hover and drag (`RailDivider`)' }],
-  'components/emoji-picker.tsx': [{ token: 'outline-hidden', count: 1, why: 'the emoji list: the emoji under the keyboard is filled' }],
-  'components/approvals.tsx': [{ token: 'outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/assistant-allow.tsx': [{ token: 'outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/assistant-code.tsx': [{ token: 'outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/settings-assistants.tsx': [{ token: 'outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/undo-link.tsx': [{ token: 'outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/ui/dialog.tsx': [{ token: 'outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
-  'components/ui/alert-dialog.tsx': [{ token: 'outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
-  'components/ui/sheet.tsx': [{ token: 'outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
-  'components/ui/popover.tsx': [{ token: 'outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
+  'components/post-editor.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the words: the caret and the line at the left show focus' }],
+  'components/network-rail.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the search field: its box draws the outline (`outline-within`)' }],
+  'components/rail-divider.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the divider draws its 3 px ink line on focus, as on hover and drag (`RailDivider`)' }],
+  'components/emoji-picker.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the emoji list: the emoji under the keyboard is filled' }],
+  'components/approvals.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/assistant-allow.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/assistant-code.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/settings-assistants.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/undo-link.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/ui/dialog.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
+  'components/ui/alert-dialog.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
+  'components/ui/sheet.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
+  'components/ui/popover.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
   'components/ui/dropdown-menu.tsx': [
     // The menu's highlighted item has an ink inset ring (design system): the item under the pointer or the arrow keys.
-    { token: 'outline-hidden', count: 4, why: 'menu items: the highlighted one has the inset ring' },
+    { token: 'focus:outline-hidden', count: 4, why: 'menu items: the highlighted one has the inset ring' },
     { token: 'focus:ring-2', count: 4, why: 'the menu item inset ring' },
     { token: 'focus:ring-ring', count: 4, why: 'the menu item inset ring' },
     { token: 'focus:ring-inset', count: 4, why: 'the menu item inset ring' },

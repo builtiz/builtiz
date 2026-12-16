@@ -184,5 +184,7 @@ export function YoutubeFields({
 export function focusField(field: HTMLElement | null | undefined): void {
   if (!field) return;
   const target = field.matches('input, textarea, button') ? field : (field.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? field.querySelector<HTMLElement>('input:not(:disabled)') ?? field);
-  target.focus();
+  // Shown as a keyboard's focus even after a click on Schedule, so the eye finds the field too (FocusOptions has no
+  // `focusVisible` in TypeScript's types yet; browsers without it ignore it).
+  target.focus({ focusVisible: true } as FocusOptions);
 }

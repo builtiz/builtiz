@@ -1181,7 +1181,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       aria-describedby={countId}
       placeholder="Write what you want to say."
       rows={6}
-      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 focus:outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
     />
   );
 
@@ -1584,7 +1584,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const soloLeftOut =
     solo && rail[0]!.problem?.leftOut ? (
       // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
-      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs outline-hidden">
+      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs focus:outline-hidden">
         <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
         {rail[0]!.problem.accounts.length < rail[0]!.on ? (
           <div>
@@ -1896,7 +1896,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               aria-describedby={titleId}
               placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
               autoComplete="off"
-              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] outline-hidden placeholder:font-normal placeholder:text-muted-foreground"
+              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground"
               onChange={(event) => saver.change({ title: event.target.value })}
             />
             <span id={titleId} className="sr-only">

@@ -86,7 +86,7 @@ export function AssistantAllowScreen() {
   }, [screen]);
 
   const frame = (title: string, body: ReactNode) => (
-    <div ref={card} className="min-w-0 [&_h1]:outline-hidden [&_h1]:[overflow-wrap:anywhere]">
+    <div ref={card} className="min-w-0 [&_h1]:focus:outline-hidden [&_h1]:[overflow-wrap:anywhere]">
       <SignInCard title={title}>{body}</SignInCard>
     </div>
   );
