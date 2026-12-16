@@ -37,4 +37,44 @@ describe('sending a video in parts', () => {
     }, noWait)).rejects.toMatchObject({ status: 403 });
     expect(tries).toBe(1);
   });
+
+  it('says how much of the whole file is sent, counting the parts sent before', async () => {
+    // The first and the last part are still to send: the 4 bytes between them arrived in an earlier try.
+    const said: number[] = [];
+    await putParts([parts[0]!, parts[2]!], file, (part) => said.push(part), undefined, async (_url, _body, _type, onProgress) => onProgress(0.5), noWait);
+    expect(said).toEqual([0.6, 0.9, 1]);
+  });
+
+  it('takes its abort listener off the signal after each part, so a long video leaves none behind', async () => {
+    const signal = new AbortController().signal;
+    let listening = 0;
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((...args: Parameters<typeof add>) => (listening += 1, add(...args))) as typeof signal.addEventListener;
+    signal.removeEventListener = ((...args: Parameters<typeof remove>) => (listening -= 1, remove(...args))) as typeof signal.removeEventListener;
+    const requests: Array<{ onload: () => void; status: number }> = [];
+    class FakeRequest {
+      status = 200;
+      upload = { onprogress: null as unknown };
+      onload = () => undefined;
+      onerror = () => undefined;
+      onabort = () => undefined;
+      open() {}
+      setRequestHeader() {}
+      abort() {}
+      send() {
+        requests.push(this);
+        queueMicrotask(() => this.onload());
+      }
+    }
+    const before = globalThis.XMLHttpRequest;
+    globalThis.XMLHttpRequest = FakeRequest as unknown as typeof XMLHttpRequest;
+    try {
+      await putParts(parts, file, () => undefined, signal, undefined, noWait);
+    } finally {
+      globalThis.XMLHttpRequest = before;
+    }
+    expect(requests).toHaveLength(3);
+    expect(listening).toBe(0);
+  });
 });

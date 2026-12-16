@@ -50,6 +50,11 @@ export interface UploadDeps<F extends PickedFile = PickedFile> {
     put(uploadUrl: string, file: F, contentType: string, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
     /** Sends a video in its parts, each to its own address; `onProgress` is told the part of the whole file sent. */
     putParts(parts: readonly UploadPart[], file: F, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
+    /**
+     * The parts of a video upload that stopped which are still to send, each with a new address. Refused with
+     * status 404 or 409 when Builtiz no longer has that upload open.
+     */
+    partsToSend(id: string, bytes: number): Promise<UploadPart[]>;
     /** The file is in storage; for a video, `parts` is how many parts were sent. */
     done(id: string, parts?: number): Promise<Media>;
     read(id: string): Promise<Media>;
@@ -71,6 +76,8 @@ export interface UploadDeps<F extends PickedFile = PickedFile> {
   /** The same for a video, which takes minutes: every 3 seconds, for an hour. */
   checkVideoEveryMs?: number;
   checkVideoTries?: number;
+  /** False while nobody is looking at the tab: a file being checked is then asked about far less often. */
+  visible?: () => boolean;
   /** Whether this copy of Builtiz takes videos (`videos` in the social accounts' answer). */
   videos?: () => boolean;
 }
@@ -82,9 +89,13 @@ export interface ImageUploads<F extends PickedFile = PickedFile> {
   add(files: readonly F[], room: number): string | null;
   retry(key: string): void;
   remove(key: string): void;
-  /** The connection is back: files that waited start. */
+  /** The connection is back, or the draft can take files now: files that waited start, and ready ones are handed over. */
   resume(): void;
-  /** The composer closed: nothing more is handed to the draft. */
+  /** How many files it still holds: under way, ready and waiting for the draft, or refused. */
+  held(): number;
+  /** How many of them are not refused: under way, or ready and waiting for a draft that is still loading. */
+  pending(): number;
+  /** Every upload ends and its file is deleted: nothing more is handed to the draft. */
   stop(): void;
 }
 
@@ -116,6 +127,8 @@ export const tooLarge = (name: string) => `${name} is over ${MB} MB. Make it sma
 export const videoTooLarge = (name: string) => `${name} is over ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB. Make it smaller or shorter and add it again.`;
 const MINUTES = VIDEO_MAX_DURATION_MS / 60_000;
 export const notUploaded = (name: string) => `${name} wasn't uploaded. Check your connection, then try again.`;
+/** A video whose sending stopped part way: what arrived is kept, and Try again sends only the rest. */
+export const stoppedPartWay = (name: string, part: number) => `${name} stopped uploading at ${Math.floor(part * 100)}%. Check your connection, then press Try again to send the rest.`;
 export const tooManyAtOnce = (name: string, video = false) =>
   video ? `${name} wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes.` : `${name} wasn't uploaded. Too many images are uploading. Try again when they finish.`;
 export const stillChecking = (name: string) => `Builtiz is still checking ${name}. Try again in 1 minute.`;
@@ -154,9 +167,18 @@ export function capWords(added: number): string {
   return `Added ${added}. A post holds ${DRAFT_IMAGES_MAX} images.`;
 }
 
+/** How many files are not on the post yet: waiting, uploading or being checked. A refused one is not counted. */
+export const filesNotReady = (uploads: readonly Pick<Upload, 'state'>[]): number => uploads.filter((upload) => upload.state !== 'refused').length;
+
 /** For screen readers, one line per change of a tile. */
+/** What a tile that is not on the draft yet says to a screen reader. A file whose turn has not come is waiting, not uploading. */
+export const tileSaid = (upload: Pick<Upload, 'name' | 'state'>) => `${upload.name}, ${upload.state === 'checking' ? 'getting it ready' : upload.state === 'waiting' ? 'waiting to upload' : 'uploading'}`;
 export const uploadingSaid = (name: string) => `${name}, uploading`;
 export const notAddedSaid = (name: string, problem: string) => `${name} was not added. ${problem}`;
+
+const SLOW_VIDEO_CHECK_MS = 10_000;
+const HIDDEN_CHECK_MS = 5_000;
+const HIDDEN_VIDEO_CHECK_MS = 30_000;
 
 interface Item<F> extends Upload {
   file: F;
@@ -175,7 +197,7 @@ interface Item<F> extends Upload {
   busy: boolean;
 }
 
-export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, onReady: (image: AttachedMedia, upload: Upload) => boolean): ImageUploads<F> {
+export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, onReady: (image: AttachedMedia, upload: Upload) => boolean | 'later'): ImageUploads<F> {
   const atOnce = deps.atOnce ?? 3;
   const checkEveryMs = deps.checkEveryMs ?? 700;
   const checkTries = deps.checkTries ?? 90;
@@ -202,15 +224,20 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     item.busy = false;
   };
 
+  /** What a file whose sending stopped says: a video part way says how far it got, and that the rest is sent. */
+  const stoppedWords = (item: Item<F>): string => (!item.sent && item.parts !== undefined && item.mediaId && item.progress > 0 && item.progress < 1 ? stoppedPartWay(item.name, item.progress) : notUploaded(item.name));
+
   /** Hands over every checked image that no earlier one is still waited for, in the order picked. */
   function handOver(): void {
     while (items.length > 0) {
       const next = items.find((item) => item.state !== 'refused');
       if (!next?.ready) break;
+      const taken = !stopped && onReady(next.ready, { key: next.key, name: next.name, state: 'checking', progress: 1, problem: null, canRetry: false, preview: null, video: isVideoType(next.contentType) });
+      // The draft is still loading: the file is kept, and handed over when `resume` says so.
+      if (taken === 'later') break;
       items = items.filter((item) => item !== next);
       if (next.preview) deps.release(next.preview);
       // An image the draft did not take (it filled up meanwhile) is deleted, never left for the sweep.
-      const taken = !stopped && onReady(next.ready, { key: next.key, name: next.name, state: 'checking', progress: 1, problem: null, canRetry: false, preview: null, video: isVideoType(next.contentType) });
       if (!taken) forget(next.ready.id);
     }
   }
@@ -239,30 +266,51 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     try {
       if (!item.sent) {
         item.state = 'uploading';
-        item.progress = 0;
         show();
-        // An upload that did not arrive (a lost connection) is deleted before a new one starts: otherwise it holds a
-        // place among the uploads open at once (3 for videos) until the sweep, a day later.
-        if (item.mediaId) {
-          forget(item.mediaId);
-          item.mediaId = null;
-        }
-        const started = await deps.api.start(item.contentType!, item.file.size);
-        // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
-        if (!items.includes(item)) return forget(started.media.id);
-        if (!current()) return;
-        item.mediaId = started.media.id;
         const onProgress = (part: number) => {
           if (!current()) return;
+          const before = item.progress;
           item.progress = Math.max(item.progress, Math.min(1, part));
-          show();
+          // A browser reports progress many times a second: the strip is drawn again only for a new whole percent.
+          if (Math.floor(item.progress * 100) !== Math.floor(before * 100)) show();
         };
-        if (started.parts) {
-          item.parts = started.parts.length;
-          await deps.api.putParts(started.parts, item.file, onProgress, item.stop.signal);
-        } else if (started.uploadUrl) {
-          await deps.api.put(started.uploadUrl, item.file, started.contentType, onProgress, item.stop.signal);
-        } else throw new Error('no address to upload to');
+        // A video whose upload stopped (a lost connection, a part that failed) goes on where it stopped: storage
+        // keeps the parts that arrived, and only the others are sent, each to a new address. It starts again from
+        // the first byte only when Builtiz no longer has the upload open.
+        let rest: UploadPart[] | null = null;
+        if (item.mediaId && item.parts !== undefined) {
+          try {
+            rest = await deps.api.partsToSend(item.mediaId, item.file.size);
+          } catch (problem) {
+            const status = deps.statusOf(problem);
+            if (status !== 400 && status !== 404 && status !== 409) throw problem;
+          }
+          if (!current()) return;
+        }
+        if (rest) {
+          if (rest.length > 0) await deps.api.putParts(rest, item.file, onProgress, item.stop.signal);
+        } else {
+          // An upload that will not be finished is deleted before a new one starts: otherwise it holds a place
+          // among the uploads open at once (3 for videos) until the sweep, a day later.
+          if (item.mediaId) {
+            forget(item.mediaId);
+            item.mediaId = null;
+          }
+          item.parts = undefined;
+          item.progress = 0;
+          show();
+          const started = await deps.api.start(item.contentType!, item.file.size);
+          // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
+          if (!items.includes(item)) return forget(started.media.id);
+          if (!current()) return;
+          item.mediaId = started.media.id;
+          if (started.parts) {
+            item.parts = started.parts.length;
+            await deps.api.putParts(started.parts, item.file, onProgress, item.stop.signal);
+          } else if (started.uploadUrl) {
+            await deps.api.put(started.uploadUrl, item.file, started.contentType, onProgress, item.stop.signal);
+          } else throw new Error('no address to upload to');
+        }
         if (!current()) return;
         item.sent = true;
       }
@@ -271,14 +319,22 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       show();
       let media = await deps.api.done(item.mediaId!, item.parts);
       const video = isVideoType(item.contentType);
+      // Asked about for as long as before (about a minute for an image, an hour for a video), but less often: a
+      // video still getting ready after its first 20 asks is asked every 10 seconds, and a tab nobody is looking
+      // at asks every 5 seconds for an image and every 30 for a video.
+      const every = video ? checkVideoEveryMs : checkEveryMs;
+      const longest = every * (video ? checkVideoTries : checkTries);
+      let waited = 0;
       for (let tries = 0; media.state === 'checking' || media.state === 'uploading'; tries += 1) {
         if (!current()) return;
-        if (tries >= (video ? checkVideoTries : checkTries)) {
+        if (waited >= longest) {
           refuse(item, stillChecking(item.name), true);
           pump();
           return;
         }
-        await deps.wait(video ? checkVideoEveryMs : checkEveryMs);
+        const pace = deps.visible?.() === false ? (video ? HIDDEN_VIDEO_CHECK_MS : HIDDEN_CHECK_MS) : video && tries >= 20 ? SLOW_VIDEO_CHECK_MS : every;
+        waited += pace;
+        await deps.wait(pace);
         if (!current()) return;
         media = await deps.api.read(item.mediaId!);
       }
@@ -287,7 +343,7 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
         refuse(item, refusedWords(item.name, media.problem), false);
       } else {
         item.busy = false;
-        item.ready = { id: media.id, kind: media.kind, url: media.url, description: '', contentType: media.contentType ?? '', width: media.width ?? 0, height: media.height ?? 0, bytes: media.bytes ?? 0, ...(typeof media.durationMs === 'number' ? { durationMs: media.durationMs } : {}) };
+        item.ready = { id: media.id, kind: media.kind, url: media.url, ...(media.smallUrl ? { smallUrl: media.smallUrl } : {}), description: '', contentType: media.contentType ?? '', width: media.width ?? 0, height: media.height ?? 0, bytes: media.bytes ?? 0, ...(typeof media.durationMs === 'number' ? { durationMs: media.durationMs } : {}) };
       }
     } catch (problem) {
       if (!current()) return;
@@ -296,16 +352,19 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       else if (status === 507) refuse(item, storageFull(item.name), false);
       else if (status === 429) refuse(item, tooManyAtOnce(item.name, isVideoType(item.contentType)), true);
       else if (status === 400 || status === 404 || status === 409) {
-        // The file never arrived, or Builtiz no longer knows the upload: it is sent again from the start.
+        // The file did not all arrive, or Builtiz no longer knows the upload. A video keeps its upload: the next
+        // try asks which parts are missing, and learns there if the upload is gone. An image is sent again whole.
         item.sent = false;
-        if (item.mediaId) forget(item.mediaId);
-        item.mediaId = null;
-        refuse(item, notUploaded(item.name), true);
+        if (item.parts === undefined) {
+          if (item.mediaId) forget(item.mediaId);
+          item.mediaId = null;
+        }
+        refuse(item, stoppedWords(item), true);
       } else if (!deps.online()) {
-        // The connection went: the file waits, and starts again by itself when it is back.
+        // The connection went: the file waits, and goes on by itself when it is back.
         item.state = 'waiting';
         item.busy = false;
-      } else refuse(item, notUploaded(item.name), true);
+      } else refuse(item, stoppedWords(item), true);
     }
     handOver();
     pump();
@@ -350,10 +409,15 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       handOver();
       pump();
     },
-    resume: pump,
+    resume() {
+      handOver();
+      pump();
+    },
+    held: () => items.length,
+    pending: () => items.filter((item) => item.state !== 'refused').length,
     stop() {
       stopped = true;
-      // The composer closed: every upload still under way ends, and its file is deleted.
+      // Every upload still under way ends, and its file is deleted.
       for (const item of items) {
         item.stop?.abort();
         if (item.mediaId) forget(item.mediaId);

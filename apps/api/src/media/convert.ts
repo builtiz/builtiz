@@ -93,3 +93,33 @@ export async function convertImage(input: Buffer): Promise<Converted> {
     return { ok: false, refusal: 'not_an_image' };
   }
 }
+
+/** The longer side of a file's small copy: a tile is 88 px and a preview at most 288 px tall, on a screen of 2 pixels a point. */
+export const SMALL_LONGEST_SIDE = 640;
+const SMALL_JPEG_QUALITY = 78;
+
+export interface SmallCopy {
+  bytes: Buffer;
+  contentType: 'image/jpeg' | 'image/png';
+  width: number;
+  height: number;
+}
+
+/**
+ * The small copy of a stored picture (or of a video's first frame): at most 640 px on its longer side, never made
+ * larger, a JPEG, or a PNG when parts of it are see-through; a moving GIF gives its first frame. A screen that shows
+ * a tile or a preview reads this and never the stored file. Null when the bytes cannot be read: a file is kept
+ * without its small copy, never refused for it.
+ */
+export async function smallCopy(input: Buffer): Promise<SmallCopy | null> {
+  try {
+    const open = () => sharp(input, { limitInputPixels: IMAGE_MAX_PIXELS, pages: 1 });
+    const meta = await open().metadata();
+    const seeThrough = meta.hasAlpha === true && !(await open().stats()).isOpaque;
+    const sized = open().rotate().resize({ width: SMALL_LONGEST_SIDE, height: SMALL_LONGEST_SIDE, fit: 'inside', withoutEnlargement: true });
+    const out = seeThrough ? await sized.png({ compressionLevel: 9 }).toBuffer({ resolveWithObject: true }) : await sized.flatten({ background: '#ffffff' }).jpeg({ quality: SMALL_JPEG_QUALITY, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+    return { bytes: out.data, contentType: seeThrough ? 'image/png' : 'image/jpeg', width: out.info.width, height: out.info.height };
+  } catch {
+    return null;
+  }
+}

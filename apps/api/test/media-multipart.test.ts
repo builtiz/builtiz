@@ -93,6 +93,18 @@ describe('an upload in parts', () => {
   });
 });
 
+describe('the parts of an open upload', () => {
+  it('names each part that arrived with its size, and says when the upload is gone', async () => {
+    const id = await storage.startParts('uploads/v9', 'video/mp4');
+    const urls = await storage.partUrls('uploads/v9', id, [PART, PART, 300], 900);
+    await putPart(urls[2]!, bytesOf(300, 3));
+    await putPart(urls[0]!, bytesOf(PART, 3));
+    expect(await storage.arrivedParts('uploads/v9', id)).toEqual(expect.arrayContaining([{ number: 1, bytes: PART }, { number: 3, bytes: 300 }]));
+    await storage.stopParts('uploads/v9', id);
+    expect(await storage.arrivedParts('uploads/v9', id)).toBe('gone');
+  });
+});
+
 describe('files on disk', () => {
   it('reads a stored file to a local file, and refuses one over the limit before reading it', async () => {
     const body = bytesOf(5000, 7);
@@ -131,8 +143,8 @@ describe('reading which parts arrived', () => {
   it('reads each part from its own block, whichever field a storage writes first', () => {
     const awsOrder = '<ListPartsResult><Part><PartNumber>1</PartNumber><LastModified>x</LastModified><ETag>&quot;a&quot;</ETag><Size>5</Size></Part><Part><PartNumber>2</PartNumber><ETag>&quot;b&quot;</ETag></Part></ListPartsResult>';
     const etagFirst = '<ListPartsResult><Part><ETag>"a"</ETag><PartNumber>1</PartNumber></Part><Part><ETag>"b"</ETag><Size>5</Size><PartNumber>2</PartNumber></Part></ListPartsResult>';
-    const want = [{ number: 1, etag: '"a"' }, { number: 2, etag: '"b"' }];
-    expect(listedParts(awsOrder)).toEqual(want);
-    expect(listedParts(etagFirst)).toEqual(want);
+    // A part whose size storage does not say reads as empty, so a resumed upload sends it again.
+    expect(listedParts(awsOrder)).toEqual([{ number: 1, etag: '"a"', bytes: 5 }, { number: 2, etag: '"b"', bytes: 0 }]);
+    expect(listedParts(etagFirst)).toEqual([{ number: 1, etag: '"a"', bytes: 0 }, { number: 2, etag: '"b"', bytes: 5 }]);
   });
 });
