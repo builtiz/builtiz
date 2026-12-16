@@ -205,6 +205,9 @@ describe('connecting LinkedIn', () => {
   it('only ever goes back to a page of Builtiz', () => {
     expect(safeReturnPath('/calendar')).toBe('/calendar');
     expect(safeReturnPath('/calendar?post=4f9c&view=week')).toBe('/calendar?post=4f9c&view=week');
+    // Every character a browser leaves as it is in a path or a query comes back too (a space reads as +), never Social accounts.
+    expect(safeReturnPath('/?q=launch+notes,v2:beta')).toBe('/?q=launch+notes,v2:beta');
+    expect(safeReturnPath("/drafts/x?a=(1)*!$';@")).toBe("/drafts/x?a=(1)*!$';@");
     for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a'), '/.//evil.test', '/calendar//evil.test', '/../calendar', '/calendar/./x']) {
       expect(safeReturnPath(bad)).toBe('/social-accounts');
     }

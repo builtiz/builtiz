@@ -35,7 +35,8 @@ export const logLine = (text: string): string => text.replace(/[\r\n\u2028\u2029
  */
 export function safeReturnPath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300) return DEFAULT_RETURN;
-  if (!/^\/(?![/\\])[A-Za-z0-9\-._~/?=&%]*$/.test(value)) return DEFAULT_RETURN;
+  // The characters RFC 3986 allows in a path and a query as they are; no space, backslash, `#`, `"` or bracket.
+  if (!/^\/(?![/\\])[A-Za-z0-9\-._~/?=&%+,:;@!$'()*]*$/.test(value)) return DEFAULT_RETURN;
   // No empty part and no `.` or `..` part: `/.//evil.test` reads as a path here, and a browser may read it otherwise.
   if (value.includes('//') || value.includes('/.')) return DEFAULT_RETURN;
   return value;

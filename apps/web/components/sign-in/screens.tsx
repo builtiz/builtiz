@@ -10,7 +10,7 @@ import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
-import { forgetSignUpPlace, keepSignUpPlace, placeAfterSignIn, signUpEmail, withNext } from '@/lib/sign-up-place';
+import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
 import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
@@ -21,20 +21,26 @@ const TOO_SHORT = 'A password needs at least 10 characters.';
 /**
  * Someone already signed in has no use for these screens: they go to where they were heading, and the place kept for a
  * sign-up is forgotten. Off while Sign in's own press is sending, which chooses the place itself (`placeAfterSignIn`).
+ * On the screen the email link opens (`confirmed`), the place kept for the email now signed in is used, as after a
+ * password: back from a network sign-in, or the link opened where its person is signed in already.
  */
-function useLeaveWhenSignedIn(to: string, active = true): void {
+function useLeaveWhenSignedIn(to: string, active = true, confirmed = false): void {
   const router = useRouter();
-  const { status } = useSession();
+  const { status, me } = useSession();
+  const email = me?.user.email ?? null;
+  // Chosen once: reading the record removes it, so a second run (a session read again, React's double run in
+  // development) would otherwise find nothing and send the person to Write over their place.
+  const chosen = useRef<string | null>(null);
   useEffect(() => {
     void theSession().check();
     // Reading the record removes it once it is past its day, so an email never stays longer on this browser.
     signUpEmail(browserStorage(), Date.now());
   }, []);
   useEffect(() => {
-    if (!active || status !== 'signed_in') return;
-    forgetSignUpPlace(browserStorage());
-    router.replace(to);
-  }, [status, router, to, active]);
+    if (!active || status !== 'signed_in' || !email) return;
+    chosen.current ??= placeAfterSignIn(browserStorage(), email, to, { confirmed }, Date.now());
+    router.replace(chosen.current);
+  }, [status, email, router, to, active, confirmed]);
 }
 
 export function SignInScreen() {
@@ -58,7 +64,8 @@ export function SignInScreen() {
     box.value = email;
     if (password instanceof HTMLInputElement) password.focus();
   }, [options, query]);
-  useLeaveWhenSignedIn(next, !waiting);
+  const confirmed = Boolean(query.get('confirmed')) && !query.get('error');
+  useLeaveWhenSignedIn(next, !waiting, confirmed);
 
   useEffect(() => {
     if (options?.signUps === 'set_up') router.replace(withNext('/set-up', next));
@@ -87,7 +94,6 @@ export function SignInScreen() {
       const learned = await theSession().signedIn();
       if (learned === 'signed_in') {
         // Back from the email's link in a new tab, the address has no place: the one kept for this email is used once.
-        const confirmed = Boolean(query.get('confirmed')) && !query.get('error');
         return router.replace(placeAfterSignIn(browserStorage(), email, next, { confirmed }, Date.now()));
       }
       // Going on would bounce back here with no word, so it is said here: no answer, or a sign-in not kept.
@@ -112,7 +118,7 @@ export function SignInScreen() {
     <SignInCard title="Sign in to Builtiz">
       {note ? <CardMessage tone="note">{note}</CardMessage> : null}
       {options === null ? <CardMessage tone="problem">{UNREACHABLE}</CardMessage> : null}
-      {options ? <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} /> : null}
+      {options ? <NetworkButtons networks={options.networks} comeBackTo={networkComeBack(next, confirmed)} onProblem={setProblem} /> : null}
       {/* A first sign-in with a network makes an account while sign-ups are open: the same line as Create account. */}
       {options?.signUps === 'open' && options.networks.length > 0 ? <LegalLine /> : null}
       {/* Until it is known what this copy offers, grey shapes stand where the form will be. */}
@@ -250,6 +256,7 @@ export function CheckEmailScreen() {
     setState('sending');
     setProblem(null);
     const outcome = await sendConfirmation(email);
+    if (outcome.kind === 'ok') renewSignUpPlace(browserStorage(), email, Date.now());
     setState(outcome.kind === 'ok' ? 'sent' : 'idle');
     setProblem(problemOf(outcome, UNREACHABLE));
   };

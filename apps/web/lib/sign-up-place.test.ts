@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forgetSignUpPlace, keepSignUpPlace, placeAfterSignIn, SIGN_UP_PLACE_KEY, signUpEmail, signUpPlaceFor, withNext } from './sign-up-place';
+import { forgetSignUpPlace, keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, SIGN_UP_PLACE_KEY, signUpEmail, signUpPlaceFor, withNext } from './sign-up-place';
 
 function memory(): Storage & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -134,5 +134,33 @@ describe('where Sign in sends a person (review of #218)', () => {
     storage.setItem(SIGN_UP_PLACE_KEY, '{broken');
     expect(signUpEmail(storage, NOW)).toBeNull();
     expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+  });
+});
+
+describe('a network sign-in from the screen the email link opens', () => {
+  it('comes back to that screen, which then uses the place kept for the email the network gave', () => {
+    // The network tells the email only once it is back, so the choice waits for the return: never sent out with it.
+    expect(networkComeBack('/', true)).toBe('/sign-in?confirmed=1');
+    // A place in the address, or a Sign in typed afresh, goes where it went before.
+    expect(networkComeBack('/calendar', true)).toBe('/calendar');
+    expect(networkComeBack('/', false)).toBe('/');
+    // Its own failure returns without "confirmed", so the screen never says the email link ran out.
+    expect(withNext('/sign-in', networkComeBack('/', true))).toBe('/sign-in');
+  });
+});
+
+describe('an email sent again', () => {
+  it('gives the kept place a new day, as the new link has, and plants nothing where nothing was kept', () => {
+    const storage = memory();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    // Sent again at hour 23: the place lasts as long as the new link.
+    renewSignUpPlace(storage, 'Maya@builtiz.test', NOW + 23 * HOUR);
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 40 * HOUR)).toBe(ALLOW);
+    // Another email's resend, or one with nothing kept, changes nothing.
+    renewSignUpPlace(storage, 'sam@builtiz.test', NOW + 41 * HOUR);
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 41 * HOUR)).toBe(ALLOW);
+    const empty = memory();
+    renewSignUpPlace(empty, 'maya@builtiz.test', NOW);
+    expect(empty.data.size).toBe(0);
   });
 });

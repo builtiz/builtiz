@@ -41,6 +41,15 @@ export function keepSignUpPlace(storage: Store | null, email: string, next: stri
   }
 }
 
+/**
+ * The confirmation email was sent again: the record kept for that email gets a new day, as the new link has. Only a
+ * record this browser already holds for that email, with its own place: a resend never brings a place of its own.
+ */
+export function renewSignUpPlace(storage: Store | null, email: string, now: number): void {
+  const kept = read(storage, now);
+  if (kept && sameEmail(kept.email, email)) keepSignUpPlace(storage, kept.email, kept.next, now);
+}
+
 function read(storage: Store | null, now: number): { email: string; next: string | null } | null {
   if (!storage) return null;
   let value: unknown;
@@ -90,6 +99,15 @@ export function placeAfterSignIn(storage: Store | null, email: string, next: str
   const kept = next === '/' && from.confirmed ? signUpPlaceFor(storage, email, now) : null;
   forgetSignUpPlace(storage);
   return kept ?? next;
+}
+
+/**
+ * Where a network sign-in comes back to. From the screen the email link opens, with no place in the address, it comes
+ * back to that screen: the network tells who signed in only then, and the screen uses the kept place only for that
+ * email (`placeAfterSignIn`). Never the kept place itself, which would go out before anyone knows who signs in.
+ */
+export function networkComeBack(next: string, confirmed: boolean): string {
+  return next === '/' && confirmed ? '/sign-in?confirmed=1' : next;
 }
 
 export function forgetSignUpPlace(storage: Store | null): void {

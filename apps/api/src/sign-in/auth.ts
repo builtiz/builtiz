@@ -205,7 +205,10 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     account: {
       // A network that confirms the email signs the person in to the account that email already has.
       // No network is trusted beyond that, so an unconfirmed address never joins someone's account.
-      accountLinking: { enabled: true },
+      // Never into an account whose email is not confirmed yet (the library's default, written here so an update
+      // cannot drop it): else a stranger's unconfirmed sign-up with this email would keep its password after the
+      // person's own network sign-in.
+      accountLinking: { enabled: true, requireLocalEmailVerified: true },
       encryptOAuthTokens: true,
     },
     // Reset links are stored hashed, so a copy of the database cannot be used to reset a password.
