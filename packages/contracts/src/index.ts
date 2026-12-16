@@ -323,6 +323,8 @@ export interface DraftPage {
   total: number;
   /** Send this as `after` to read the next page. Null on the last page. */
   next: string | null;
+  /** How many drafts wait in Approvals: the count beside Approvals in the menu. Missing from an API older than the web app: no count is shown. */
+  approvals?: number;
 }
 
 /**
@@ -861,7 +863,8 @@ export function isDraftPage(value: unknown): value is DraftPage {
     Array.isArray(value.drafts) &&
     value.drafts.every(isDraftSummary) &&
     typeof value.total === 'number' &&
-    (value.next === null || isText(value.next))
+    (value.next === null || isText(value.next)) &&
+    (value.approvals === undefined || typeof value.approvals === 'number')
   );
 }
 
@@ -1248,8 +1251,19 @@ export interface ApprovalDraft {
   revision: number;
   /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
   socialAccountIds: string[];
-  /** The draft's images, in the order they post, each with its description: Approve all posts them too, so the row shows them. Missing from an API older than the web app: read as none. */
+  /** As `media`, without each file's kind: kept for a web app older than the API (they deploy apart). */
   images?: Array<{ id: string; url: string; description: string }>;
+  /**
+   * What the check before Schedule reads, as the draft itself answers it (`Draft`): the files in the order they post,
+   * each with its kind, so a video is drawn as a video; each network's choice of files; each network's own choices;
+   * and which words use Bold or Italic. Missing from an API older than the web app: the row is then not judged here,
+   * and Builtiz answers at the press.
+   */
+  media?: AttachedMedia[];
+  mediaChoices?: MediaChoices;
+  networkDetails?: NetworkDetails;
+  formatted?: boolean;
+  formattedVersions?: SocialNetwork[];
   /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
   proposedPublishAt: string | null;
   /** YouTube's own choices (title, who can see it), where the draft has any: Approve all posts them too, so the row shows them. Missing from an older API: read as none. */
@@ -1263,6 +1277,15 @@ export interface ApprovalDraft {
 export interface Approvals {
   drafts: ApprovalDraft[];
   total: number;
+}
+
+/** How many drafts wait in Approvals, alone: what the menu reads again when the list of drafts is not read. */
+export interface ApprovalsCount {
+  total: number;
+}
+
+export function isApprovalsCount(value: unknown): value is ApprovalsCount {
+  return isRecord(value) && typeof value.total === 'number';
 }
 
 export function isApprovalDraft(value: unknown): value is ApprovalDraft {
@@ -1279,6 +1302,11 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     value.socialAccountIds.every(isText) &&
     (value.images === undefined || (Array.isArray(value.images) && value.images.every((one) => isRecord(one) && isText(one.id) && isText(one.url) && typeof one.description === 'string'))) &&
     (value.youtube === undefined || value.youtube === null || isNetworkDetails({ youtube: value.youtube })) &&
+    (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
+    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices)) &&
+    (value.networkDetails === undefined || isNetworkDetails(value.networkDetails)) &&
+    (value.formatted === undefined || typeof value.formatted === 'boolean') &&
+    (value.formattedVersions === undefined || (Array.isArray(value.formattedVersions) && value.formattedVersions.every((network) => isOneOf(SOCIAL_NETWORKS, network)))) &&
     (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
     isText(value.writtenBy) &&
     isText(value.createdAt)
