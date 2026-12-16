@@ -36,6 +36,14 @@ const ASSISTANT_CALLS_PER_MINUTE = 120;
  */
 const FREE_CALLS_PER_MINUTE = 600;
 
+/**
+ * Calls that carry a token, from one address in a minute, counted before the token is read: a made-up token is then
+ * no way round the count by address (15 Dec; each such call cost a token check and was never counted). A count of its
+ * own, far above the others: a host's signed-in users share its addresses, and each assistant already has its own
+ * 120 a minute, so this one only bounds what an address can make Builtiz check.
+ */
+const TOKEN_CALLS_PER_ADDRESS_PER_MINUTE = 3000;
+
 /** The answer when a caller made too many calls: in words, never a bare status. */
 export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute.';
 /** The same, for calls without sign-in: one address may be shared by every user of a host. */
@@ -86,7 +94,7 @@ export function createMcpRoutes(deps: {
   /** What the tools that schedule or post need: the queue, the mailer for the email with Undo (Post now, or a post due within 1 hour, unless the account turned these emails off), the networks' checks. */
   posting: ToolDeps['posting'];
   /** Tests: smaller limits. */
-  limits?: { assistantPerMinute?: number; freePerMinute?: number };
+  limits?: { assistantPerMinute?: number; freePerMinute?: number; tokenPerAddressPerMinute?: number };
 }): McpRoutes {
   const { db, signIn, config } = deps;
   const paths = assistantPaths(config);
@@ -97,6 +105,7 @@ export function createMcpRoutes(deps: {
   const limits = callLimitsOf(db);
   const assistantPerMinute = deps.limits?.assistantPerMinute ?? ASSISTANT_CALLS_PER_MINUTE;
   const freePerMinute = deps.limits?.freePerMinute ?? FREE_CALLS_PER_MINUTE;
+  const tokenPerAddressPerMinute = deps.limits?.tokenPerAddressPerMinute ?? TOKEN_CALLS_PER_ADDRESS_PER_MINUTE;
   /** A count that could not be made (the database did not answer) refuses the call in words: nothing ran. */
   const take = (key: string, limit: number, calls: number): Promise<Counted | 'unknown'> =>
     limits.take(key, limit, 60, calls).then(
@@ -159,14 +168,20 @@ export function createMcpRoutes(deps: {
     // The address the token and the description name, whatever host the call reached the API on.
     const body = await request.text();
     const call = rebuilt(new Request(config.mcpUrl, { method: request.method, headers: request.headers }), body);
-    if (request.headers.has('authorization')) return withToken(call);
-    // No token: counted by the caller's address (an IPv6 caller by its /64, which one machine can fill), then only the
-    // free tools. A call to any other tool gets the challenge that asks the host to sign in.
-    const caller = addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '', config.secret);
+    // Every call is counted by the caller's address (an IPv6 caller by its /64, which one machine can fill) before
+    // anything else is read of it: a call with a token on the count for those, a call without on the free one.
     // Through the proxy with no caller named, the address is the proxy's own and everyone's: not counted (request-limit.ts).
-    const counted = request.headers.has(ADDRESS_UNNAMED_HEADER) ? ({ allowed: true } as const) : await take(`mcp:${caller}`, freePerMinute, messageCount(body));
+    const caller = addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '', config.secret);
+    const signed = request.headers.has('authorization');
+    const counted = request.headers.has(ADDRESS_UNNAMED_HEADER)
+      ? ({ allowed: true } as const)
+      : signed
+        ? await take(`mcp-token:${caller}`, tokenPerAddressPerMinute, messageCount(body))
+        : await take(`mcp:${caller}`, freePerMinute, messageCount(body));
     if (counted === 'unknown') return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_COUNTED, 503);
     if (!counted.allowed) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, counted.retryAfterSeconds);
+    if (signed) return withToken(call);
+    // No token: only the free tools. A call to any other tool gets the challenge that asks the host to sign in.
     if (!onlyFreeTools(body)) return withToken(call);
     return server.fetch(call, { authInfo: { token: '', clientId: '', scopes: [], extra: { caller } } });
   });

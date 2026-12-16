@@ -27,11 +27,26 @@ export function keptFor<T>(ms: number, read: () => Promise<T>, now: () => number
   };
 }
 
+/** How long the readiness answer is kept on the real API. Short: the host acts on it within seconds. */
+export const READY_KEPT_MS = 2_000;
+
+/**
+ * Whether the database answers, kept for `ms` whatever the answer: the readiness check is open to anyone and never
+ * counted (the host polls it), so a flood of it costs one read every `ms` instead of one of the API's few
+ * connections a call. A failing answer is kept as long, or a flood during an outage would ask the database each time.
+ */
+export function readyReader(db: Database, ms: number, now: () => number = Date.now): () => Promise<boolean> {
+  return keptFor(ms, () => db.execute(sql`select 1`).then(() => true, () => false), now);
+}
+
 @Controller()
 export class HealthController {
   private readonly snapshot: () => Promise<Status>;
+  private readonly ready: () => Promise<boolean>;
   constructor(@Inject(DB) private readonly db: Database, @Inject(STATUS_KEPT_MS) keptMs: number) {
     this.snapshot = keptFor(keptMs, async () => judge(await readSnapshot(this.db)));
+    // Kept where the status answer is (the real API; tests read each time), for its own shorter while.
+    this.ready = readyReader(this.db, Math.min(keptMs, READY_KEPT_MS));
   }
 
   /**
@@ -65,16 +80,15 @@ export class HealthController {
     return result;
   }
 
-  /** Readiness: the database answers too. */
+  /**
+   * Readiness: the database answers too. Open and never counted, as the other health paths; its answer is kept for
+   * 2 seconds on the real API (`readyReader`).
+   */
   @Get('readyz')
   async readyz(): Promise<{ status: 'ok' }> {
-    try {
-      await this.db.execute(sql`select 1`);
-      return { status: 'ok' };
-    } catch {
-      // Not reported: the host polls this every few seconds, and its 503 already tells the host. /api/status reports
-      // the same outage, once.
-      throw new ServiceUnavailableException({ status: 'database unavailable' });
-    }
+    // Not reported when it fails: the host polls this every few seconds, and its 503 already tells the host.
+    // /api/status reports the same outage, once.
+    if (!(await this.ready())) throw new ServiceUnavailableException({ status: 'database unavailable' });
+    return { status: 'ok' };
   }
 }

@@ -265,6 +265,30 @@ describe('without sign-in', () => {
     expect(JSON.parse(metaOnly.text)).toMatchObject({ id: 8, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] } });
   });
 
+  it('counts a call that carries a token by its address before the token is checked: a made-up token is no way round the count', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { tokenPerAddressPerMinute: 2, freePerMinute: 40 } });
+    // Refused as a token nobody gave, twice; from the third on, the address has made too many, and no token is read.
+    expect((await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+    expect((await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+    const third = await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
+    // In words, as every refusal for volume here: a tool call is answered as a tool's own error, never a bare status.
+    expect(third.status).not.toBe(401);
+    expect(third.message.result).toMatchObject({ isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] });
+    // A count of its own: calls without a token keep theirs, so signed-in hosts and the free tools never share one.
+    expect((await tool(undefined, 'preview_post', { text: 'still counted apart' })).isError).toBe(false);
+  });
+
+  it('a signed-in assistant under the count by address is answered as before, by its own count', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { tokenPerAddressPerMinute: 40, assistantPerMinute: 2 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'list_drafts');
+    await tool(token, 'list_drafts');
+    expect(await tool(token, 'list_drafts')).toMatchObject({ isError: true, text: TOO_MANY_CALLS });
+  });
+
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {
     await api.close();
     api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { freePerMinute: 2 } });
