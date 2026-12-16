@@ -26,7 +26,7 @@ import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import { reencryptConnectStarts } from './connect-start-keys.js';
 import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
-import { keyStanding, storesUnderAnotherKey } from './key-records.js';
+import { keyStanding, mayStoreUnderNewest } from './key-records.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
@@ -745,12 +745,27 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  * reminder already sent, so the person is reminded before the new end, and the same date keeps it, so never twice.
  */
 /**
- * A sign-in encrypted for storing. Refused, with nothing written, when the key that would store is another than the
- * one on record under its name (key-records.ts): the services check that at their start, and this holds it for a
- * script that never made that check too, so no sign-in is ever stored that the right key would call damaged.
+ * Refuses, with nothing written and before any network is asked, when the key that would store a sign-in is not the
+ * one on record under its name (key-records.ts). The services check that at their start; this holds it for a script
+ * that never made that check too, so no sign-in is ever stored that the right key would call damaged, and no
+ * renewal is asked of a network only to be thrown away.
  */
-async function sealSignIn(tx: Database | TxDatabase, keys: TokenKeys, text: string, socialAccountId: string): Promise<string> {
-  if (await storesUnderAnotherKey(tx, keys)) throw new KeysCannotRead(UNREAD_BY_KEYS);
+async function refuseStoringUnderAnotherKey(tx: TxDatabase, keys: TokenKeys): Promise<void> {
+  const allowed = await mayStoreUnderNewest(tx, keys, async (inner, id) => {
+    const under = await inner
+      .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+      .from(socialAccountSecrets)
+      .where(sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`)
+      .orderBy(desc(socialAccountSecrets.renewedAt))
+      .limit(SAME_KEY_SAMPLE);
+    return under.length === 0 ? 'none' : under.some((one) => readStored(keys, one.id, one.secrets) !== undefined) ? 'reads' : 'unread';
+  });
+  if (!allowed) throw new KeysCannotRead(UNREAD_BY_KEYS);
+}
+
+/** A sign-in encrypted for storing, once `refuseStoringUnderAnotherKey` lets it. */
+async function sealSignIn(tx: TxDatabase, keys: TokenKeys, text: string, socialAccountId: string): Promise<string> {
+  await refuseStoringUnderAnotherKey(tx, keys);
   return keys.encrypt(text, boundTo(socialAccountId));
 }
 
@@ -804,6 +819,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
+    await refuseStoringUnderAnotherKey(tx, keys);
     const ctx = await contextFor(db, networks, row);
     let answer;
     try {
@@ -901,6 +917,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         const readable = readStored(keys, account.id, stored.secrets);
         if (readable === undefined) throw await unreadableAs(tx, keys, account.id, stored.secrets);
         const secrets = JSON.parse(readable) as Secrets;
+        await refuseStoringUnderAnotherKey(tx, keys);
         await storeRenewal(tx, keys, account.id, await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account)));
         renewed += 1;
       });

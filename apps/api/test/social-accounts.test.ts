@@ -899,13 +899,30 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const before = (await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, sound)))[0]!.secrets;
     const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      expect(await renewQuietSignIns(handle.db, { ...networks, keys: mine })).toMatchObject({ renewed: 0, unread: 1 });
+      // The network is never asked either: a renewal it gave and Builtiz then could not store would be lost, and
+      // on a network whose renewal works once, the account with it.
+      let asked = 0;
+      const counting = Object.fromEntries(Object.entries(networks.connectors).map(([name, one]) => [name, Object.assign(Object.create(one as object), { refresh: (...args: unknown[]) => ((asked += 1), (one as { refresh: (...a: unknown[]) => unknown }).refresh(...args)) })]));
+      expect(await renewQuietSignIns(handle.db, { ...networks, keys: mine, connectors: counting as typeof networks.connectors })).toMatchObject({ renewed: 0, unread: 1 });
+      expect(asked).toBe(0);
     } finally {
       said.mockRestore();
     }
     expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, sound)))[0]!.secrets).toBe(before);
     expect(theirs.ids()).toEqual(['first']);
     await handle.db.execute(sql`delete from job_runs where name like 'token-key:first:%'`);
+  });
+
+  it('a store under a name with no record yet puts its key on record first, so no other key can come to stand for that name', async () => {
+    const { sound } = await oneDamaged();
+    // A script that never made the start check, with a new first name nobody has on record.
+    const script = readTokenKeys(`solo:${Buffer.alloc(32, 6).toString('base64')},${TEST_TOKEN_KEYS}`)!;
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
+    expect(await renewQuietSignIns(handle.db, { ...networks, keys: script })).toMatchObject({ renewed: 1, unread: 0 });
+    // A service that then starts with another key as "solo" is refused: the row the script stored is never called damaged.
+    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(`solo:${Buffer.alloc(32, 5).toString('base64')},${TEST_TOKEN_KEYS}`))).rejects.toThrow(/another key as "solo"/);
+    expect(await statusOf(sound)).toBe('connected');
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:solo:%'`);
   });
 
   it('a renewal that cannot read a sign-in leaves the record the status check reads, under a key that is loaded too', async () => {

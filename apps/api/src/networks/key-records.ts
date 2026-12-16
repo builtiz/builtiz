@@ -6,7 +6,7 @@ import type { TokenKeys } from './secrets.js';
  * Which key each name (id) in `TOKEN_KEYS` stands for in this database, kept as one row in `job_runs` named
  * `token-key:<id>:<mark>`. The mark is one only that key can make (`TokenKeys.checks`); it is not the key and does
  * not lead back to it. A name stands for one key: every service checks its keys against these records before it
- * does anything (`refuseUnreadableKeys`) and every store checks the newest key again (`storesUnderAnotherKey`), so
+ * does anything (`refuseUnreadableKeys`) and every store checks the newest key again (`mayStoreUnderNewest`), so
  * two services can never store sign-ins under one name with different keys, and a sign-in that does not read under
  * the key on record was damaged, not stored with another key. A record is never removed: `keygen` gives each key a
  * name of its own, so a name is not needed twice.
@@ -33,16 +33,24 @@ export async function settleKey(
   id: string,
   stored: (tx: TxDatabase) => Promise<'none' | 'reads' | 'unread'>,
 ): Promise<'recorded' | 'changed' | 'unknown'> {
+  return inTransaction(db, ({ db: tx }) => settleKeyIn(tx, keys, id, stored));
+}
+
+/** `settleKey` inside a transaction that is already open: the lock is held until that transaction ends. */
+export async function settleKeyIn(
+  tx: TxDatabase,
+  keys: TokenKeys,
+  id: string,
+  stored: (tx: TxDatabase) => Promise<'none' | 'reads' | 'unread'>,
+): Promise<'recorded' | 'changed' | 'unknown'> {
   const mine = keys.checks().find((one) => one.id === id);
   if (!mine) return 'unknown';
-  return inTransaction(db, async ({ db: tx }) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${prefix(id)}))`);
-    const recorded = await recordedKey(tx, id);
-    if (recorded !== undefined) return recorded === mine.mark ? 'recorded' : 'changed';
-    if ((await stored(tx)) === 'unread') return 'unknown';
-    await tx.insert(jobRuns).values({ name: prefix(id) + mine.mark, periodSeconds: 0 });
-    return 'recorded';
-  });
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${prefix(id)}))`);
+  const recorded = await recordedKey(tx, id);
+  if (recorded !== undefined) return recorded === mine.mark ? 'recorded' : 'changed';
+  if ((await stored(tx)) === 'unread') return 'unknown';
+  await tx.insert(jobRuns).values({ name: prefix(id) + mine.mark, periodSeconds: 0 });
+  return 'recorded';
 }
 
 /** What the record says of the key a stored value names, without writing anything. `unknown`: not loaded, or no record. */
@@ -55,13 +63,16 @@ export async function keyStanding(db: Database | TxDatabase, keys: TokenKeys, st
 }
 
 /**
- * Asked before every store of a sign-in, whoever stores (a service long after its start, a script that never made
- * the start check): is the key that would store, the newest, another than the one on record under its name? Reads
- * only. A record is never removed, so a name's key cannot change under a running service.
+ * Asked before every store of a sign-in, and before a network is asked to renew one, whoever stores (a service long
+ * after its start, a script that never made the start check): is the key that would store, the newest, the one on
+ * record under its name? A name with no record yet is settled here, under the same lock as a start, so the store
+ * and the record go in together and no other key can come to stand for that name. A record is never removed, so a
+ * name's key cannot change under a running service. False: nothing may be stored with this key.
  */
-export async function storesUnderAnotherKey(db: Database | TxDatabase, keys: TokenKeys): Promise<boolean> {
+export async function mayStoreUnderNewest(tx: TxDatabase, keys: TokenKeys, stored: (tx: TxDatabase, id: string) => Promise<'none' | 'reads' | 'unread'>): Promise<boolean> {
   const [newest] = keys.checks();
   if (!newest) return false;
-  const recorded = await recordedKey(db, newest.id);
-  return recorded !== undefined && recorded !== newest.mark;
+  const recorded = await recordedKey(tx, newest.id);
+  if (recorded !== undefined) return recorded === newest.mark;
+  return (await settleKeyIn(tx, keys, newest.id, (inner) => stored(inner, newest.id))) === 'recorded';
 }

@@ -15,6 +15,9 @@ export async function refuseChangedKeys(db: Database, keys: TokenKeys | undefine
   }
 }
 
+const unreadNewest = (id: string) =>
+  new Error(`TOKEN_KEYS cannot read the stored sign-ins: the key "${id}" reads none of those stored under its name. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). Nothing was changed.`);
+
 const changedKey = (id: string) =>
   new Error(`TOKEN_KEYS holds another key as "${id}" than the one this database knows by that name. Set the same TOKEN_KEYS on the API and the worker; a new key needs a name of its own. Nothing was changed.`);
 
@@ -57,12 +60,17 @@ export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undef
   for (const id of keys?.ids() ?? []) {
     if ((await recordedKey(db, id)) !== undefined) continue;
     if ((await storedUnder(db, id)) !== 'unread') shown.push(id);
-    else if (id === newest) throw new Error(`TOKEN_KEYS cannot read the stored sign-ins: the key "${id}" reads none of those stored under its name. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). Nothing was changed.`);
+    else if (id === newest) throw unreadNewest(id);
   }
   await refuseNothingReads(db, keys, reads);
   // All of it holds: now, and only now, the keys that showed themselves go on record, one name at a time under a
   // lock, so two services starting at once with different keys under one name cannot both be recorded.
-  for (const id of shown) if ((await settleKey(db, keys!, id, (tx) => storedUnder(tx, id))) === 'changed') throw changedKey(id);
+  for (const id of shown) {
+    const standing = await settleKey(db, keys!, id, (tx) => storedUnder(tx, id));
+    if (standing === 'changed') throw changedKey(id);
+    // Stored under this name, unreadably, between the two looks: the newest key must not go on to store.
+    if (standing === 'unknown' && id === newest) throw unreadNewest(id);
+  }
 }
 
 async function refuseNothingReads(db: Database, keys: TokenKeys | undefined, reads: (row: { socialAccountId: string; secrets: string }) => boolean): Promise<void> {
@@ -82,7 +90,7 @@ async function refuseNothingReads(db: Database, keys: TokenKeys | undefined, rea
   const missing = await unloadedKeyNames(db, keys);
   const wayOut =
     missing.length > 0
-      ? ` Connected accounts have sign-ins under ${missing.length === 1 ? 'a key that is' : 'keys that are'} not in TOKEN_KEYS: ${missing.map((id) => `"${id}"`).join(', ')}. Put ${missing.length === 1 ? 'it' : 'them'} back. A key that is lost for good: run rekey with --ask-to-reconnect ${missing[0]}, which asks the accounts stored under it to reconnect.`
+      ? ` Connected accounts have sign-ins under ${missing.length === 1 ? 'a key that is' : 'keys that are'} not in TOKEN_KEYS: ${missing.map((id) => `"${id}"`).join(', ')}. Put ${missing.length === 1 ? 'it' : 'them'} back. Only when a key is lost for good and no service holds it: run rekey with --ask-to-reconnect ${missing[0]}, which asks every account stored under it to reconnect.`
       : '';
   throw new Error(`TOKEN_KEYS cannot read the stored sign-ins: none of the newest ${connected.length} of connected accounts could be read. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker).${wayOut} Nothing was changed.`);
 }
