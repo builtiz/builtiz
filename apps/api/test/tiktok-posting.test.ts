@@ -1,12 +1,15 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startTikTokStandIn, type TikTokStandIn } from '@builtiz/connectors/testing';
 import { media, postMedia, posts, publishAttempts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
+import express from 'express';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
-import { mediaAddress } from '../src/media/media-host.js';
+import { mediaAddress, mediaHostRoute } from '../src/media/media-host.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -45,6 +48,7 @@ async function tiktokHarness(): Promise<Harness> {
     refused: { code: 'invalid_params', status: 400 },
     takedown: { code: 'spam_risk_user_banned_from_posting', status: 403 },
   } as const;
+  let mediaServer: Server | undefined;
   const took = ({ text }: { text: string }) => stand.creates.filter((one) => (one.body.post_info as { description?: string } | undefined)?.description === text);
   return {
     network: 'tiktok',
@@ -52,8 +56,16 @@ async function tiktokHarness(): Promise<Harness> {
     networkKey: true,
     limitFromSend: true,
     post: { media: 'image', networkDetails: CHOSEN },
-    setUp: (networks) => void (networks.mediaAddress = mediaAddress(MEDIA_HOST, networks.keys!)),
-    finishLater: ({ postKey }) => stand.finish(postKey ?? '', 'PUBLISH_COMPLETE'),
+    // The media address is served for real, by the API's own route on a server of this harness, and the stand-in
+    // fetches each photo from it after taking the post, as TikTok does: a post is done only once its photos came.
+    async setUp(networks, db) {
+      networks.mediaAddress = mediaAddress(MEDIA_HOST, networks.keys!);
+      mediaServer = createServer(express().use(mediaHostRoute({ db, storage: networks.storage ?? null, keys: networks.keys, host: MEDIA_HOST })));
+      await new Promise<void>((resolve) => mediaServer!.listen(0, '127.0.0.1', resolve));
+      stand.fetchMedia = true;
+      stand.mediaOrigin = `http://127.0.0.1:${(mediaServer.address() as AddressInfo).port}`;
+    },
+    finishLater: () => stand.fetches(),
     async signIn() {
       const page = await (await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: 'suite-challenge' }))).text();
       const back = new URL(/<a href="([^"]+)">Allow<\/a>/.exec(page)![1]!.replaceAll('&amp;', '&'));
@@ -80,7 +92,10 @@ async function tiktokHarness(): Promise<Harness> {
       uploads: () => stand.creates.reduce((sum, one) => sum + ((one.body.source_info as { photo_images?: unknown[] } | undefined)?.photo_images?.length ?? 0), 0),
       descriptions: (post) => (took(post)[0]?.body.source_info as { photo_images?: unknown[] } | undefined)?.photo_images?.map(() => ''),
     },
-    close: () => stand.stop(),
+    close: async () => {
+      await stand.stop();
+      await new Promise((resolve) => (mediaServer ? mediaServer.close(resolve) : resolve(undefined)));
+    },
   };
 }
 
@@ -187,6 +202,77 @@ describe('a TikTok photo post, from the Schedule dialog to Posted, once', () => 
     expect(fallback.calls).toBe(0);
   });
 
+  /**
+   * A photo post scheduled through the API with the TikTok tab's choices, due now; `press` is the Schedule press in
+   * the dialog again, through the same route.
+   */
+  async function scheduledByRoute(text: string) {
+    const me = await api.person();
+    const accountId = await connect(me);
+    const storageKey = `images/${me.accountId}-${Math.random()}.jpg`;
+    const jpeg = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: '#e4572e' } }).jpeg().toBuffer();
+    const etag = await storage.put(storageKey, jpeg, 'image/jpeg');
+    const [photo] = await handle.db
+      .insert(media)
+      .values({ accountId: me.accountId, kind: 'image', contentType: 'image/jpeg', bytes: jpeg.length, width: 1080, height: 1350, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const created = await me.agent.post('/api/drafts').send({ title: '', text }).expect(201);
+    const withPhoto = await me.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: created.body.revision, media: [{ id: photo!.id, description: '' }] }).expect(200);
+    const choices = (await me.agent.get(`/api/social-accounts/${accountId}/choices`).expect(200)).body;
+    const tab = { visibility: 'SELF_ONLY', allowComments: true, madeWithAi: false, photoTitle: 'Launch day', nicknameSeen: choices.nickname, seenFor: [accountId] };
+    await me.agent.patch(`/api/drafts/${created.body.id}`).send({ revision: withPhoto.body.revision, networkDetails: { tiktok: tab } }).expect(200);
+    const press = async () => {
+      const draft = (await me.agent.get(`/api/drafts/${created.body.id}`).expect(200)).body;
+      return me.agent.post(`/api/drafts/${created.body.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId], consent: ['tiktok'] });
+    };
+    const due = async (id: string) => void (await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id)));
+    const first = await press();
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const id = first.body.posts[0].id as string;
+    await due(id);
+    return { me, id, draftId: created.body.id as string, press, due };
+  }
+
+  it("Schedule again, pressed in the dialog after a lost answer: nothing new is written while the person is asked, and \"It's on TikTok\" settles it with the one post TikTok took", async () => {
+    const text = `Pressed again ${Math.random()}`;
+    const { me, id, draftId, press } = await scheduledByRoute(text);
+    stand.next('lost_reply');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    await checkPost(deps, id);
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    // TikTok names a post only in the answer that was lost and lists none to look for: only the person can say.
+    const pressed = await press();
+    expect(pressed.status).not.toBe(201);
+    expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, draftId))).toHaveLength(1);
+    await me.agent.post(`/api/posts/${id}/settle`).send({ posted: true }).expect(200);
+    expect(await read(id)).toMatchObject({ status: 'posted' });
+    // Settled as posted: the press has nothing to send again.
+    await press();
+    for (const one of await handle.db.select().from(posts).where(eq(posts.draftId, draftId))) if (one.status === 'scheduled') expect(await publishPost(deps, one.id)).not.toBe('posted');
+    expect(took(text)).toHaveLength(1);
+  });
+
+  it("Schedule again after the person answered \"It's not there\": their answer is the only one TikTok allows, and the new post is sent once", async () => {
+    const text = `Not there ${Math.random()}`;
+    const { me, id, press, due } = await scheduledByRoute(text);
+    // TikTok refused this one with a server error before taking anything; Builtiz cannot tell that from one it took.
+    stand.next({ status: 500, code: 'internal_error' });
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    await checkPost(deps, id);
+    expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(took(text)).toHaveLength(0);
+    await me.agent.post(`/api/posts/${id}/settle`).send({ posted: false }).expect(200);
+    await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`, [id]);
+    const pressed = await press();
+    expect(pressed.status, JSON.stringify(pressed.body)).toBe(201);
+    const again = (pressed.body.posts as Array<{ id: string }>).find((one) => one.id !== id)!.id;
+    await due(again);
+    expect(await publishPost(deps, again)).toBe('unconfirmed');
+    stand.finish((await read(again)).postKey!, 'PUBLISH_COMPLETE');
+    expect(await checkPost(deps, again)).toBe('posted');
+    expect(took(text)).toHaveLength(1);
+  });
+
   /** A photo post of a connected account, due now, with the person's TikTok choices on it. */
   async function duePhotoPost() {
     const me = await api.person();
@@ -277,6 +363,49 @@ describe('a TikTok photo post, from the Schedule dialog to Posted, once', () => 
     expect(await publishPost(deps, post.id)).toBe('skipped');
     expect(asked() - calls).toBe(1);
     expect(took(post.text)).toHaveLength(1);
+  });
+
+  /** The media address served for real while `run` runs, by the API's own route as `host`; the stand-in fetches each photo from it. */
+  async function withMediaServed<T>(host: string, run: () => Promise<T>): Promise<T> {
+    const server = createServer(express().use(mediaHostRoute({ db: handle.db, storage, keys: networks.keys, host })));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    stand.fetchMedia = true;
+    stand.mediaOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      return await run();
+    } finally {
+      stand.fetchMedia = false;
+      delete stand.mediaOrigin;
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  it('TikTok fetches the photo from the media address after taking the post, and the post is done once the photo came', async () => {
+    await withMediaServed(MEDIA_HOST, async () => {
+      const post = await duePhotoPost();
+      expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+      await stand.fetches();
+      // Fetched for real, from the address Builtiz gave, while the post was Checking; nobody told the stand-in to finish.
+      expect(took(post.text)[0]!.fetched).toEqual([200]);
+      expect(await checkPost(deps, post.id)).toBe('posted');
+      expect(took(post.text)).toHaveLength(1);
+    });
+  });
+
+  it('a photo TikTok really cannot fetch (the media address answers nothing there): the post fails with that reason, and is never sent again', async () => {
+    // The route is served under another name, so it answers the address TikTok was given with a 404, as it fails closed.
+    await withMediaServed('elsewhere.builtiz.test', async () => {
+      const post = await duePhotoPost();
+      const calls = asked();
+      expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+      await stand.fetches();
+      expect(took(post.text)[0]!.fetched).toEqual([404]);
+      expect(await checkPost(deps, post.id)).toBe('failed');
+      expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'fetch_failed' });
+      expect(await publishPost(deps, post.id)).toBe('skipped');
+      expect(asked() - calls).toBe(1);
+      expect(took(post.text)).toHaveLength(1);
+    });
   });
 
   it('TikTok took the post and then could not fetch its photo: failed with that reason, and never sent again', async () => {

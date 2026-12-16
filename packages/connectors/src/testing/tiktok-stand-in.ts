@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 /**
@@ -63,6 +63,11 @@ export interface TikTokStandIn {
   refreshes: number;
   /** Fetch each media address after a create, and finish the post (or fail it as a pull that failed). */
   fetchMedia: boolean;
+  /**
+   * Where the media addresses are really served, when it is not where their host name points (a test's own server on
+   * this machine): each address is fetched there, with its own host name and path, as TikTok's servers would reach it.
+   */
+  mediaOrigin?: string;
   /** Lifetimes answered (seconds). */
   expiresIn: number;
   refreshExpiresIn: number;
@@ -163,10 +168,26 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
   const apiError = (code: string, message = code) => ({ data: {}, error: { code, message, log_id: `log${randomBytes(4).toString('hex')}` } });
   const ok = (data: unknown) => ({ data, error: { code: 'ok', message: '', log_id: `log${randomBytes(4).toString('hex')}` } });
 
+  /** GET `asked`'s path from `origin`, with `asked`'s own host name as Host. */
+  const getAs = (origin: string, asked: URL) =>
+    new Promise<{ status: number; arrayBuffer: () => Promise<ArrayBuffer> }>((resolve, reject) => {
+      const to = new URL(origin);
+      httpRequest({ host: to.hostname, port: to.port, path: `${asked.pathname}${asked.search}`, headers: { host: asked.host, 'user-agent': 'TikTok-Downloader-StandIn' } }, (answer) => {
+        const chunks: Buffer[] = [];
+        answer.on('data', (chunk: Buffer) => chunks.push(chunk));
+        answer.on('end', () => resolve({ status: answer.statusCode ?? 0, arrayBuffer: async () => new Uint8Array(Buffer.concat(chunks)).buffer }));
+        answer.on('error', reject);
+      })
+        .on('error', reject)
+        .end();
+    });
+
   async function fetchAll(create: TikTokCreate, urls: string[]): Promise<void> {
     for (const url of urls) {
       try {
-        const answer = await fetch(url, { headers: { 'user-agent': 'TikTok-Downloader-StandIn' }, redirect: 'manual' });
+        const asked = new URL(url);
+        // To a server on this machine the request is written by hand: `fetch` sets Host itself, from the address.
+        const answer = stand.mediaOrigin ? await getAs(stand.mediaOrigin, asked) : await fetch(url, { headers: { 'user-agent': 'TikTok-Downloader-StandIn' }, redirect: 'manual' });
         const bytes = Buffer.from(await answer.arrayBuffer());
         // A photo TikTok would not take fails the post as TikTok's status says it (its check of the fetched file).
         const photo = create.kind === 'photos' && answer.status === 200 ? tiktokTakesPhoto(bytes) : null;

@@ -80,9 +80,9 @@ export interface Harness {
    * The network takes a post and finishes it afterwards (TikTok downloads and processes it): the post is Checking
    * until the network says it is up. This makes the network say so for the post it took under this key.
    */
-  finishLater?(post: { postKey: string | null }): void;
+  finishLater?(post: { postKey: string | null }): void | Promise<void>;
   /** What the engine needs set for this network besides its connector (TikTok: the address it fetches files from). */
-  setUp?(networks: Networks): void;
+  setUp?(networks: Networks, db: DbHandle['db']): void | Promise<void>;
   close(): Promise<void>;
 }
 
@@ -306,7 +306,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         storage,
         imageAddress: postImageAddress(`http://127.0.0.1:${(addresses.address() as AddressInfo).port}`, readTokenKeys(TEST_TOKEN_KEYS)!),
       };
-      harness.setUp?.(networks);
+      await harness.setUp?.(networks, handle.db);
       fallback = new FakeNetwork();
       deps = { db: handle.db, network: networkRouter(handle.db, networks, fallback), queue };
       const [account] = await handle.db.insert(accounts).values({}).returning();
@@ -338,7 +338,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     const send = async (id: string) => {
       const result = await publishPost(deps, id);
       if (result !== 'unconfirmed' || !harness.finishLater) return result;
-      harness.finishLater(await row(id));
+      await harness.finishLater(await row(id));
       return checkPost(deps, id);
     };
     /** The network can say whether a post is there: exactly by its key, or by its words. */
@@ -353,7 +353,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(results.filter((r) => r === 'skipped')).toHaveLength(9);
       expect(harness.creates()).toBe(1);
       if (harness.finishLater) {
-        harness.finishLater(await row(id));
+        await harness.finishLater(await row(id));
         expect(await checkPost(deps, id)).toBe('posted');
         expect(harness.creates()).toBe(1);
       }
