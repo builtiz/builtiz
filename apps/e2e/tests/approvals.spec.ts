@@ -96,7 +96,7 @@ test.describe('Approvals', () => {
     await expect(group(page, 'ready')).toHaveCount(4);
     await expect(group(page, 'needs')).toHaveCount(2);
     await expect(row(page, NO_PICTURE)).toHaveAttribute('data-approval-row', ids.get(NO_PICTURE)!);
-    await expect(page.locator('section[data-group="needs"]').getByText(NO_PICTURE)).toBeVisible();
+    await expect(group(page, 'needs').filter({ hasText: NO_PICTURE })).toHaveCount(1);
 
     // Instagram with no image or video: one short chip, its whole sentence for a screen reader, and Edit as the row's button.
     await expect(row(page, NO_PICTURE).locator('[data-row-chips]')).toContainText('No video or images');
@@ -138,7 +138,9 @@ test.describe('Approvals', () => {
     await expect(files.getByText('Video 1, no description')).toBeAttached();
 
     // Four of the six can go: the button says so before the press.
-    await expect(approveAll(page)).toHaveText('Approve 4');
+    // The whole Ready card goes, so the button says all; the time is heard with the row, as it is seen.
+    await expect(approveAll(page)).toHaveText('Approve all 4');
+    await expect(row(page, PLAIN).getByRole('button', { name: /^Tomorrow, .+, change time for Plain launch note$/ })).toBeVisible();
     await page.screenshot({ path: info.outputPath('approvals-wide.png'), fullPage: true });
   });
 
@@ -200,7 +202,7 @@ test.describe('Approvals', () => {
   test('Approve all leaves out the rows a network still needs something for, names them, and its Undo moves the batch back', async ({ page }, info) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(5);
-    await expect(approveAll(page)).toHaveText('Approve 3');
+    await expect(approveAll(page)).toHaveText('Approve all 3');
     await approveAll(page).click();
     await expect(message(page)).toContainText(`Scheduled 3 posts. Left out: "${NO_PICTURE}" and "${FOR_YOUTUBE}". What each needs is under it.`);
     // The two left out stay, each with its reason; nothing was scheduled for them.
@@ -213,6 +215,8 @@ test.describe('Approvals', () => {
     for (const title of [NO_PICTURE, FOR_YOUTUBE]) expect(postsOf(title)).toBe(0);
     // Nothing left that can go: Ready says why, and there is no button to press.
     await expect(page.locator('section[data-group="ready"]')).toContainText('Nothing is ready yet. Each draft below needs a change first.');
+    // Its button went with the last ready row: the keyboard is on the Ready card's heading, never lost on the page.
+    await expect(page.locator('section[data-group="ready"] > [tabindex="-1"]')).toBeFocused();
     await expect(approveAll(page)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('approvals-left-out.png'), fullPage: true });
 
@@ -267,6 +271,21 @@ test.describe('Approvals', () => {
     await expect(row(page, ARRIVES)).toHaveCount(1);
     await expect(rows(page)).toHaveCount(before + 1);
     await expect(page.locator('[data-list-behind]')).toHaveCount(0);
+  });
+
+  test('a draft with no time waits under Needs a change, and a time chosen moves it to Ready with the keyboard on its Approve', async ({ page }) => {
+    sql(`update drafts set proposed_publish_at = null where id = '${ids.get(PLAIN)}'`);
+    await page.goto('/approvals');
+    await expect(group(page, 'needs').filter({ hasText: PLAIN })).toHaveCount(1);
+    await expect(row(page, PLAIN).locator('[data-row-chips]')).toContainText('No time yet');
+    await showAll(page, PLAIN).click();
+    await row(page, PLAIN).getByRole('button', { name: `Choose time: ${PLAIN}` }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: /^Use / }).click();
+    // Drawn again under Ready: still open, and the keyboard on its Approve.
+    await expect(group(page, 'ready').filter({ hasText: PLAIN })).toHaveCount(1);
+    await expect(row(page, PLAIN).getByRole('button', { name: `Show less: ${PLAIN}` })).toBeVisible();
+    await expect(row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` })).toBeFocused();
   });
 
   test('with nothing waiting and an assistant connected, the empty screen says to ask it, never to connect one', async ({ page }) => {
