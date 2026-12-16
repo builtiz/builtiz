@@ -34,6 +34,11 @@ describe('one list of codes, written in two packages', () => {
     same<connectors.ScheduleProblem, contracts.ScheduleProblem>(true);
   });
 
+  it('what an allowance counts', () => {
+    expect(sorted(contracts.ALLOWANCE_KINDS)).toEqual(sorted(connectors.ALLOWANCE_KINDS));
+    same<connectors.AllowanceKind, contracts.AllowanceKind>(true);
+  });
+
   it('the networks, in the same order', () => {
     expect([...contracts.SOCIAL_NETWORKS]).toEqual([...connectors.NETWORKS]);
     same<connectors.Network, contracts.SocialNetwork>(true);

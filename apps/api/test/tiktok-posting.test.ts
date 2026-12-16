@@ -50,6 +50,7 @@ async function tiktokHarness(): Promise<Harness> {
     network: 'tiktok',
     connector,
     networkKey: true,
+    limitFromSend: true,
     post: { media: 'image', networkDetails: CHOSEN },
     setUp: (networks) => void (networks.mediaAddress = mediaAddress(MEDIA_HOST, networks.keys!)),
     finishLater: ({ postKey }) => stand.finish(postKey ?? '', 'PUBLISH_COMPLETE'),
@@ -260,7 +261,7 @@ describe('a TikTok photo post, from the Schedule dialog to Posted, once', () => 
     expect(took(post.text)).toHaveLength(1);
   });
 
-  it('a worker stopped after TikTok named the post and before it was recorded as taken: the post is read by that name and settled, never sent again', async () => {
+  it('a post TikTok named, handed to the check by the sweep, is read by that name and settled, never sent again', async () => {
     const post = await duePhotoPost();
     const calls = asked();
     expect(await publishPost(deps, post.id)).toBe('unconfirmed');

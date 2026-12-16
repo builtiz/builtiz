@@ -81,8 +81,8 @@ async function instagramHarness(): Promise<Harness> {
 describeConnector('Instagram', instagramHarness, {
   images: true,
   covered: {
-    renewal: { never: 'its sign-in is a token that does not end, so there is no pass to renew' },
-    renewalRace: { never: 'its sign-in is a token that does not end, so there is no pass to renew' },
+    renewal: { never: 'as Builtiz is set up with Meta its sign-in is a token with no end, so there is no pass to renew' },
+    renewalRace: { never: 'as Builtiz is set up with Meta its sign-in is a token with no end, so there is no pass to renew' },
   },
 });
 

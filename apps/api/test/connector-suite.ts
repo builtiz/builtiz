@@ -57,6 +57,8 @@ export interface Harness {
   next(...steps: Step[]): void;
   /** The pass ends early; a renewal still works. */
   expirePass(): void;
+  /** The network's limit is counted by the minute, so the wait is exactly a minute from the send (TikTok). */
+  limitFromSend?: true;
   /** The network refuses every renewal: the person must reconnect. */
   endSignIn(): void;
   creates(): number;
@@ -521,13 +523,15 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       // Never sooner than a minute after the send: Bluesky names its own time (10 minutes in the stand-in), TikTok's
       // limit is counted by the minute, LinkedIn names none and its limit resets at 00:01 UTC, which near midnight is
       // only a minute or two away (a run at 23:56 UTC failed on 5).
-      expect(post.notBefore!.getTime()).toBeGreaterThanOrEqual(sentAt + 60_000);
+      // Counted from after the send, except where the network's wait is exactly a minute from it (`limitFromSend`).
+      const earliest = harness.limitFromSend ? sentAt + 60_000 - 1 : Date.now() + 60_000;
+      expect(post.notBefore!.getTime()).toBeGreaterThan(earliest);
       // The claim refuses it until then: no second create.
       expect(await publishPost(deps, id)).toBe('skipped');
       expect(harness.creates()).toBe(1);
       expect(harness.records(post)).toBe(0);
       const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
-      expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThanOrEqual(sentAt + 60_000);
+      expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThan(earliest);
       // In the social account's own lane.
       expect(jobs.at(-1)!.lane).toBe(account.id);
     });
