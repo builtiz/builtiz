@@ -19,11 +19,18 @@ export class KeyNotInUseFilter implements ExceptionFilter {
   constructor(private readonly db: Database) {}
 
   async catch(exception: KeyNotInUse, host: ArgumentsHost): Promise<void> {
+    const response = host.switchToHttp().getResponse<Response>();
     try {
       await noteKeyNotInUse(this.db, exception);
-      host.switchToHttp().getResponse<Response>().status(500).json({ message: CANNOT_SAVE_SIGN_IN });
+      response.status(500).json({ message: CANNOT_SAVE_SIGN_IN });
     } catch (failure) {
       console.error(`[api] a key refusal could not be answered: ${failure instanceof Error ? failure.message.slice(0, 200) : 'unknown'}`);
+      // Never left without an answer, and never a throw from here: that would stop the API.
+      try {
+        if (!response.headersSent) response.status(500).json({ message: CANNOT_SAVE_SIGN_IN });
+      } catch {
+        // Nothing more can be sent.
+      }
     }
   }
 }

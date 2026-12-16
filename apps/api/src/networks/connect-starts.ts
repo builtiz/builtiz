@@ -76,7 +76,11 @@ export type StartResult =
 export async function noteKeyNotInUse(db: Database, error: KeyNotInUse): Promise<void> {
   console.error(`[social-accounts] ${error.message}`);
   reportError(error, { where: 'api', route: 'token-keys' });
-  await Promise.race([recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS), new Promise((done) => setTimeout(done, 2_000).unref())]).catch(() => undefined);
+  const told = await Promise.race([
+    recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).then(() => true),
+    new Promise<boolean>((done) => setTimeout(() => done(false), 2_000).unref()),
+  ]).catch(() => false);
+  if (!told) console.error('[social-accounts] the status check was not told of this key refusal: its record could not be written in 2 seconds.');
 }
 
 export async function startConnect(
@@ -262,8 +266,10 @@ export async function finishConnect(
     if (connector.rules.newSignInEachConnect) {
       await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
     }
-    // The key's record went in the moment since the check above: the same answer as there.
+    // The key's record went in the moment since the check above: the same answer as there. The network gave a
+    // sign-in meanwhile, and Builtiz keeps none nobody can use: it is ended there, on every network.
     if (error instanceof KeyNotInUse) {
+      if (!connector.rules.newSignInEachConnect) await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
       await noteKeyNotInUse(db, error);
       return refused('network_unreachable', back);
     }
