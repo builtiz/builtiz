@@ -243,12 +243,6 @@ export default function SiteHome() {
                 {HOME_WORDS.launchTitle}
               </h2>
               <p className={`mt-4 max-w-[30rem] ${LEAD}`}>{HOME_WORDS.launchLine}</p>
-              {/* The price beside the action (15 Dec): the sentence Home's last answer says, from the plans' own numbers. */}
-              <p className={`mt-3 max-w-[30rem] ${LEAD}`}>
-                {pricingAnswer()}{' '}
-                <TextLink href={PRICING_HREF}>{HOME_WORDS.cost.link}</TextLink>
-                .
-              </p>
             </div>
             <EarlyAccessForm />
           </div>

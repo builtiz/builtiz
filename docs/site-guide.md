@@ -96,7 +96,7 @@ Each template lists its purpose, its sections in order, its data, its components
 6. It posts once, with the load-test numbers (new): as `apps/web/PRODUCT.md` words them, measured "against a stand-in network": 0 posts sent twice in every scenario, and 500 posts due in one minute, the latest 1.03 seconds after its time (22 Nov 2026). Held as a constant beside `PRODUCT_LINES` with its date; the repeat on the hosted copy is still open, so nothing claims it.
 7. The promises.
 8. Questions, with "Who is Builtiz not for?" (new).
-9. Email me at launch (before launch) or Start free (at launch). Beside the form, under "Builtiz is not open to new accounts yet.", the price in one sentence, the same one the last question says (`pricingAnswer`, from the plans' own numbers), with "See the plans" (15 Dec).
+9. Email me at launch (before launch) or Start free (at launch).
 
 The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's first screen), the `Demo` row in `docs/design-system.md` and the Home page row of `docs/ui-copy.md`.
 
