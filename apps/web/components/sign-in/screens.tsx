@@ -172,7 +172,7 @@ export function CreateAccountScreen() {
       const sent = await startSignUp(email);
       if (sent.kind !== 'ok') {
         setWaiting(false);
-        if (sent.kind === 'refused' && options.signUps === 'set_up') return setProblem(SETUP_CODE_GONE);
+        if (sent.kind === 'refused' && sent.needsSetupCode) return setProblem(SETUP_CODE_GONE);
         return setProblem(problemOf(sent, emailRefused(email)));
       }
       keepSignUpPlace(browserStorage(), email, next, Date.now());
@@ -220,7 +220,7 @@ export function CreateAccountScreen() {
   }
   return (
     <SignInCard title={options.signUps === 'set_up' ? 'Create the first account' : 'Create your account'}>
-      {problem && options.signUps === 'set_up' ? (
+      {problem === SETUP_CODE_GONE && options.signUps === 'set_up' ? (
         <Link href={withNext('/set-up', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Enter the set-up code
         </Link>

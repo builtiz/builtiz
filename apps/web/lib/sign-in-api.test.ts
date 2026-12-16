@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { finishSignUp, peekSignUp, setFirstPassword, signIn } from './sign-in-api';
+import { finishSignUp, peekSignUp, setFirstPassword, signIn, startSignUp } from './sign-in-api';
 
 const answer = (status: number, body: object) => vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
 
@@ -25,6 +25,20 @@ describe('a refusal (403) is told apart by what it says', () => {
 
 describe('the emailed link of Create account', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps an email refusal distinct from a missing set-up code on a new copy', async () => {
+    vi.stubGlobal('fetch', answer(400, { message: 'Use another email.' }));
+    expect(await startSignUp("o'brien@builtiz.test")).toEqual({ kind: 'refused' });
+    vi.stubGlobal('fetch', answer(403, { code: 'needs_setup_code' }));
+    expect(await startSignUp('sam@builtiz.test')).toEqual({ kind: 'refused', needsSetupCode: true });
+  });
+
+  it('does not blame the set-up code for other refusals of Create account', async () => {
+    vi.stubGlobal('fetch', answer(403, { message: NOT_THROUGH_THE_APP }));
+    expect(await startSignUp('sam@builtiz.test')).toEqual({ kind: 'not_here' });
+    vi.stubGlobal('fetch', answer(403, {}));
+    expect(await startSignUp('sam@builtiz.test')).toEqual({ kind: 'refused' });
+  });
 
   it('names its email, or says it no longer works, or that Builtiz did not answer', async () => {
     vi.stubGlobal('fetch', answer(200, { email: 'sam@builtiz.test' }));
