@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMAIL_LETTERS, emailRefused, NEVER_CONFIRMED, neverConfirmed, returnProblem } from './sign-in-words';
+import { afterAccountMade, EMAIL_LETTERS, emailRefused, NEVER_CONFIRMED, neverConfirmed, returnProblem, SETUP_CODE_GONE } from './sign-in-words';
 
 describe('a network sign-in refused because the email has an account already', () => {
   it('offers the password and "Forgot password?", for an owner who never chose the password a stranger set', () => {
@@ -51,5 +51,22 @@ describe('an email Create account refused', () => {
 
   it('asks for an address otherwise', () => {
     for (const email of ['name@company.com', 'Name.Last+x@company.co.uk', 'a@b', 'name@my_company.com', 'a@-b.com', 'a@b.com.', '<a@b.com>']) expect(emailRefused(email)).toBe('Enter an email address, like name@company.com.');
+  });
+});
+
+describe('the sign-in right after Create account, on a copy without email', () => {
+  it('blames the set-up code only when the account was not made (the sign-in is refused), on a new copy', () => {
+    expect(afterAccountMade({ kind: 'wrong' }, 'set_up')).toBe(SETUP_CODE_GONE);
+    expect(afterAccountMade({ kind: 'refused' }, 'set_up')).toBe(SETUP_CODE_GONE);
+  });
+
+  it('says a wait or an outage as it is, never as a used set-up code', () => {
+    expect(afterAccountMade({ kind: 'too_many', seconds: 30 }, 'set_up')).not.toBe(SETUP_CODE_GONE);
+    expect(afterAccountMade({ kind: 'too_many', seconds: 30 }, 'set_up')).toMatch(/^Too many tries/);
+    expect(afterAccountMade({ kind: 'unreachable' }, 'set_up')).toMatch(/^Builtiz did not answer/);
+  });
+
+  it('on an open copy, says what the sign-in said', () => {
+    expect(afterAccountMade({ kind: 'wrong' }, 'open')).toBe("That email and password don't match.");
   });
 });

@@ -274,10 +274,10 @@ function keptLines(kept: Kept | undefined): string {
   if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return '';
   const shown = kept.socialAccounts.slice(0, SHOWN_ACCOUNTS).map(accountForEmail);
   const more = kept.socialAccounts.length - shown.length;
-  const check = [shown.length > 0 ? 'disconnect it in Settings, under Social accounts' : '', kept.posts > 0 ? 'check your posts in Calendar' : ''].filter(Boolean).join(', and ');
+  const check = [shown.length > 0 ? 'disconnect it on the Social accounts page' : '', kept.posts > 0 ? `check ${kept.posts === 1 ? 'it' : 'them'} in Calendar` : ''].filter(Boolean).join(', and ');
   const intro = `This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`;
   const list = shown.length > 0 ? [`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`] : [];
-  const posts = kept.posts > 0 ? `It has ${kept.posts === 1 ? '1 scheduled post' : `${kept.posts} scheduled posts`}. ` : '';
+  const posts = kept.posts > 0 ? `It has ${kept.posts === 1 ? '1 post' : `${kept.posts} posts`} scheduled or on hold. ` : '';
   return ['', intro, ...list, `${posts}If any of this is not yours, ${check}.`].join('\n\n');
 }
 

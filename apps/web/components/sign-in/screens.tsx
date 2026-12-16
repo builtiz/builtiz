@@ -11,13 +11,12 @@ import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, finishSignUp, peekSignUp, requestReset, saveNewPassword, signIn, startSignUp } from '@/lib/sign-in-api';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
-import { CANNOT_CREATE, emailRefused, NEVER_CONFIRMED, neverConfirmed, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { afterAccountMade, CANNOT_CREATE, emailRefused, NEVER_CONFIRMED, neverConfirmed, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, SETUP_CODE_GONE, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
 const PASSWORD_MAX = 128;
 const TOO_SHORT = 'A password needs at least 10 characters.';
-const SETUP_CODE_GONE = 'The set-up code has run out or was already used. Enter the newest code from the log.';
 
 /**
  * Someone already signed in has no use for these screens: they go to where they were heading, and the place kept for a
@@ -196,9 +195,7 @@ export function CreateAccountScreen() {
       return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
-    // The account was not made. On a new copy that means the set-up code ran out or was used.
-    if (options?.signUps === 'set_up') return setProblem(SETUP_CODE_GONE);
-    setProblem(signInProblem(outcome) ?? CANNOT_CREATE);
+    setProblem(afterAccountMade(outcome, options?.signUps));
   };
 
   if (options === undefined) {

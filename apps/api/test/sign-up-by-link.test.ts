@@ -345,7 +345,8 @@ describe('what a takeover leaves on the account', () => {
     const email = await waitFor(async () => api!.mailer.sent.find((sent) => sent.subject === 'Your Builtiz password changed'), 2000);
     expect(email.text).toContain('stranger.bsky.social');
     expect(email.text).toContain('LinkedIn: Stranger Danger');
-    expect(email.text).toContain('2 scheduled posts.');
+    expect(email.text).toContain('2 posts scheduled or on hold.');
+    expect(email.text).toContain('on the Social accounts page');
   });
 
   it("is named in an email when Create account's link takes the account over", async () => {
@@ -356,7 +357,8 @@ describe('what a takeover leaves on the account', () => {
     await api.browser().post('/api/auth/sign-up/finish').send({ token: tokenSentTo(api, 'owner@builtiz.test'), password: TEST_PASSWORD }).expect(200);
     const email = await waitFor(async () => api!.mailer.sent.find((sent) => sent.text.includes('stranger.bsky.social')), 2000);
     expect(email.to).toBe('owner@builtiz.test');
-    expect(email.text).toContain('2 scheduled posts.');
+    expect(email.text).toContain('2 posts scheduled or on hold.');
+    expect(email.text).toContain('on the Social accounts page');
   });
 
   it('says nothing more when the account had nothing connected', async () => {
@@ -392,6 +394,14 @@ describe('a reset whose takeover fails', () => {
     } finally {
       await handle.pool.query(`drop trigger if exists refuse_confirm on auth_users`);
     }
+    // The email stays unconfirmed: the new password is refused as never confirmed, which the sign-in screen of a copy
+    // not taking new accounts answers with "Forgot password?" (neverConfirmed), and a second reset confirms it.
+    expect(await confirmed(userId)).toBe(false);
+    const next = await api.browser().post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: 'the owner chose this' });
+    expect([next.status, next.body.code]).toEqual([403, 'EMAIL_NOT_VERIFIED']);
+    expect((await resetWithEmail(api, 'owner@builtiz.test', 'the owner chose again')).status).toBe(200);
+    expect(await confirmed(userId)).toBe(true);
+    await api.browser().post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: 'the owner chose again' }).expect(200);
   });
 });
 

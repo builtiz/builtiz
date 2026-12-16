@@ -28,10 +28,18 @@ describe('the email after a takeover', () => {
     expect(text).toContain('and 3 more');
   });
 
-  it('says only what is there: no "0 scheduled posts", and no "disconnect" with nothing connected', () => {
-    expect(kept([{ network: 'bluesky', handle: 'a.bsky.social', name: '' }], 0)).not.toMatch(/scheduled post/);
+  it('sends the owner to the Social accounts page, where Disconnect is, and to Calendar for the posts', () => {
+    const text = kept([{ network: 'bluesky', handle: 'a.bsky.social', name: '' }], 1);
+    expect(text).toContain('disconnect it on the Social accounts page');
+    expect(text).not.toMatch(/Settings, under Social accounts/);
+    expect(text).toContain('1 post scheduled or on hold');
+    expect(text).toContain('check it in Calendar');
+  });
+
+  it('says only what is there: no "0 posts", and no "disconnect" with nothing connected', () => {
+    expect(kept([{ network: 'bluesky', handle: 'a.bsky.social', name: '' }], 0)).not.toMatch(/scheduled|on hold/);
     const postsOnly = kept([], 2);
-    expect(postsOnly).toContain('2 scheduled posts');
+    expect(postsOnly).toContain('2 posts scheduled or on hold');
     expect(postsOnly).not.toMatch(/disconnect/i);
     expect(kept([], 0)).not.toMatch(/someone else/);
   });

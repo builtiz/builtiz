@@ -69,6 +69,19 @@ export function neverConfirmed(signUps: 'open' | 'closed' | 'set_up' | undefined
   return signUps === 'set_up' ? NEVER_CONFIRMED_NEW_COPY : NEVER_CONFIRMED;
 }
 
+/** Create the first account on a new copy, refused: the set-up code this browser holds ran out or was used. */
+export const SETUP_CODE_GONE = 'The set-up code has run out or was already used. Enter the newest code from the log.';
+
+/**
+ * On a copy without email, Create account answers the same for every email, so the sign-in right after it says
+ * whether the account was made. Refused: on a new copy the set-up code was not good. A wait or an outage is said as
+ * it is: the account may well have been made.
+ */
+export function afterAccountMade(outcome: Outcome, signUps: 'open' | 'closed' | 'set_up' | undefined): string {
+  if ((outcome.kind === 'wrong' || outcome.kind === 'refused') && signUps === 'set_up') return SETUP_CODE_GONE;
+  return signInProblem(outcome) ?? CANNOT_CREATE;
+}
+
 /** The API's sentence for an address with a character Create account does not take (sign-up-by-link.ts). */
 export const EMAIL_LETTERS = 'Builtiz takes an email address made of the letters a to z, digits, dots, hyphens, underscores and plus signs. Nothing was created.';
 
