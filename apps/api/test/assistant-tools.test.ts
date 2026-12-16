@@ -292,6 +292,19 @@ describe('without sign-in', () => {
     expect(await handle.db.execute(sql`select 1 from call_limits where key like 'mcp-refused:%'`)).toMatchObject({ rows: [] });
   });
 
+  it('counts the token of a disconnected assistant against its address: it cannot ask the database without end', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, assistantPerMinute: 40 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'list_drafts');
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    for (let call = 0; call < 3; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+    expect((await handle.db.execute(sql`select 1 from call_limits where key like 'mcp-refused:%'`)).rows.length).toBeGreaterThan(0);
+    expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).not.toBe(401);
+  });
+
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {
     await api.close();
     api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { freePerMinute: 2 } });

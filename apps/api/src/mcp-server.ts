@@ -38,7 +38,7 @@ const ASSISTANT_CALLS_PER_MINUTE = 120;
 const FREE_CALLS_PER_MINUTE = 600;
 
 /**
- * Calls from one address in a minute whose token the check refused (made up, ended, or without what the server asks).
+ * Calls from one address in a minute whose token Builtiz refused (made up, ended, or of a disconnected assistant).
  * Past it, the address's calls with a token are turned away before the token is read, until the minute ends: a
  * made-up token is then no way round the count by address (15 Dec: such calls were never counted, and each cost a
  * token check). Only refused tokens are counted, never good ones: a host's signed-in users share its addresses, and
@@ -141,12 +141,20 @@ export function createMcpRoutes(deps: {
   const withToken = requireMcpAuth(
     signIn as never,
     async (request, claims) => {
-      // The token is one Builtiz gave (its signature held): this call is not counted against its address (`mcpRoutes`),
-      // whatever follows. An assistant since disconnected, or a lookup that fails here, is never the address's doing.
+      // Marked once the token speaks for a live assistant: this call is then not counted against its address
+      // (`mcpRoutes`). A disconnected assistant's token stays counted, or it could ask the database without end. A
+      // lookup that fails here is Builtiz's own fault, never the address's: marked too, and the failure goes on.
       const callId = request.headers.get(CALL_ID_HEADER);
-      if (callId) accepted.add(callId);
-      const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp, claims.iat) : undefined;
+      const mark = () => void (callId && accepted.add(callId));
+      const assistant =
+        typeof claims.sub === 'string' && typeof claims.azp === 'string'
+          ? await liveAssistant(db, claims.sub, claims.azp, claims.iat).catch((error: unknown) => {
+              mark();
+              throw error;
+            })
+          : undefined;
       if (!assistant) return connectAgain(config);
+      mark();
       const body = await request.text();
       // A key Builtiz did not mark when it was given (an older API, or a mark that failed): its first call marks it. If
       // that fails too, the call is refused, so a key that works never belongs to a row Settings hides, where the
@@ -189,9 +197,9 @@ export function createMcpRoutes(deps: {
       const refusedKey = `mcp-refused:${caller}`;
       const turnedAway = named ? limits.refused(refusedKey) : undefined;
       if (turnedAway) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, turnedAway.retryAfterSeconds);
-      // Marked by the token check once the token proved to be one Builtiz gave (`accepted`). Every other end is a
-      // token the check itself refused, whatever the answer's status and even when it throws: counted against the
-      // address. A token Builtiz gave counts only against its assistant. A count that cannot be made changes nothing
+      // Marked by the token check once the token speaks for a live assistant (`accepted`). Every other end is a
+      // refused token, whatever the answer's status: counted against the address. A good token counts only against
+      // its assistant. A count that cannot be made changes nothing
       // here: the call is refused already. (Calls in flight when the count is passed are still checked: a handful.)
       const callId = randomUUID();
       call.headers.set(CALL_ID_HEADER, callId);
