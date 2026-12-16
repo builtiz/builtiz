@@ -122,7 +122,7 @@ export async function forgetEveryone(handle: DbHandle): Promise<void> {
 export async function testApp(
   handle: DbHandle,
   queue: Queue,
-  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; /** Keeps the status check's answer this long, as the real API does for 10 seconds. */ statusKeptMs?: number; analytics?: SwitchDeps; billingWebhook?: WebhookDeps; storage?: Storage; videoPartBytes?: number; mediaHost?: string } = {},
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number; refusedTokensPerAddressPerMinute?: number; goneAssistantPerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; /** Keeps the status check's answer this long, as the real API does for 10 seconds. */ statusKeptMs?: number; analytics?: SwitchDeps; billingWebhook?: WebhookDeps; storage?: Storage; videoPartBytes?: number; mediaHost?: string } = {},
 ): Promise<TestApp> {
   const config: SignInConfig = {
     appUrl: TEST_APP_URL,

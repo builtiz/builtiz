@@ -8,6 +8,7 @@ import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
 import { networkRouter, ownerTold } from './networks/network-router.js';
+import { refuseUnreadableKeys } from './networks/keys-check.js';
 import { loadNetworks } from './networks/networks.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
@@ -17,13 +18,15 @@ import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
-import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
+import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
-import { refuseTransactionPooler, waitForDatabase } from './startup.js';
+import { readPaused, refuseTransactionPooler, waitForDatabase } from './startup.js';
+import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS, type SweepStep } from './sweep-steps.js';
+import { sayBillingMode } from './billing/billing-agree.js';
 import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
@@ -38,14 +41,14 @@ import { checkVideo } from './media/video.js';
  * Connects to Postgres directly (not through a transaction pooler).
  *
  * PUBLISH_CONCURRENCY: posts one worker sends at once (default 10).
- * PUBLISHING_PAUSED=true: claim nothing, for a restore or an incident (docs/backup-and-restore.md).
+ * PUBLISHING_PAUSED=on: claim nothing, for a restore or an incident (docs/backup-and-restore.md). `readPaused`, startup.ts.
  */
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
   refuseTransactionPooler(databaseUrl);
   const concurrency = Number(process.env.PUBLISH_CONCURRENCY ?? 10);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('PUBLISH_CONCURRENCY must be a whole number of 1 or more.');
-  const paused = process.env.PUBLISHING_PAUSED === 'true';
+  const paused = readPaused(process.env.PUBLISHING_PAUSED);
   // Errors no job expected, reported to Sentry, only with SENTRY_DSN (the hosted copy's production); off otherwise.
   await startErrorReports(process.env, 'worker');
   // What posting does, counted at PostHog, only with POSTHOG_KEY and the two keys that delete there (the hosted copy's
@@ -94,6 +97,9 @@ async function main(): Promise<void> {
     const owner = process.env.OWNER_EMAIL?.trim();
     if (owner) networks.onHeld = (held, detail) => emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
+  // The keys must read the sign-ins already stored, or the start stops here, before any post is taken: a wrong
+  // TOKEN_KEYS is a setting to put right, never a reason to send a person to reconnect.
+  await refuseUnreadableKeys(db, networks.keys);
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   // Read before the first post is taken: a post with images reads its files from here.
   const storage = storageFromEnv();
@@ -157,78 +163,162 @@ async function main(): Promise<void> {
   const settlePlans = billingDeps ? planSettleSweep(billingDeps, (error) => reportError(error, { where: 'worker', route: 'billing' })) : undefined;
   const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
+  // BILLING as this worker reads it, said through the database at start and with every sweep: the status check fails
+  // while the API says another (billing/billing-agree.ts), since plans are then never applied and nothing else says so.
+  const billingMode = networks.billing?.mode ?? 'off';
+  await sayBillingMode(db, 'worker', billingMode);
+  // What runs every 5 minutes after the sweep for stuck posts. Each step is guarded (sweep-steps.ts): one that throws
+  // is reported and the rest still run, and the steps are recorded as run only when each finished.
+  const steps: SweepStep[] = [
+    {
+      // Sign-ins nobody used for 25 days are renewed here, so they never run out.
+      name: 'sign-in renewals',
+      run: async () => {
+        const quiet = await renewQuietSignIns(db, networks);
+        if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
+      },
+    },
+    {
+      // What Builtiz keeps of a YouTube channel, not read again for 30 days (`profileDays`): its name and picture, and
+      // for an account no longer connected (disconnected, or removed at Google) its sign-in and ID too.
+      name: 'old account details',
+      run: async () => {
+        const forgotten = await forgetOldProfiles(db, networks);
+        if (forgotten > 0) console.log(`[worker] social accounts whose details were past their days, forgotten: ${forgotten}`);
+      },
+    },
+    {
+      // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
+      name: 'sign-ins past their end date',
+      run: async () => {
+        const lapsed = await endLapsedSignIns(db, networks);
+        if (lapsed > 0) console.log(`[worker] sign-ins that reached their end date: ${lapsed}`);
+      },
+    },
+    {
+      // AI assistants allowed whose app never collected its sign-in: first, so their app can then go as unallowed.
+      name: 'assistant sign-ins never finished',
+      run: async () => {
+        const unfinished = await forgetUnfinishedSignIns(db);
+        if (unfinished > 0) console.log(`[worker] assistants whose app never finished signing in, removed: ${unfinished}`);
+      },
+    },
+    {
+      // Apps that registered themselves for an AI assistant sign-in and that nobody allowed within a day.
+      name: 'assistant apps nobody allowed',
+      run: async () => {
+        const strays = await forgetUnallowedClients(db);
+        if (strays > 0) console.log(`[worker] assistant apps nobody allowed, removed: ${strays}`);
+      },
+    },
+    {
+      name: 'spent assistant tokens',
+      run: async () => {
+        const spent = await forgetSpentTokens(db);
+        if (spent > 0) console.log(`[worker] spent assistant tokens removed: ${spent}`);
+      },
+    },
+    {
+      // Records of what assistants did, past what the daily limit and an activity list read, and ended Undo links.
+      // Once an hour: the records have no index by time alone, and nothing waits on either. A run that failed is
+      // tried again at the next sweep.
+      name: 'old assistant records',
+      run: async () => {
+        if (Date.now() - lastPruned < 3_600_000) return;
+        const old = await forgetOldAssistantActions(db);
+        const ended = await forgetEndedUndoLinks(db);
+        lastPruned = Date.now();
+        if (old > 0 || ended > 0) console.log(`[worker] old assistant records removed: ${old}, ended undo links: ${ended}`);
+      },
+    },
+    { name: 'billing setting said', route: 'billing', run: () => sayBillingMode(db, 'worker', billingMode) },
+  ];
+  if (billingDeps) {
+    steps.push(
+      {
+        // A failed payment's 7 days ended since the last sweep: the account's X posts past the plan now wait, ahead of
+        // their time. And accounts with a post held for the plan ahead of its time, a batch a sweep: a place freed with
+        // no settle right after it (a post that failed, a settle that kept yielding) sends the next held post back to
+        // waiting. One account's failure never stops the others: a post being changed meanwhile waits for the next
+        // sweep, anything else is reported.
+        name: 'plans settled',
+        route: 'billing',
+        run: async () => void (await settlePlans?.()),
+      },
+      {
+        // Events whose job never finished (its retries spent while the provider was down): queued again, and reported.
+        name: 'billing events not finished',
+        route: 'billing',
+        run: async () => {
+          const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
+          if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
+        },
+      },
+      {
+        // Stored plans read from the provider again, so a webhook that never arrived cannot leave a plan wrong for good.
+        name: 'plans read again',
+        route: 'billing',
+        run: async () => {
+          const plans = await reconcilePlans(billingDeps, plansSeen);
+          if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
+        },
+      },
+    );
+  }
+  if (storage) {
+    steps.push(
+      {
+        // Files: uploads never finished, images nothing has used for 30 days, then the stored files of what was deleted.
+        name: 'files cleaned up',
+        route: 'media',
+        run: async () => {
+          const files = await sweepMedia({ db, storage });
+          const removed = await removeDeletedFiles({ db, storage });
+          if (files.unfinished > 0 || files.unused > 0 || removed > 0) console.log(`[worker] unfinished uploads removed: ${files.unfinished}, unused images deleted: ${files.unused}, stored files removed: ${removed}`);
+        },
+      },
+      {
+        // The second copy (STORAGE_BACKUP_BUCKET set): once a night, files not yet copied; and copies whose 7 days ended.
+        name: 'files copied to the backup',
+        route: 'media',
+        run: async () => {
+          const copy = await backUpFiles({ db, storage });
+          const ended = await removeOldBackups({ db, storage });
+          if (copy.copied > 0 || copy.missing > 0 || ended > 0) console.log(`[worker] files copied to the backup bucket: ${copy.copied}, not in the main bucket: ${copy.missing}, still to copy: ${copy.finished ? 'none' : 'some'}, old copies removed: ${ended}`);
+        },
+      },
+    );
+  }
+  steps.push({
+    name: 'reminders before a sign-in ends',
+    run: async () => {
+      const reminded = (await remind?.()) ?? 0;
+      if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
+    },
+  });
+  let resumeAt = 0;
   const sweepOnce = async () => {
+    // The sweep for stuck posts, and its record, which the status check reads as "the clean-up check ran": first, and
+    // recorded before anything else, so a slow or failing step after it never reads as posts left stuck.
+    const began = Date.now();
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
-    // Sign-ins nobody used for 25 days are renewed here, so they never run out.
-    const quiet = await renewQuietSignIns(db, networks);
-    if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
-    // What Builtiz keeps of a YouTube channel, not read again for 30 days (`profileDays`): its name and picture, and for
-    // an account no longer connected (disconnected, or removed at Google) its sign-in and ID too.
-    const forgotten = await forgetOldProfiles(db, networks);
-    if (forgotten > 0) console.log(`[worker] social accounts whose details were past their days, forgotten: ${forgotten}`);
-    // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
-    const lapsed = await endLapsedSignIns(db, networks);
-    if (lapsed > 0) console.log(`[worker] sign-ins that reached their end date: ${lapsed}`);
-    // AI assistants allowed whose app never collected its sign-in: first, so their app can then go as unallowed.
-    const unfinished = await forgetUnfinishedSignIns(db);
-    if (unfinished > 0) console.log(`[worker] assistants whose app never finished signing in, removed: ${unfinished}`);
-    // Apps that registered themselves for an AI assistant sign-in and that nobody allowed within a day.
-    const strays = await forgetUnallowedClients(db);
-    if (strays > 0) console.log(`[worker] assistant apps nobody allowed, removed: ${strays}`);
-    const spent = await forgetSpentTokens(db);
-    if (spent > 0) console.log(`[worker] spent assistant tokens removed: ${spent}`);
-    // Records of what assistants did, past what the daily limit and an activity list read, and ended Undo links.
-    // Once an hour: the records have no index by time alone, and nothing waits on either.
-    if (Date.now() - lastPruned >= 3_600_000) {
-      lastPruned = Date.now();
-      const old = await forgetOldAssistantActions(db);
-      const ended = await forgetEndedUndoLinks(db);
-      if (old > 0 || ended > 0) console.log(`[worker] old assistant records removed: ${old}, ended undo links: ${ended}`);
-    }
-    // A failed payment's 7 days ended since the last sweep: the account's X posts past the plan now wait, ahead of their time.
-    if (billingDeps) {
-      // And accounts with a post held for the plan ahead of its time, a batch a sweep: a place freed with no settle
-      // right after it (a post that failed, a settle that kept yielding) sends the next held post back to waiting.
-      // One account's failure never stops the others: a post being changed meanwhile waits for the next sweep, anything else is reported.
-      await settlePlans?.();
-      // Events whose job never finished (its retries spent while the provider was down): queued again, and reported.
-      try {
-        const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
-        if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
-      } catch (error) {
-        reportError(error, { where: 'worker', route: 'billing' });
-      }
-      // Stored plans read from the provider again, so a webhook that never arrived cannot leave a plan wrong for good.
-      try {
-        const plans = await reconcilePlans(billingDeps, plansSeen);
-        if (plans.applied > 0 || plans.failed > 0 || plans.unsettled > 0) console.error(`[worker] plans read from the payment provider again: ${plans.read}, behind and brought up to date: ${plans.applied}, not read: ${plans.failed}, posts still to settle: ${plans.unsettled}`);
-      } catch (error) {
-        reportError(error, { where: 'worker', route: 'billing' });
-      }
-    }
-    // Files: uploads never finished, images nothing has used for 30 days, then the stored files of what was deleted.
-    if (storage) {
-      try {
-        const files = await sweepMedia({ db, storage });
-        const removed = await removeDeletedFiles({ db, storage });
-        if (files.unfinished > 0 || files.unused > 0 || removed > 0) console.log(`[worker] unfinished uploads removed: ${files.unfinished}, unused images deleted: ${files.unused}, stored files removed: ${removed}`);
-      } catch (error) {
-        reportError(error, { where: 'worker', route: 'media' });
-      }
-      // The second copy (STORAGE_BACKUP_BUCKET set): once a night, files not yet copied; and copies whose 7 days ended.
-      try {
-        const copy = await backUpFiles({ db, storage });
-        const ended = await removeOldBackups({ db, storage });
-        if (copy.copied > 0 || copy.missing > 0 || ended > 0) console.log(`[worker] files copied to the backup bucket: ${copy.copied}, not in the main bucket: ${copy.missing}, still to copy: ${copy.finished ? 'none' : 'some'}, old copies removed: ${ended}`);
-      } catch (error) {
-        reportError(error, { where: 'worker', route: 'media' });
-      }
-    }
-    const reminded = (await remind?.()) ?? 0;
-    if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
+    // A sweep that ran out of time goes on, next time, from the first step it did not start: the same last steps
+    // are never the ones left out every time.
+    const order = [...steps.slice(resumeAt), ...steps.slice(0, resumeAt)];
+    const outcome = await runSweepSteps(
+      db,
+      order,
+      (step, error) => {
+        if (!endedByStop(error)) reportError(error, { where: 'worker', route: step.route ?? `sweep: ${step.name}` });
+      },
+      { until: began + SWEEP_STEPS_SECONDS * 1000, now: Date.now },
+    );
+    resumeAt = outcome.notStarted.length > 0 ? steps.findIndex((step) => step.name === outcome.notStarted[0]) : 0;
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   };
+  // Written once, at the first start: a step that fails from the very first sweep then ages like any other (status.ts).
+  await startRun(db, SWEEP_STEPS_JOB, SWEEP_SECONDS);
   await queue.startSweeper(() => reportedJob('sweep', sweepOnce, endedByStop));
   // The status check reads this heartbeat to tell that the worker is alive.
   const stopHeartbeat = startHeartbeat(db);

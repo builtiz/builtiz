@@ -5,6 +5,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
+import { verifierBinding } from './connect-start-keys.js';
 import { offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
@@ -22,7 +23,6 @@ const DEFAULT_RETURN = '/social-accounts';
 
 const hash = (state: string) => createHash('sha256').update(state).digest('hex');
 /** The PKCE verifier is kept encrypted, bound to its start's state hash. */
-const verifierBinding = (stateHash: string) => `connect_starts:${stateHash}:code_verifier`;
 /** The S256 challenge of a PKCE verifier. */
 const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 

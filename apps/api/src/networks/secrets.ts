@@ -13,6 +13,10 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, ti
 export interface TokenKeys {
   encrypt(plain: string, boundTo: string): string;
   decrypt(stored: string, boundTo: string): string;
+  /** Whether the key a stored value names is among these keys. Says nothing of whether the value then reads. */
+  holds(stored: string): boolean;
+  /** The ids of these keys, newest first. Never a key. */
+  ids(): string[];
   /**
    * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
    * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
@@ -26,6 +30,18 @@ export interface TokenKeys {
 function markWith(key: Buffer, purpose: string, value: string): Buffer {
   const own = Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), `builtiz mark: ${purpose}`, 32));
   return createHmac('sha256', own).update(value).digest();
+}
+
+/**
+ * A stored value the keys in `TOKEN_KEYS` cannot read: its key is not among them, a key of the same id holds other
+ * bytes, or the value was changed. It says nothing about the network: a sign-in that cannot be read has not ended.
+ * Whoever catches it changes no row and reports it, since a wrong `TOKEN_KEYS` reads this way for every row at once.
+ */
+export class KeysCannotRead extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'KeysCannotRead';
+  }
 }
 
 const KEY_ID = /^[a-z0-9_-]{1,32}$/i;
@@ -61,17 +77,28 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       if (given.length !== 32 || given.toString('base64url') !== mark) return false;
       return [...keys.values()].some((key) => timingSafeEqual(markWith(key, purpose, value), given));
     },
+    ids() {
+      return [...keys.keys()];
+    },
+    holds(stored) {
+      return keys.has(stored.split('.')[0] ?? '');
+    },
     decrypt(stored, boundTo) {
       const [id, iv, text, tag, ...rest] = stored.split('.');
       const key = keys.get(id ?? '');
-      if (!key || !iv || !text || !tag || rest.length > 0) throw new Error('A stored sign-in could not be read: its key is not in TOKEN_KEYS.');
+      if (!key || !iv || !text || !tag || rest.length > 0) throw new KeysCannotRead('A stored value could not be read: its key is not in TOKEN_KEYS.');
       const check = Buffer.from(tag, 'base64url');
       // A shortened check value is easier to forge: only the full 16 bytes are taken.
-      if (check.length !== 16) throw new Error('A stored sign-in could not be read: it was changed.');
-      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
-      decipher.setAAD(Buffer.from(boundTo));
-      decipher.setAuthTag(check);
-      return Buffer.concat([decipher.update(Buffer.from(text, 'base64url')), decipher.final()]).toString('utf8');
+      if (check.length !== 16) throw new KeysCannotRead('A stored value could not be read: it was changed.');
+      try {
+        const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
+        decipher.setAAD(Buffer.from(boundTo));
+        decipher.setAuthTag(check);
+        return Buffer.concat([decipher.update(Buffer.from(text, 'base64url')), decipher.final()]).toString('utf8');
+      } catch {
+        // Node's own error names nothing useful and must not carry the value: one sentence for both causes.
+        throw new KeysCannotRead('A stored value could not be read: the key of that id in TOKEN_KEYS is another key, or the value was changed.');
+      }
     },
   };
 }

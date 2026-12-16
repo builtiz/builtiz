@@ -223,8 +223,9 @@ services:
     plan: 1c-2g
     dockerfilePath: ./Dockerfile
     dockerCommand: node apps/api/dist/video-worker.js
-    # A stop ends the video in progress; the next run converts it again from the start.
-    maxShutdownDelaySeconds: 30
+    # A stopping video worker lets the video in progress finish for up to 80 seconds (the queue's wait), then ends it;
+    # the next run converts it again from the start. Longer than that wait, as the worker's, so the stop is its own.
+    maxShutdownDelaySeconds: 90
     envVars:
       - key: DATABASE_URL # Supabase's direct connection (the db host, port 5432), as the worker's
         sync: false
