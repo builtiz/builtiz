@@ -259,7 +259,7 @@ export function Approvals() {
   return (
     <>
       <Section className="w-full max-w-column" aria-label="Drafts from your AI assistants">
-        <div ref={heading} tabIndex={-1} className="outline-none">
+        <div ref={heading} tabIndex={-1} className="focus:outline-hidden">
           <SectionHeader title="Drafts from your AI assistants">
             {drafts && drafts.length > 0 ? <span className="text-body text-ink-secondary">{total === 1 ? '1 waits' : `${total} wait`}</span> : null}
           </SectionHeader>
@@ -518,7 +518,7 @@ function ApprovalRow({
       </div>
       {/* What its networks still need comes first: until that changes, no press sends it, whatever its time. */}
       {needs.length > 0 ? (
-        <div id={whyId(draft.id)} tabIndex={-1} className="flex flex-col gap-0.5 text-body text-not-posted-foreground outline-none focus-visible:underline" data-row-needs>
+        <div id={whyId(draft.id)} tabIndex={-1} className="flex flex-col gap-0.5 text-body text-not-posted-foreground" data-row-needs>
           <ul className="flex flex-col gap-0.5">
             {needs.map((need) => (
               <li key={need}>{need}</li>
@@ -527,7 +527,7 @@ function ApprovalRow({
           <p>{needsNext(needs)}</p>
         </div>
       ) : problem ? (
-        <p id={whyId(draft.id)} tabIndex={-1} className="text-body text-not-posted-foreground outline-none focus-visible:underline">
+        <p id={whyId(draft.id)} tabIndex={-1} className="text-body text-not-posted-foreground">
           {problem}
         </p>
       ) : null}

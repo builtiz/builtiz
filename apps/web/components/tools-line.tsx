@@ -1,7 +1,7 @@
 'use client';
 
 import { Bold, ImagePlus, Italic, Smile } from 'lucide-react';
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { keptSkinTone, skinToneKey, type SkinTone } from '../lib/emoji';
@@ -12,7 +12,12 @@ const EmojiPanel = lazy(() => import('./emoji-picker'));
  * The one quiet line of tools under the words and their images (docs/design-system.md, "Tools line"): "Add image"
  * and "Emoji". Later tools add a button here, never a layout. "Emoji" is not shown where the pointer is a finger: a
  * phone's keyboard has its own. The picker's code loads on the first press.
+ *
+ * A toolbar is one keyboard stop: Tab reaches the tool used last, the arrow keys, Home and End move between them.
  */
+type Tool = 'add' | 'emoji' | 'bold' | 'italic';
+const TOOL_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End']);
+
 export function ToolsLine({
   phone,
   owner,
@@ -45,6 +50,25 @@ export function ToolsLine({
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const [open, setOpen] = useState(false);
   const [tone, setTone] = useState<SkinTone>('none');
+  const bar = useRef<HTMLDivElement>(null);
+  const [current, setCurrent] = useState<Tool>('add');
+  /** The tools a person can reach now: shown, in their order (Emoji is not shown where the pointer is a finger). */
+  const shown = () => [...(bar.current?.querySelectorAll<HTMLElement>('[data-tool]') ?? [])].filter((tool) => tool.getClientRects().length > 0);
+  // The stop is always a tool that is there: after Bold and Italic leave, or where Emoji is not shown.
+  useEffect(() => {
+    const tools = shown();
+    if (tools.length > 0 && !tools.some((tool) => tool.dataset.tool === current)) setCurrent(tools[0]!.dataset.tool as Tool);
+  });
+  const stop = (tool: Tool) => ({ 'data-tool': tool, tabIndex: current === tool ? 0 : -1, onFocus: () => setCurrent(tool) });
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!TOOL_KEYS.has(event.key)) return;
+    const tools = shown();
+    const at = tools.findIndex((tool) => tool === document.activeElement);
+    if (at < 0) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tools.length - 1 : (at + (event.key === 'ArrowRight' ? 1 : -1) + tools.length) % tools.length;
+    tools[next]!.focus();
+  };
   const remember = useCallback(
     (next: SkinTone) => {
       setTone(next);
@@ -57,9 +81,9 @@ export function ToolsLine({
     [owner],
   );
   return (
-    <div role="toolbar" aria-label="Add to the words" className="mt-3 -ml-2 flex items-center gap-1 text-ink-secondary">
+    <div ref={bar} role="toolbar" aria-label="Add to the words" onKeyDown={onKeyDown} className="mt-3 -ml-2 flex items-center gap-1 text-ink-secondary">
       {canAdd ? (
-        <Button variant="ghost" size="sm" aria-disabled={full !== null} title={full ?? undefined} className="text-body text-ink-secondary pointer-coarse:h-11 aria-disabled:opacity-50" onClick={() => (full === null ? onAdd() : undefined)}>
+        <Button {...stop('add')} variant="ghost" size="sm" aria-disabled={full !== null} title={full ?? undefined} className="text-body text-ink-secondary pointer-coarse:h-11 aria-disabled:opacity-50" onClick={() => (full === null ? onAdd() : undefined)}>
           <ImagePlus aria-hidden="true" />
           <span className={phone ? 'sr-only' : ''}>{videos ? 'Add image or video' : 'Add image'}</span>
         </Button>
@@ -78,7 +102,7 @@ export function ToolsLine({
         }}
       >
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="sm" className="text-body text-ink-secondary pointer-coarse:hidden" aria-label="Emoji" title="Emoji">
+          <Button {...stop('emoji')} variant="ghost" size="sm" className="text-body text-ink-secondary pointer-coarse:hidden" aria-label="Emoji" title="Emoji">
             <Smile aria-hidden="true" />
           </Button>
         </PopoverTrigger>
@@ -109,6 +133,7 @@ export function ToolsLine({
             variant="ghost"
             size="sm"
             className="text-body text-ink-secondary pointer-coarse:h-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            {...stop('bold')}
             aria-label="Bold"
             aria-pressed={marks.bold}
             aria-keyshortcuts="Control+B Meta+B"
@@ -122,6 +147,7 @@ export function ToolsLine({
             variant="ghost"
             size="sm"
             className="text-body text-ink-secondary pointer-coarse:h-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            {...stop('italic')}
             aria-label="Italic"
             aria-pressed={marks.italic}
             aria-keyshortcuts="Control+I Meta+I"

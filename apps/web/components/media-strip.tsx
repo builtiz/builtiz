@@ -5,6 +5,7 @@ import type { AttachedMedia, SocialNetwork } from '@builtiz/contracts';
 import { Check, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Notice } from './notice';
 import { movedSaid, notOn, pickedUpSaid, putBackSaid, smallPicture, tickName, tileName } from '../lib/draft-images';
 import { tileSaid, type Upload } from '../lib/image-uploads';
 import { createPointerDrag } from '../lib/pointer-drag';
@@ -122,7 +123,7 @@ export function MediaStrip({
           else return;
           event.preventDefault();
         }}
-        className={`flex flex-none items-center justify-center rounded-[10px] border border-dashed border-input-edge text-ink-secondary outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${tile}`}
+        className={`flex flex-none items-center justify-center rounded-lg border border-dashed border-input-edge text-ink-secondary hover:bg-muted hover:text-foreground active:bg-accent ${tile}`}
       >
         <Plus aria-hidden="true" className="size-5" />
       </button>
@@ -142,7 +143,8 @@ export function MediaStrip({
         role="group"
         aria-label={ticks ? `${videos ? 'Images and videos' : 'Images'} on ${RULES[network].name}` : videos ? 'Images and videos' : 'Images'}
         aria-describedby={hintId}
-        className={phone ? 'flex gap-2 overflow-x-auto pb-1' : 'flex flex-wrap gap-2'}
+        // Room inside the scroller for the focus outline, which sits 4 px outside a tile.
+        className={phone ? '-m-1 flex gap-2 overflow-x-auto p-1 pb-2' : 'flex flex-wrap gap-2'}
         onBlur={(event) => {
           // The keyboard left the strip with a tile picked up: it stays where it was put.
           if (picked && !event.currentTarget.contains(event.relatedTarget as Node | null) && !keep.current) drop();
@@ -175,7 +177,7 @@ export function MediaStrip({
             <div
               key={image.id}
               data-tile={image.id}
-              className={`group/tile relative flex-none rounded-[10px] bg-muted ${tile} ${lifted ? 'z-10 shadow-card ring-2 ring-ring' : over ? 'ring-2 ring-foreground' : 'ring-1 ring-input-edge'}`}
+              className={`group/tile relative flex-none rounded-lg bg-muted ${tile} ${lifted ? 'z-10 shadow-card ring-2 ring-ring' : over ? 'ring-2 ring-foreground' : 'ring-1 ring-input-edge hover:ring-ink-secondary has-[[data-tile-button]:active]:ring-foreground'}`}
             >
               {ticks ? (
                 <button
@@ -190,9 +192,9 @@ export function MediaStrip({
                     onTick(image.id, !goes);
                   }}
                   aria-describedby={!goes && full ? fullId : undefined}
-                  className="absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="absolute inset-0 overflow-hidden rounded-lg aria-disabled:cursor-not-allowed"
                 >
-                  <Thumb media={image} className={goes ? '' : 'opacity-35'} />
+                  <Thumb media={image} className={goes ? '' : 'opacity-35'} lengthAt="right" />
                   <span
                     aria-hidden="true"
                     className={`absolute top-1 left-1 flex size-5 items-center justify-center rounded-md border ${goes ? 'border-foreground bg-foreground text-card' : 'border-input-edge bg-card'}`}
@@ -258,7 +260,7 @@ export function MediaStrip({
                       // Space is the pick-up, never a press that opens the image.
                       if (event.key === ' ' && moves) event.preventDefault();
                     }}
-                    className={`absolute inset-0 overflow-hidden rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${moves ? 'cursor-grab' : ''}`}
+                    className={`absolute inset-0 overflow-hidden rounded-lg ${moves ? 'cursor-grab' : ''}`}
                   >
                     <Thumb media={image} />
                   </button>
@@ -281,25 +283,22 @@ export function MediaStrip({
                         onRemove(image.id);
                         requestAnimationFrame(() => focusTile(next));
                       }}
-                      className="absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11"
+                      className="group/x absolute top-0 right-0 flex size-8 items-start justify-end p-1 pointer-coarse:size-11"
                     >
-                      <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card hover:bg-foreground">
+                      <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card group-hover/x:bg-foreground group-active/x:bg-foreground">
                         <X aria-hidden="true" className="size-3" />
                       </span>
                     </button>
                   ) : null}
                   {editable || described ? (
-                    // Across the foot of the tile: said by the tile's own name to screen readers, a press target for the eyes.
-                    // It opens the image, as the tile does; on a touch screen a tap there is the tile's own, a target of 96 px.
-                    <button
-                      type="button"
-                      tabIndex={-1}
+                    // Across the foot of the tile: said by the tile's own name to screen readers, a mark for the eyes. A
+                    // press passes through to the tile under it, which opens the image (never a button hidden from screen readers).
+                    <span
                       aria-hidden="true"
-                      onClick={() => onOpen(image.id)}
-                      className={`absolute inset-x-0 bottom-0 truncate rounded-b-[10px] px-1 text-center text-xs leading-5 outline-none pointer-coarse:pointer-events-none pointer-coarse:leading-6 ${described ? 'bg-foreground/80 text-card' : 'border-t border-dashed border-input-edge bg-card/90 text-ink-secondary'}`}
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 truncate rounded-b-lg px-1 text-center text-xs leading-5 pointer-coarse:leading-6 ${described ? 'bg-foreground/80 text-card' : 'border-t border-dashed border-input-edge bg-card/90 text-ink-secondary'}`}
                     >
                       {phone ? (described ? 'Described' : '+ Describe') : described ? 'Description' : '+ Description'}
-                    </button>
+                    </span>
                   ) : null}
                 </>
               )}
@@ -308,7 +307,7 @@ export function MediaStrip({
         })}
         {shown.map((upload, at) => (
           // A group, not an image: a screen reader enters it and reaches Stop adding inside.
-          <div key={upload.key} role="group" aria-label={tileSaid(upload)} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
+          <div key={upload.key} role="group" aria-label={tileSaid(upload)} className={`relative flex-none overflow-hidden rounded-lg bg-muted ring-1 ring-input-edge ${tile}`}>
             {upload.preview ? (
               upload.video ? (
                 <video src={upload.preview} muted playsInline preload="metadata" aria-hidden="true" className="size-full object-contain opacity-40" />
@@ -318,13 +317,14 @@ export function MediaStrip({
             ) : null}
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-1 text-center text-xs text-ink-secondary">
               {upload.state === 'checking' ? (
-                <>
-                  <span aria-hidden="true" className="size-2 rounded-full bg-foreground motion-safe:animate-pulse" />
+                // On a white strip, so the words read over any picture, a black one included.
+                <span className="flex items-center gap-1 rounded-md bg-card/90 px-1 leading-5 text-foreground">
+                  <span aria-hidden="true" className="size-2 flex-none rounded-full bg-foreground motion-safe:animate-pulse" />
                   <span>Getting it ready…</span>
-                </>
+                </span>
               ) : upload.state === 'waiting' ? (
                 // Its turn has not come (three files are sent at a time), or the connection is gone.
-                <span>Waiting…</span>
+                <span className="rounded-md bg-card/90 px-1 leading-5 text-foreground">Waiting…</span>
               ) : (
                 <Ring part={upload.progress} />
               )}
@@ -345,8 +345,8 @@ export function MediaStrip({
                   else focusTile(fallback);
                 });
               }}
-              className="group/stop absolute top-0 right-0 flex size-8 items-start justify-end p-1 outline-none pointer-coarse:size-11">
-              <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card group-focus-visible/stop:ring-2 group-focus-visible/stop:ring-ring hover:bg-foreground">
+              className="group/stop absolute top-0 right-0 flex size-8 items-start justify-end p-1 -outline-offset-2 pointer-coarse:size-11">
+              <span className="flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card group-hover/stop:bg-foreground group-active/stop:bg-foreground">
                 <X aria-hidden="true" className="size-3" />
               </span>
             </button>
@@ -365,19 +365,26 @@ export function MediaStrip({
       ) : null}
       {/* A file that was not added: the whole sentence, with what to do. The draft saves without it. */}
       {refused.map((upload) => (
-        <div key={upload.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-not-posted bg-not-posted/50 px-3 py-2 text-xs">
-          <p className="min-w-0 flex-1 basis-56 text-not-posted-foreground [overflow-wrap:anywhere]">{upload.problem}</p>
-          <span className="flex flex-none gap-2">
-            {upload.canRetry ? (
-              <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={() => onRetry(upload.key)}>
-                Try again
+        // Said when it was refused (the strip's status line), so it is not read out again here.
+        <Notice
+          key={upload.key}
+          tone="not-posted"
+          role={null}
+          actions={
+            <>
+              {upload.canRetry ? (
+                <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={() => onRetry(upload.key)}>
+                  Try again
+                </Button>
+              ) : null}
+              <Button variant="outline" size="sm" className="pointer-coarse:h-11" aria-label={`Remove ${upload.name}`} onClick={() => onDismiss(upload.key)}>
+                Remove
               </Button>
-            ) : null}
-            <Button variant="outline" size="sm" className="pointer-coarse:h-11" aria-label={`Remove ${upload.name}`} onClick={() => onDismiss(upload.key)}>
-              Remove
-            </Button>
-          </span>
-        </div>
+            </>
+          }
+        >
+          <span className="[overflow-wrap:anywhere]">{upload.problem}</span>
+        </Notice>
       ))}
     </div>
   );
@@ -395,7 +402,7 @@ function Ring({ part }: { part: number }) {
 }
 
 /** A tile's picture: the image, or a video's first frame with its length in the corner. */
-function Thumb({ media, className = '' }: { media: AttachedMedia; className?: string }) {
+function Thumb({ media, className = '', lengthAt = 'left' }: { media: AttachedMedia; className?: string; lengthAt?: 'left' | 'right' }) {
   // The small copy (lib/draft-images.ts `smallPicture`): a tile never reads the stored file.
   const picture = smallPicture(media);
   if (media.kind !== 'video') return <img src={picture ?? media.url} alt="" decoding="async" draggable={false} className={`size-full object-contain ${className}`} />;
@@ -407,7 +414,8 @@ function Thumb({ media, className = '' }: { media: AttachedMedia; className?: st
         <video src={media.url} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className={`pointer-events-none size-full object-contain ${className}`} />
       )}
       {typeof media.durationMs === 'number' ? (
-        <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums group-focus-within/tile:hidden">
+        // A tick box holds the top left in a network's tab: the length moves to the top right there (no × in that tab).
+        <span aria-hidden="true" className={`pointer-events-none absolute top-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums ${lengthAt === 'right' ? 'right-1' : 'left-1 group-focus-within/tile:hidden'}`}>
           {lengthOf(media.durationMs)}
         </span>
       ) : null}

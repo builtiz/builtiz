@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountChoices } from '@builtiz/contracts';
-import { brandedLines, checkDeclaration, checkLine, consentParts, detailsMissing, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
+import { brandedLines, checkDeclaration, checkLine, consentParts, detailsMissing, fieldToFix, joinChoices, sameTikTok, tiktokWhoLabel, withoutTikTok, withChoices } from './tiktok-tab';
 
 const account = (over: Partial<AccountChoices> = {}): AccountChoices => ({ nickname: 'Maya', visibilities: ['SELF_ONLY'], commentsOff: false, duetOff: false, stitchOff: false, maxVideoSeconds: 600, mustBePrivate: false, ...over });
 
@@ -10,6 +10,19 @@ describe("TikTok's tab", () => {
     expect(tiktokWhoLabel('MUTUAL_FOLLOW_FRIENDS')).toBe('Friends');
     expect(tiktokWhoLabel('FOLLOWER_OF_CREATOR')).toBe('Followers');
     expect(tiktokWhoLabel('SELF_ONLY')).toBe('Only you');
+  });
+
+  it('sends the keyboard to the field still wrong once the tab has read the account, never to a line about to go', () => {
+    // Review of #219: choices made for account A, the draft now on B. The tab rewrites `seenFor` for B as it draws, so
+    // "other account" vanishes; focusing its line dropped the keyboard on the page.
+    const joined = joinChoices([account({ visibilities: ['SELF_ONLY', 'PUBLIC_TO_EVERYONE'] })])!;
+    expect(fieldToFix({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] }, joined, ['b'], false)).toBeNull();
+    expect(fieldToFix({ nicknameSeen: 'Maya', seenFor: ['a'] }, joined, ['b'], false)).toBe('visibility');
+    // A visibility the new account does not offer is taken away, so it is the field to choose again.
+    expect(fieldToFix({ visibility: 'FOLLOWER_OF_CREATOR', seenFor: ['a'] }, joined, ['b'], false)).toBe('visibility');
+    expect(fieldToFix({ visibility: 'PUBLIC_TO_EVERYONE', disclose: true, seenFor: ['b'] }, joined, ['b'], false)).toBe('disclose');
+    // While a post of it is live, the choices are not rewritten and the accounts are not compared.
+    expect(fieldToFix({ seenFor: ['a'] }, joined, ['b'], true)).toBe('visibility');
   });
 
   it('joins two accounts: only what both offer, an interaction off on either is off, both names', () => {

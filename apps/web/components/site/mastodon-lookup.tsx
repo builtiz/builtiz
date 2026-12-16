@@ -180,7 +180,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
           placeholder={WORDS.checkPlaceholder}
           aria-describedby={checked ? 'mastodon-post-hint mastodon-post-count' : 'mastodon-post-hint'}
           onInput={(event) => setPost(event.currentTarget.value)}
-          className={`mt-3 block max-h-72 min-h-28 w-full resize-y rounded-xl border bg-card px-4 py-2 text-title leading-7 outline-none [field-sizing:content] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring ${checked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
+          className={`mt-3 block max-h-72 min-h-28 w-full resize-y rounded-xl border bg-card px-4 py-2 text-title leading-7 [field-sizing:content] placeholder:text-muted-foreground ${checked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
         />
         {checked ? (
           <p id="mastodon-post-count" className={`mt-2 text-body font-medium ${checked.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
