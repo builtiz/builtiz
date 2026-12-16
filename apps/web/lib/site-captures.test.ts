@@ -34,7 +34,6 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/network-return.tsx': 'handles the return from a network\'s page; draws nothing',
   'apps/web/components/month-picker-lazy.tsx': 'a month picker, opened by a press',
   'apps/web/components/composer.tsx': 'the composer, in a panel opened by a press',
-  'apps/web/components/media-strip.tsx': 'the composer\'s strip of files; Approvals draws its tile picture only on a row with files, and the sample draft has none',
   // Data: what a screen fetches and keeps. What the pictures show comes from the seed and the API files listed.
   'apps/web/lib/calendar-store.ts': 'keeps the fetched week',
   'apps/web/lib/drafts-api.ts': 'fetches drafts',

@@ -28,6 +28,7 @@ const PLAIN = 'Plain launch note';
 const NO_PICTURE = 'Instagram without a picture';
 const FOR_YOUTUBE = 'Video for YouTube';
 const NO_CHANNEL = 'Choices and no channel';
+const ARRIVES = 'Written meanwhile';
 const TO_DELETE = 'One to delete';
 const ALONE = 'One to approve alone';
 const ids = new Map<string, string>();
@@ -125,6 +126,12 @@ test.describe('Approvals', () => {
     // The row the keyboard was in is gone: it is on the list's heading, never lost on the page.
     await expect(page.locator('section[aria-label="Drafts from your AI assistants"] [tabindex="-1"]').first()).toBeFocused();
 
+    // While that Undo shows, a press on a row that cannot go keeps the Undo and takes the keyboard to the row's reason.
+    await row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` }).click();
+    await expect(row(page, NO_PICTURE).locator('[data-row-needs]')).toBeFocused();
+    await expect(message(page).getByRole('button', { name: 'Undo' })).toBeVisible();
+    expect(postsOf(NO_PICTURE)).toBe(0);
+
     await message(page).getByRole('button', { name: 'Undo' }).click();
     await expect(message(page)).toContainText('Moved 1 post back. It waits here again.');
     await expect(row(page, ALONE)).toHaveCount(1);
@@ -193,5 +200,29 @@ test.describe('Approvals', () => {
       expect(box && box.x >= 0 && box.x + box.width <= 375).toBe(true);
     }
     await page.screenshot({ path: info.outputPath('approvals-narrow.png'), fullPage: true });
+  });
+
+  test('a draft written while the list is open is announced, and joins only when the person asks for it', async ({ page }) => {
+    await page.goto('/approvals');
+    const before = await rows(page).count();
+    expect(before).toBeGreaterThan(0);
+    const button = await page.locator('[data-approve-bar] button').first().textContent();
+    const account = sql('select id from accounts order by created_at limit 1');
+    const id = sql(`insert into drafts (account_id, title, assistant_id, proposed_publish_at) values ('${account}', '${ARRIVES}', '${ASSISTANT}', now() + interval '1 day') returning id`).split('\n')[0]!;
+    ids.set(ARRIVES, id);
+    sql(`insert into draft_texts (draft_id, text) values ('${id}', 'Written while the list was open.')`);
+    sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${id}', '${SKY}')`);
+    // The person comes back to the window: the menu reads its count again.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(menuCount(page)).toHaveText(String(before + 1));
+    await expect(page.locator('[data-list-behind]')).toContainText('The drafts that wait have changed since this list was read.');
+    // Nothing joined the list by itself: Approve all still names what the person has read.
+    await expect(rows(page)).toHaveCount(before);
+    await expect(row(page, ARRIVES)).toHaveCount(0);
+    await expect(page.locator('[data-approve-bar] button').first()).toHaveText(button ?? '');
+    await page.getByRole('button', { name: 'Show the newest list' }).click();
+    await expect(row(page, ARRIVES)).toHaveCount(1);
+    await expect(rows(page)).toHaveCount(before + 1);
+    await expect(page.locator('[data-list-behind]')).toHaveCount(0);
   });
 });

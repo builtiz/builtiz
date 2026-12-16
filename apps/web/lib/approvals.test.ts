@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -213,5 +213,42 @@ describe('the words of one row', () => {
     expect(fileName({ description: '' }, 2)).toBe('Image 2, no description');
     expect(oneNotReady(NO_TIME)).toBe('Choose a time for this post. Nothing was scheduled.');
     expect(oneNotReady(null)).toBe('This draft needs a change first. Its reason is under it. Nothing was scheduled.');
+  });
+});
+
+describe('what one press sends', () => {
+  const row = (id: string): ApprovalDraft => ({ id, title: id, excerpt: '', text: id, versions: {}, revision: 1, proposedAt: null, socialAccountIds: ['s1'], writtenBy: 'Claude', images: [] }) as unknown as ApprovalDraft;
+  const now = Date.UTC(2026, 11, 15, 12);
+  const later = now + 3_600_000;
+  const drafts = [row('ready'), row('skipped'), row('needs'), row('needs-skipped'), row('refused')];
+  const times = new Map(drafts.map((draft) => [draft.id, later] as const));
+  const skipped = new Set(['skipped', 'needs-skipped']);
+  const problems = new Map([['refused', 'Builtiz refused it.']]);
+  const needs = new Map<string, string[]>([['ready', []], ['needs', ['Instagram needs a video or images.']], ['needs-skipped', ['YouTube needs a video.']]]);
+
+  it('counts as out every row refused at the last press or that a network still needs something for', () => {
+    expect([...rowsOut(problems, needs)].sort()).toEqual(['needs', 'needs-skipped', 'refused']);
+  });
+
+  it('Approve all sends the rows that can go, and names the rows a network still needs something for, never a skipped one', () => {
+    const plan = pressPlan(drafts, times, skipped, now, problems, needs);
+    expect(plan.ready.map((item) => item.id)).toEqual(['ready']);
+    expect(plan.left.map((draft) => draft.id)).toEqual(['needs']);
+  });
+
+  it("a row's own Approve sends a skipped row, and never one that is refused or still needs something", () => {
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[1]).ready.map((item) => item.id)).toEqual(['skipped']);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[2]).ready).toEqual([]);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[3]).ready).toEqual([]);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[4]).ready).toEqual([]);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[1]).left).toEqual([]);
+  });
+
+  it('says the list is behind only when both counts are known and differ', () => {
+    expect(listBehind(4, 3)).toBe(true);
+    expect(listBehind(2, 3)).toBe(true);
+    expect(listBehind(3, 3)).toBe(false);
+    expect(listBehind(null, 3)).toBe(false);
+    expect(listBehind(4, null)).toBe(false);
   });
 });

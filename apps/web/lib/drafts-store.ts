@@ -49,13 +49,18 @@ export function excerptOf(text: string): string {
   return characters.length > EXCERPT_CHARACTERS ? `${characters.slice(0, EXCERPT_CHARACTERS).join('').trimEnd()}…` : characters.join('');
 }
 
+/** Counts the reads of the Approvals count, and what the Approvals screen said: an answer older than either is ignored. */
+let countAsked = 0;
+
 /** Reads the list again. `quiet` keeps what is on screen until the answer is here. */
 export function loadDrafts(quiet = false): void {
   const mine = ++asked;
+  // A count read alone, or said by the Approvals screen, after this list was asked for is newer than the list's own count.
+  const counted = countAsked;
   if (!quiet) set({ status: 'loading' });
   listDrafts(state.search).then(
     ({ drafts, total, next, approvals }) => {
-      if (mine === asked) set({ status: 'ready', drafts, total, next, approvals: approvals ?? null, loadingMore: false });
+      if (mine === asked) set({ status: 'ready', drafts, total, next, approvals: counted === countAsked ? (approvals ?? null) : state.approvals, loadingMore: false });
     },
     (problem: unknown) => {
       if (mine !== asked) return;
@@ -84,9 +89,6 @@ export function loadMoreDrafts(): void {
     },
   );
 }
-
-/** Counts the reads of the Approvals count, and what the Approvals screen said: an answer older than either is ignored. */
-let countAsked = 0;
 
 /** The Approvals screen knows the count now (it read its list, approved, deleted or undid): the menu follows with no request. */
 export function approvalsCounted(approvals: number): void {

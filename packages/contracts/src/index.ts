@@ -822,8 +822,7 @@ export function isPostPage(value: unknown): value is PostPage {
     Array.isArray(value.posts) &&
     value.posts.every(isPostSummary) &&
     typeof value.total === 'number' &&
-    (value.next === null || isText(value.next)) &&
-    (value.approvals === undefined || typeof value.approvals === 'number')
+    (value.next === null || isText(value.next))
   );
 }
 

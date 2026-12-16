@@ -392,7 +392,7 @@ function Ring({ part }: { part: number }) {
 }
 
 /** A tile's picture: the image, or a video's first frame with its length in the corner. */
-export function Thumb({ media, className = '' }: { media: AttachedMedia; className?: string }) {
+function Thumb({ media, className = '' }: { media: AttachedMedia; className?: string }) {
   if (media.kind !== 'video') return <img src={media.url} alt="" draggable={false} className={`size-full object-contain ${className}`} />;
   return (
     <>

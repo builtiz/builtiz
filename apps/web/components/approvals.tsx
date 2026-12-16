@@ -6,7 +6,6 @@ import { Play } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '@/components/empty-state';
-import { Thumb } from '@/components/media-strip';
 import { NetworkIcon } from '@/components/network-mark';
 import { ScheduleSheet } from '@/components/schedule-sheet-lazy';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
@@ -21,8 +20,11 @@ import {
   filesLabel,
   leftOutWords,
   listApprovals,
+  listBehind,
   needsNext,
   oneNotReady,
+  pressPlan,
+  rowsOut,
   rowNeeds,
   shownChoices,
   moreWords,
@@ -97,13 +99,17 @@ export function Approvals() {
   /** What was kept for this tab is read once, when the account is known: Edit and Back keep Skip and chosen times. */
   const keptRead = useRef(false);
 
+  /** Counts the reads of the list: an answer older than a later read is dropped. */
+  const loads = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     const [list, social] = await Promise.all([
       listApprovals(),
       listSocialAccounts()
         .then((answer) => answer.accounts)
         .catch(() => null),
     ]);
+    if (mine !== loads.current) return;
     if (list.kind !== 'ok') {
       if (list.kind !== 'signed_out') setDrafts(null);
       return;
@@ -124,11 +130,10 @@ export function Approvals() {
     if (kept) setSkipped(new Set(kept.skipped));
   }, [account, count]);
   useEffect(() => void load(), [load]);
-  // The menu's count moved without this screen (the Undo of a delete, or drafts an assistant wrote meanwhile, read
-  // when the person came back): the list is read again.
-  useEffect(() => {
-    if (menuCount !== null && counted.current !== null && menuCount !== counted.current) void load();
-  }, [menuCount, load]);
+  // The menu's count moved without this screen (drafts an assistant wrote meanwhile, read when the person came back,
+  // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps the rows by
+  // itself: Approve all sends only rows, and revisions, the person has had in front of them.
+  const behind = drafts != null && listBehind(menuCount, total);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
   useEffect(() => {
@@ -145,8 +150,7 @@ export function Approvals() {
 
   /** What each row's networks still need before it can post (the composer's own check): such a row is left out. */
   const needs = useMemo(() => new Map((drafts ?? []).map((draft) => [draft.id, rowNeeds(draft, accounts)])), [drafts, accounts]);
-  /** The rows no press sends as they are: refused at the last press, or a network still needs something. */
-  const out = useMemo(() => new Set([...problems.keys(), ...[...needs].filter(([, list]) => list.length > 0).map(([id]) => id)]), [problems, needs]);
+  const out = useMemo(() => rowsOut(problems, needs), [problems, needs]);
   const items = useMemo(() => (drafts ? approveItems(drafts, times, skipped, now, out) : []), [drafts, times, skipped, now, out]);
 
   /** Approve all, or `only` one row (its own Approve, which also goes for a skipped row: the press names it). */
@@ -154,12 +158,15 @@ export function Approvals() {
     if (waiting || !drafts) return;
     const at = Date.now();
     setNow(at);
-    const ready = approveItems(only ? [only] : drafts, times, only ? new Set() : skipped, at, out);
-    // The rows a network still needs something for, which this press leaves out: named in its message.
-    const left = only ? [] : drafts.filter((draft) => !skipped.has(draft.id) && (needs.get(draft.id)?.length ?? 0) > 0);
+    // What this press sends, and the rows it leaves out for what a network still needs, named in its message.
+    const { ready, left } = pressPlan(drafts, times, skipped, at, problems, needs, only);
     if (ready.length === 0) {
-      // The message of the last Approve all, with its Undo, stays: a press with nothing ready must not take that Undo away.
-      if (undoShowing()) return;
+      // The message of the last press, with its Undo, stays: a press with nothing ready must not take that Undo away.
+      // A row's own press still answers: the keyboard and a screen reader go to the reason under that row.
+      if (undoShowing()) {
+        if (only) document.getElementById(whyId(only.id))?.focus();
+        return;
+      }
       if (only) say(oneNotReady(out.has(only.id) ? null : rowProblem(only, times.get(only.id) ?? null, at)), { tone: 'first' });
       else say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length, drafts.filter((draft) => out.has(draft.id) && !skipped.has(draft.id)).length), { tone: 'first' });
       return;
@@ -188,7 +195,7 @@ export function Approvals() {
     // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
     if (stay.length === 0) setAllApproved(true);
     if (stay.length === 0 || (only && done.has(only.id))) window.setTimeout(() => heading.current?.focus(), 0);
-    count(Math.max(0, total - done.size));
+    count(Math.max(0, (counted.current ?? total) - done.size));
     if (only && done.has(only.id)) setSkipped((before) => new Set([...before].filter((id) => id !== only.id)));
     setProblems((before) => {
       const next = new Map(before);
@@ -221,9 +228,14 @@ export function Approvals() {
     }
   };
 
-  /** Delete on a row: at once, with the Undo every deleted draft gets (lib/delete-draft.ts). The Undo's draft comes back through the menu's count. */
+  /** Delete on a row: at once, with the Undo every deleted draft gets (lib/delete-draft.ts). Its Undo reads the list again, so the row comes back. */
   const remove = async (draft: ApprovalDraft) => {
-    if (!(await deleteWithUndo(draft.id))) return;
+    if (waiting) return;
+    const back = () => {
+      count((counted.current ?? 0) + 1);
+      void load();
+    };
+    if (!(await deleteWithUndo(draft.id, back))) return;
     setDrafts((before) => before?.filter((one) => one.id !== draft.id) ?? before);
     count(Math.max(0, (counted.current ?? 1) - 1));
     setProblems((before) => {
@@ -289,6 +301,14 @@ export function Approvals() {
           </EmptyState>
         ) : (
           <>
+            {behind ? (
+              <p role="status" className="flex flex-wrap items-center gap-2 px-4 pt-3 text-body sm:px-[26px]" data-list-behind>
+                The drafts that wait have changed since this list was read.
+                <Button variant="outline" size="sm" onClick={() => void load()}>
+                  Show the newest list
+                </Button>
+              </p>
+            ) : null}
             <p className="px-4 pt-3 text-body text-ink-secondary sm:px-[26px]">{zoneSentence(zone)}</p>
             <ul className="flex flex-col divide-y px-4 sm:px-[26px]" aria-label="Drafts that wait for your approval">
               {drafts.map((draft) => (
@@ -369,6 +389,27 @@ export function Approvals() {
   );
 }
 
+/** The id of the line under a row that says why it cannot go: a press that changes nothing moves the keyboard there. */
+const whyId = (id: string) => `why-${id}`;
+
+/**
+ * A video's first frame. Nothing of the file is asked for until its row is near the screen: a list of 100 rows must
+ * not start reading every video on opening.
+ */
+function VideoFrame({ url }: { url: string }) {
+  const frame = useRef<HTMLVideoElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = frame.current;
+    if (!element || near) return;
+    if (typeof IntersectionObserver === 'undefined') return setNear(true);
+    const watcher = new IntersectionObserver((seen) => seen.some((one) => one.isIntersecting) && setNear(true), { rootMargin: '300px' });
+    watcher.observe(element);
+    return () => watcher.disconnect();
+  }, [near]);
+  return <video ref={frame} src={near ? url : undefined} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className="pointer-events-none size-full object-cover" />;
+}
+
 function ApprovalRow({
   draft,
   accounts,
@@ -429,16 +470,16 @@ function ApprovalRow({
             {youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
           </div>
         ) : null}
-        {/* Its files, in the order they post: Approve all posts them too, so they are shown, each named by its description. A video is its first frame with a play mark and its length, never a picture. */}
+        {/* Its files, in the order they post: Approve all posts them too, so they are shown, each named by its description. A video is its first frame with a play mark, never a picture. */}
         {files.length > 0 ? (
           <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">
             {files.map((file, at) => (
               <li key={file.id} className="group/tile relative size-16 overflow-hidden rounded-md border border-border bg-secondary" data-kind={file.kind ?? 'image'}>
-                {file.kind === undefined ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address
-                  <img src={file.url} alt="" loading="lazy" className="size-full object-cover" />
+                {file.kind === 'video' ? (
+                  <VideoFrame url={file.url} />
                 ) : (
-                  <Thumb media={file} />
+                  // eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address
+                  <img src={file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                 )}
                 {file.kind === 'video' ? (
                   <span aria-hidden="true" className="pointer-events-none absolute right-1 bottom-1 flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card">
@@ -468,8 +509,8 @@ function ApprovalRow({
         <p className="text-body">{at !== null ? rowWords(at, zone, now) : 'No time yet'}</p>
       </div>
       {/* What its networks still need comes first: until that changes, no press sends it, whatever its time. */}
-      {needs.length > 0 && !skipped ? (
-        <div className="flex flex-col gap-0.5 text-body text-not-posted-foreground" data-row-needs>
+      {needs.length > 0 ? (
+        <div id={whyId(draft.id)} tabIndex={-1} className="flex flex-col gap-0.5 text-body text-not-posted-foreground outline-none focus-visible:underline" data-row-needs>
           <ul className="flex flex-col gap-0.5">
             {needs.map((need) => (
               <li key={need}>{need}</li>
@@ -477,8 +518,10 @@ function ApprovalRow({
           </ul>
           <p>{needsNext(needs)}</p>
         </div>
-      ) : problem && !skipped ? (
-        <p className="text-body text-not-posted-foreground">{problem}</p>
+      ) : problem ? (
+        <p id={whyId(draft.id)} tabIndex={-1} className="text-body text-not-posted-foreground outline-none focus-visible:underline">
+          {problem}
+        </p>
       ) : null}
       {skipped ? <p className="text-body text-ink-secondary">Skipped. It stays here for later.</p> : null}
       <div className="flex flex-wrap gap-2 pt-1">
@@ -499,7 +542,7 @@ function ApprovalRow({
         <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
           {skipped ? 'Include' : 'Skip'}
         </Button>
-        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onDelete} aria-label={`Delete: ${heading}`}>
+        <Button variant="ghost" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onDelete} aria-label={`Delete: ${heading}`}>
           Delete
         </Button>
       </div>

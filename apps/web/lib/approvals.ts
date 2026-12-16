@@ -140,6 +140,40 @@ export function nothingReady(waiting: number, skipped: number, refused = 0): str
   return 'Choose a time and where each post goes first. Nothing was scheduled.';
 }
 
+/** The rows no press sends as they are: refused at the last press, or a network still needs something. */
+export function rowsOut(problems: ReadonlyMap<string, string>, needs: ReadonlyMap<string, readonly string[]>): Set<string> {
+  return new Set([...problems.keys(), ...[...needs].filter(([, list]) => list.length > 0).map(([id]) => id)]);
+}
+
+/**
+ * What one press sends and what it leaves out by name. Approve all sends every row that is not skipped and can go;
+ * a row's own Approve (`only`) sends that row even when skipped, since the press names it, but never one that was
+ * refused or that a network still needs something for. `left` are the rows Approve all leaves out for what a network
+ * still needs (a skipped row is the person's own choice and is not named).
+ */
+export function pressPlan(
+  drafts: readonly ApprovalDraft[],
+  times: ReadonlyMap<string, number | null>,
+  skipped: ReadonlySet<string>,
+  now: number,
+  problems: ReadonlyMap<string, string>,
+  needs: ReadonlyMap<string, readonly string[]>,
+  only?: ApprovalDraft,
+): { ready: ApproveItem[]; left: ApprovalDraft[] } {
+  const out = rowsOut(problems, needs);
+  if (only) return { ready: approveItems([only], times, new Set(), now, out), left: [] };
+  return { ready: approveItems(drafts, times, skipped, now, out), left: drafts.filter((draft) => !skipped.has(draft.id) && (needs.get(draft.id)?.length ?? 0) > 0) };
+}
+
+/**
+ * Whether the list on screen is behind: the menu's count (read again when the person comes back) differs from what
+ * this screen counted. The screen then says so and offers the newest list; it never swaps rows by itself, so
+ * Approve all sends only rows, and revisions, the person has had in front of them.
+ */
+export function listBehind(menuCount: number | null, counted: number | null): boolean {
+  return menuCount !== null && counted !== null && menuCount !== counted;
+}
+
 /** Said when Approve on one row is pressed and it cannot go: its own reason where one sentence says it, else where to read it. */
 export function oneNotReady(problem: string | null): string {
   return `${problem ?? 'This draft needs a change first. Its reason is under it.'} Nothing was scheduled.`;

@@ -274,6 +274,20 @@ describe('how many drafts wait in Approvals', () => {
     menu.unsubscribe();
   });
 
+  it('keeps a count read after a list was asked for, when that list answers late', async () => {
+    const menu = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null, approvals: 2 });
+    await flush();
+    store.loadDrafts(true);
+    store.readApprovalsCount();
+    counts[0]!.answer(1);
+    await flush();
+    calls[1]!.answer({ drafts: [row('a')], total: 1, next: null, approvals: 2 });
+    await flush();
+    expect(menu.state.approvals).toBe(1);
+    menu.unsubscribe();
+  });
+
   it('asks nothing of an API that does not say how many wait', async () => {
     const menu = watch();
     calls[0]!.answer({ drafts: [row('a')], total: 1, next: null });
