@@ -532,7 +532,9 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
         draft = saved.draft;
       }
       if (args.socialAccountIds && args.socialAccountIds.length > 0) draft = await chooseFor(tx, assistant, draft.id, args.socialAccountIds);
-      const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals`, {
+      // YouTube's choices on a draft that posts to no YouTube account: said now, so the assistant does not report a YouTube post.
+      const noChannel = youtube && Object.keys(youtube).length > 0 && !(await chosenNetworks(tx, assistant.accountId, draft.socialAccountIds)).includes('youtube') ? ` ${NO_YOUTUBE_ACCOUNT}` : '';
+      const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals${noChannel}`, {
         draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, proposedPublishAt: at?.toISOString() ?? null, link: `${appUrl}/drafts/${draft.id}` },
         approveLink: `${appUrl}/approvals`,
       });
@@ -620,11 +622,14 @@ function youtubeData(details: YoutubeDetailsDraft | undefined): Record<string, u
 }
 
 /** The networks of a draft's chosen social accounts, read on the account only. */
-async function chosenNetworks(db: Database, accountId: string, ids: string[]): Promise<SocialNetwork[]> {
+async function chosenNetworks(db: Pick<Database, 'select'>, accountId: string, ids: string[]): Promise<SocialNetwork[]> {
   if (ids.length === 0) return [];
   const rows = await db.select({ network: socialAccounts.network }).from(socialAccounts).where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids)));
   return rows.map((row) => row.network as SocialNetwork);
 }
+
+/** Said when a draft holds YouTube's choices and posts to no YouTube account (Approvals shows no YouTube box for it). */
+const NO_YOUTUBE_ACCOUNT = "YouTube's choices are saved, but this draft posts to no YouTube account. Send one in `socialAccountIds` with update_draft, or the person chooses one in Builtiz.";
 
 /**
  * What a YouTube post still needs, when the draft goes to YouTube or has YouTube's choices: the title and who can
@@ -633,6 +638,8 @@ async function chosenNetworks(db: Database, accountId: string, ids: string[]): P
 function youtubeLine(draft: Draft, networks: SocialNetwork[]): string {
   const details = draft.networkDetails?.youtube;
   if (!details && !networks.includes('youtube')) return '';
+  // Choices with no YouTube account: nothing posts there, so what a YouTube post "still needs" is not said.
+  if (!networks.includes('youtube')) return Object.keys(details ?? {}).length > 0 ? `${NO_YOUTUBE_ACCOUNT} ` : '';
   const lines: string[] = [];
   const title = details?.videoTitle?.trim() ?? '';
   const yours = [...(title === '' ? ['a title for the video'] : []), ...(details?.visibility ? [] : [title === '' ? 'who can see it' : 'who can see the video'])];

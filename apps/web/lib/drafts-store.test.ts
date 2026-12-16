@@ -187,3 +187,41 @@ describe('a draft that is scheduled, and comes back', () => {
     w.unsubscribe();
   });
 });
+
+describe('how many drafts wait in Approvals', () => {
+  it('comes with the list, is unknown from an older API, and follows what the Approvals screen says', async () => {
+    const menu = watch();
+    expect(menu.state.approvals).toBeNull();
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null, approvals: 3 });
+    await flush();
+    expect(menu.state.approvals).toBe(3);
+    // The Approvals screen approved one: the menu follows with no request.
+    store.approvalsCounted(2);
+    expect(menu.state.approvals).toBe(2);
+    expect(calls).toHaveLength(1);
+    // An older API says nothing: no count is shown, never a wrong one.
+    store.loadDrafts(true);
+    calls[1]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    expect(menu.state.approvals).toBeNull();
+    menu.unsubscribe();
+  });
+
+  it('is read again alone when the person comes back, without changing the rows shown or the search', async () => {
+    const menu = watch();
+    calls[0]!.answer({ drafts: [row('a'), row('b')], total: 2, next: 'more', approvals: 0 });
+    await flush();
+    store.readApprovalsCount();
+    expect(calls[1]).toMatchObject({ search: '', after: null });
+    calls[1]!.answer({ drafts: [row('z')], total: 9, next: null, approvals: 4 });
+    await flush();
+    expect(menu.state).toMatchObject({ approvals: 4, total: 2, next: 'more' });
+    expect(menu.state.drafts.map((draft) => draft.id)).toEqual(['a', 'b']);
+    // A read that fails keeps the last count.
+    store.readApprovalsCount();
+    calls[2]!.fail(500);
+    await flush();
+    expect(menu.state.approvals).toBe(4);
+    menu.unsubscribe();
+  });
+});

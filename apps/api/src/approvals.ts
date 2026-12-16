@@ -1,6 +1,6 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { reportDraftsApproved } from './analytics-events.js';
-import type { ApprovalDraft, Approvals, CanceledMany, Post, PostState, ScheduledOne } from '@builtiz/contracts';
+import type { ApprovalDraft, Approvals, AttachedMedia, CanceledMany, MediaChoices, MediaKind, NetworkDetails, Post, PostState, ScheduledOne, SocialNetwork } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
@@ -48,9 +48,16 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
       start: sql<string | null>`left(btrim(regexp_replace(${draftTexts.text}, '\\s+', ' ', 'g')), ${EXCERPT_CHARACTERS + 1})`,
       text: draftTexts.text,
       versions: sql<Record<string, string>>`coalesce((select jsonb_object_agg(v.network, v.text) from draft_versions v where v.draft_id = "drafts"."id"), '{}'::jsonb)`,
-      // Its images in the order they post, read with the row (never one more query per draft).
-      images: sql<Array<{ id: string; description: string }>>`coalesce((select jsonb_agg(jsonb_build_object('id', m.media_id, 'description', m.description) order by m.position) from draft_media m where m.draft_id = "drafts"."id"), '[]'::jsonb)`,
-      youtube: sql<Record<string, unknown> | null>`(select d.details from draft_network_details d where d.draft_id = "drafts"."id" and d.network = 'youtube')`,
+      // Its files in the order they post, as the draft itself answers them (`readDraftMedia`), read with the row
+      // (never one more query per draft). A file that was deleted is not answered.
+      media: sql<Array<{ id: string; kind: MediaKind; description: string; contentType: string | null; width: number | null; height: number | null; bytes: number | null; durationMs: number | null }>>`coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'kind', f.kind, 'description', m.description, 'contentType', f.content_type, 'width', f.width, 'height', f.height, 'bytes', f.bytes, 'durationMs', f.duration_ms) order by m.position, m.id) from draft_media m join media f on f.id = m.media_id where m.draft_id = "drafts"."id" and f.deleted_at is null), '[]'::jsonb)`,
+      // Each network's choice of files, and the files ticked for a `chosen` one (`readMediaChoices`).
+      choices: sql<Record<string, string>>`coalesce((select jsonb_object_agg(c.network, c.mode) from draft_media_choices c where c.draft_id = "drafts"."id"), '{}'::jsonb)`,
+      ticks: sql<Array<{ network: string; mediaId: string }>>`coalesce((select jsonb_agg(jsonb_build_object('network', t.network, 'mediaId', t.media_id)) from draft_media_networks t where t.draft_id = "drafts"."id"), '[]'::jsonb)`,
+      // Each network's own choices (YouTube's, TikTok's), as the draft answers them.
+      details: sql<Record<string, unknown>>`coalesce((select jsonb_object_agg(d.network, d.details) from draft_network_details d where d.draft_id = "drafts"."id"), '{}'::jsonb)`,
+      formatted: draftTexts.formatted,
+      formattedVersions: sql<string[]>`coalesce(array(select v.network from draft_versions v where v.draft_id = "drafts"."id" and v.formatted order by v.network), '{}')`,
       revision: drafts.revision,
       proposedPublishAt: drafts.proposedPublishAt,
       writtenBy: assistants.name,
@@ -68,6 +75,14 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
   return {
     drafts: rows.map((row): ApprovalDraft => {
       const letters = Array.from(row.start ?? '');
+      const media: AttachedMedia[] = row.media.map((one) => ({ id: one.id, kind: one.kind, url: fileUrl(one.id), description: one.description, contentType: one.contentType ?? '', width: one.width ?? 0, height: one.height ?? 0, bytes: one.bytes ?? 0, ...(one.durationMs !== null ? { durationMs: one.durationMs } : {}) }));
+      const mediaChoices: MediaChoices = {};
+      // As the draft answers them: a draft with no files has no choices to read.
+      for (const [network, mode] of (media.length > 0 ? Object.entries(row.choices) : []) as Array<[SocialNetwork, string]>) {
+        const ticked = new Set(row.ticks.filter((tick) => tick.network === network).map((tick) => tick.mediaId));
+        mediaChoices[network] = mode === 'none' ? { mode: 'none' } : { mode: 'chosen', mediaIds: media.filter((one) => ticked.has(one.id)).map((one) => one.id) };
+      }
+      const networkDetails = row.details as NetworkDetails;
       const excerpt = letters.length > EXCERPT_CHARACTERS ? `${letters.slice(0, EXCERPT_CHARACTERS).join('').trimEnd()}…` : letters.join('');
       return {
         id: row.id,
@@ -77,8 +92,13 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
         versions: row.versions as ApprovalDraft['versions'],
         revision: row.revision,
         socialAccountIds: row.socialAccountIds,
-        youtube: (row.youtube as ApprovalDraft['youtube']) ?? null,
-        images: row.images.map((one) => ({ id: one.id, url: fileUrl(one.id), description: one.description })),
+        youtube: (networkDetails.youtube as ApprovalDraft['youtube']) ?? null,
+        images: media.map((one) => ({ id: one.id, url: one.url, description: one.description })),
+        media,
+        mediaChoices,
+        networkDetails,
+        formatted: row.formatted ?? false,
+        formattedVersions: row.formattedVersions as SocialNetwork[],
         proposedPublishAt: row.proposedPublishAt?.toISOString() ?? null,
         writtenBy: row.writtenBy,
         createdAt: row.createdAt.toISOString(),

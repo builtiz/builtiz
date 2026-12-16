@@ -357,6 +357,65 @@ describe('drafts from an assistant', () => {
     expect(waiting.drafts[0].images).toEqual([{ id: ids[1], url: `/api/media/${ids[1]}/file`, description: 'After' }, { id: ids[0], url: `/api/media/${ids[0]}/file`, description: '' }]);
   });
 
+  it('Approvals carries what the check before Schedule reads: each file with its kind, each network\'s choice of files, its own details, and which words are formatted', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Shipped **dark** mode.', versions: { x: 'Dark mode is here.' }, socialAccountIds: [bluesky], youtube: { videoTitle: 'Dark mode in one minute', visibility: 'unlisted' } });
+    const [photo] = await handle.db
+      .insert(media)
+      .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/p-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const [video] = await handle.db
+      .insert(media)
+      .values({ accountId: ada.accountId, kind: 'video', contentType: 'video/mp4', bytes: 4_000_000, width: 1080, height: 1920, durationMs: 30_000, etag: 'e', storageKey: `videos/v-${randomBytes(6).toString('hex')}.mp4`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    await ada.agent
+      .patch(`/api/drafts/${made.data.draft.id}`)
+      .send({ revision: made.data.draft.revision, media: [{ id: video!.id, description: '' }, { id: photo!.id, description: 'The settings screen' }], mediaChoices: { x: { mode: 'chosen', mediaIds: [photo!.id] }, bluesky: { mode: 'none' } }, formatted: true })
+      .expect(200);
+
+    const [row] = (await ada.agent.get('/api/approvals').expect(200)).body.drafts;
+    // A video is said as a video, with its length: the screen never draws it as a picture.
+    expect(row.media).toEqual([
+      { id: video!.id, kind: 'video', url: `/api/media/${video!.id}/file`, description: '', contentType: 'video/mp4', width: 1080, height: 1920, bytes: 4_000_000, durationMs: 30_000 },
+      { id: photo!.id, kind: 'image', url: `/api/media/${photo!.id}/file`, description: 'The settings screen', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
+    ]);
+    expect(row.mediaChoices).toEqual({ x: { mode: 'chosen', mediaIds: [photo!.id] }, bluesky: { mode: 'none' } });
+    expect(row.networkDetails).toEqual({ youtube: { videoTitle: 'Dark mode in one minute', visibility: 'unlisted' } });
+    expect(row.formatted).toBe(true);
+    expect(row.formattedVersions).toEqual([]);
+    // The same row as the draft itself answers, so the screen's check reads what the composer's reads.
+    const draft = (await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200)).body;
+    expect({ media: row.media, mediaChoices: row.mediaChoices, networkDetails: row.networkDetails, formatted: row.formatted, formattedVersions: row.formattedVersions }).toEqual({
+      media: draft.media,
+      mediaChoices: draft.mediaChoices,
+      networkDetails: draft.networkDetails,
+      formatted: draft.formatted,
+      formattedVersions: draft.formattedVersions,
+    });
+    // A draft with none of these answers them empty, never missing.
+    const plain = await tool(token, 'create_draft', { text: 'No pictures here.' });
+    const plainRow = (await ada.agent.get('/api/approvals').expect(200)).body.drafts.find((one: { id: string }) => one.id === plain.data.draft.id);
+    expect(plainRow).toMatchObject({ media: [], mediaChoices: {}, networkDetails: {}, formatted: false, formattedVersions: [] });
+  });
+
+  it('the list of drafts says how many wait in Approvals, the number get_approve_link gives, for this account only', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const token = await connect(ada);
+    expect((await ada.agent.get('/api/drafts').expect(200)).body.approvals).toBe(0);
+    await tool(token, 'create_draft', { text: 'One.' });
+    const second = await tool(token, 'create_draft', { text: 'Two.' });
+    await ada.agent.post('/api/drafts').send({ text: 'My own draft.' }).expect(201);
+    expect((await ada.agent.get('/api/drafts').expect(200)).body).toMatchObject({ approvals: 2, total: 3 });
+    // A search changes the rows, never the count.
+    expect((await ada.agent.get('/api/drafts?q=own').expect(200)).body.approvals).toBe(2);
+    expect((await bea.agent.get('/api/drafts').expect(200)).body.approvals).toBe(0);
+    await ada.agent.delete(`/api/drafts/${second.data.draft.id}`).expect(204);
+    expect((await ada.agent.get('/api/drafts').expect(200)).body.approvals).toBe(1);
+  });
+
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {
     const ada = await api.person();
     const token = await connect(ada);
@@ -925,6 +984,20 @@ describe('YouTube from an assistant', () => {
     const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
     await tool(token, 'update_draft', { id: plain.data.draft.id, revision: plain.data.draft.revision, youtube: {} });
     expect((await tool(token, 'get_draft', { id: plain.data.draft.id })).text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
+  });
+
+  it("says when YouTube's choices are saved on a draft that posts to no YouTube account, at create_draft and in get_draft", async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [channel, bluesky] });
+    const none = "YouTube's choices are saved, but this draft posts to no YouTube account. Send one in `socialAccountIds` with update_draft, or the person chooses one in Builtiz.";
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [bluesky], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    expect(made.text.split('\n')[0]).toBe(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: http://builtiz.test/approvals ${none}`);
+    expect((await tool(token, 'get_draft', { id: made.data.draft.id })).text.split('\n')[0]).toBe(`Here is the draft. ${none} Nothing was changed.`);
+    // With a YouTube account chosen, neither says it.
+    const withChannel = await tool(token, 'create_draft', { text: 'What shipped next week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 13', visibility: 'unlisted' } });
+    expect(withChannel.text.split('\n')[0]).toBe('Saved the draft. Nothing was scheduled. The person approves it in Builtiz: http://builtiz.test/approvals');
   });
 
   it('refuses schedule_post and post_now on YouTube without the video or the made for kids answer: nothing is written', async () => {

@@ -34,6 +34,7 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/network-return.tsx': 'handles the return from a network\'s page; draws nothing',
   'apps/web/components/month-picker-lazy.tsx': 'a month picker, opened by a press',
   'apps/web/components/composer.tsx': 'the composer, in a panel opened by a press',
+  'apps/web/components/media-strip.tsx': 'the composer\'s strip of files; Approvals draws its tile picture only on a row with files, and the sample draft has none',
   // Data: what a screen fetches and keeps. What the pictures show comes from the seed and the API files listed.
   'apps/web/lib/calendar-store.ts': 'keeps the fetched week',
   'apps/web/lib/drafts-api.ts': 'fetches drafts',
@@ -50,8 +51,11 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/lib/post-targets.ts': 'where a new post goes',
   'apps/web/lib/draft-images.ts': 'a draft\'s images as each network takes them; no post in a picture has one',
   'apps/web/lib/social-account-choice.ts': 'the account chosen for a new post',
+  'apps/web/lib/draft-saver.ts': 'saves a draft; Approvals reads only which words are formatted, for its check of each row',
+  'apps/web/lib/read-on-return.ts': 'reads the menu\'s Approvals count again when the person comes back; draws nothing',
   // Actions: what a press does.
   'apps/web/lib/calendar-moves.ts': 'moves a post on a drop',
+  'apps/web/lib/delete-draft.ts': 'deletes a draft on a press, with its Undo',
   'apps/web/lib/post-actions.ts': 'what a post\'s buttons do',
   'apps/web/lib/schedule-actions.ts': 'what Schedule does',
   'apps/web/lib/social-post-actions.ts': 'what a social account\'s buttons do',

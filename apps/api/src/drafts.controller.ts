@@ -18,6 +18,7 @@ import {
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
+import { countApprovals } from './approvals.js';
 import { DETAILED_NETWORKS, DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
 import { TIKTOK_PHOTO_TITLE_MAX, TIKTOK_SEEN_FOR_MAX, TIKTOK_VISIBILITIES, YOUTUBE_TITLE_MAX } from '@builtiz/connectors/rules';
 import type { MediaChange, MediaChoiceChange } from './media/draft-media.js';
@@ -223,12 +224,14 @@ export class DraftsController {
     if (after !== undefined && after !== '' && !cursor) {
       throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
     }
-    const [page, total] = await Promise.all([
+    const [page, total, approvals] = await Promise.all([
       listDrafts(this.db, account, { search: typeof q === 'string' ? q : '', ...(cursor ? { after: cursor } : {}) }),
       // Every draft of the account, so a count on screen stays right while a search is shown.
       countDrafts(this.db, account),
+      // The drafts that wait in Approvals: the menu's count there, read with the list the menu already reads.
+      countApprovals(this.db, account),
     ]);
-    return { ...page, total };
+    return { ...page, total, approvals };
   }
 
   /**

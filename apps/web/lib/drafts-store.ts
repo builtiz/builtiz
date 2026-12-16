@@ -17,6 +17,8 @@ export interface DraftsState {
   total: number | null;
   /** The mark for the next page of the list. Null when every draft is shown. */
   next: string | null;
+  /** How many drafts wait in Approvals, for the menu's count there. Null until known, and from an API that does not say. */
+  approvals: number | null;
   /** True while the next page is being read. */
   loadingMore: boolean;
   /** The time used for "2 hours ago". Moves once a minute so the words stay true. */
@@ -27,7 +29,7 @@ const EXCERPT_CHARACTERS = 140;
 const SEARCH_AFTER_MS = 200;
 const TICK_MS = 60_000;
 
-let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, next: null, loadingMore: false, now: Date.now() };
+let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, now: Date.now() };
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
 /** The newest request wins: an older answer that arrives late is ignored. */
@@ -52,8 +54,8 @@ export function loadDrafts(quiet = false): void {
   const mine = ++asked;
   if (!quiet) set({ status: 'loading' });
   listDrafts(state.search).then(
-    ({ drafts, total, next }) => {
-      if (mine === asked) set({ status: 'ready', drafts, total, next, loadingMore: false });
+    ({ drafts, total, next, approvals }) => {
+      if (mine === asked) set({ status: 'ready', drafts, total, next, approvals: approvals ?? null, loadingMore: false });
     },
     (problem: unknown) => {
       if (mine !== asked) return;
@@ -83,12 +85,30 @@ export function loadMoreDrafts(): void {
   );
 }
 
+/** The Approvals screen knows the count now (it read its list, approved, deleted or undid): the menu follows with no request. */
+export function approvalsCounted(approvals: number): void {
+  if (state.approvals !== approvals) set({ approvals });
+}
+
+/**
+ * Reads only how many drafts wait in Approvals, when the person comes back to the app: an assistant may have written
+ * some meanwhile. The rows shown, the search and the pages read stay as they are; a read that fails keeps the last count.
+ */
+export function readApprovalsCount(): void {
+  listDrafts().then(
+    ({ approvals }) => {
+      if (approvals !== undefined) approvalsCounted(approvals);
+    },
+    () => undefined,
+  );
+}
+
 /** For tests: start again from nothing. */
 export function resetDraftsStore(): void {
   asked += 1;
   started = false;
   clearTimeout(searchTimer);
-  state = { status: 'loading', drafts: [], search: '', total: null, next: null, loadingMore: false, now: Date.now() };
+  state = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, now: Date.now() };
 }
 
 /** Changes the search words. The list is read a moment after typing stops, not on every key. */
