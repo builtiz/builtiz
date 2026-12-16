@@ -199,7 +199,7 @@ A cool grey canvas, near-black ink, one signal orange (the brand's accent since 
 - **Signal orange** (`primary`, #FF4F00): the main button of the page, and nothing else, save the two dots of the wordmark's i's in the bar (`components/wordmark.tsx`), which are the brand's mark, not a fill.
 - **Black on orange** (`primary-foreground`, #111111): the words on the orange button, 5.7 to 1 (white would be 3.3).
 - **Link** (`link`, #C23800): links in running text, and links and hashtags inside a post preview. 5.4 to 1 on white.
-- **Ink** (`foreground`): the focus ring and the ring of the box to type in.
+- **Ink** (`foreground`): the focus outline and the ring of the box to type in.
 
 ### Secondary
 - **Posted green** (`posted`, `posted-foreground`): the Posted badge, the "fits" dot on a note, the thanks line under the email field.
@@ -288,7 +288,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 ### Buttons
 - **Shape:** 14px corners at hero size (48px tall, 20px sides). 10px corners in the bar (40px tall, 44px on touch).
 - **Primary:** orange fill, black 15px semibold words, the `shadow-main` edge.
-- **Hover / Focus:** the fill goes to 90% on hover. Focus is a 2px ink ring with a 2px gap. A press moves the button down 1px.
+- **Hover / Focus:** the fill goes to 90% on hover. Focus is the page's own outline, as everywhere on the site and in the app: 2px of ink with a 2px gap (`:focus-visible` in `globals.css`). A box that holds its field (the demo's box) draws it round the box (`outline-within`); no control draws a ring of its own. A press moves the button down 1px.
 - **Waiting:** it dims to 60%, shows the waiting cursor, says what it is doing, and keeps the keyboard's place.
 - **Quiet (the bar's button while the form is in view):** white fill, ink words, a 1px field-edge ring at 60%. The colour changes over 150ms and the width stays.
 
@@ -328,7 +328,7 @@ The Calendar is a real capture in a 20px panel with no window frame. The sample 
 - **Do** set large sentences on the canvas with no box, and put only working things in white cards.
 - **Do** say a state in words beside its colour.
 - **Do** show the app as itself: real pieces, inert, with a caption that says "sample".
-- **Do** keep every control at least 44px tall on touch, and keep the 2px ink focus ring.
+- **Do** keep every control at least 44px tall on touch, and keep the 2px ink focus outline.
 - **Do** stop all movement for a person who asked for less motion.
 
 ### Don't:

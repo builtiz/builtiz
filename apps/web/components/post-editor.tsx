@@ -226,7 +226,7 @@ export function PostEditor({
                   {placeholder}
                 </div>
               }
-              className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
+              className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap focus:outline-hidden [overflow-wrap:anywhere]"
             />
           }
           ErrorBoundary={LexicalErrorBoundary}

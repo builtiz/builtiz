@@ -36,10 +36,10 @@ export const STANDALONE_LINK = 'inline-flex min-h-11 items-center font-semibold 
 
 /**
  * An `outline` button that sits on the grey canvas, not on a white card: an edge that shows there, the hover grey
- * (`outline`'s own `muted` is the canvas's grey, so the button lost its fill under the pointer), and a focus ring whose
- * gap is the canvas's grey, not a white halo. Only colours change, never `all`.
+ * (`outline`'s own `muted` is the canvas's grey, so the button lost its fill under the pointer). Focus is the page's
+ * outline, whose gap shows the canvas. Only colours change, never `all`.
  */
-export const ON_CANVAS = 'border-input-edge/60 transition-colors hover:bg-accent focus-visible:ring-offset-background';
+export const ON_CANVAS = 'border-input-edge/60 transition-colors hover:bg-accent';
 
 const BULLET = `relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`;
 

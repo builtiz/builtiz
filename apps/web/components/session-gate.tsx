@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/empty-state';
 import { Section } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { forgetOpenedDrafts } from '@/lib/draft-saver';
-import { stopKeptUploads } from '@/lib/kept-uploads';
+import { keptUploadsUnderWay, stopKeptUploads } from '@/lib/kept-uploads';
 import { resetDraftsStore } from '@/lib/drafts-store';
 import { resetCalendarStore } from '@/lib/calendar-store';
 import { clearUndoOffers } from '@/lib/undo-offers';
@@ -20,7 +20,7 @@ import { resetSavedChoicesStore } from '@/lib/saved-choices-store';
 import { linkCards } from '@/lib/link-card';
 import { forgetZone } from '@/lib/time-zone';
 import { tellWhenRefused } from '@/lib/refused';
-import { theSession, useSession, whenForgettingDrafts } from '@/lib/session-store';
+import { theSession, useSession, whenCountingUploads, whenForgettingDrafts } from '@/lib/session-store';
 
 // Shown only when a sign-in ends while working, so it loads then, not with every page.
 // It is fetched once the page is idle, so a deploy between page load and a sign-in ending cannot leave it missing.
@@ -48,6 +48,9 @@ function DialogLoading() {
 
 // What this tab holds of an account: the list of drafts, the lists of posts, the Calendar's posts, its social accounts, its saved choices and link cards, its time zone, the drafts opened before, and any message about one of
 // them ("Draft deleted. Undo" would otherwise stay on screen for the next person).
+// Signing out asks first while a file is still uploading, as closing the tab does.
+whenCountingUploads(keptUploadsUnderWay);
+
 whenForgettingDrafts(() => {
   resetDraftsStore();
   resetPostsStore();

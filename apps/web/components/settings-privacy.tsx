@@ -7,6 +7,7 @@ import { SettingSwitch } from '@/components/setting-switch';
 import { readSharing, saveSharing, SHARING_HINT, SHARING_LABEL, sharingSavedLine } from '@/lib/analytics-sharing';
 import { legalLinks } from '@/lib/legal-links';
 import { theSession } from '@/lib/session-store';
+import { OutLink } from './out-link';
 
 const legal = legalLinks();
 
@@ -46,9 +47,7 @@ export function SettingsPrivacy() {
           {legal ? (
             <p className="text-body text-muted-foreground">
               The{' '}
-              <a href={legal.privacy} target="_blank" rel="noopener" className="underline underline-offset-2">
-                privacy policy
-              </a>{' '}
+              <OutLink href={legal.privacy}>privacy policy</OutLink>{' '}
               lists what Builtiz counts and what it never sends.
             </p>
           ) : null}

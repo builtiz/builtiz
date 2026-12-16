@@ -441,7 +441,7 @@ export function SettledBar({
         <div className="flex w-full min-w-0 items-center gap-2.5 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:-ml-4">
           {mark}
           <span className="flex min-w-0 flex-col leading-4">
-            <span ref={lineRef} tabIndex={-1} className="rounded-sm text-body font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring @min-compose-split/compose:truncate">
+            <span ref={lineRef} tabIndex={-1} className="rounded-sm text-body font-semibold @min-compose-split/compose:truncate">
               {words.line}
             </span>
             <span className="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground @min-compose-split/compose:flex">

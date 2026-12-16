@@ -17,6 +17,7 @@ import { legalLinks } from '@/lib/legal-links';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { theSession, useSession } from '@/lib/session-store';
 import { UNREACHABLE } from '@/lib/sign-in-words';
+import { alsoStopsUploads, signOutStops, signOutUploading } from '@/lib/upload-keeper';
 
 /** The place's content, which cannot be typed in or clicked while signing out. */
 function setPageInert(inert: boolean): void {
@@ -33,36 +34,47 @@ const legal = legalLinks();
  */
 export function AccountMenu() {
   const { me } = useSession();
-  const [asking, setAsking] = useState<string[] | null>(null);
+  /** The question before signing out: text that is not saved (and files uploading too), or files uploading alone. */
+  // The question stays as it was while the dialog fades out, so the other question never shows for a moment.
+  const [asking, setAsking] = useState<{ unsaved: string[] | null; uploading: number } | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  // Held here, so the menu closed for signing out stays closed when a question comes back instead.
+  const [menuOpen, setMenuOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   if (!me) return null;
   const email = me.user.email;
 
   // Signing out first saves, which can take a few seconds. Until it is done, the menu button says so, and the
   // page cannot be typed in: text typed now would only be asked about too late.
-  const signOut = async (deleteUnsaved = false) => {
+  const signOut = async (answer: { deleteUnsaved?: boolean; stopUploads?: boolean } = {}) => {
     if (signingOut) return;
+    setMenuOpen(false);
     setSigningOut(true);
     setPageInert(true);
-    const result = await theSession().signOut({ deleteUnsaved });
+    const result = await theSession().signOut(answer);
     if (result === 'signed_out') return; // The gate loads the sign-in screen as a fresh page.
     setSigningOut(false);
     setPageInert(false);
     trigger.current?.focus();
-    if (result === 'unsaved') return setAsking(theSession().unsavedTitles());
+    // The last file finished while signing out saved: nothing is left to ask about, so sign out as asked.
+    if (result === 'uploading' && theSession().uploading() === 0) return void signOut(answer);
+    if (result === 'unsaved' || result === 'uploading') {
+      setAsking({ unsaved: result === 'unsaved' ? theSession().unsavedTitles() : null, uploading: theSession().uploading() });
+      return setAskOpen(true);
+    }
     say(UNREACHABLE, { tone: 'failed' });
   };
 
   return (
     <>
-      <DropdownMenu open={signingOut ? false : undefined}>
+      <DropdownMenu open={menuOpen && !signingOut} onOpenChange={(open) => setMenuOpen(open && !signingOut)}>
         <DropdownMenuTrigger
           aria-label={signingOut ? 'Signing out…' : `Account: ${email}`}
           ref={trigger}
           aria-busy={signingOut || undefined}
           aria-disabled={signingOut || undefined}
-          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
+          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary hover:bg-accent hover:text-foreground aria-disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
         >
           {/* The first letter is drawn by CSS, not written in the button, so the button's visible words stay the email its name holds. */}
           <span
@@ -82,25 +94,44 @@ export function AccountMenu() {
             <DropdownMenuItem asChild>
               <a href={legal.privacy} target="_blank" rel="noopener">
                 Privacy policy
+                <span className="sr-only"> (opens in a new tab)</span>
               </a>
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuItem onSelect={() => void signOut()}>Sign out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
+      <AlertDialog open={askOpen} onOpenChange={setAskOpen}>
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Sign out and delete unsaved text?</AlertDialogTitle>
-            <AlertDialogDescription>{"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}</AlertDialogDescription>
-            {asking && asking.length > 0 ? <p className="text-body text-foreground">Not saved yet: {asking.join(', ')}</p> : null}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Stay signed in</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void signOut(true)}>
-              Sign out and delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
+          {asking?.unsaved ? (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Sign out and delete unsaved text?</AlertDialogTitle>
+                <AlertDialogDescription>{"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}</AlertDialogDescription>
+                {asking.unsaved.length > 0 ? <p className="text-body text-foreground">Not saved yet: {asking.unsaved.join(', ')}</p> : null}
+                {asking.uploading > 0 ? <p className="text-body text-foreground">{alsoStopsUploads(asking.uploading)}</p> : null}
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Stay signed in</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void signOut({ deleteUnsaved: true })}>
+                  Sign out and delete
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          ) : (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{signOutUploading(asking?.uploading ?? 1)}</AlertDialogTitle>
+                <AlertDialogDescription>{signOutStops(asking?.uploading ?? 1)}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Stay signed in</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void signOut({ stopUploads: true })}>
+                  Sign out and stop
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          )}
         </AlertDialogContent>
       </AlertDialog>
     </>

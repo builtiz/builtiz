@@ -450,7 +450,7 @@ describe('keeping a Threads sign-in alive', () => {
     const old = await storedSecrets(id);
     const aged = { ...old, issuedAt: String(Date.now() - 31 * DAY), expiresAt: String(Date.now() + 29 * DAY) };
     await handle.db.update(socialAccountSecrets).set({ secrets: networks.keys!.encrypt(JSON.stringify(aged), `social_account_secrets:${id}:secrets`), renewedAt: new Date(Date.now() - 31 * DAY) });
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     const fresh = await storedSecrets(id);
     expect(fresh.accessToken).not.toBe(old.accessToken);
     expect(Number(fresh.expiresAt) - Date.now()).toBeGreaterThan(59 * DAY);
@@ -490,7 +490,7 @@ describe('keeping a Threads sign-in alive', () => {
     await ageSecrets(id, old, 31 * DAY);
     // A reminder already sent for an earlier date is cleared, so the new date gets its own.
     await handle.db.update(socialAccounts).set({ signInReminder: 'week' }).where(eq(socialAccounts.id, id));
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(row!.signInEndsAt?.getTime()).toBe(Number(old.grantEndsAt));
     expect(row!.signInReminder).toBeNull();
@@ -544,7 +544,7 @@ describe('keeping a Threads sign-in alive', () => {
     const person = await api.person();
     const id = await connectThreads(person);
     await ageSecrets(id, await storedSecrets(id), 31 * DAY);
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!.signInEndsAt).toBeNull();
     expect(Number((await storedSecrets(id)).grantEndsAt) - Date.now()).toBeGreaterThan(89 * DAY);
   });
@@ -560,7 +560,7 @@ describe('keeping a Threads sign-in alive', () => {
     await handle.db.update(socialAccountSecrets).set({ secrets: networks.keys!.encrypt(JSON.stringify(ended), `social_account_secrets:${id}:secrets`), renewedAt: new Date(Date.now() - 31 * DAY) });
     // Past the 90 days, Threads refuses the renewal (Builtiz's stored end alone ends nothing).
     stand.revokeAll();
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1, unread: 0 });
     expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]).toMatchObject({ status: 'needs_reconnecting' });
     expect((await handle.db.select().from(posts).where(eq(posts.id, later)))[0]).toMatchObject({ status: 'on_hold' });
   });
