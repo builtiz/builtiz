@@ -3,7 +3,7 @@ import { imageProblems, imagesByChoice, RULES, type ImageProblem } from '@builti
 import { draftMedia, draftMediaChoices, draftMediaNetworks, media, postMedia, type Database, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Refusal } from '../networks/schedule-checks.js';
-import { readDraftMedia, readMediaChoices } from './draft-media.js';
+import { readDraftMedia, readMediaChoices, withSmall } from './draft-media.js';
 import { fileUrl, lockReadyMedia } from './media.js';
 
 /**
@@ -116,14 +116,14 @@ export async function readPostMedia(db: Reader, postIds: string[]): Promise<Map<
   const answer = new Map<string, AttachedMedia[]>();
   if (postIds.length === 0) return answer;
   const rows = await db
-    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs })
+    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs, smallKey: media.smallKey })
     .from(postMedia)
     .innerJoin(media, eq(media.id, postMedia.mediaId))
     .where(and(inArray(postMedia.postId, postIds), isNull(media.deletedAt)))
     .orderBy(asc(postMedia.position));
   for (const row of rows) {
     const list = answer.get(row.postId) ?? [];
-    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) });
+    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), ...withSmall(row), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) });
     answer.set(row.postId, list);
   }
   return answer;

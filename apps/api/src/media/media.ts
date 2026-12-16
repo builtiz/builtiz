@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { IMAGE_UPLOAD_MAX_BYTES, VIDEO_PART_BYTES, VIDEO_UPLOAD_CONTENT_TYPES, VIDEO_UPLOAD_MAX_BYTES, type Media, type MediaProblem, type MediaUpload, type UploadContentType, type UploadPart, type VideoUploadContentType } from '@builtiz/contracts';
 import { inTransaction, media, storageDeletions, type Database, type MediaRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, eq, isNotNull, isNull, lt, sql } from 'drizzle-orm';
-import { convertImage, IMAGE_MAX_BYTES, oneAtATime, type StoredContentType } from './convert.js';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { convertImage, IMAGE_MAX_BYTES, oneAtATime, smallCopy, type SmallCopy, type StoredContentType } from './convert.js';
 import { ObjectTooLarge, type Storage } from './storage.js';
 
 /**
@@ -46,6 +46,17 @@ const uploadToRemove = (id: string) => ({
 });
 /** The API's own address for a stored file, answered only to its signed-in owner. */
 export const fileUrl = (id: string): string => `/api/media/${id}/file`;
+/**
+ * The API's address for a file's small copy (at most 640 px), answered only to its signed-in owner: what a tile, a
+ * list or a preview shows. It answers for every ready image (one stored before small copies existed gets its stored
+ * file there), and for a video whose first frame was kept.
+ */
+export const smallFileUrl = (id: string): string => `/api/media/${id}/small`;
+/** A file's small copy address, or undefined when it has none to show: a video without a kept first frame. */
+export const smallUrlOf = (file: { id: string; kind: string; smallKey: string | null }): string | undefined => (file.kind === 'video' && !file.smallKey ? undefined : smallFileUrl(file.id));
+
+/** Where a small copy is stored: a key of its own, never derived from the file's. */
+export const newSmallKey = (small: Pick<SmallCopy, 'contentType'>): string => `small/${randomUUID()}.${small.contentType === 'image/png' ? 'png' : 'jpg'}`;
 
 const EXTENSION: Record<StoredContentType, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif' };
 
@@ -59,6 +70,7 @@ export function toMedia(row: MediaRow): Media {
     state: row.problem ? 'refused' : row.uploadedAt ? 'ready' : row.receivedAt ? 'checking' : 'uploading',
     problem: (row.problem as MediaProblem | null) ?? null,
     url: ready ? fileUrl(row.id) : null,
+    smallUrl: ready ? (smallUrlOf(row) ?? null) : null,
     contentType: ready ? row.contentType : null,
     width: ready ? row.width : null,
     height: ready ? row.height : null,
@@ -232,26 +244,30 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
   // (a see-through one, kept as a PNG) is refused now, not found unreadable at its post's time.
   if (converted.bytes.length > IMAGE_MAX_BYTES) return refuse(db, storage, id, 'too_large');
 
+  // The small copy for tiles and previews, made while the picture is at hand. A file is kept without one if it cannot be made.
+  const small = await oneAtATime(() => smallCopy(converted.bytes));
   const storageKey = `images/${randomUUID()}.${EXTENSION[converted.contentType]}`;
+  const smallKey = small ? newSmallKey(small) : null;
   // Written down as "to delete" before it exists: if this run dies after storing it, the sweep removes it.
-  await db.insert(storageDeletions).values({ storageKey });
+  await db.insert(storageDeletions).values([{ storageKey }, ...(smallKey ? [{ storageKey: smallKey }] : [])]);
   const etag = await storage.put(storageKey, converted.bytes, converted.contentType);
+  if (small && smallKey) await storage.put(smallKey, small.bytes, small.contentType);
   const kept = await inTransaction(db, async ({ db: tx }) => {
     if (!(await fitsInAccount(tx, row.accountId, id, converted.bytes.length))) return 'full' as const;
     const stored = await tx
       .update(media)
-      .set({ contentType: converted.contentType, bytes: converted.bytes.length, width: converted.width, height: converted.height, etag, storageKey, uploadedAt: sql`now()` })
+      .set({ contentType: converted.contentType, bytes: converted.bytes.length, width: converted.width, height: converted.height, etag, storageKey, smallKey, uploadedAt: sql`now()` })
       .where(and(eq(media.id, id), isNull(media.deletedAt), isNull(media.uploadedAt), isNull(media.problem)))
       .returning({ id: media.id });
     // Deleted or checked by another run meanwhile: this run's file stays "to delete".
     if (stored.length === 0) return false;
     const taken = await tx
       .delete(storageDeletions)
-      .where(and(eq(storageDeletions.storageKey, storageKey), isNull(storageDeletions.removedAt)))
+      .where(and(inArray(storageDeletions.storageKey, [storageKey, ...(smallKey ? [smallKey] : [])]), isNull(storageDeletions.removedAt)))
       .returning({ id: storageDeletions.id });
-    // The sweep already acted on it (this run took far too long): the file may be gone, so nothing points at it.
+    // The sweep already acted on it (this run took far too long): a file may be gone, so nothing points at it.
     // With a backup bucket the sweep leaves the row, marked removed: that is the same, and never taken back.
-    if (taken.length === 0) throw new Error('the stored file was swept while it was being checked');
+    if (taken.length !== (smallKey ? 2 : 1)) throw new Error('the stored file was swept while it was being checked');
     return true;
   });
   if (kept === 'full') return refuse(db, storage, id, 'account_full');
@@ -294,9 +310,9 @@ async function deleteIf(tx: TxDatabase, where: ReturnType<typeof and>, unless: R
     .update(media)
     .set({ deletedAt: sql`now()` })
     .where(and(eq(media.id, own.id), isNull(media.deletedAt), unless))
-    .returning({ id: media.id, storageKey: media.storageKey });
+    .returning({ id: media.id, storageKey: media.storageKey, smallKey: media.smallKey });
   if (!gone) return 'in_use';
-  await tx.insert(storageDeletions).values([{ storageKey: uploadKey(gone.id) }, uploadToRemove(gone.id), ...(gone.storageKey ? [{ storageKey: gone.storageKey }] : [])]);
+  await tx.insert(storageDeletions).values([{ storageKey: uploadKey(gone.id) }, uploadToRemove(gone.id), ...(gone.storageKey ? [{ storageKey: gone.storageKey }] : []), ...(gone.smallKey ? [{ storageKey: gone.smallKey }] : [])]);
   return 'deleted';
 }
 

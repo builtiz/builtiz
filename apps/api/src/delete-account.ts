@@ -366,7 +366,9 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
       insert into storage_deletions (storage_key)
       select 'uploads/' || id::text from media where account_id = ${accountId}
       union all
-      select storage_key from media where account_id = ${accountId} and storage_key is not null`);
+      select storage_key from media where account_id = ${accountId} and storage_key is not null
+      union all
+      select small_key from media where account_id = ${accountId} and small_key is not null`);
     // The cascade takes everything that hangs on the account.
     count(removed, 'accounts', await tx.execute(sql`delete from accounts where id = ${accountId}`));
     // The time is the deletion's end by the database clock (`clock_timestamp()`, not the transaction's start), since

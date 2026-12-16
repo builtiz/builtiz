@@ -15,6 +15,17 @@ import type { Storage } from './storage.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const notFound = () => new NotFoundException("Builtiz couldn't find this image. It may have been deleted.");
+/** A stored file never changes under its id, and only its owner may keep a copy: the browser asks again after an hour. */
+const KEPT_AN_HOUR = 'private, max-age=3600';
+/** A small copy never changes under its key, so its owner's browser need never ask again. */
+const KEPT_FOR_GOOD = 'private, max-age=31536000, immutable';
+
+/** Whether the marks a browser says it holds (`If-None-Match`) include storage's mark of the file. */
+function sameMark(held: string | string[] | undefined, etag: string): boolean {
+  const bare = (mark: string) => mark.trim().replace(/^W\//, '');
+  return [held ?? ''].flat().join(',').split(',').some((mark) => bare(mark) !== '' && bare(mark) === bare(etag));
+}
+
 /** A copy of Builtiz with no storage settings runs text only (README, "Images"). */
 export const NO_STORAGE = "This copy of Builtiz isn't set up to store images.";
 
@@ -113,22 +124,43 @@ export class MediaController {
       .from(mediaTable)
       .where(and(eq(mediaTable.id, id), eq(mediaTable.accountId, currentAccount(request)), isNull(mediaTable.deletedAt), isNotNull(mediaTable.uploadedAt)));
     if (!row?.storageKey || !row.contentType) throw notFound();
-    if (row.kind === 'video') return this.stream(request, response, row.storageKey, row.contentType);
-    const file = await this.storage.get(row.storageKey, IMAGE_UPLOAD_MAX_BYTES);
-    if (!file) throw notFound();
-    response.setHeader('content-type', row.contentType);
-    response.setHeader('content-length', String(file.body.length));
-    // The stored file never changes under its id, and only its owner may keep a copy.
-    response.setHeader('cache-control', 'private, max-age=3600');
-    response.setHeader('x-content-type-options', 'nosniff');
-    response.setHeader('content-disposition', 'inline');
-    response.end(file.body);
+    // An image streams as a video does: never read whole into this process, however many are asked for at once.
+    return this.stream(request, response, row.storageKey, row.contentType, KEPT_AN_HOUR);
   }
 
-  private async stream(request: Request, response: Response, storageKey: string, contentType: string): Promise<void> {
+  /**
+   * The file's small copy (at most 640 px; a video's is its first frame), for a tile or a preview on its owner's
+   * screen. It never changes under its key, so the browser keeps it for good. An image stored before small copies
+   * existed answers its stored file here, for an hour; a video without one is not found.
+   */
+  @Get(':id/small')
+  async small(@Req() request: Request, @Param('id') id: string, @Res() response: Response): Promise<void> {
+    if (!UUID.test(id) || !this.storage) throw notFound();
+    const [row] = await this.db
+      .select({ storageKey: mediaTable.storageKey, smallKey: mediaTable.smallKey, contentType: mediaTable.contentType, kind: mediaTable.kind })
+      .from(mediaTable)
+      .where(and(eq(mediaTable.id, id), eq(mediaTable.accountId, currentAccount(request)), isNull(mediaTable.deletedAt), isNotNull(mediaTable.uploadedAt)));
+    if (!row?.storageKey || !row.contentType) throw notFound();
+    if (row.smallKey) return this.stream(request, response, row.smallKey, row.smallKey.endsWith('.png') ? 'image/png' : 'image/jpeg', KEPT_FOR_GOOD);
+    if (row.kind === 'video') throw notFound();
+    return this.stream(request, response, row.storageKey, row.contentType, KEPT_AN_HOUR);
+  }
+
+  private async stream(request: Request, response: Response, storageKey: string, contentType: string, kept: string): Promise<void> {
     const asked = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '');
     const answer = await this.storage!.read(storageKey, asked ? { start: Number(asked[1]), ...(asked[2] ? { end: Number(asked[2]) } : {}) } : undefined);
     if (!answer) throw notFound();
+    // Storage's mark of the bytes: a browser that already holds them is told so, and nothing is read or sent.
+    const etag = answer.headers.get('etag');
+    if (etag && !asked && sameMark(request.headers['if-none-match'], etag)) {
+      await answer.body?.cancel().catch(() => undefined);
+      response.status(304);
+      response.setHeader('etag', etag);
+      response.setHeader('cache-control', kept);
+      response.end();
+      return;
+    }
+    if (etag) response.setHeader('etag', etag);
     if (answer.status === 416 || request.method === 'HEAD') {
       // Storage's own words about a range it cannot answer are not passed on, and a HEAD reads no body.
       await answer.body?.cancel().catch(() => undefined);
@@ -146,7 +178,7 @@ export class MediaController {
     }
     response.setHeader('content-type', contentType);
     response.setHeader('accept-ranges', 'bytes');
-    response.setHeader('cache-control', 'private, max-age=3600');
+    response.setHeader('cache-control', kept);
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('content-disposition', 'inline');
     if (!answer.body || request.method === 'HEAD') {

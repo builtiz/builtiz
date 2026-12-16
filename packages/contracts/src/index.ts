@@ -111,6 +111,12 @@ export interface AttachedMedia {
   id: string;
   kind: MediaKind;
   url: string;
+  /**
+   * The API's address for the file's small copy, a picture of at most 640 px for a tile or a preview, answered only
+   * to its signed-in owner. An image always has one. A video has one when its first frame was kept: without it, show
+   * the video itself.
+   */
+  smallUrl?: string;
   /** What the image shows, for people who cannot see it (a network's "alt text"). Empty when none was written. */
   description: string;
   contentType: string;
@@ -172,6 +178,8 @@ export interface Media {
   state: MediaState;
   problem: MediaProblem | null;
   url: string | null;
+  /** The address of the file's small copy (`AttachedMedia.smallUrl`), once it is ready; null or absent when it has none. */
+  smallUrl?: string | null;
   contentType: string | null;
   width: number | null;
   height: number | null;
@@ -194,7 +202,7 @@ export interface MediaUpload {
 }
 
 export function isAttachedMedia(value: unknown): value is AttachedMedia {
-  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number' && (value.durationMs === undefined || typeof value.durationMs === 'number');
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && (value.smallUrl === undefined || isText(value.smallUrl)) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number' && (value.durationMs === undefined || typeof value.durationMs === 'number');
 }
 
 export function isMediaChoices(value: unknown): value is MediaChoices {
@@ -208,7 +216,7 @@ export function isMediaChoices(value: unknown): value is MediaChoices {
 
 export function isMedia(value: unknown): value is Media {
   const optional = (field: unknown, type: 'string' | 'number') => field === null || typeof field === type;
-  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number') && (value.durationMs === undefined || optional(value.durationMs, 'number'));
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && (value.smallUrl === undefined || optional(value.smallUrl, 'string')) && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number') && (value.durationMs === undefined || optional(value.durationMs, 'number'));
 }
 
 const isUploadPart = (value: unknown): value is UploadPart => isRecord(value) && typeof value.number === 'number' && typeof value.start === 'number' && typeof value.bytes === 'number' && isText(value.url);
