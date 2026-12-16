@@ -11,6 +11,8 @@ const WORKER_SILENT_SECONDS = 120;
 const POST_LATE_SECONDS = 600;
 /** Twice the sweeper's period. */
 const SWEEP_LATE_SECONDS = 600;
+/** Four of the sweeper's periods: one step that failed once, or one slow night's copy, is not yet a problem. */
+const STEPS_LATE_SECONDS = 1200;
 
 export interface Snapshot {
   workerAge: number | null;
@@ -105,7 +107,7 @@ export function judge(s: Snapshot): Status {
   // The steps after that check (renewals, clean-ups, billing, files): one that keeps throwing is seen here. A copy
   // whose worker has not recorded them yet (an older worker, or the first minutes) is not failing for that.
   const stepsAge = s.stepsAge ?? null;
-  if (stepsAge !== null && stepsAge > SWEEP_LATE_SECONDS) problems.push(`A step of the regular clean-up is failing: every step last finished ${whole(stepsAge)} seconds ago.`);
+  if (stepsAge !== null && stepsAge > STEPS_LATE_SECONDS) problems.push(`A step of the regular clean-up is failing: every step last finished ${whole(stepsAge)} seconds ago.`);
   // A video worker that has reported and went silent. One that never ran here has no row and is not looked for.
   const videoAge = s.videoAge ?? null;
   if (videoAge !== null && videoAge > WORKER_SILENT_SECONDS) problems.push(`The video service last reported ${whole(videoAge)} seconds ago. Uploaded videos are not being converted.`);

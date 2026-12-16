@@ -51,9 +51,9 @@ async function main(): Promise<void> {
     console.log(`[video-worker] ${signal} received, stopping the video in progress`);
     stopping = true;
     // A video stopped part way is converted again from the start by the next run: nothing is stored until it is done.
-    const heartbeatStopped = stopHeartbeat();
     await queue.stop();
-    await heartbeatStopped;
+    // Beating until the video in progress has ended (up to 80 seconds), so a slow stop never reads as a silent worker.
+    await stopHeartbeat();
     await closeErrorReports();
     await pool.end();
     process.exit(0);

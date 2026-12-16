@@ -122,13 +122,16 @@ describe('GET /api/status', () => {
 });
 
 describe('recording runs', () => {
-  it('fails when a step after the clean-up check has not finished for over 10 minutes, and says so apart from the check', async () => {
+  it('fails when a step after the clean-up check has not finished for over 20 minutes, and says so apart from the check', async () => {
     await ran('worker', 10, 3_600);
     await ran('sweep', 100);
-    await ran('sweep-steps', 700);
+    // One step that failed once (the record is then up to 10 minutes old), or twice: not yet a problem.
+    await ran('sweep-steps', 1_100);
+    await status().expect(200);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '1300 seconds' where name = 'sweep-steps'`);
     const response = await status().expect(503);
-    expect(response.body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing: every step last finished 70\d seconds ago\.$/)]);
-    expect(response.body.cleanUp.everyStepLastFinishedSecondsAgo).toBeGreaterThanOrEqual(700);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing: every step last finished 130\d seconds ago\.$/)]);
+    expect(response.body.cleanUp.everyStepLastFinishedSecondsAgo).toBeGreaterThanOrEqual(1300);
   });
 
   it('is healthy while the steps finish, and before a worker that records them has ever run', async () => {

@@ -64,10 +64,10 @@ async function main(): Promise<void> {
   await markDeletionReady(db, deleter, analyticsOn());
   setInterval(() => void markDeletionReady(db, deleter, analyticsOn()), 60 * 60 * 1000).unref();
   // BILLING as this API reads it, said to the worker through the database: the status check fails while the two
-  // differ (billing/billing-agree.ts). At start, then hourly, so it is never read as a service that stopped.
+  // differ (billing/billing-agree.ts). At start, then every 5 minutes as the worker does, so it is never read as a service that stopped, and an older copy's last word during a deploy is soon said over.
   const billingMode = networks.billing?.mode ?? 'off';
   await sayBillingMode(db, 'api', billingMode);
-  setInterval(() => void sayBillingMode(db, 'api', billingMode), 60 * 60 * 1000).unref();
+  setInterval(() => void sayBillingMode(db, 'api', billingMode), 5 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();

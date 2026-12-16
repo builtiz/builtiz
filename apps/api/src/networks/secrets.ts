@@ -13,6 +13,8 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, ti
 export interface TokenKeys {
   encrypt(plain: string, boundTo: string): string;
   decrypt(stored: string, boundTo: string): string;
+  /** Whether the key a stored value names is among these keys. Says nothing of whether the value then reads. */
+  holds(stored: string): boolean;
   /**
    * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
    * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
@@ -72,6 +74,9 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       // Only a whole mark: base64url of 32 bytes is 43 characters, and nothing else reads as one.
       if (given.length !== 32 || given.toString('base64url') !== mark) return false;
       return [...keys.values()].some((key) => timingSafeEqual(markWith(key, purpose, value), given));
+    },
+    holds(stored) {
+      return keys.has(stored.split('.')[0] ?? '');
     },
     decrypt(stored, boundTo) {
       const [id, iv, text, tag, ...rest] = stored.split('.');

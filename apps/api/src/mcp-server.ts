@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ADDRESS_UNNAMED_HEADER } from './request-limit.js';
 import { requireMcpAuth } from '@better-auth/mcp';
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
@@ -44,6 +45,9 @@ const FREE_CALLS_PER_MINUTE = 600;
  * each assistant has its own count, so their calls must not fill one shared count.
  */
 const REFUSED_TOKENS_PER_ADDRESS_PER_MINUTE = 600;
+
+/** Names one call between `mcpRoutes` and the token check, inside this process only. */
+const CALL_ID_HEADER = 'x-builtiz-call-id';
 
 /** The answer when a caller made too many calls: in words, never a bare status. */
 export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute.';
@@ -132,11 +136,16 @@ export function createMcpRoutes(deps: {
     { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
   );
 
+  /** Calls in flight whose token was accepted, by the id `mcpRoutes` gave each (never a caller's own value: it is set there). */
+  const accepted = new Set<string>();
   const withToken = requireMcpAuth(
     signIn as never,
     async (request, claims) => {
       const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp, claims.iat) : undefined;
       if (!assistant) return connectAgain(config);
+      // The token is good and speaks for a live assistant: this call is not counted against its address (`mcpRoutes`).
+      const callId = request.headers.get(CALL_ID_HEADER);
+      if (callId) accepted.add(callId);
       const body = await request.text();
       // A key Builtiz did not mark when it was given (an older API, or a mark that failed): its first call marks it. If
       // that fails too, the call is refused, so a key that works never belongs to a row Settings hides, where the
@@ -179,11 +188,17 @@ export function createMcpRoutes(deps: {
       const refusedKey = `mcp-refused:${caller}`;
       const turnedAway = named ? limits.refused(refusedKey) : undefined;
       if (turnedAway) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, turnedAway.retryAfterSeconds);
-      const answered = await withToken(call);
-      // A refused token is counted against the address; a good one only against its assistant (above). A count that
-      // cannot be made changes nothing here: the call was refused already.
-      if (answered.status === 401 && named) await take(refusedKey, refusedTokensPerMinute, messageCount(body));
-      return answered;
+      // Marked by the token check only once the token is good and its assistant is live (`accepted`, below). Every
+      // other end is a refused token, whatever the answer's status and even when the check throws: counted against
+      // the address. A good token counts only against its assistant. A count that cannot be made changes nothing
+      // here: the call is refused already. (Calls in flight when the count is passed are still checked: a handful.)
+      const callId = randomUUID();
+      call.headers.set(CALL_ID_HEADER, callId);
+      try {
+        return await withToken(call);
+      } finally {
+        if (!accepted.delete(callId) && named) await take(refusedKey, refusedTokensPerMinute, messageCount(body));
+      }
     }
     // No token: counted by the address, then only the free tools.
     const counted = named ? await take(`mcp:${caller}`, freePerMinute, messageCount(body)) : ({ allowed: true } as const);

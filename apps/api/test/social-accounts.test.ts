@@ -749,12 +749,60 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await expect(refuseUnreadableKeys(handle.db, undefined)).rejects.toThrow(/TOKEN_KEYS is not set/);
   });
 
-  it('one stored sign-in that was changed does not stop a start while a newer one reads', async () => {
+  /** Two connected accounts; the first one's stored sign-in is then changed, and is the newest. */
+  async function oneDamaged() {
     const person = await api.person();
     const { body } = await connect(person).expect(200);
-    await connect(person, 'friend.test', 'abcd-efgh-ijkl-mnop').expect(200);
-    await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'` }).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
+    const other = await connect(person, 'friend.test', 'abcd-efgh-ijkl-mnop').expect(200);
+    await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'`, renewedAt: sql`now() + interval '1 minute'` }).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
+    return { person, damaged: body.account.id as string, sound: other.body.account.id as string };
+  }
+  const statusOf = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!.status;
+
+  it('one stored sign-in that was changed does not stop a start: an older one that reads is enough', async () => {
+    await oneDamaged();
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
+  });
+
+  it('a start does not go by the sign-in of an account that already needs reconnecting', async () => {
+    const { damaged, sound } = await oneDamaged();
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, sound));
+    // Only the damaged one is connected: nothing reads, so the start stops. Once it needs reconnecting too, nothing is left to go by.
+    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).rejects.toThrow(/TOKEN_KEYS/);
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, damaged));
+    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
+  });
+
+  it('one damaged sign-in, while another under the same key reads, is its own account\'s to mend: that account is asked to reconnect', async () => {
+    const { person, damaged, sound } = await oneDamaged();
+    const scheduled = expectStatus(await schedule(person, 'due on the damaged one', { socialAccountIds: [damaged] }), 201);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
+    expect(await publishPost(deps, scheduled.body.id)).toBe('on_hold');
+    expect(await statusOf(damaged)).toBe('needs_reconnecting');
+    expect(await statusOf(sound)).toBe('connected');
+  });
+
+  it('the quiet renewal marks the one damaged sign-in and still renews the others behind it', async () => {
+    const { damaged, sound } = await oneDamaged();
+    // The damaged one is the oldest, so it is tried first.
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, damaged));
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 1 });
+    expect(await statusOf(damaged)).toBe('needs_reconnecting');
+    expect(await statusOf(sound)).toBe('connected');
+  });
+
+  it('a sign-in whose key is not in TOKEN_KEYS never marks its account, even while others read; the others are still renewed', async () => {
+    const { damaged, sound } = await oneDamaged();
+    // Stored by a service that holds a newer key this one was not given.
+    const newer = readTokenKeys(`newer:${Buffer.alloc(32, 3).toString('base64')}`)!;
+    await handle.db.update(socialAccountSecrets).set({ secrets: newer.encrypt('{}', `social_account_secrets:${damaged}:secrets`), renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, damaged));
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
+    const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, damaged));
+    await expect(renewQuietSignIns(handle.db, networks)).rejects.toThrow(KeysCannotRead);
+    expect(await statusOf(damaged)).toBe('connected');
+    expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, damaged)))[0]).toEqual(before);
+    expect(stand.refreshes).toBe(1);
   });
 });
 

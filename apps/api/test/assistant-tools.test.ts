@@ -275,6 +275,10 @@ describe('without sign-in', () => {
     const next = await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
     expect(next.status).not.toBe(401);
     expect(next.message.result).toMatchObject({ isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] });
+    // A caller cannot name its own call as accepted: the mark is Builtiz's own, set after the token is read.
+    const own = await server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json').set('authorization', 'Bearer made-up').set('x-builtiz-call-id', 'mine').send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } });
+    expect(own.status).not.toBe(401);
+    expect(own.text).toContain(TOO_MANY_FREE_CALLS);
     // A count of its own: calls without a token keep theirs.
     expect((await tool(undefined, 'preview_post', { text: 'still counted apart' })).isError).toBe(false);
   });

@@ -20,7 +20,7 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
@@ -667,6 +667,30 @@ export async function markNeedsReconnecting(
 /** What is logged and reported when the keys cannot read a stored sign-in. Never a value. */
 const UNREAD_BY_KEYS = 'A stored sign-in could not be read with the keys in TOKEN_KEYS. Nothing was sent and no social account was changed. Check that TOKEN_KEYS on the API and the worker hold the same keys, the key it was stored with among them.';
 
+/** How many other stored sign-ins under the same key are tried, to tell a damaged row from a wrong key. */
+const SAME_KEY_SAMPLE = 5;
+
+/**
+ * Why a stored sign-in cannot be read, as the error to throw (15 Dec 2026; every such row used to mark its account).
+ * - Its key is not in TOKEN_KEYS, or no other sign-in stored under that key reads either: the keys are wrong or one
+ *   is missing. `KeysCannotRead`: nothing is marked, since this reads the same for every account at once and the
+ *   person can do nothing about it.
+ * - Another sign-in stored under the same key reads: the key is right and this one row was changed or damaged. It
+ *   will never read again, and only the person can mend it: `SignInEnded`, as when the network ends a sign-in.
+ */
+async function unreadableAs(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<KeysCannotRead | SignInEnded> {
+  if (keys.holds(stored)) {
+    const sameKey = await tx
+      .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+      .from(socialAccountSecrets)
+      .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${stored.split('.')[0]}.`})`))
+      .orderBy(desc(socialAccountSecrets.renewedAt))
+      .limit(SAME_KEY_SAMPLE);
+    if (sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined)) return new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read');
+  }
+  return new KeysCannotRead(UNREAD_BY_KEYS);
+}
+
 /** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
 function readStored(keys: TokenKeys, socialAccountId: string, stored: string): string | undefined {
   try {
@@ -740,9 +764,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
     const readable = readStored(keys, row.id, stored.secrets);
-    // A stored sign-in the keys cannot read has not ended at the network: a wrong TOKEN_KEYS reads this way for every
-    // account at once. Nothing is marked; the caller sends nothing and reports it (15 Dec: it used to mark the account).
-    if (readable === undefined) throw new KeysCannotRead(UNREAD_BY_KEYS);
+    if (readable === undefined) throw await unreadableAs(tx, keys, row.id, stored.secrets);
     const secrets = JSON.parse(readable) as Secrets;
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
@@ -823,6 +845,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     .limit(limit);
   let renewed = 0;
   let ended = 0;
+  let unread: KeysCannotRead | undefined;
   for (const { account } of due) {
     try {
       // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
@@ -839,15 +862,18 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
         if (!stored) return;
         const readable = readStored(keys, account.id, stored.secrets);
-        if (readable === undefined) throw new KeysCannotRead(UNREAD_BY_KEYS);
+        if (readable === undefined) throw await unreadableAs(tx, keys, account.id, stored.secrets);
         const secrets = JSON.parse(readable) as Secrets;
         await storeRenewal(tx, keys, account.id, await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account)));
         renewed += 1;
       });
     } catch (error) {
-      // The keys cannot read a stored sign-in: the next account's would read the same way, and putting this one off a
-      // day would be a change made for a wrong setting. Stop here with every row as it was; the sweep reports it.
-      if (error instanceof KeysCannotRead) throw error;
+      // The keys cannot read this stored sign-in: a setting to put right, so its row is left exactly as it was (putting
+      // it off a day would be a change made for a wrong setting). The others are still tried; the run fails at its end.
+      if (error instanceof KeysCannotRead) {
+        unread = error;
+        continue;
+      }
       if (error instanceof SignInEnded) {
         await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined);
         ended += 1;
@@ -861,6 +887,8 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       }
     }
   }
+  // Thrown once every other account was tried, so the sweep reports it and the status check shows a step failing.
+  if (unread) throw unread;
   return { renewed, ended };
 }
 

@@ -1,5 +1,5 @@
-import { socialAccountSecrets, type Database } from '@builtiz/db';
-import { desc } from 'drizzle-orm';
+import { socialAccountSecrets, socialAccounts, type Database } from '@builtiz/db';
+import { desc, eq } from 'drizzle-orm';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { boundTo } from './social-accounts.js';
 
@@ -11,12 +11,15 @@ const SAMPLE = 5;
  * already stored? A wrong or missing value would otherwise show only when a post comes due. Reads the newest few
  * stored sign-ins and throws a sentence when none of them can be read, or when sign-ins are stored and no key is set.
  * One that reads is enough: a single row that was changed, or stored under a key since lost, never stops a start
- * (posting then says so for that row alone). With nothing stored there is nothing to check.
+ * (that row's account is then asked to reconnect, `unreadableAs`). With nothing stored there is nothing to check.
  */
 export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undefined): Promise<void> {
+  // Of connected accounts only: a sign-in left on an account that already needs reconnecting proves nothing.
   const newest = await db
     .select({ socialAccountId: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
     .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(eq(socialAccounts.status, 'connected'))
     .orderBy(desc(socialAccountSecrets.renewedAt))
     .limit(SAMPLE);
   if (newest.length === 0) return;
