@@ -41,6 +41,7 @@ import { mediaHostRoute } from './media/media-host.js';
 import type { Storage } from './media/storage.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
+import { KeyNotInUseFilter } from './key-not-in-use-filter.js';
 import { errorReportsOn, reportError } from './error-reports.js';
 import type { SwitchDeps } from './analytics-switch.js';
 
@@ -196,6 +197,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   app.setGlobalPrefix('api');
   // An error a route did not expect goes to Sentry too, only when error reports are on; the answer is the same.
   if (errorReportsOn()) app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
+  // After the one above, so it is asked first: a sign-in that cannot be saved for this API's key gets a plain sentence.
+  app.useGlobalFilters(new KeyNotInUseFilter(deps.db));
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.
   if (secrets.length > 0) app.useGlobalGuards(new ProxySecretGuard(secrets));
   const requestLimit = deps.requestLimits === 'off' ? undefined : new RequestLimit(callLimitsOf(deps.db), deps.requestLimits ?? CALLS_PER_MINUTE, deps.signInConfig.secret);

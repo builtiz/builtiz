@@ -4,7 +4,8 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
-import { logLine, safeReturnPath } from '../src/networks/connect-starts.js';
+import { logLine, noteKeyNotInUse, safeReturnPath } from '../src/networks/connect-starts.js';
+import { KeyNotInUse } from '../src/networks/secrets.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
@@ -67,6 +68,84 @@ async function connectLinkedIn(person: TestPerson) {
 }
 
 describe('connecting LinkedIn', () => {
+  it('a return whose key record goes after its check, once LinkedIn gave the sign-in: nothing is saved, the sign-in is ended at LinkedIn, and the person is back on their page', async () => {
+    const person = await api.person();
+    const record = (await handle.db.execute(sql`select name from job_runs where name like 'token-key:test:%'`)).rows[0] as { name: string };
+    await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use'`);
+    const { back } = await startAndAllow(person, { returnPath: '/calendar' });
+    const real = networks.connectors.linkedin.finishConnect!.bind(networks.connectors.linkedin);
+    const exchanges = vi.spyOn(networks.connectors.linkedin, 'finishConnect').mockImplementation(async (...given) => {
+      await handle.db.execute(sql`delete from job_runs where name = ${record.name}`);
+      return real(...given);
+    });
+    const ended = vi.spyOn(networks.connectors.linkedin, 'signOut');
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const landed = await comeBack(person, back);
+      expect(exchanges).toHaveBeenCalledTimes(1);
+      expect(landed.pathname).toBe('/calendar');
+      expect(landed.searchParams.get('problem')).toBe('network_unreachable');
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect((await handle.db.execute(sql`select 1 from job_runs where name = 'newest-key-not-in-use'`)).rows).toHaveLength(1);
+    } finally {
+      said.mockRestore();
+      exchanges.mockRestore();
+      ended.mockRestore();
+      await handle.db.execute(sql`insert into job_runs (name, period_seconds) values (${record.name}, 0) on conflict (name) do nothing`);
+      await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use'`);
+    }
+    expect(await handle.db.select().from(socialAccountSecrets)).toHaveLength(0);
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+
+  it('telling the status check of a key refusal never holds an answer: a write that hangs is left after 2 seconds, one that fails at once, and both are logged', async () => {
+    const writes = (answer: () => Promise<void>) => ({ insert: () => ({ values: () => ({ onConflictDoUpdate: answer }) }) }) as unknown as typeof handle.db;
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    try {
+      let done = false;
+      const hanging = noteKeyNotInUse(writes(() => new Promise<void>(() => undefined)), new KeyNotInUse('test')).then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(1_900);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      await hanging;
+      expect(said.mock.calls.flat().join(' ')).toMatch(/status check was not told/);
+      said.mockClear();
+      await noteKeyNotInUse(writes(() => Promise.reject(new Error('no database'))), new KeyNotInUse('test'));
+      expect(said.mock.calls.flat().join(' ')).toMatch(/status check was not told/);
+    } finally {
+      vi.useRealTimers();
+      said.mockRestore();
+    }
+  });
+
+  it('with a newest key this API may not store with: a start is refused in plain words; a return asks LinkedIn nothing and goes back to the page it came from', async () => {
+    const person = await api.person();
+    const record = (await handle.db.execute(sql`select name from job_runs where name like 'token-key:test:%'`)).rows[0] as { name: string };
+    const noted = async () => (await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use' returning 1`)).rows.length;
+    await noted();
+    const { back } = await startAndAllow(person, { returnPath: '/calendar' });
+    // The key's record goes, as after a restore in place without a restart.
+    await handle.db.execute(sql`delete from job_runs where name = ${record.name}`);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const exchanges = vi.spyOn(networks.connectors.linkedin, 'finishConnect');
+    try {
+      const refused = expectStatus(await person.agent.post('/api/social-accounts/linkedin/start').send({}), 500);
+      expect(refused.body).toEqual({ message: "Builtiz can't connect accounts right now. Nothing was connected. Try again later." });
+      expect(await noted()).toBe(1);
+      const landed = await comeBack(person, back);
+      expect(landed.pathname).toBe('/calendar');
+      expect(landed.searchParams.get('problem')).toBe('network_unreachable');
+      expect(exchanges).not.toHaveBeenCalled();
+      expect(await noted()).toBe(1);
+    } finally {
+      said.mockRestore();
+      exchanges.mockRestore();
+      await handle.db.execute(sql`insert into job_runs (name, period_seconds) values (${record.name}, 0)`);
+    }
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+
   it('is offered only when its app keys are set', async () => {
     const person = await api.person();
     const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200);
