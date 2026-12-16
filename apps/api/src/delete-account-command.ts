@@ -3,6 +3,7 @@ import { createDb } from '@builtiz/db';
 import { requireEnv } from './config.js';
 import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, type AnalyticsDeletion, type Removed } from './delete-account.js';
 import { loadBillingProvider } from './billing/paddle.js';
+import { storageFromEnv } from './media/storage.js';
 import { loadNetworks } from './networks/networks.js';
 
 /**
@@ -82,7 +83,7 @@ try {
   } else if (again) {
     const networks = await loadNetworks(process.env);
     const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
-    const tally = await deleteAgain(db, networks, { confirm, analytics, billing });
+    const tally = await deleteAgain(db, networks, { confirm, analytics, billing, storage: storageFromEnv(process.env) });
     console.log(
       `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Plan not ended at the provider: ${tally.planNotEnded}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
     );
@@ -100,7 +101,8 @@ try {
     const networks = await loadNetworks(process.env);
     // BILLING on: the account's plan is ended at the provider before anything is deleted (PADDLE_API_KEY needed here).
     const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
-    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing });
+    // Storage set up: the account's video uploads still open in storage are stopped before anything is deleted.
+    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing, storage: storageFromEnv(process.env) });
     if (report.kind === 'busy') {
       console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
       process.exitCode = 2;
@@ -112,6 +114,9 @@ try {
       process.exitCode = 1;
     } else if (report.kind === 'no_keys') {
       console.log('[delete-account] This account has network sign-ins, and TOKEN_KEYS is not set here, so they could not be ended. Nothing was deleted. Run it where TOKEN_KEYS is set (the API host).');
+      process.exitCode = 1;
+    } else if (report.kind === 'no_storage') {
+      console.log('[delete-account] This account has a video upload still open in storage, and storage is not set up here (STORAGE_*), so it could not be stopped. Nothing was deleted. Run it where storage is set up (the API host).');
       process.exitCode = 1;
     } else if (report.kind === 'plan_not_ended') {
       console.log(planNotEnded(report));

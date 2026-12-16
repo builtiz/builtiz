@@ -1,6 +1,6 @@
 # Deleting an account on request
 
-As of 8 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
+As of 16 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
 
 ## Who runs it, and when
 
@@ -40,6 +40,7 @@ What it prints, and what to do:
 | `A post of this account is being sent, or another change holds its rows. Nothing was deleted.` (exit code 2) | The worker is sending one of their posts, or a schedule or a sign-in refresh held a row past 5 seconds | Run it again in 1 minute |
 | `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | Say in the reply where to remove Builtiz on that network |
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
+| `… a video upload still open in storage, and storage is not set up here …` (exit code 1) | The person was sending a video, and this shell has no storage settings to stop the parts already sent (a deletion stops them before it commits, so they never wait for storage's own 7 days) | Nothing was deleted. Run it on the API's host, where `STORAGE_*` is set |
 | `… pays for a plan on Paddle's sandbox (or live), and billing is not set up here …` (exit code 1) | The account has a subscription that is not canceled, and this shell has no billing settings, so its plan could not be ended first | Nothing was deleted. Run it on the API's host, or set the settings the line names. The 24-hour clock still runs: if billing cannot be set up in time, cancel the subscription in Paddle's dashboard, then run it again |
 | `… and Paddle did not end it …` (exit code 1) | Paddle could not be reached, refused, or did not answer canceled | Nothing was deleted. Run it again in a few minutes; if it fails again, cancel the subscription in Paddle's dashboard, then run it again |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |

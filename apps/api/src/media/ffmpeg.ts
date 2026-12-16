@@ -151,7 +151,8 @@ export function ffmpegConverter(): VideoConverter {
         : [
             '-vf',
             `scale=w='min(${LONGEST_SIDE},iw)':h='min(${LONGEST_SIDE},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2${facts.fps > FPS_MAX || facts.fps === 0 ? ',fps=30' : ''},format=yuv420p`,
-            ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-profile:v', 'high', '-threads', '1'],
+            // libx264 writes the input's TV captions (A53) back into the picture unless told not to.
+            ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-profile:v', 'high', '-a53cc', '0', '-threads', '1'],
             ...['-c:a', 'aac', '-b:a', '128k', '-ac', '2'],
           ];
       const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', input, ...keep, ...convert, '-t', String(OUTPUT_SECONDS_MAX), '-fs', String(OUTPUT_BYTES_MAX), '-movflags', '+faststart', '-f', 'mp4', output], CONVERT_MS, signal);

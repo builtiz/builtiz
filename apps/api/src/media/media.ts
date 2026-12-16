@@ -18,8 +18,11 @@ type Reader = Database | TxDatabase;
 export const UPLOAD_SECONDS = 15 * 60;
 /** A video is larger, and a phone's connection slower: its parts' addresses last 6 hours, inside the day the sweep allows. */
 export const VIDEO_UPLOAD_SECONDS = 6 * 3600;
-/** An upload never finished, or never checked, is removed after this long. */
-export const UNFINISHED_HOURS = 24;
+/**
+ * An upload never finished, or never checked, is written down to go after this long. 23, not 24: its file then goes
+ * at the first sweep (every 5 minutes) after `DELETION_WAIT_MINUTES`, so it is gone within the day the privacy page promises.
+ */
+export const UNFINISHED_HOURS = 23;
 /** A ready file nothing has used for this long is removed (Register 13 Dec 2026, 14). */
 export const UNUSED_DAYS = 30;
 /**
@@ -288,11 +291,12 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
     // The sweep already acted on it (this run took far too long): a file may be gone, so nothing points at it.
     // With a backup bucket the sweep leaves the row, marked removed: that is the same, and never taken back.
     if (taken.length !== (smallKey ? 2 : 1)) throw new Error('the stored file was swept while it was being checked');
+    // The upload goes, written down in this change: a run that dies after the commit leaves no original behind.
+    await tx.insert(storageDeletions).values(uploadToRemove(id));
     return true;
   });
   if (kept === 'full') return refuse(db, storage, id, 'account_full');
   if (!kept) return;
-  await db.insert(storageDeletions).values(uploadToRemove(id));
   await storage.remove(uploadKey(id));
 }
 

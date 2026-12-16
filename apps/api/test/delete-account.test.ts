@@ -2,11 +2,14 @@ import { createAnalytics, posthogDeleter, posthogTransport, sendEvent, useAnalyt
 import { startPostHogStandIn, type PostHogStandIn } from '@builtiz/analytics/testing';
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
 import { accounts, assistants, assistantSocialAccounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import type { MediaUpload } from '@builtiz/contracts';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAccount, deleteAgain, deleteAnalytics } from '../src/delete-account.js';
+import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage, type Storage } from '../src/media/storage.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, schedulePost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -666,5 +669,58 @@ describe('delete-account and PostHog', () => {
     } finally {
       useAnalytics(before);
     }
+  });
+});
+
+describe('delete-account while a video is uploading', () => {
+  const PART = 64 * 1024;
+  let files: StorageStandIn;
+  let storage: Storage;
+  let videos: TestApp;
+  let videoNetworks: Networks;
+
+  beforeAll(async () => {
+    files = await startStorageStandIn({ minPartBytes: PART });
+    storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
+    videoNetworks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, VIDEO_OFFERED: 'on' });
+    videos = await testApp(handle, queue, { storage, networks: videoNetworks, videoPartBytes: PART });
+  });
+  afterAll(async () => {
+    await videos.close();
+    await files.stop();
+  });
+
+  const startVideo = async (person: TestPerson) => (await person.agent.post('/api/media').send({ contentType: 'video/mp4', bytes: 10 }).expect(201)).body as MediaUpload;
+  /** Sends the first part again: 200 while the upload is open in storage, 404 once it was stopped. */
+  const sendPart = async (upload: MediaUpload) => (await fetch(upload.parts![0]!.url, { method: 'PUT', body: new Uint8Array(10) })).status;
+
+  it('stops the parts already sent before the rows that name them go, the dry run stops none', async () => {
+    const ada = await videos.person();
+    const open = await startVideo(ada);
+    // Removed by the person, its parts not yet stopped by the sweep: they go too.
+    const removed = await startVideo(ada);
+    expect(await sendPart(open)).toBe(200);
+    expect(await sendPart(removed)).toBe(200);
+    await ada.agent.delete(`/api/media/${removed.media.id}`).expect(204);
+    const bo = await videos.person();
+    const kept = await startVideo(bo);
+
+    expect((await deleteAccount(handle.db, videoNetworks, ada.email, { confirm: false, storage })).kind).toBe('would_delete');
+    expect(await sendPart(open)).toBe(200);
+
+    expect((await deleteAccount(handle.db, videoNetworks, ada.email, { confirm: true, storage })).kind).toBe('deleted');
+    expect(await sendPart(open)).toBe(404);
+    expect(await sendPart(removed)).toBe(404);
+    // Another account's upload is left alone.
+    expect(await sendPart(kept)).toBe(200);
+  });
+
+  it('refuses, in the dry run too, where the storage that holds the parts is not set up, and deletes nothing', async () => {
+    const ada = await videos.person();
+    const open = await startVideo(ada);
+    expect(await deleteAccount(handle.db, videoNetworks, ada.email, { confirm: false })).toEqual({ kind: 'no_storage', accountId: ada.accountId });
+    expect(await deleteAccount(handle.db, videoNetworks, ada.email, { confirm: true })).toEqual({ kind: 'no_storage', accountId: ada.accountId });
+    expect(await sendPart(open)).toBe(200);
+    expect((await handle.pool.query('select count(*) from accounts where id = $1', [ada.accountId])).rows[0].count).toBe('1');
   });
 });

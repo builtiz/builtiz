@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto';
 import * as contracts from '@builtiz/contracts';
 import { UPLOAD_CONTENT_TYPES as RULES_UPLOAD_TYPES, IMAGE_UPLOAD_MAX_BYTES as RULES_UPLOAD_MAX, DRAFT_IMAGES_MAX, IMAGE_DESCRIPTION_MAX } from '@builtiz/connectors/rules';
 import { draftMedia, drafts, media, MEDIA_DESCRIPTION_MAX, postMedia, posts, storageDeletions, type DbHandle } from '@builtiz/db';
-import { createQueue, type Queue } from '@builtiz/queue';
+import { createQueue, SWEEP_CRON, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { checkUpload, deleteMedia, OPEN_UPLOADS_MAX, removeDeletedFiles, STORED_BYTES_MAX, STORED_IMAGES_MAX, sweepMedia, uploadKey } from '../src/media/media.js';
+import { checkUpload, DELETION_WAIT_MINUTES, deleteMedia, OPEN_UPLOADS_MAX, removeDeletedFiles, STORED_BYTES_MAX, STORED_IMAGES_MAX, sweepMedia, UNFINISHED_HOURS, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { saveDraft } from '../src/drafts.js';
-import { freshDb, testApp, testDatabaseUrl, type TestApp, type TestPerson } from './helpers.js';
+import { diesAfterCommit, freshDb, testApp, testDatabaseUrl, type TestApp, type TestPerson } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -387,6 +387,20 @@ describe('the sweep of files', () => {
     await http().get(`/api/media/${fresh.body.media.id}`).expect(200);
   });
 
+  it('removes an upload never finished within the day the privacy page promises, counting the wait after the sweep', async () => {
+    const late = await http().post('/api/media').send({ contentType: 'image/png', bytes: 4 }).expect(201);
+    const early = await http().post('/api/media').send({ contentType: 'image/png', bytes: 4 }).expect(201);
+    await handle.db.update(media).set({ createdAt: sql`now() - interval '23 hours 1 minute'` }).where(eq(media.id, late.body.media.id));
+    await handle.db.update(media).set({ createdAt: sql`now() - interval '22 hours 59 minutes'` }).where(eq(media.id, early.body.media.id));
+    const swept = await sweepMedia({ db: handle.db, storage });
+    expect(swept.unfinished).toBe(1);
+    await http().get(`/api/media/${late.body.media.id}`).expect(404);
+    await http().get(`/api/media/${early.body.media.id}`).expect(200);
+    // Written down at 23 hours, the file goes 15 minutes later, at the first sweep after (every 5 minutes): under 24 hours.
+    expect(SWEEP_CRON).toBe('*/5 * * * *');
+    expect(UNFINISHED_HOURS * 60 + 5 + DELETION_WAIT_MINUTES + 5).toBeLessThan(24 * 60);
+  });
+
   it('removes a ready file nothing has used for 30 days, and keeps one a draft carries', async () => {
     const unused = await ready();
     const used = await ready();
@@ -553,5 +567,15 @@ describe('the account’s 5 GB, when the check stores a file', () => {
     expect((await http().get(`/api/media/${sent.id}`).expect(200)).body).toMatchObject({ state: 'refused', problem: 'account_full' });
     await removeDeletedFiles({ db: handle.db, storage }, 0);
     expect([...files().keys()].filter((key) => key.startsWith('images/'))).toHaveLength(0);
+  });
+});
+
+describe('the upload a check turned into the one stored file', () => {
+  it('is written down to go in the same change that keeps the file, so a check that dies right after leaves no original', async () => {
+    const sent = await upload(me, await photo());
+    await checkUpload({ db: diesAfterCommit(handle.db), storage }, sent.id).catch(() => undefined);
+    expect((await http().get(`/api/media/${sent.id}`).expect(200)).body.state).toBe('ready');
+    const marked = await handle.db.select().from(storageDeletions).where(eq(storageDeletions.storageKey, uploadKey(sent.id)));
+    expect(marked).toHaveLength(1);
   });
 });

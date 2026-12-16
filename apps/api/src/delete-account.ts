@@ -2,6 +2,8 @@ import { DELETE_BATCH, IN_FLIGHT_MS, type DeleterSetup, type PersonDeleter } fro
 import { inTransaction, socialAccounts, socialAccountSecrets, subscriptions, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { ProviderError, type BillingProvider, type ProviderEnv } from './billing/provider.js';
+import { uploadKey } from './media/media.js';
+import type { Storage } from './media/storage.js';
 import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
 
 /**
@@ -21,6 +23,10 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
  *    posts, social accounts and their sign-ins, saved choices, sign-in starts), its people with their devices,
  *    sign-in methods and waiting links, and the address on the launch list.
  * 3. The account's id and the time go in `deleted_accounts`, so a restore from an older backup deletes it again.
+ * 4. Its video uploads in parts still open in storage are stopped, so the parts already sent go now, not after
+ *    storage's own 7 days: read under the account's lock, stopped last before the commit, only when deleting. A
+ *    storage fault stops everything, and the command is run again. Without the storage set up here (`no_storage`),
+ *    an account with an open upload is refused, in the dry run too.
  * After the commit each network is asked to end its sign-in, as Disconnect does. Its answer changes nothing.
  * Then `deleteAnalytics` deletes what PostHog holds for the account (the command calls it): it waits until an event
  * sent before the commit has normally reached PostHog, then asks PostHog, and records PostHog's yes in
@@ -50,6 +56,8 @@ export type DeletionReport =
   | { kind: 'ambiguous' }
   /** The account has network sign-ins, and `TOKEN_KEYS` is not set here, so they could not be ended. Nothing was deleted. */
   | { kind: 'no_keys'; accountId: string | null }
+  /** The account has a video upload still open in storage, and storage is not set up here to stop it. Nothing was deleted. */
+  | { kind: 'no_storage'; accountId: string | null }
   /** `POSTHOG_KEY` is set here without what deletes at PostHog (`names`), so the account's analytics could not be deleted. Nothing was deleted. */
   | { kind: 'no_analytics_keys'; names: string[] }
   /**
@@ -65,6 +73,8 @@ export interface DeletionOptions {
   analytics?: DeleterSetup;
   /** The payment provider of this world (BILLING on), which ends the account's plan before anything is deleted. */
   billing?: BillingProvider | undefined;
+  /** The file storage, which stops the account's video uploads still open (`STORAGE_*`, `storageFromEnv`). */
+  storage?: Storage | null | undefined;
 }
 
 /**
@@ -209,6 +219,8 @@ interface Plan {
   report: DeletionReport;
   /** Sign-ins to end at their networks once the deletion is committed. */
   signIns: { row: SocialAccountRow; stored: string }[];
+  /** Video uploads in parts still open in storage, stopped before the deletion is committed. */
+  openParts?: { id: string; uploadId: string }[];
 }
 
 async function run(
@@ -231,6 +243,7 @@ async function run(
         const result = await body(tx);
         const planned = 'report' in result ? result : { report: result, signIns: [] };
         if (planned.report.kind === 'deleted' && planned.signIns.length > 0 && !networks.keys) throw new NamedOnly({ kind: 'no_keys', accountId: planned.report.accountId });
+        if (planned.report.kind === 'deleted' && (planned.openParts ?? []).length > 0 && !options.storage) throw new NamedOnly({ kind: 'no_storage', accountId: planned.report.accountId });
         throw new NamedOnly(planned.report);
       });
     } catch (error) {
@@ -255,9 +268,17 @@ async function run(
       // A sign-in deleted here that the network was never asked to end stays live there, out of reach: refuse first,
       // in the dry run too, so the two never differ.
       if (report.kind === 'deleted' && planned.signIns.length > 0 && !networks.keys) throw new DryRun({ kind: 'no_keys', accountId: report.accountId });
+      // Parts left open would stay in storage for its own 7 days, out of reach once the rows that name them are gone.
+      const { storage } = options;
+      if (report.kind === 'deleted' && (planned.openParts ?? []).length > 0 && !storage) throw new DryRun({ kind: 'no_storage', accountId: report.accountId });
       if (!confirm) {
         throw new DryRun(report.kind === 'deleted' ? { kind: 'would_delete', accountId: report.accountId, removed: report.removed, signIns: planned.signIns.length } : report);
       }
+      // Last before the commit, so a deletion refused or rolled back above stops no upload; one storage could not
+      // stop throws, and nothing is deleted. The account's lock keeps a new upload's row from being made meanwhile.
+      // Known gap: an upload whose row was made just before, while storage was still starting it, has no `upload_id`
+      // yet; its parts are left to storage's own 7 days.
+      if (report.kind === 'deleted') for (const open of planned.openParts ?? []) await storage!.stopParts(uploadKey(open.id), open.uploadId);
       return planned;
     });
   } catch (error) {
@@ -277,6 +298,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   let accountId = account;
   const removed: Removed = {};
   let signIns: Plan['signIns'] = [];
+  let openParts: NonNullable<Plan['openParts']> = [];
 
   if (accountId) {
     // 0. Lock the account itself: a post, a social account or a draft added for it now waits on its link to the
@@ -300,6 +322,8 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
       // A refresh in progress holds the stored sign-in: wait for it, so the newest one is the one ended.
       .for('update');
     signIns = stored;
+    // Video uploads in parts still open in storage, a removed one the sweep has not stopped yet included.
+    openParts = (await tx.execute<{ id: string; upload_id: string }>(sql`select id, upload_id from media where account_id = ${accountId} and upload_id is not null`)).rows.map((row) => ({ id: row.id, uploadId: row.upload_id }));
 
     // Counted before the cascade removes them, so the report says what went.
     const counts = await tx.execute<Record<string, string>>(sql`
@@ -359,9 +383,10 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   }
 
   if (accountId) {
-    // The account's stored files (images) are written down as "to delete" before the cascade removes the rows that
-    // name them: the sweep then removes each from storage (media/media.ts, `removeDeletedFiles`), and its copy in
-    // the backup bucket 7 days later (media/backup.ts, `removeOldBackups`). In this transaction, so a deletion that is undone leaves no file marked.
+    // The account's stored files (images and videos, their small copies, and each upload's own file) are written
+    // down as "to delete" before the cascade removes the rows that name them: the sweep then removes each from
+    // storage (media/media.ts, `removeDeletedFiles`), and its copy in the backup bucket 7 days later
+    // (media/backup.ts, `removeOldBackups`). In this transaction, so a deletion that is undone leaves no file marked.
     await tx.execute(sql`
       insert into storage_deletions (storage_key)
       select 'uploads/' || id::text from media where account_id = ${accountId}
@@ -381,7 +406,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   }
   for (const address of addresses) count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${storedEmail(address)}`));
 
-  return { report: { kind: 'deleted', accountId, removed, signIns: signIns.length, signedOut: 0 }, signIns };
+  return { report: { kind: 'deleted', accountId, removed, signIns: signIns.length, signedOut: 0 }, signIns, openParts };
 }
 
 /** How long the sweep and `--analytics` keep asking PostHog again after it accepted a deletion. */

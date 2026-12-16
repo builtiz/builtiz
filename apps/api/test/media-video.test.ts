@@ -9,7 +9,7 @@ import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-s
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { checkVideo } from '../src/media/video.js';
 import { standInVideo, videoStandIn } from '../src/media/video-stand-in.js';
-import { freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { diesAfterCommit, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The video base (docs/research/2026-12-14-media-and-networks/7-video-base.md): a video goes from the browser to
@@ -357,5 +357,15 @@ describe('an upload in parts never finished', () => {
     const [row] = await handle.db.select().from(media).where(eq(media.id, started.media.id));
     expect(row?.uploadId).toBeNull();
     expect((await fetch(started.parts![0]!.url, { method: 'PUT', body: new Uint8Array(10) })).status).toBe(404);
+  });
+});
+
+describe('the upload a check turned into the one stored video', () => {
+  it('is written down to go in the same change that keeps the video, so a check that dies right after leaves no original', async () => {
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 4000, width: 640, height: 360 }, 5000));
+    await checkVideo({ ...deps(), db: diesAfterCommit(handle.db) }, started.media.id).catch(() => undefined);
+    expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body.state).toBe('ready');
+    const marked = await handle.db.select().from(storageDeletions).where(eq(storageDeletions.storageKey, uploadKey(started.media.id)));
+    expect(marked).toHaveLength(1);
   });
 });
