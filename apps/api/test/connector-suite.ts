@@ -12,8 +12,16 @@
  * A network without `images` in its rules runs no image case and shows one skipped line that says so. A case that
  * always runs compares the option with the connector's rules, so a network that starts taking images cannot stay
  * green without its image cases, and one cannot ask for them before its rules take images.
+ *
+ * A network that takes no words alone (Instagram, TikTok, YouTube) says what every post must carry: `post` on its
+ * harness (one image or one video, and the network's own choices). The suite stores the file and attaches it.
+ *
+ * A case that cannot run for a network is never left out quietly. Its test names it in `covered`, with either the
+ * test of its own that proves the same thing (the suite then checks that a test of that name is still in that file)
+ * or why the case cannot happen there (shown as a skipped line with the reason).
  */
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { connectors as realConnectors, type Connection, type Connector, type Network } from '@builtiz/connectors';
@@ -59,8 +67,29 @@ export interface Harness {
   networkKey?: boolean;
   /** Only on a network whose rules have `images`: what the shared image cases ask of it. */
   images?: ImageHarness;
+  /**
+   * What every post on this network must carry besides its words: one image or one video (a network that takes no
+   * words alone), and the network's own choices (`posts.network_details`). The image cases bring their own images.
+   */
+  post?: { media?: 'image' | 'video'; networkDetails?: Record<string, unknown> };
+  /** The network's clock, where a case needs time to have passed (Instagram reads a container again for 2 minutes). */
+  now?: () => Date;
   close(): Promise<void>;
 }
+
+/** Every case of the suite, by a short name: what `covered` is keyed by. */
+export type Case =
+  | 'race' | 'lostReply' | 'unclearNothingStored' | 'renewal' | 'renewalRace' | 'refusalAfterReconnect' | 'replacedSignIn'
+  | 'unreadableSignIn' | 'signInRefused' | 'limited' | 'refused' | 'cannotPost' | 'disconnected' | 'disconnectRace' | 'secondTry'
+  | 'endDate' | 'lapsedSweep' | 'lapsedSweepAfterReconnect' | 'oneKey' | 'imagesNotTaken' | 'imagesInOrder' | 'imageUploadFails'
+  | 'imagesLostReply' | 'imagesSecondTry' | 'imagesUnclearNothingStored' | 'imageRefused' | 'imageUploadGone' | 'imagesAfterLimit'
+  | 'imageChanged';
+
+/**
+ * Why a case does not run for a network: the test of the network's own that proves the same thing (`file` under
+ * `apps/api/test` or, from the repo's root, `packages/...`; `test` is its title), or why it cannot happen there.
+ */
+export type Covered = { file: string; test: string } | { never: string };
 
 /**
  * What the shared image cases need from a network that takes images, besides the `Harness` itself. Two kinds:
@@ -206,8 +235,23 @@ export async function fakeHarness(check: 'exact' | 'words' | 'none', options: Fa
  * The cases every network's connector must pass, run through the real publisher against real Postgres.
  * A new network passes this suite before it posts for anyone.
  */
-export function describeConnector(name: string, makeHarness: () => Promise<Harness>, options: { images?: boolean } = {}): void {
+export function describeConnector(name: string, makeHarness: () => Promise<Harness>, options: { images?: boolean; covered?: Partial<Record<Case, Covered>> } = {}): void {
   describe(`connector suite: ${name}`, () => {
+    /**
+     * One case of the suite. Where the network's test says the case is covered elsewhere, the case does not run: a
+     * test checks that the named test still exists, so a renamed or deleted one fails here. Where it says the case
+     * cannot happen, a skipped line says why.
+     */
+    const kase = (key: Case, title: string, run: (test: { skip: () => void }) => Promise<void>): void => {
+      const where = options.covered?.[key];
+      if (!where) return void it(title, run as Parameters<typeof it>[1]);
+      if ('never' in where) return void it.skip(`${title}: cannot happen on ${name}, ${where.never}`, () => undefined);
+      it(`${title}: proven for ${name} by "${where.test}" (${where.file})`, () => {
+        const path = where.file.startsWith('packages/') ? new URL(`../../../${where.file}`, import.meta.url) : new URL(`./${where.file}`, import.meta.url);
+        const titles = Array.from(readFileSync(path, 'utf8').matchAll(/\bit\(\s*(['"`])((?:\\.|(?!\1).)*)\1/g), (found) => found[2]!.replace(/\\(.)/g, '$1'));
+        expect(titles, `${where.file} no longer has a test called "${where.test}"`).toContain(where.test);
+      });
+    };
     let handle: DbHandle;
     let queue: Queue;
     let files: StorageStandIn;
@@ -249,7 +293,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         keys: readTokenKeys(TEST_TOKEN_KEYS),
         offered: [harness.network],
         connectors: { ...real, [harness.network]: harness.connector },
-        base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() },
+        base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => harness.now?.() ?? new Date() },
         storage,
         imageAddress: postImageAddress(`http://127.0.0.1:${(addresses.address() as AddressInfo).port}`, readTokenKeys(TEST_TOKEN_KEYS)!),
       };
@@ -265,15 +309,23 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     let texts = 0;
     afterAll(async () => harness?.close());
 
-    const newPost = async (social: SocialAccountRow, publishAt = new Date(Date.now() - 1_000)) =>
-      (await seedPost(handle, { text: `hello from the suite ${(texts += 1)}`, publishAt, accountId: social.accountId, socialAccountId: social.id, network: social.network })).id;
+    /** A post with its words and the network's own choices, and no file yet. */
+    const barePost = async (social: SocialAccountRow, publishAt: Date) =>
+      (await seedPost(handle, { text: `hello from the suite ${(texts += 1)}`, publishAt, accountId: social.accountId, socialAccountId: social.id, network: social.network, ...(harness.post?.networkDetails ? { networkDetails: harness.post.networkDetails } : {}) })).id;
+    /** A post as the network takes one: with the one image or video it must carry, where it takes no words alone. */
+    const newPost = async (social: SocialAccountRow, publishAt = new Date(Date.now() - 1_000)) => {
+      const id = await barePost(social, publishAt);
+      const carries = harness.post?.media;
+      if (carries) await handle.db.insert(postMedia).values({ postId: id, mediaId: (carries === 'video' ? await storedVideo(social.accountId) : await storedImage(social.accountId, 64)).id, position: 0, ...(carries === 'image' ? { description: 'The one image' } : {}) });
+      return id;
+    };
     const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
     const social = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!;
     /** The network can say whether a post is there: exactly by its key, or by its words. */
     const exact = () => harness.connector.rules.check !== 'none';
     const renewsQuietly = () => harness.connector.rules.renewal === 'builtiz';
 
-    it('lets one of ten racing deliveries post, once', async () => {
+    kase('race', 'lets one of ten racing deliveries post, once', async () => {
       const account = await start();
       const id = await newPost(account);
       const results = await Promise.all(Array.from({ length: 10 }, () => publishPost(deps, id)));
@@ -289,7 +341,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(fallback.calls).toBe(0);
     });
 
-    it('settles a lost reply by reading the post back, never by sending again', async () => {
+    kase('lostReply', 'settles a lost reply by reading the post back, never by sending again', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('lost_reply');
@@ -313,7 +365,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.records(post)).toBe(1);
     });
 
-    it('fails a post whose send was unclear and that the network does not have', async () => {
+    kase('unclearNothingStored', 'fails a post whose send was unclear and that the network does not have', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('unknown_unsent');
@@ -330,7 +382,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.records(post)).toBe(0);
     });
 
-    it('renews a pass that ended and posts once, saving the new pass before it is used', async () => {
+    kase('renewal', 'renews a pass that ended and posts once, saving the new pass before it is used', async () => {
       if (!renewsQuietly()) return;
       const account = await start();
       const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
@@ -348,7 +400,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.refreshes()).toBe(1);
     });
 
-    it('renews once when several posts find the pass ended at the same moment', async () => {
+    kase('renewalRace', 'renews once when several posts find the pass ended at the same moment', async () => {
       if (!renewsQuietly()) return;
       const account = await start();
       // Posts of one account are sent one at a time by the queue; this takes that guard away on purpose.
@@ -361,7 +413,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       for (const id of ids) expect(harness.records(await row(id))).toBe(1);
     });
 
-    it('a refusal that arrives after the person reconnected marks nothing and holds nothing', async () => {
+    kase('refusalAfterReconnect', 'a refusal that arrives after the person reconnected marks nothing and holds nothing', async () => {
       const account = await start();
       const waiting = await newPost(account, new Date(Date.now() + 3_600_000));
       const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
@@ -380,7 +432,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect((await row(waiting)).status).toBe('on_hold');
     });
 
-    it('a send refused with a sign-in the person has since replaced is tried again, and marks nothing', async () => {
+    kase('replacedSignIn', 'a send refused with a sign-in the person has since replaced is tried again, and marks nothing', async () => {
       const account = await start();
       const id = await newPost(account);
       const send = harness.connector.publish.bind(harness.connector);
@@ -403,7 +455,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.records(await row(id))).toBe(1);
     });
 
-    it('a stored sign-in that can no longer be read puts the post on hold, where the person sees it', async () => {
+    kase('unreadableSignIn', 'a stored sign-in that can no longer be read puts the post on hold, where the person sees it', async () => {
       const account = await start();
       const id = await newPost(account);
       // The key it was stored under is gone from TOKEN_KEYS.
@@ -415,7 +467,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.creates()).toBe(0);
     });
 
-    it('puts the post on hold when the network refuses the sign-in for good, with every other scheduled post of the account', async () => {
+    kase('signInRefused', 'puts the post on hold when the network refuses the sign-in for good, with every other scheduled post of the account', async () => {
       const account = await start();
       const later = await newPost(account, new Date(Date.now() + 3_600_000));
       const id = await newPost(account);
@@ -435,7 +487,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.creates()).toBe(creates);
     });
 
-    it('waits until the time the network named when it is limited, and sends nothing before it', async () => {
+    kase('limited', 'waits until the time the network named when it is limited, and sends nothing before it', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('limited');
@@ -455,7 +507,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(jobs.at(-1)!.lane).toBe(account.id);
     });
 
-    it('fails a post the network refuses, with our own reason, and does not try again', async () => {
+    kase('refused', 'fails a post the network refuses, with our own reason, and does not try again', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('refused');
@@ -467,7 +519,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.records(post)).toBe(0);
     });
 
-    it('puts the post on hold when the network says the account cannot post', async () => {
+    kase('cannotPost', 'puts the post on hold when the network says the account cannot post', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('takedown');
@@ -479,7 +531,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem });
     });
 
-    it('sends nothing for a disconnected account: its posts are on hold, and reconnecting schedules the ones still ahead', async () => {
+    kase('disconnected', 'sends nothing for a disconnected account: its posts are on hold, and reconnecting schedules the ones still ahead', async () => {
       const account = await start();
       const ahead = await newPost(account, new Date(Date.now() + 3_600_000));
       const passed = await newPost(account, new Date(Date.now() + 1_500));
@@ -502,7 +554,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.creates()).toBe(0);
     });
 
-    it('a disconnect and a claim never both win: the post is posted once or on hold, never both', async () => {
+    kase('disconnectRace', 'a disconnect and a claim never both win: the post is posted once or on hold, never both', async () => {
       for (let round = 0; round < 5; round += 1) {
         const account = await start();
         const id = await newPost(account);
@@ -514,7 +566,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       }
     });
 
-    it('never sends a post again that an earlier try already posted', async () => {
+    kase('secondTry', 'never sends a post again that an earlier try already posted', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('lost_reply');
@@ -534,7 +586,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(post.postKey).toBeTruthy();
     });
 
-    it('a sign-in past its end date sends nothing: the account needs reconnecting and its posts wait', async () => {
+    kase('endDate', 'a sign-in past its end date sends nothing: the account needs reconnecting and its posts wait', async () => {
       if (renewsQuietly()) return;
       const account = await start();
       expect(account.signInEndsAt!.getTime()).toBeGreaterThan(Date.now() + 59 * 86_400_000);
@@ -553,7 +605,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await row(later)).toMatchObject({ status: 'scheduled' });
     });
 
-    it('the worker ends a lapsed sign-in before its posts come due, and never tries to renew it', async () => {
+    kase('lapsedSweep', 'the worker ends a lapsed sign-in before its posts come due, and never tries to renew it', async () => {
       if (renewsQuietly()) return;
       const account = await start();
       const later = await newPost(account, new Date(Date.now() + 3_600_000));
@@ -570,7 +622,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.creates()).toBe(0);
     });
 
-    it('a sweep that read a lapsed sign-in leaves alone a reconnect that came first', async () => {
+    kase('lapsedSweepAfterReconnect', 'a sweep that read a lapsed sign-in leaves alone a reconnect that came first', async () => {
       if (renewsQuietly()) return;
       const account = await start();
       const later = await newPost(account, new Date(Date.now() + 3_600_000));
@@ -582,7 +634,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await row(later)).toMatchObject({ status: 'scheduled' });
     });
 
-    it('keeps one key for a post across tries', async () => {
+    kase('oneKey', 'keeps one key for a post across tries', async () => {
       const account = await start();
       const id = await newPost(account);
       harness.next('limited');
@@ -607,9 +659,17 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const [file] = await handle.db.insert(media).values({ accountId, contentType: 'image/jpeg', bytes: bytes.length, width: side, height: side, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
       return file!;
     }
+    /** A checked video of the account, stored as the convert job leaves it. */
+    async function storedVideo(accountId: string) {
+      const bytes = randomBytes(20_000);
+      const storageKey = `videos/${randomUUID()}.mp4`;
+      const etag = await storage.put(storageKey, bytes, 'video/mp4');
+      const [file] = await handle.db.insert(media).values({ accountId, kind: 'video', contentType: 'video/mp4', bytes: bytes.length, width: 1080, height: 1920, durationMs: 12_000, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` }).returning();
+      return file!;
+    }
     /** A post due now with this many images on it, described "Image 1", "Image 2" and so on. */
     async function newImagePost(social: SocialAccountRow, count: number) {
-      const id = await newPost(social);
+      const id = await barePost(social, new Date(Date.now() - 1_000));
       const stored = [];
       for (let position = 0; position < count; position += 1) {
         const file = await storedImage(social.accountId, 40 + position);
@@ -651,7 +711,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     if (!options.images) {
       it.skip(`images: no image case runs, since Builtiz sends no images to ${name}`, () => undefined);
 
-      it('a post with images is failed before the network is called, never sent without them', async () => {
+      kase('imagesNotTaken', 'a post with images is failed before the network is called, never sent without them', async () => {
         const account = await start();
         const post = await newImagePost(account, 1);
         expect(await publishPost(deps, post.id)).toBe('failed');
@@ -662,7 +722,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       return;
     }
 
-    it('images: uploads each image, then creates the post once, with its images in order and their descriptions', async () => {
+    kase('imagesInOrder', 'images: uploads each image, then creates the post once, with its images in order and their descriptions', async () => {
       const account = await start();
       const post = await newImagePost(account, 3);
       expect(await publishPost(deps, post.id)).toBe('posted');
@@ -674,7 +734,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(fallback.calls).toBe(0);
     });
 
-    it('images: an upload that fails sends nothing, the try is never armed, and the next try posts once', async (test) => {
+    kase('imageUploadFails', 'images: an upload that fails sends nothing, the try is never armed, and the next try posts once', async (test) => {
       const account = await start();
       // Files inside the create, or fetched by the network: nothing is uploaded before the arm (a fetch that fails is
       // in the network's own tests).
@@ -691,7 +751,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
     });
 
-    it('images: a create whose answer was lost is never sent again, and the post is there once with its images', async () => {
+    kase('imagesLostReply', 'images: a create whose answer was lost is never sent again, and the post is there once with its images', async () => {
       const account = await start();
       const post = await newImagePost(account, 2);
       harness.next('lost_reply');
@@ -711,7 +771,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
     });
 
-    it('images: a post an earlier try already put on the network reads no file, uploads nothing and is not sent again', async () => {
+    kase('imagesSecondTry', 'images: a post an earlier try already put on the network reads no file, uploads nothing and is not sent again', async () => {
       const account = await start();
       const post = await newImagePost(account, 2);
       harness.next('lost_reply');
@@ -731,7 +791,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(sent.postKey).toBeTruthy();
     });
 
-    it('images: a send whose outcome was unclear and that the network does not have is failed, with nothing sent again', async () => {
+    kase('imagesUnclearNothingStored', 'images: a send whose outcome was unclear and that the network does not have is failed, with nothing sent again', async () => {
       const account = await start();
       const post = await newImagePost(account, 1);
       harness.next('unknown_unsent');
@@ -747,7 +807,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect([harness.creates(), harness.records(after)]).toEqual([1, 0]);
     });
 
-    it('images: a create refused for an image it will not take fails the post saying so, and nothing is sent again', async (test) => {
+    kase('imageRefused', 'images: a create refused for an image it will not take fails the post saying so, and nothing is sent again', async (test) => {
       const account = await start();
       const images = imagesOf();
       if (!images.inCreate) return test.skip();
@@ -761,7 +821,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.creates()).toBe(1);
     });
 
-    it('images: a create refused for an upload the network no longer has sends nothing; the next try uploads again and posts once', async (test) => {
+    kase('imageUploadGone', 'images: a create refused for an upload the network no longer has sends nothing; the next try uploads again and posts once', async (test) => {
       const account = await start();
       // Files inside the create, or fetched by the network: no upload is kept, so none can be forgotten. A network
       // that cannot say an upload is gone (X) has no such case.
@@ -784,7 +844,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
     });
 
-    it('images: a try after one the network made wait uploads again only what the network no longer keeps', async () => {
+    kase('imagesAfterLimit', 'images: a try after one the network made wait uploads again only what the network no longer keeps', async () => {
       const account = await start();
       const post = await newImagePost(account, 2);
       harness.next('limited');
@@ -803,7 +863,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(imagesOf().descriptions(sent)).toEqual(post.descriptions);
     });
 
-    it('images: a file that changed in storage fails the post in words before any call to the network', async () => {
+    kase('imageChanged', 'images: a file that changed in storage fails the post in words before any call to the network', async () => {
       const account = await start();
       const post = await newImagePost(account, 2);
       files.bucket('files').set(post.files[1]!.storageKey!, { body: Buffer.from('another file'), contentType: 'image/jpeg', etag: 'another-mark' });

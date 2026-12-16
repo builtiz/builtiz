@@ -27,7 +27,9 @@ export type InstagramPublishStep =
   /** Code 100: refused for a reason Builtiz does not name. */
   | 'refused'
   /** (#10) the account was switched to a personal one. */
-  | 'personal';
+  | 'personal'
+  /** Code 368: Meta blocked the account from posting for a while. */
+  | 'blocked';
 
 /** What the next container create does. `error`: made, then its status turns ERROR. */
 export type InstagramContainerStep = 'ok' | 'error' | 'revoked' | 'limited' | 'error_unsent' | 'aspect';
@@ -343,6 +345,7 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (!token.scopes.includes('instagram_content_publish')) return graphError(res, 403, 10, 'Application does not have permission for this action');
         if (step === 'personal') return graphError(res, 400, 10, '(#10) Access is denied because the instagram account type is not business or creator.');
         if (step === 'limited') return graphError(res, 400, 9, 'Application request limit reached', { error_subcode: 2207042 });
+        if (step === 'blocked') return graphError(res, 400, 368, 'The action attempted has been deemed abusive or is otherwise disallowed');
         if (step === 'refused') return graphError(res, 400, 100, 'Invalid parameter');
         if (step === 'error_unsent') return graphError(res, 500, 2, 'An unexpected error has occurred. Please retry your request later.', { is_transient: true });
         const container = stand.containers.get(param('creation_id') ?? '');

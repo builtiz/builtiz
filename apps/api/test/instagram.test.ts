@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { connectors as realConnectors } from '@builtiz/connectors';
 import { startInstagramStandIn, type InstagramStandIn } from '@builtiz/connectors/testing';
 import { accounts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -16,6 +17,7 @@ import { createNetworks, readGate } from '../src/networks/networks.js';
 import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { refuseText } from '../src/posts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { describeConnector, type Harness } from './connector-suite.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
 
 /**
@@ -27,6 +29,62 @@ import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN
 const MAYA = '17841400000000001';
 const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
 const jpeg = async (width: number, height: number) => new Uint8Array(await sharp({ create: { width, height, channels: 3, background: '#3366aa' } }).jpeg().toBuffer());
+
+/**
+ * Instagram in the shared suite, against a stand-in Instagram: the person allows Builtiz on Meta's page, a post is a
+ * container then its publish, and a lost reply is checked exactly by the container. Every post carries one image, since
+ * Instagram takes no words alone; Meta fetches it from the suite's own address.
+ *
+ * The stand-in publishes a container a second time when asked (`secondPublish: 'duplicate'`; Meta does not say what
+ * it does): a second `media_publish` for one post would then be a second record, and every case counts the records.
+ */
+async function instagramHarness(): Promise<Harness> {
+  const stand = await startInstagramStandIn();
+  stand.addAccount(MAYA, 'maya.builds', 'A builder');
+  stand.secondPublish = 'duplicate';
+  const connector = realConnectors({ instagram: { appId: stand.appId, appSecret: stand.appSecret, configId: stand.configId, authUrl: stand.url, apiUrl: stand.url, uploadUrl: stand.url, pollMs: 20 } }).instagram;
+  const returnTo = 'https://app.builtiz.test/api/social-accounts/instagram/return';
+  // A publish whose answer was unclear may still be running at Meta, so for 2 minutes after a try the check reads its
+  // container again before it says the post is not there, and a new try waits for that answer. The suite's cases try
+  // again at once, so here Instagram's clock runs 3 minutes ahead: every check is the one made after the wait. Both
+  // sides of the 2 minutes have tests of their own below.
+  const ahead = 3 * 60_000;
+  const container = (postKey: string | null) => postKey?.split(':')[0] ?? '';
+  return {
+    network: 'instagram',
+    connector,
+    post: { media: 'image' },
+    now: () => new Date(Date.now() + ahead),
+    async signIn() {
+      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: 'suite-challenge' }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      return connector.finishConnect!({ code, returnTo, codeVerifier: 'suite-verifier' }, base);
+    },
+    next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step === 'takedown' ? 'blocked' : step))),
+    // The token does not end (Builtiz's configuration), so no pass runs out early: the renewal cases are named below.
+    expirePass: () => undefined,
+    endSignIn: () => stand.revokeAll(),
+    creates: () => stand.creates,
+    refreshes: () => 0,
+    // By the container, which is the post's key; a post with no container yet has nothing on Instagram.
+    records: ({ postKey }) => stand.posts.filter((one) => one.userId === MAYA && one.containerId !== '' && one.containerId === container(postKey)).length,
+    // Meta fetches each image from Builtiz's address: its fetches are its uploads.
+    images: {
+      byAddress: true,
+      uploads: () => stand.fetches.filter((one) => one.status === 200).length,
+      descriptions: ({ postKey }) => stand.posts.find((one) => one.containerId !== '' && one.containerId === container(postKey))?.images,
+    },
+    close: () => stand.close(),
+  };
+}
+
+describeConnector('Instagram', instagramHarness, {
+  images: true,
+  covered: {
+    renewal: { never: 'its sign-in is a token that does not end, so there is no pass to renew' },
+    renewalRace: { never: 'its sign-in is a token that does not end, so there is no pass to renew' },
+  },
+});
 
 describe('the Instagram gate (INSTAGRAM_OFFERED)', () => {
   const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, INSTAGRAM_APP_ID: '1680000000000001', INSTAGRAM_APP_SECRET: 'secret', INSTAGRAM_CONFIG_ID: '900000000000001' };
