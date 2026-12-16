@@ -245,7 +245,7 @@ test.describe('a file still uploading', () => {
   const uploading = (page: Page) => page.getByRole('group', { name: 'blue.png, uploading' });
   const draftAddress = /\/drafts\/[0-9a-f-]{36}/;
 
-  test('Schedule waits: its button says to wait for the file and cannot be pressed, and it is offered once the file is on the post', async ({ page }) => {
+  test('Schedule waits: its button says to wait for the file, a press schedules nothing, and it is offered once the file is on the post', async ({ page }) => {
     await newPostOnBluesky(page);
     await page.getByRole('textbox', { name: 'Text' }).fill('One picture, on its way.');
     await expect(page.getByRole('button', { name: /Schedule on Bluesky/ })).toBeVisible();
@@ -253,8 +253,13 @@ test.describe('a file still uploading', () => {
     await addImages(page, [BLUE]);
     await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Wait for 1 file to finish uploading.').first()).toBeVisible();
-    // It cannot be pressed: no check opens, and no post is made.
-    await expect(page.getByRole('button', { name: /^Schedule/ }).first()).toBeDisabled();
+    // The button is marked off, and a press that reaches it anyway (the keyboard, then a pointer) opens no check
+    // and makes no post.
+    const blocked = page.locator('button[aria-disabled="true"]').filter({ hasText: /Schedule/ }).first();
+    await expect(blocked).toBeVisible();
+    await blocked.focus();
+    await page.keyboard.press('Enter');
+    await blocked.click({ force: true });
     await expect(page.getByRole('dialog', { name: /Schedule on Bluesky\?/ })).toHaveCount(0);
     expect(sql(`select count(*) from posts where social_account_id = '${SKY}'`)).toBe('0');
     release();
