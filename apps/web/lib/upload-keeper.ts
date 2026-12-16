@@ -19,8 +19,12 @@ export interface DraftWork {
   /** Adds a checked file to the draft. False: the draft cannot take it, and the file is deleted. `later`: the draft is still loading. */
   take(image: AttachedMedia): boolean | 'later';
   /** Sends the draft's changes now. */
-  flush(): void;
+  flush(): Promise<void>;
+  /** After a flush: whether the draft the API holds has the file, could not be saved, or is gone. */
+  outcome(imageId: string): SavedOutcome;
 }
+
+export type SavedOutcome = 'saved' | 'not_saved' | 'gone';
 
 export interface UploadKeeper<F extends PickedFile> {
   /** The uploads of a draft on screen: the ones still under way for it, or new ones made by `make`. */
@@ -38,6 +42,7 @@ export interface UploadKeeper<F extends PickedFile> {
 export const stillUploadingAway = (count: number) =>
   count === 1 ? '1 file is still uploading. Builtiz adds it to your draft when it is ready.' : `${count} files are still uploading. Builtiz adds them to your draft when they are ready.`;
 export const addedAway = (name: string) => `${name} was added to your draft.`;
+export const notSavedAway = (name: string) => `${name} is ready, but Builtiz couldn't save your draft. Open the draft to check it.`;
 export const notFinishedAway = (name: string) => `${name} did not finish uploading. Open its draft and press Try again.`;
 
 interface Kept<F extends PickedFile> {
@@ -95,9 +100,15 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
         if (taken !== true) return taken;
         if (one.onAdded) one.onAdded(image, upload);
         else {
-          // Nobody is looking at this draft: it is saved now, and the person is told where the file went.
-          one.work.flush();
-          deps.say(addedAway(upload.name), 'worked');
+          // Nobody is looking at this draft: it is saved now, and the person is told where the file went only once
+          // the API holds it. A draft that could not be saved says so; one the person deleted says nothing.
+          const work = one.work;
+          const told = () => {
+            const outcome = work.outcome(image.id);
+            if (outcome === 'saved') deps.say(addedAway(upload.name), 'worked');
+            else if (outcome === 'not_saved') deps.say(notSavedAway(upload.name), 'failed');
+          };
+          void work.flush().then(told, told);
         }
         return true;
       });
@@ -136,9 +147,9 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
  * How a draft's saver takes a checked file. `theirs`: the browser is still signed in as the account the draft was
  * opened for. A draft still loading answers `later`; one that is full, missing or gone refuses, and the file is deleted.
  */
-export function takeInto(saver: Pick<DraftSaver, 'snapshot' | 'change'>, theirs: () => boolean, max: number): (image: AttachedMedia) => boolean | 'later' {
+export function takeInto(saver: Pick<DraftSaver, 'snapshot' | 'change' | 'deleted'>, theirs: () => boolean, max: number): (image: AttachedMedia) => boolean | 'later' {
   return (image) => {
-    if (!theirs()) return false;
+    if (!theirs() || saver.deleted()) return false;
     const now = saver.snapshot();
     if (now.phase === 'loading' || now.phase === 'load_failed') return 'later';
     if (now.phase !== 'ready' || now.saveState === 'gone') return false;
@@ -147,4 +158,11 @@ export function takeInto(saver: Pick<DraftSaver, 'snapshot' | 'change'>, theirs:
     saver.change({ media: [...now.media, image] });
     return true;
   };
+}
+
+/** What became of a file handed to a draft, read after the draft was sent. */
+export function outcomeOf(saver: Pick<DraftSaver, 'snapshot' | 'deleted'>, imageId: string): SavedOutcome {
+  const now = saver.snapshot();
+  if (saver.deleted() || now.saveState === 'gone' || now.phase === 'missing') return 'gone';
+  return now.saveState === 'saved' && now.media.some((one) => one.id === imageId) ? 'saved' : 'not_saved';
 }

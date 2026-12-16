@@ -11,7 +11,7 @@ import { deleteMedia, partsToSend, putFile, putParts, readMedia, startUpload, up
 import { keptUploads } from './kept-uploads';
 import { theSession } from './session-store';
 import { say } from './toasts';
-import { takeInto, type DraftWork } from './upload-keeper';
+import { outcomeOf, takeInto, type DraftWork } from './upload-keeper';
 
 /**
  * The open draft's images for the composer: the upload store bound to the account the draft was opened for, and
@@ -56,7 +56,8 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
       owner,
       draftId: () => saver.snapshot().id,
       take: takeInto(saver, () => theSession().stillSignedInAs(owner), DRAFT_IMAGES_MAX),
-      flush: () => void saver.flush(),
+      flush: () => saver.flush(),
+      outcome: (id) => outcomeOf(saver, id),
     };
     const make = (onReady: Parameters<typeof createImageUploads<File>>[1]) => createImageUploads<File>(
         {

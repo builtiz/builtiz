@@ -1,7 +1,7 @@
 import type { AttachedMedia, Media } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
 import { createImageUploads, type PickedFile, type UploadDeps } from './image-uploads';
-import { addedAway, createUploadKeeper, notFinishedAway, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
+import { addedAway, createUploadKeeper, notFinishedAway, notSavedAway, outcomeOf, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
 
 /**
  * Leaving the composer while a file uploads must lose nothing: the upload goes on, the file joins the draft it was
@@ -49,7 +49,7 @@ function world() {
   };
   const keeper = createUploadKeeper<PickedFile>({ say: (words) => said.push(words) });
   /** A draft's saver, as much as the keeper uses of it. */
-  const work = (id: string | null, owner = 'ada'): DraftWork & { media: AttachedMedia[]; flushed: number; answer: boolean | 'later' | null } => {
+  const work = (id: string | null, owner = 'ada'): DraftWork & { media: AttachedMedia[]; flushed: number; answer: boolean | 'later' | null; ends: 'saved' | 'not_saved' | 'gone' } => {
     const one = {
       key: {},
       owner,
@@ -62,9 +62,11 @@ function world() {
         one.media.push(image);
         return true;
       },
-      flush() {
+      ends: 'saved' as 'saved' | 'not_saved' | 'gone',
+      async flush() {
         one.flushed += 1;
       },
+      outcome: () => one.ends,
     };
     return one;
   };
@@ -221,12 +223,41 @@ describe('leaving the composer while a file uploads', () => {
   });
 });
 
+describe('what is said once the draft was sent', () => {
+  const away = async (ends: 'saved' | 'not_saved' | 'gone') => {
+    const t = world();
+    const draft = t.work('d1');
+    draft.ends = ends;
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    t.release('a.jpg');
+    await settle();
+    return t.said.slice(1);
+  };
+
+  it('says the file was added only after the draft holds it', async () => {
+    expect(await away('saved')).toEqual([addedAway('a.jpg')]);
+  });
+
+  it('says so when the draft could not be saved, and never that the file was added', async () => {
+    expect(await away('not_saved')).toEqual([notSavedAway('a.jpg')]);
+  });
+
+  it('says nothing for a draft the person deleted meanwhile', async () => {
+    expect(await away('gone')).toEqual([]);
+  });
+});
+
 describe('the words', () => {
   it('are whole sentences for one file and for several', () => {
     expect(stillUploadingAway(1)).toBe('1 file is still uploading. Builtiz adds it to your draft when it is ready.');
     expect(stillUploadingAway(3)).toBe('3 files are still uploading. Builtiz adds them to your draft when they are ready.');
     expect(addedAway('a.jpg')).toBe('a.jpg was added to your draft.');
     expect(notFinishedAway('a.jpg')).toBe('a.jpg did not finish uploading. Open its draft and press Try again.');
+    expect(notSavedAway('a.jpg')).toBe("a.jpg is ready, but Builtiz couldn't save your draft. Open the draft to check it.");
   });
 });
 
@@ -234,8 +265,26 @@ describe('a file handed to a draft', () => {
   const image: AttachedMedia = { id: 'm1', kind: 'image', url: '/api/media/m1/file', contentType: 'image/jpeg', width: 4, height: 3, description: '' } as AttachedMedia;
   const saver = (phase: string, media: AttachedMedia[] = [], saveState = 'saved') => {
     const changes: AttachedMedia[][] = [];
-    return { changes, snapshot: () => ({ phase, media, saveState }) as never, change: (next: { media?: readonly AttachedMedia[] }) => void changes.push([...(next.media ?? [])]) };
+    return { changes, gone: false, deleted() { return this.gone; }, snapshot: () => ({ phase, media, saveState }) as never, change: (next: { media?: readonly AttachedMedia[] }) => void changes.push([...(next.media ?? [])]) };
   };
+
+  it('is refused by a draft the person deleted, so the file is deleted too', () => {
+    const one = saver('ready');
+    one.gone = true;
+    expect(takeInto(one, () => true, 10)(image)).toBe(false);
+    expect(one.changes).toEqual([]);
+  });
+
+  it('counts as on the draft only once the draft is saved with it', () => {
+    expect(outcomeOf(saver('ready', [image], 'saved'), 'm1')).toBe('saved');
+    expect(outcomeOf(saver('ready', [image], 'failed'), 'm1')).toBe('not_saved');
+    expect(outcomeOf(saver('ready', [image], 'changed_elsewhere'), 'm1')).toBe('not_saved');
+    expect(outcomeOf(saver('ready', [], 'saved'), 'm1')).toBe('not_saved');
+    expect(outcomeOf(saver('ready', [image], 'gone'), 'm1')).toBe('gone');
+    const deleted = saver('ready', [image], 'saved');
+    deleted.gone = true;
+    expect(outcomeOf(deleted, 'm1')).toBe('gone');
+  });
 
   it('joins a draft that is ready, once', () => {
     const one = saver('ready');
