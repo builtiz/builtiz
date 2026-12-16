@@ -1,6 +1,6 @@
 # Architecture
 
-As of 15 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+As of 16 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics (with the dashboards' tiles) · Error reports · Browser tests · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Images · Names and tags (with bold and italic) · Social accounts and networks (with the shared base for more networks) · Plans and limits
@@ -130,7 +130,7 @@ Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov:
 | `POST /api/posts/:id/restore` | Undo of Move to drafts, within 60 seconds, while its time is still ahead and the draft has no other post |
 | `PATCH /api/account {timeZone?, assistantPostEmails?}` | The account's time zone, and its email notices before an assistant posts ("AI assistants"). Answers both; `GET /api/me` answers them too |
 
-A post answers its state in the glossary's words: `scheduled`, `posting`, `posted`, `checking`, `failed`, and `network: 'test'` until a social account is connected. `changed` is true when the draft's words differ from the post's. Until 24 Nov a draft answered its one live post as `post`; since "One post to several accounts" it answers `posts`, every live post, oldest first. A draft with a live post is not in the Drafts list or its count, and cannot be deleted until it is moved to drafts.
+A post answers its state in the glossary's words: `scheduled`, `posting`, `posted`, `checking`, `failed`, and `network: 'test'` until a social account is connected. `changed` is true when the draft's words differ from the post's. `earlierMayPost` is true only on a post the person is asked about because an earlier post of the draft on that account still holds an upload that may become the video (16 Dec 2026; `docs/connectors.md`, YouTube). Until 24 Nov a draft answered its one live post as `post`; since "One post to several accounts" it answers `posts`, every live post, oldest first. A draft with a live post is not in the Drafts list or its count, and cannot be deleted until it is moved to drafts.
 
 Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`):
 

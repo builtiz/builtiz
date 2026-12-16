@@ -62,6 +62,10 @@ const columns = {
   // approved ones: they have changes not in the post yet.
   changed: sql<boolean>`coalesce(${draftVersions.text}, ${draftTexts.text}, '') <> ${posts.text} or coalesce(${draftVersions.formatted}, ${draftTexts.formatted}, false) <> ${posts.formatted}`,
   scheduledBy: assistants.name,
+  // Asked of the person because an earlier post here may still become this one (`Post.earlierMayPost`): the engine
+  // sends nothing beside an upload an earlier post still holds (`earlierUpload`, network-router.ts), and that post
+  // keeps the upload until it is settled.
+  earlierMayPost: sql<boolean>`${posts.status} = 'unconfirmed' and ${posts.problem} = 'unclear' and exists (select 1 from posts earlier where earlier.draft_id = ${posts.draftId} and earlier.social_account_id = ${posts.socialAccountId} and earlier.id <> ${posts.id} and earlier.status in ('failed', 'canceled') and earlier.upload_session_url is not null)`,
 };
 
 type Row = {
@@ -82,6 +86,7 @@ type Row = {
   socialStatus: SocialAccountStatus | null;
   changed: boolean;
   scheduledBy: string | null;
+  earlierMayPost: boolean;
 };
 
 function toPost(row: Row): Post {
@@ -104,6 +109,7 @@ function toPost(row: Row): Post {
     problem: (POST_PROBLEMS as readonly string[]).includes(row.problem ?? '') && row.status !== 'posted' ? (row.problem as PostProblem) : null,
     changed: row.changed,
     scheduledBy: row.scheduledBy,
+    ...(row.earlierMayPost ? { earlierMayPost: true as const } : {}),
   };
 }
 

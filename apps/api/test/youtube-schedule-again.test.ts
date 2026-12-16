@@ -107,12 +107,13 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
     networks.base.now = () => new Date(Date.now() + 11 * 60_000);
     await checkPost(deps, id);
     expect(await read(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect((await me.agent.get(`/api/posts/${id}`).expect(200)).body).not.toHaveProperty('earlierMayPost');
     // Not settled yet: the press writes nothing new.
     expect((await press()).status).not.toBe(201);
     expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, draftId))).toHaveLength(1);
     await me.agent.post(`/api/posts/${id}/settle`).send({ posted: false }).expect(200);
     expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_on_network' });
-    return { id, text, again };
+    return { me, id, text, again };
   }
   const videosOf = (text: string) => yt.videos.filter((video) => video.description === text);
 
@@ -182,12 +183,14 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
     });
   }
 
-  it('the upload still holds every byte, and YouTube will not end it: nothing is uploaded, and the person is asked again', async () => {
-    const { text, again } = await answeredNotThere();
+  it('the upload still holds every byte, and YouTube will not end it: nothing is uploaded, and the person is asked again and told why', async () => {
+    const { me, text, again } = await answeredNotThere();
     yt.cancels = 'ignored';
     const next = await again();
     expect(await publishPost(deps, next)).toBe('unconfirmed');
     expect(await read(next)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    // The API says why the person is asked again, so the screen can: only of this post, never of the first one.
+    expect((await me.agent.get(`/api/posts/${next}`).expect(200)).body).toMatchObject({ state: 'checking', problem: 'unclear', earlierMayPost: true });
     yt.finishHeld();
     expect([yt.starts, videosOf(text).length]).toEqual([1, 1]);
   });

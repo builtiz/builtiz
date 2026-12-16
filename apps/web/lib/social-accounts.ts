@@ -500,7 +500,7 @@ export interface PostLineWords {
   asPlanned?: string;
 }
 
-type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil'>>;
+type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil' | 'earlierMayPost'>>;
 
 /**
  * What every sentence about a post waiting for the plan promises, and no more. It names no way the plan comes to
@@ -688,6 +688,15 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   }
   if (unclear(post)) {
     const ownPosts = ownPostsHref(post.network, account?.handle ?? '');
+    // Asked again after Schedule again: the earlier upload may still become the video, so Builtiz sent nothing new.
+    if (post.earlierMayPost) {
+      return {
+        ...none,
+        words: `We don't know if this was posted on ${name}. ${name} may still be finishing your earlier upload, so Builtiz sent nothing new. Look at your videos there. If it isn't there yet, look again later.`,
+        link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
+        settle: { yes: `It's on ${name}`, no: "It's not there" },
+      };
+    }
     return {
       ...none,
       words: ownPosts

@@ -503,6 +503,19 @@ describe('what a post says about itself', () => {
   });
 });
 
+describe('a post asked about again because an earlier upload may still finish', () => {
+  it('says why, that nothing new was sent, and what to do, with the same two answers', async () => {
+    const { postLine, needsYou } = await import('./social-accounts');
+    const post = { state: 'checking' as const, network: 'youtube' as const, socialAccount: { id: 'y', network: 'youtube' as const, handle: 'mayabuilds', name: 'Maya builds', state: 'connected' as const }, problem: 'unclear' as const, url: null, earlierMayPost: true as const };
+    const line = postLine(post);
+    expect(line.words).toBe("We don't know if this was posted on YouTube. YouTube may still be finishing your earlier upload, so Builtiz sent nothing new. Look at your videos there. If it isn't there yet, look again later.");
+    expect(line.settle).toEqual({ yes: "It's on YouTube", no: "It's not there" });
+    expect(needsYou(post)).toBe(true);
+    // Without the flag (an older API, or any other post asked about): the words every such post has.
+    expect(postLine({ ...post, earlierMayPost: undefined }).words).toMatch(/^We don't know if this was posted on YouTube\. (Look at your recent posts there, then say which|Check your profile there)\.$/);
+  });
+});
+
 describe('a post LinkedIn cannot be asked about', () => {
   it('asks the person, with the two answers, and says "Needs you"', async () => {
     const { postLine, needsYou, rowNote } = await import('./social-accounts');

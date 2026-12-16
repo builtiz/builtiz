@@ -364,6 +364,13 @@ export interface Post {
    */
   planUntil?: string;
   /**
+   * Only on a post the person is asked about (`checking` with `unclear`) because an earlier post of the same draft
+   * on the same account may still become the post (YouTube: its upload holds the whole video and has made none yet),
+   * so nothing new was sent. The screen says so beside the question. Absent otherwise, and from an API older than
+   * the web app.
+   */
+  earlierMayPost?: true;
+  /**
    * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
    * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
    * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app. Only
