@@ -1,7 +1,7 @@
 import type { AttachedMedia, Media } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
 import { createImageUploads, type PickedFile, type UploadDeps } from './image-uploads';
-import { addedAway, createUploadKeeper, postFullAway, notFinishedAway, notSavedAway, outcomeOf, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
+import { addedAway, backWithoutFiles, createUploadKeeper, postFullAway, notFinishedAway, notSavedAway, outcomeOf, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
 
 /**
  * Leaving the composer while a file uploads must lose nothing: the upload goes on, the file joins the draft it was
@@ -249,6 +249,28 @@ describe('edges while away', () => {
     await settle();
     expect(draft.media).toEqual([]);
     expect(t.calls).toEqual(['delete m1']);
+  });
+
+  it('counts the files still on their way to one draft, so a delete knows what it ends', async () => {
+    const t = world();
+    const one = t.work('d1');
+    const other = t.work('d2');
+    t.hold('a.jpg');
+    t.hold('b.jpg');
+    t.hold('c.jpg');
+    t.open(one).add([file('a.jpg'), file('b.jpg')], 10);
+    t.open(other).add([file('c.jpg')], 10);
+    await settle();
+    expect(t.keeper.notReadyFor('d1')).toBe(2);
+    expect(t.keeper.notReadyFor('d2')).toBe(1);
+    expect(t.keeper.notReadyFor('d3')).toBe(0);
+  });
+
+  it('a deleted draft brought back by Undo says the files it lost, and says nothing when it lost none', () => {
+    // #207: Undo brought the draft back without the file that was uploading, and nothing said so.
+    expect(backWithoutFiles(1)).toBe("Your draft is back, but the file that was still uploading isn't. Add it again.");
+    expect(backWithoutFiles(2)).toBe("Your draft is back, but the 2 files that were still uploading aren't. Add them again.");
+    expect(backWithoutFiles(0)).toBeNull();
   });
 
   it('a post that filled up meanwhile says the file was not added, never nothing', async () => {

@@ -16,6 +16,7 @@ import { Sheet, SheetClose, SheetContent } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { offerUndo } from '../lib/delete-draft';
+import { keptUploadsFor } from '../lib/kept-uploads';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
@@ -1089,9 +1090,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (!id) return;
     setDeleting(true);
     setDeleteFailed(false);
+    // Files still uploading end with the delete: Undo brings the draft back without them, and says so.
+    const lost = keptUploadsFor(id);
     if (await saver.delete()) {
       draftDeleted(id);
-      offerUndo(id);
+      offerUndo(id, undefined, lost);
       if (panel) panel.onClose();
       else router.push('/');
       return;
