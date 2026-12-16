@@ -358,7 +358,7 @@
       "id": "approvals-claude",
       "assistant": "Claude",
       "file": "apps/web/site-pictures/assistants/approvals-claude.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Claude: the network it posts to, the time Claude proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -380,7 +380,14 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
@@ -388,7 +395,7 @@
       "assistant": "Claude",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-claude-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Claude: the network it posts to, the time Claude proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -410,14 +417,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-claude-code",
       "assistant": "Claude Code",
       "file": "apps/web/site-pictures/assistants/approvals-claude-code.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: the network it posts to, the time Claude Code proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -439,7 +453,14 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
@@ -447,7 +468,7 @@
       "assistant": "Claude Code",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-claude-code-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: the network it posts to, the time Claude Code proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -469,14 +490,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-codex",
       "assistant": "Codex",
       "file": "apps/web/site-pictures/assistants/approvals-codex.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Codex: the network it posts to, the time Codex proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -498,7 +526,14 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
@@ -506,7 +541,7 @@
       "assistant": "Codex",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-codex-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Codex: the network it posts to, the time Codex proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -528,14 +563,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-grok-build",
       "assistant": "Grok Build",
       "file": "apps/web/site-pictures/assistants/approvals-grok-build.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Grok Build: its words, where it posts and the time Grok Build proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Grok Build: the network it posts to, the time Grok Build proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -557,14 +599,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-vs-code",
       "assistant": "VS Code",
       "file": "apps/web/site-pictures/assistants/approvals-vs-code.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From VS Code: its words, where it posts and the time VS Code proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From VS Code: the network it posts to, the time VS Code proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -586,14 +635,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-antigravity",
       "assistant": "Antigravity",
       "file": "apps/web/site-pictures/assistants/approvals-antigravity.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Antigravity: its words, where it posts and the time Antigravity proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Antigravity: the network it posts to, the time Antigravity proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -615,14 +671,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-chatgpt",
       "assistant": "ChatGPT",
       "file": "apps/web/site-pictures/assistants/approvals-chatgpt.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: the network it posts to, the time ChatGPT proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -644,7 +707,14 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
@@ -652,7 +722,7 @@
       "assistant": "ChatGPT",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-chatgpt-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: the network it posts to, the time ChatGPT proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -674,7 +744,14 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
@@ -801,7 +878,7 @@
       "id": "approvals-devin-desktop",
       "assistant": "Devin Desktop",
       "file": "apps/web/site-pictures/assistants/approvals-devin-desktop.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Devin Desktop: its words, where it posts and the time Devin Desktop proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Devin Desktop: the network it posts to, the time Devin Desktop proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -823,14 +900,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-gemini-cli",
       "assistant": "Gemini CLI",
       "file": "apps/web/site-pictures/assistants/approvals-gemini-cli.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Gemini CLI: its words, where it posts and the time Gemini CLI proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Gemini CLI: the network it posts to, the time Gemini CLI proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -852,14 +936,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-zed",
       "assistant": "Zed",
       "file": "apps/web/site-pictures/assistants/approvals-zed.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Zed: its words, where it posts and the time Zed proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Zed: the network it posts to, the time Zed proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -881,14 +972,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-muse-code",
       "assistant": "Muse Code",
       "file": "apps/web/site-pictures/assistants/approvals-muse-code.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Muse Code: its words, where it posts and the time Muse Code proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Muse Code: the network it posts to, the time Muse Code proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -910,14 +1008,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-grok-bot",
       "assistant": "Grok Bot",
       "file": "apps/web/site-pictures/assistants/approvals-grok-bot.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Grok Bot: its words, where it posts and the time Grok Bot proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Grok Bot: the network it posts to, the time Grok Bot proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -939,14 +1044,21 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     },
     {
       "id": "approvals-grok",
       "assistant": "Grok",
       "file": "apps/web/site-pictures/assistants/approvals-grok.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Grok: its words, where it posts and the time Grok proposed.",
+      "alt": "Approvals in Builtiz, with a sample draft marked From Grok: the network it posts to, the time Grok proposed, its words and an Approve button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -968,7 +1080,14 @@
         "packages/connectors/src/mastodon/rules.ts",
         "packages/connectors/src/x/rules.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-rail.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/social-accounts.ts"
       ]
     }
   ]
