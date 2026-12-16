@@ -27,7 +27,8 @@ import { lockPlan, type Billing } from '../billing/plans.js';
 import { reencryptConnectStarts } from './connect-start-keys.js';
 import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
 import { keyStanding, mayStoreUnderNewest, recordedKey } from './key-records.js';
-import { KeysCannotRead, type TokenKeys } from './secrets.js';
+import { KEY_SERVICES, keysHeld, SERVICE_NAME } from './keys-held.js';
+import { KeyNotInUse, KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
 import { contextFor, reencryptServerApps } from './server-apps.js';
@@ -752,12 +753,12 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  */
 /**
  * Refuses, with nothing written and before any network is asked, when the key that would store a sign-in is not the
- * one on record under its name, or has no record (key-records.ts). The services check that at their start; this holds it for a script
+ * one on record under its name, has no record, or is not the newest key of the API or the worker (key-records.ts). The services check that at their start; this holds it for a script
  * that never made that check too, so no sign-in is ever stored that the right key would call damaged, and no
  * renewal is asked of a network only to be thrown away.
  */
 async function refuseStoringUnderAnotherKey(tx: TxDatabase, keys: TokenKeys): Promise<void> {
-  if (!(await mayStoreUnderNewest(tx, keys))) throw new KeysCannotRead(UNREAD_BY_KEYS);
+  if (!(await mayStoreUnderNewest(tx, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
 }
 
 /** A sign-in encrypted for storing, once `refuseStoringUnderAnotherKey` lets it. */
@@ -896,6 +897,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
   let renewed = 0;
   let ended = 0;
   let unread = 0;
+  let notInUse = 0;
   for (const { account } of due) {
     try {
       // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
@@ -924,6 +926,8 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       // answered and recorded (`UNREAD_JOB`).
       if (error instanceof KeysCannotRead) {
         unread += 1;
+        // This run's own newest key is not one to store with: a setting here, not a sign-in that cannot be read.
+        if (error instanceof KeyNotInUse) notInUse += 1;
         continue;
       }
       if (error instanceof SignInEnded) {
@@ -940,7 +944,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     }
   }
   // The status check says so, with the way out, whichever key they are under (status.ts).
-  if (unread > 0) await recordRun(db, UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
+  if (unread > notInUse) await recordRun(db, UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
   return { renewed, ended, unread };
 }
 
@@ -984,12 +988,20 @@ export async function unloadedKeyNames(db: Database, keys: TokenKeys): Promise<s
  * account whose stored sign-in is under that key's name is asked to reconnect, and its posts wait for that. Only a
  * person runs it (`rekey --ask-to-reconnect <name>`), and names the lost key. Refused, with nothing changed: a name
  * that is in `TOKEN_KEYS`, since its sign-ins are not lost; and a name whose key on record is in `TOKEN_KEYS` under
- * another name (a mistyped name), since that key is at hand. No other name is touched. It cannot tell whether a
- * service elsewhere still holds the key: that is the person's to know. An account that reconnected while this ran
- * is left alone. Answers how many accounts were asked.
+ * another name (a mistyped name), since that key is at hand; and a name the API or the worker listed at its latest
+ * start (keys-held.ts), or any name while one of them has not said its keys, since a service may still hold it. No
+ * other name is touched. An account that reconnected while this ran is left alone. Answers how many accounts were
+ * asked.
  */
 export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, lostId: string, onMarked?: (socialAccountId: string) => void): Promise<number> {
   if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. If it reads none of them, take it out of TOKEN_KEYS first. Nothing was changed.`);
+  // What each service was last given: a key one of them lists is not lost, wherever this is run from.
+  const listed = await keysHeld(db);
+  for (const service of KEY_SERVICES) {
+    const ids = listed[service];
+    if (!ids) throw new Error(`The ${SERVICE_NAME[service]} has not said which keys it holds. Start it with its TOKEN_KEYS (a start that is refused says them too), then run this again. Nothing was changed.`);
+    if (ids.includes(lostId)) throw new Error(`The ${SERVICE_NAME[service]} holds the key "${lostId}": its latest start listed it, so the sign-ins stored under it are not lost. If it is gone from there now, restart the ${SERVICE_NAME[service]} first. Nothing was changed.`);
+  }
   const recorded = await recordedKey(db, lostId);
   const held = recorded === undefined ? undefined : keys.checksAs(lostId).find((one) => one.mark === recorded);
   if (held) throw new Error(`The key this database knows as "${lostId}" is not lost: it is in TOKEN_KEYS under the name "${held.id}". Give it the name "${lostId}" again, on the API and the worker. Nothing was changed.`);
@@ -1264,6 +1276,8 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
  * and left as it is. Never prints a value.
  */
 export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; unreadableNotConnected: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number }; connectStarts: { stored: number; unreadable: number } }> {
+  // By itself, whoever calls: never under a key the services do not store with.
+  if (!(await mayStoreUnderNewest(db, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;
@@ -1275,7 +1289,7 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
       const readable = readStored(keys, id, row.secrets);
       if (readable === undefined) {
         unreadable += 1;
-        // An account already waiting for its person to reconnect loses nothing when the old key goes.
+        // An account already waiting for its person to reconnect cannot post until it does, with or without the old key.
         const [account] = await tx.select({ status: socialAccounts.status }).from(socialAccounts).where(eq(socialAccounts.id, id));
         if (account?.status !== 'connected') unreadableNotConnected += 1;
         return;

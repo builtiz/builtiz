@@ -51,6 +51,7 @@ describe("a YouTube channel's name and picture", () => {
 
   beforeEach(async () => {
     await handle.db.delete(socialAccounts);
+    await startedWith(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
     yt = await startYoutubeStandIn();
     channel = yt.addChannel('Builder ships');
     yt.signInAs(channel.id);

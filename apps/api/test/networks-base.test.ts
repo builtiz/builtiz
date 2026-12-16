@@ -15,7 +15,7 @@ import { freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, s
 import { changeSocialAccount } from '../src/posts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, startedWith, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The shared base for X, Mastodon and Threads: what every one of them leans on, proven against a made-up network
@@ -23,6 +23,11 @@ import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN
  */
 
 let handle: DbHandle;
+/** `rekey` after both services restarted with these keys: only then is anything stored again (keys-held.ts). */
+const storedAgain = async (keys: NonNullable<ReturnType<typeof readTokenKeys>>) => {
+  await startedWith(handle.db, keys);
+  return reencryptAll(handle.db, keys);
+};
 let queue: Queue;
 let api: TestApp;
 let stand: AddressNetworkStandIn;
@@ -224,13 +229,13 @@ describe('connect by address', () => {
     expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 0, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 1, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 1, unreadable: 0 } });
+    expect(await storedAgain(both)).toEqual({ stored: 0, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 1, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 1, unreadable: 0 } });
     const [row] = await handle.db.select().from(serverApps);
     expect(row!.clientSecret.startsWith('newer.')).toBe(true);
     const onlyNew: Networks = { ...networks, keys: readTokenKeys(newKey)! };
     expect(await readServerApp(handle.db, onlyNew, 'mastodon', row!.serverUrl)).toMatchObject({ clientId: row!.clientId });
     // With only the old key the app is counted as unreadable and left as it is.
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 0, unreadable: 1 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 1 } });
+    expect(await storedAgain(readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 0, unreadable: 1 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 1 } });
   });
 
   it('connects through the server\'s own page with a PKCE verifier kept encrypted, and keeps the server\'s own limit', async () => {

@@ -51,6 +51,18 @@ export class KeysCannotRead extends Error {
   }
 }
 
+/**
+ * Nothing may be stored with the newest key held here: no service started with it, another key is on record under
+ * its name, or it is not the newest key of the API or of the worker (key-records.ts, keys-held.ts). A setting of
+ * whoever is storing, never a stored sign-in that cannot be read: nothing was read wrongly, and nobody is marked.
+ */
+export class KeyNotInUse extends KeysCannotRead {
+  constructor(id: string) {
+    super(`Nothing is stored with the key "${id}": it is not the newest key the API or the worker last started with. Nothing was stored and no social account was changed. Set the same TOKEN_KEYS on the API and the worker, and here, and restart them.`);
+    this.name = 'KeyNotInUse';
+  }
+}
+
 const KEY_ID = /^[a-z0-9_-]{1,32}$/i;
 
 /** Reads `TOKEN_KEYS`. Undefined when it is not set (social accounts are then turned off); throws when it is set but wrong. */

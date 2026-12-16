@@ -37,8 +37,8 @@ export async function settleKey(
   return inTransaction(db, ({ db: tx }) => settleKeyIn(tx, keys, id, stored));
 }
 
-/** `settleKey` inside a transaction that is already open: the lock is held until that transaction ends. */
-export async function settleKeyIn(
+/** `settleKey` inside its transaction: the lock is held until that transaction ends. */
+async function settleKeyIn(
   tx: TxDatabase,
   keys: TokenKeys,
   id: string,
@@ -65,13 +65,16 @@ export async function keyStanding(db: Database | TxDatabase, keys: TokenKeys, st
 
 /**
  * Asked before every store of a sign-in, and before a network is asked to renew one, whoever stores (a service long
- * after its start, a script that never made the start check): is the key that would store, the newest, the one on
- * record under its name? Reads only. A name with no record answers false: only a service's start puts a key on
- * record (`refuseUnreadableKeys`), so a script or `rekey` run with a key no service has started with stores nothing
- * under it. A record is never removed, so a name's key cannot change under a running service.
+ * after its start, a script that never made the start check, `rekey`): is the key that would store, the newest, the
+ * one on record under its name, and the newest key of the API or of the worker at its latest start (keys-held.ts)?
+ * Reads only, in one query. A name with no record answers false: only a service's start puts a key on record
+ * (`refuseUnreadableKeys`). So does a key the services have moved on from, or have not reached yet. A record is
+ * never removed, so a name's key cannot change under a running service.
  */
 export async function mayStoreUnderNewest(tx: Database | TxDatabase, keys: TokenKeys): Promise<boolean> {
   const [newest] = keys.checks();
   if (!newest) return false;
-  return (await recordedKey(tx, newest.id)) === newest.mark;
+  const { rows } = await tx.execute<{ name: string }>(sql`select name from job_runs where name = ${prefix(newest.id) + newest.mark} or starts_with(name, 'token-keys-held:')`);
+  if (!rows.some((row) => row.name === prefix(newest.id) + newest.mark)) return false;
+  return rows.some((row) => /^token-keys-held:(api|worker):/.test(row.name) && row.name.split(':')[2]!.split(',')[0] === newest.id);
 }

@@ -117,12 +117,20 @@ export interface TestApp {
 export const TEST_TOKEN_KEYS = `test:${Buffer.alloc(32, 7).toString('base64')}`;
 
 /**
- * Stands in for a service's start with these keys, which is the only thing that puts a key on record, and nothing is
- * stored under a key without one (key-records.ts). The start's own check is `refuseUnreadableKeys`, tested where it
- * is the subject; here each name is recorded whatever the tables hold, since tests leave rows of every kind behind.
+ * Stands in for a start of the API and the worker with these keys: each service says the keys it holds
+ * (keys-held.ts), and only a start puts a key on record (key-records.ts); nothing is stored under a key without
+ * both. The start's own check is `refuseUnreadableKeys`, tested where it is the subject; here each name is recorded
+ * whatever the tables hold, since tests leave rows of every kind behind.
  */
-export async function startedWith(db: DbHandle['db'], keys: TokenKeys | undefined): Promise<void> {
+export async function startedWith(db: DbHandle['db'], keys: TokenKeys | undefined, services: Array<'api' | 'worker'> = ['api', 'worker']): Promise<void> {
+  for (const service of services) await saidKeysHeld(db, service, keys?.ids() ?? []);
   for (const id of keys?.ids() ?? []) await settleKey(db, keys!, id, async () => 'none');
+}
+
+/** A service's latest start, as its record: the names of the keys it held, newest first. */
+export async function saidKeysHeld(db: DbHandle['db'], service: 'api' | 'worker', ids: string[]): Promise<void> {
+  await db.execute(sql`delete from job_runs where starts_with(name, ${`token-keys-held:${service}:`})`);
+  await db.execute(sql`insert into job_runs (name, period_seconds) values (${`token-keys-held:${service}:${ids.join(',')}`}, 0)`);
 }
 
 /** Empties every sign-in table, and with them every account's drafts. */
