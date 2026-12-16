@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/empty-state';
 import { Section } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { forgetOpenedDrafts } from '@/lib/draft-saver';
+import { stopKeptUploads } from '@/lib/kept-uploads';
 import { resetDraftsStore } from '@/lib/drafts-store';
 import { resetCalendarStore } from '@/lib/calendar-store';
 import { clearUndoOffers } from '@/lib/undo-offers';
@@ -58,6 +59,7 @@ whenForgettingDrafts(() => {
   forgetPlaces(tabStorage());
   forgetZone();
   forgetOpenedDrafts();
+  stopKeptUploads();
   toast.dismiss();
 });
 

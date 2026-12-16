@@ -209,6 +209,18 @@ export function createStorage(config: StorageConfig) {
       return 'done';
     },
 
+    /**
+     * The parts of an open upload that storage holds, each with its size. `gone`: storage has no such upload (it
+     * was finished or stopped).
+     */
+    async arrivedParts(key: string, uploadId: string): Promise<Array<{ number: number; bytes: number }> | 'gone'> {
+      const listed = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}&max-parts=1000`);
+      const said = await listed.text().catch(() => '');
+      if (listed.status === 404 && /NoSuchUpload/.test(said)) return 'gone';
+      if (!listed.ok || /<IsTruncated>true<\/IsTruncated>/.test(said)) throw new StorageFailure(listed.status, 'list parts');
+      return listedParts(said).map((part) => ({ number: part.number, bytes: part.bytes }));
+    },
+
     /** Stops an upload in parts and drops what arrived. Stopping one already gone is fine. */
     async stopParts(key: string, uploadId: string): Promise<void> {
       const answer = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}`, { method: 'DELETE' });
@@ -315,10 +327,12 @@ export function storageFromEnv(env: Record<string, string | undefined> = process
 }
 
 /** The parts a ListParts answer names, each read from its own `<Part>` block, whatever order its fields come in. */
-export function listedParts(xml: string): Array<{ number: number; etag: string }> {
+export function listedParts(xml: string): Array<{ number: number; etag: string; bytes: number }> {
   return [...xml.matchAll(/<Part>([\s\S]*?)<\/Part>/g)].flatMap((block) => {
     const number = /<PartNumber>(\d+)<\/PartNumber>/.exec(block[1]!)?.[1];
     const etag = /<ETag>([^<]+)<\/ETag>/.exec(block[1]!)?.[1];
-    return number && etag ? [{ number: Number(number), etag: etag.replace(/&quot;/g, '"') }] : [];
+    const size = /<Size>(\d+)<\/Size>/.exec(block[1]!)?.[1];
+    // A part whose size storage does not say counts as empty, so it is sent again, never trusted.
+    return number && etag ? [{ number: Number(number), etag: etag.replace(/&quot;/g, '"'), bytes: Number(size ?? 0) }] : [];
   });
 }

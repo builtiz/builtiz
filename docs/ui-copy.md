@@ -409,7 +409,7 @@ The words for images stay as they are where videos are off. Where they are on, "
 | The video's own panel | Title: Video 2 of 4 · Hint: Say what the video shows, for people who can't see it. · Enter goes to the next video. Shift with Enter makes a new line. |
 | Said to a screen reader | clip.mp4 added, video 2 of 2 · Video 2 moved to place 1 of 2 · Video 2 picked up. … · Video 2 is back in place 2. · Video 2 removed. · The arrow keys move between images and videos. … |
 | Dropping files | Drop to add 1 file · Drop to add 3 files |
-| While it gets ready | Getting it ready… · Under the strip: Getting a video ready can take a few minutes. Keep this page open. |
+| While it gets ready | Getting it ready… · Under the strip: Getting a video ready can take a few minutes. Keep this tab open. |
 | Added with other files | Builtiz takes images and videos here. That file was not added. · 3 files, uploading |
 | Refused in the composer | {clip.avi} isn't an image or video Builtiz takes. Add a JPEG, PNG, GIF, WebP, AVIF or HEIC, or an MP4, MOV or WebM. · {big.mov} is over 1 GB. Make it smaller or shorter and add it again. · Builtiz can't open {clip.mp4} as a video. Export it as an MP4 and add it again. · {clip.mp4} is longer than 10 minutes. Make it shorter and add it again. · {clip.mp4} is shorter than 1 second. Add a longer video. · Builtiz took too long to get {clip.mp4} ready. Make it shorter or smaller and add it again. · {clip.mp4} wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes. |
 | A network left out for a video | Builtiz can't post videos on {Bluesky} yet. · Tag: Video · Fix: Post on {Bluesky} without the video (its images stay) |

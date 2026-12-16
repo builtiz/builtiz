@@ -1,6 +1,6 @@
 import { commitOf } from '@builtiz/contracts';
 import type { NextRequest } from 'next/server';
-import { authorizeFallback, cappedRange, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { authorizeFallback, cappedRange, keptFor, plainMark, CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, isStoredImage, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
 import { isPageLoad } from '../../../lib/signed-out';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
@@ -95,6 +95,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   // A video plays in pieces: the browser asks for a range of the file, and gets that part back (206).
   const range = plan.answers === 'image' ? cappedRange(request.headers.get('range')) : null;
   if (range) headers.set('range', range);
+  // A browser that holds a file says which (its mark): the API answers "not changed" and no bytes are sent again.
+  const held = plan.answers === 'image' && !range ? plainMark(request.headers.get('if-none-match')) : null;
+  if (held) headers.set('if-none-match', held);
   // How the browser made the call, in a header of our own: Node's fetch always sends `sec-fetch-mode: cors`, and the
   // sign-in library answers a `cors` call to an assistant's sign-in link with JSON instead of sending the browser on.
   // The API puts the browser's word back (app.module.ts). A browser that says nothing (an older Safari) opens a page.
@@ -159,6 +162,13 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     if (wait && /^\d{1,6}$/.test(wait)) passed.set('retry-after', wait);
     if (webCommit) passed.set('x-builtiz-web-commit', webCommit);
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
+    if (plan.answers === 'image' && upstream.status === 304) {
+      // "Not changed": the browser keeps its copy, under the same mark and for as long as the API said.
+      const mark = plainMark(upstream.headers.get('etag'));
+      if (mark) passed.set('etag', mark);
+      passed.set('cache-control', keptFor(upstream.headers.get('cache-control')));
+      return new Response(null, { status: 304, headers: passed });
+    }
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
     // A stored image, for its owner's screen: passed back as that image and nothing else, kept by this browser only.
     // A post's image for the network fetching it: the same, and kept by nobody, so its address ends with the send.
@@ -167,7 +177,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     if ((ownScreen || forNetwork) && isStoredImage(upstream.headers.get('content-type'))) {
       if (ownScreen) clearTimeout(timer);
       passed.set('content-type', upstream.headers.get('content-type')!.trim().toLowerCase());
-      passed.set('cache-control', plan.answers === 'post-image' ? 'no-store' : 'private, max-age=3600');
+      passed.set('cache-control', plan.answers === 'post-image' ? 'no-store' : keptFor(upstream.headers.get('cache-control')));
+      const mark = ownScreen && upstream.status === 200 ? plainMark(upstream.headers.get('etag')) : null;
+      if (mark) passed.set('etag', mark);
       const length = upstream.headers.get('content-length');
       if (plan.answers === 'post-image' && length && /^\d{1,10}$/.test(length)) passed.set('content-length', length);
       passed.set('content-disposition', 'inline');

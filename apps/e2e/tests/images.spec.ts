@@ -216,6 +216,161 @@ test.describe('images on a post', () => {
   });
 });
 
+/**
+ * A file on its way must never be lost, and never left out of a post without a word: Schedule waits for it, leaving
+ * the composer does not stop it, and a connection that goes and comes back sends it by itself.
+ */
+test.describe('a file still uploading', () => {
+  test.beforeAll(() => {
+    const account = sql('select id from accounts order by created_at limit 1');
+    sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${SKY}', '${account}', 'bluesky', 'did:plc:imagespost1', 'pictures.bsky.social', 'Pictures')`);
+  });
+  test.afterAll(() => {
+    sql(`delete from posts where social_account_id = '${SKY}'`);
+    sql(`delete from drafts where id in (select draft_id from draft_social_accounts where social_account_id = '${SKY}')`);
+    sql(`delete from social_accounts where id = '${SKY}'`);
+  });
+
+  /** Holds every file on its way to storage until `release` is called, then lets it arrive. */
+  async function holdUploads(page: Page): Promise<() => void> {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`${E2E.storageUrl}/**`, async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      await held;
+      await route.continue();
+    });
+    return release;
+  }
+  const uploading = (page: Page) => page.getByRole('group', { name: 'blue.png, uploading' });
+  const draftAddress = /\/drafts\/[0-9a-f-]{36}/;
+
+  test('Schedule waits: its button says to wait for the file, a press schedules nothing, and it is offered once the file is on the post', async ({ page }) => {
+    await newPostOnBluesky(page);
+    await page.getByRole('textbox', { name: 'Text' }).fill('One picture, on its way.');
+    await expect(page.getByRole('button', { name: /Schedule on Bluesky/ })).toBeVisible();
+    const release = await holdUploads(page);
+    await addImages(page, [BLUE]);
+    await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Wait for 1 file to finish uploading.').first()).toBeVisible();
+    // The button is marked off, and a press that reaches it anyway (the keyboard, then a pointer) opens no check
+    // and makes no post.
+    const blocked = page.locator('button[aria-disabled="true"]').filter({ hasText: /Schedule/ }).first();
+    await expect(blocked).toBeVisible();
+    await blocked.focus();
+    await page.keyboard.press('Enter');
+    await blocked.click({ force: true });
+    await expect(page.getByRole('dialog', { name: /Schedule on Bluesky\?/ })).toHaveCount(0);
+    expect(sql(`select count(*) from posts where social_account_id = '${SKY}'`)).toBe('0');
+    release();
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByText('Wait for 1 file to finish uploading.')).toHaveCount(0);
+    await page.getByRole('button', { name: /Schedule on Bluesky/ }).click();
+    await expect(page.getByRole('dialog', { name: /Schedule on Bluesky\?/ })).toBeVisible();
+  });
+
+  test('leaving the composer does not stop it: the person is told, the file joins the draft, and the draft holds it when opened', async ({ page }) => {
+    await page.goto('/drafts/new');
+    await page.getByRole('textbox', { name: 'Text' }).fill('Leaving while it uploads.');
+    await expect(page).toHaveURL(draftAddress);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    const address = page.url();
+    const release = await holdUploads(page);
+    await addImages(page, [BLUE]);
+    await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Social accounts' }).click();
+    await expect(page).toHaveURL(/\/social-accounts/);
+    await expect(page.getByRole('region', { name: 'Messages' }).getByText('1 file is still uploading. Builtiz adds it to your draft when it is ready.')).toBeVisible();
+    release();
+    await expect(page.getByRole('region', { name: 'Messages' }).getByText('blue.png was added to your draft.')).toBeVisible({ timeout: 30_000 });
+    // Saved by then, not only shown: a whole new load of the draft has the image.
+    await page.goto(address);
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(page.getByRole('textbox', { name: 'Text' })).toHaveText('Leaving while it uploads.');
+  });
+
+  test('the draft opened again shows the upload again, and the file lands there once', async ({ page }) => {
+    await page.goto('/drafts/new');
+    await page.getByRole('textbox', { name: 'Text' }).fill('Back before it lands.');
+    await expect(page).toHaveURL(draftAddress);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    const release = await holdUploads(page);
+    await addImages(page, [BLUE]);
+    await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Social accounts' }).click();
+    await expect(page).toHaveURL(/\/social-accounts/);
+    await page.goBack();
+    await expect(page).toHaveURL(draftAddress);
+    await expect(uploading(page)).toBeVisible();
+    release();
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(tiles(page)).toHaveCount(1);
+  });
+
+  test('closing or reloading the tab asks first while a file is under way, and not once it is on the post', async ({ page }) => {
+    await page.goto('/drafts/new');
+    await page.getByRole('textbox', { name: 'Text' }).fill('Do not close yet.');
+    await expect(page).toHaveURL(draftAddress);
+    const release = await holdUploads(page);
+    await addImages(page, [BLUE]);
+    await expect(uploading(page)).toBeVisible({ timeout: 15_000 });
+    const asked: string[] = [];
+    page.on('dialog', (dialog) => asked.push(dialog.type()));
+    // A reload, as the person's own key would start it: the browser asks, and "stay" keeps the upload going.
+    const question = page.waitForEvent('dialog');
+    await page.evaluate(() => void setTimeout(() => window.location.reload(), 0));
+    const dialog = await question;
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+    await expect(uploading(page)).toBeVisible();
+    release();
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await page.reload();
+    expect(asked).toEqual(['beforeunload']);
+    await expect(tiles(page)).toHaveCount(1);
+  });
+
+  test('a connection that goes mid-upload: the file waits, says so, and is sent by itself when the connection is back', async ({ page, context }) => {
+    await page.goto('/drafts/new');
+    await page.getByRole('textbox', { name: 'Text' }).fill('The train went into a tunnel.');
+    await expect(page).toHaveURL(draftAddress);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    let cut = false;
+    await page.route(`${E2E.storageUrl}/**`, async (route) => {
+      if (route.request().method() !== 'PUT' || cut) return route.continue();
+      cut = true;
+      await context.setOffline(true);
+      await route.abort('internetdisconnected');
+    });
+    await addImages(page, [BLUE]);
+    await expect(page.getByRole('group', { name: 'blue.png, waiting to upload' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('group', { name: 'blue.png, waiting to upload' }).getByText('Waiting…')).toBeVisible();
+    await context.setOffline(false);
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+  });
+
+  test('a tile is drawn from the small copy, never the stored file', async ({ page }) => {
+    await page.goto('/drafts/new');
+    await addImages(page, [RED]);
+    await expect(tiles(page)).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    const asked: string[] = [];
+    page.on('request', (request) => {
+      if (/\/api\/media\/[0-9a-f-]{36}\/(file|small)/.test(request.url())) asked.push(new URL(request.url()).pathname.split('/').pop()!);
+    });
+    await page.reload();
+    await expect(tiles(page)).toHaveCount(1);
+    await expect(tiles(page).first().locator('img')).toHaveAttribute('src', /\/api\/media\/[0-9a-f-]{36}\/small$/);
+    // The picture is on screen and came from the small copy (a browser may answer it from its own memory, with no
+    // request at all); the stored file is never asked for.
+    await expect.poll(() => tiles(page).first().locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    expect(asked).not.toContain('file');
+  });
+});
+
 test.describe('images on a phone', () => {
   // A finger, not a mouse: the × has a larger press area there, and it must never reach the tile's middle.
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
