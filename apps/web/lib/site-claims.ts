@@ -33,17 +33,22 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   x: 'live',
   // Connectable on the hosted copy since #45, and the live check passed on mastodon.social, 28 Nov 2026.
   mastodon: 'live',
-  // Built in #44 and shown as soon (`BUILT_NOT_OPEN`); live once Builtiz's Meta app passes its live check.
+  // Built in #44 and shown as soon (`BUILT_NOT_OPEN`). Its live check ran on real Threads on 29 Nov 2026 (the sign-in
+  // and the limits read as expected; its one publish was refused, which #51 fixed), and Builtiz's own account connects
+  // it in Meta's tester mode. Live once Meta's App Review passes (docs/PROGRESS.md, docs/connectors.md).
   threads: 'hidden',
   // Built in #92; the live check passed on the hosted copy with a private channel, 8 Dec 2026 (docs/connectors.md).
   telegram: 'live',
   // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
   discord: 'live',
   // Built in #171 and after; Builtiz is getting ready to ask Google to check its use of YouTube (`REVIEW_NOT_ASKED`). Its page, the legal pages and the review
-  // pack are public; only the founder's account can connect it (`YOUTUBE_OFFERED=accounts`).
+  // pack are public. Connect is offered per account (`YOUTUBE_OFFERED`: unset is off; `accounts` with
+  // `YOUTUBE_ACCOUNTS` offers it to the accounts listed). The hosted copy's value is not recorded in this file.
   youtube: 'review',
-  // Built behind TIKTOK_OFFERED (off) and never named on the public pages until TikTok's review and the founder's
-  // go-ahead: the network page, privacy lines and /networks row are connected pieces awaiting approval.
+  // Built in #181 and after, behind its gate per account (`TIKTOK_OFFERED`: unset is off; `accounts` with
+  // `TIKTOK_ACCOUNTS` offers it to the accounts listed); a first photo post reached real TikTok on 15 Dec 2026
+  // (docs/PROGRESS.md). Never named on the public pages until TikTok's review and the founder's go-ahead: the network
+  // page, privacy lines and /networks row are connected pieces awaiting approval.
   tiktok: 'hidden',
   // Built in #193; Builtiz is getting ready to ask Meta for App Review (not submitted, 15 Dec 2026: `REVIEW_NOT_ASKED`).
   // Its page and the legal pages are public, for Meta's reviewer;

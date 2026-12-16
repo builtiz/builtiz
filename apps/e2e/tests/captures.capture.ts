@@ -192,7 +192,7 @@ async function calendarWeek(page: Page, clip: { x: number; y: number; width: num
   await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
   await expect(page.getByText('Roadmap for January')).toBeVisible();
-  await expect(page.getByText('Threads next', { exact: true })).toBeVisible();
+  await expect(page.getByText('Which network next', { exact: true })).toBeVisible();
   return { clip };
 }
 
