@@ -21,6 +21,8 @@ import captureList from '@/lib/site-captures.json';
 import { ALLOW_PICTURES, APPROVALS_PHONE_PICTURES, ASSISTANT_PICTURES, CHAT_PICTURES, FORM_PICTURES } from './pictures';
 import { TEXT_LINK, TextLink } from '@/components/site/text-link';
 import { ClosedLine } from '@/components/site/closed-line';
+import { Question, Questions } from '@/components/site/questions';
+import { Bullets, H2_REFERENCE as H2, LEAD, STEP } from '@/components/site/site-pieces';
 
 /**
  * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
@@ -50,11 +52,6 @@ export async function generateMetadata({ params }: { params: Promise<{ assistant
 }
 
 
-const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
-const LEAD = 'text-title leading-7 text-ink-secondary';
-/** A step reads in ink: `LEAD` with `text-foreground` added drew grey, as the stylesheet puts the grey later. */
-const STEP = 'text-title leading-7 text-foreground';
-const BULLET = `relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`;
 
 export default async function AssistantPage({ params }: { params: Promise<{ assistant: string }> }) {
   const assistant = shown((await params).assistant);
@@ -88,7 +85,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
         <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-8 xl:gap-10' : undefined}>
           <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
             <p className="text-body font-semibold text-ink-secondary">
-              <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4">
+              <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4 hover:decoration-2 active:decoration-2">
                 AI assistants
               </Link>
             </p>
@@ -192,18 +189,15 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           <h2 id="questions" className={H2}>
             Questions
           </h2>
-          <dl className="mt-6 flex flex-col divide-y divide-input-edge/30">
+          <Questions flush className="mt-6">
             {faq.map((item) => (
-              <div key={item.q} className="py-5 first:pt-0">
-                <dt className="text-title font-semibold">{wordsWithCode(item.q)}</dt>
-                <dd className={`mt-2 ${LEAD}`}>
-                  {wordsWithCode(item.a)}
-                  {/* Settings lines keep their lines with Copy, so `url = "…"` never breaks after its `=` on a phone. */}
-                  {item.lines ? <CopyText kind="lines" text={item.lines} what="the settings lines" /> : null}
-                </dd>
-              </div>
+              <Question key={item.q} q={wordsWithCode(item.q)}>
+                {wordsWithCode(item.a)}
+                {/* Settings lines keep their lines with Copy, so `url = "…"` never breaks after its `=` on a phone. */}
+                {item.lines ? <CopyText kind="lines" text={item.lines} what="the settings lines" /> : null}
+              </Question>
             ))}
-          </dl>
+          </Questions>
         </section>
       </article>
     </>
@@ -216,13 +210,7 @@ function Block({ id, title, lines }: { id: string; title: string; lines: readonl
       <h2 id={id} className={H2}>
         {title}
       </h2>
-      <ul className="mt-6 flex flex-col gap-3">
-        {lines.map((line) => (
-          <li key={line} className={BULLET}>
-            {wordsWithCode(line)}
-          </li>
-        ))}
-      </ul>
+      <Bullets lines={lines} draw={wordsWithCode} className="mt-6" />
     </section>
   );
 }
