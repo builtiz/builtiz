@@ -100,6 +100,9 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
         .where(and(inArray(storageDeletions.storageKey, keys), isNull(storageDeletions.removedAt)))
         .returning({ id: storageDeletions.id });
       if (taken.length !== keys.length) throw new Error('the stored video was swept while it was being checked');
+      // A finished upload in parts cannot be written again, so its file can go now; written down in this change, so a
+      // run that dies after the commit leaves no original behind.
+      await tx.insert(storageDeletions).values({ storageKey: uploadKey(id) });
       return true;
     });
     if (kept !== true) {
@@ -108,8 +111,6 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
       if (kept === 'full') return refuse(db, storage, id, 'account_full');
       return;
     }
-    // A finished upload in parts cannot be written again, so its file can go now.
-    await db.insert(storageDeletions).values({ storageKey: uploadKey(id) });
     await storage.remove(uploadKey(id));
   } finally {
     await rm(folder, { recursive: true, force: true });
