@@ -50,6 +50,11 @@ export interface UploadDeps<F extends PickedFile = PickedFile> {
     put(uploadUrl: string, file: F, contentType: string, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
     /** Sends a video in its parts, each to its own address; `onProgress` is told the part of the whole file sent. */
     putParts(parts: readonly UploadPart[], file: F, onProgress: (part: number) => void, signal?: AbortSignal): Promise<void>;
+    /**
+     * The parts of a video upload that stopped which are still to send, each with a new address. Refused with
+     * status 404 or 409 when Builtiz no longer has that upload open.
+     */
+    partsToSend(id: string, bytes: number): Promise<UploadPart[]>;
     /** The file is in storage; for a video, `parts` is how many parts were sent. */
     done(id: string, parts?: number): Promise<Media>;
     read(id: string): Promise<Media>;
@@ -116,6 +121,8 @@ export const tooLarge = (name: string) => `${name} is over ${MB} MB. Make it sma
 export const videoTooLarge = (name: string) => `${name} is over ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB. Make it smaller or shorter and add it again.`;
 const MINUTES = VIDEO_MAX_DURATION_MS / 60_000;
 export const notUploaded = (name: string) => `${name} wasn't uploaded. Check your connection, then try again.`;
+/** A video whose sending stopped part way: what arrived is kept, and Try again sends only the rest. */
+export const stoppedPartWay = (name: string, part: number) => `${name} stopped uploading at ${Math.floor(part * 100)}%. Check your connection, then press Try again to send the rest.`;
 export const tooManyAtOnce = (name: string, video = false) =>
   video ? `${name} wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes.` : `${name} wasn't uploaded. Too many images are uploading. Try again when they finish.`;
 export const stillChecking = (name: string) => `Builtiz is still checking ${name}. Try again in 1 minute.`;
@@ -205,6 +212,9 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     item.busy = false;
   };
 
+  /** What a file whose sending stopped says: a video part way says how far it got, and that the rest is sent. */
+  const stoppedWords = (item: Item<F>): string => (!item.sent && item.parts !== undefined && item.mediaId && item.progress > 0 && item.progress < 1 ? stoppedPartWay(item.name, item.progress) : notUploaded(item.name));
+
   /** Hands over every checked image that no earlier one is still waited for, in the order picked. */
   function handOver(): void {
     while (items.length > 0) {
@@ -242,30 +252,49 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
     try {
       if (!item.sent) {
         item.state = 'uploading';
-        item.progress = 0;
         show();
-        // An upload that did not arrive (a lost connection) is deleted before a new one starts: otherwise it holds a
-        // place among the uploads open at once (3 for videos) until the sweep, a day later.
-        if (item.mediaId) {
-          forget(item.mediaId);
-          item.mediaId = null;
-        }
-        const started = await deps.api.start(item.contentType!, item.file.size);
-        // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
-        if (!items.includes(item)) return forget(started.media.id);
-        if (!current()) return;
-        item.mediaId = started.media.id;
         const onProgress = (part: number) => {
           if (!current()) return;
           item.progress = Math.max(item.progress, Math.min(1, part));
           show();
         };
-        if (started.parts) {
-          item.parts = started.parts.length;
-          await deps.api.putParts(started.parts, item.file, onProgress, item.stop.signal);
-        } else if (started.uploadUrl) {
-          await deps.api.put(started.uploadUrl, item.file, started.contentType, onProgress, item.stop.signal);
-        } else throw new Error('no address to upload to');
+        // A video whose upload stopped (a lost connection, a part that failed) goes on where it stopped: storage
+        // keeps the parts that arrived, and only the others are sent, each to a new address. It starts again from
+        // the first byte only when Builtiz no longer has the upload open.
+        let rest: UploadPart[] | null = null;
+        if (item.mediaId && item.parts !== undefined) {
+          try {
+            rest = await deps.api.partsToSend(item.mediaId, item.file.size);
+          } catch (problem) {
+            const status = deps.statusOf(problem);
+            if (status !== 400 && status !== 404 && status !== 409) throw problem;
+          }
+          if (!current()) return;
+        }
+        if (rest) {
+          if (rest.length > 0) await deps.api.putParts(rest, item.file, onProgress, item.stop.signal);
+        } else {
+          // An upload that will not be finished is deleted before a new one starts: otherwise it holds a place
+          // among the uploads open at once (3 for videos) until the sweep, a day later.
+          if (item.mediaId) {
+            forget(item.mediaId);
+            item.mediaId = null;
+          }
+          item.parts = undefined;
+          item.progress = 0;
+          show();
+          const started = await deps.api.start(item.contentType!, item.file.size);
+          // Stopped while Builtiz was making the upload's place: that place is deleted, and nothing is sent.
+          if (!items.includes(item)) return forget(started.media.id);
+          if (!current()) return;
+          item.mediaId = started.media.id;
+          if (started.parts) {
+            item.parts = started.parts.length;
+            await deps.api.putParts(started.parts, item.file, onProgress, item.stop.signal);
+          } else if (started.uploadUrl) {
+            await deps.api.put(started.uploadUrl, item.file, started.contentType, onProgress, item.stop.signal);
+          } else throw new Error('no address to upload to');
+        }
         if (!current()) return;
         item.sent = true;
       }
@@ -299,16 +328,19 @@ export function createImageUploads<F extends PickedFile>(deps: UploadDeps<F>, on
       else if (status === 507) refuse(item, storageFull(item.name), false);
       else if (status === 429) refuse(item, tooManyAtOnce(item.name, isVideoType(item.contentType)), true);
       else if (status === 400 || status === 404 || status === 409) {
-        // The file never arrived, or Builtiz no longer knows the upload: it is sent again from the start.
+        // The file did not all arrive, or Builtiz no longer knows the upload. A video keeps its upload: the next
+        // try asks which parts are missing, and learns there if the upload is gone. An image is sent again whole.
         item.sent = false;
-        if (item.mediaId) forget(item.mediaId);
-        item.mediaId = null;
-        refuse(item, notUploaded(item.name), true);
+        if (item.parts === undefined) {
+          if (item.mediaId) forget(item.mediaId);
+          item.mediaId = null;
+        }
+        refuse(item, stoppedWords(item), true);
       } else if (!deps.online()) {
-        // The connection went: the file waits, and starts again by itself when it is back.
+        // The connection went: the file waits, and goes on by itself when it is back.
         item.state = 'waiting';
         item.busy = false;
-      } else refuse(item, notUploaded(item.name), true);
+      } else refuse(item, stoppedWords(item), true);
     }
     handOver();
     pump();

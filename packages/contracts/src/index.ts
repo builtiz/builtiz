@@ -221,6 +221,18 @@ export function isMedia(value: unknown): value is Media {
 
 const isUploadPart = (value: unknown): value is UploadPart => isRecord(value) && typeof value.number === 'number' && typeof value.start === 'number' && typeof value.bytes === 'number' && isText(value.url);
 
+/**
+ * The parts of a video upload that stopped which are still to send (`POST /api/media/:id/parts`), each with a new
+ * address. Empty when every part arrived: the browser then says the upload is done.
+ */
+export interface PartsToSend {
+  parts: UploadPart[];
+}
+
+export function isPartsToSend(value: unknown): value is PartsToSend {
+  return isRecord(value) && Array.isArray(value.parts) && value.parts.every(isUploadPart);
+}
+
 export function isMediaUpload(value: unknown): value is MediaUpload {
   return (
     isRecord(value) &&

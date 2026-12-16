@@ -170,6 +170,26 @@ export async function startUpload(db: Database, storage: Storage, accountId: str
   return { media: toMedia(row), uploadUrl, contentType: contentType as UploadContentType, expiresAt: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
 }
 
+/**
+ * The parts of a video upload that stopped which storage does not hold, each with a new address, so the browser
+ * sends only those. `closed`: the file is not an upload in parts still open (an image, a video already sent, or
+ * one storage no longer holds), and the browser starts again. The size is the browser's word, as at the start: a
+ * part's address still takes only its exact bytes, and "done" reads the real size from storage.
+ */
+export async function partsToSend(db: Database, storage: Storage, accountId: string, id: string, bytes: number, partBytes = VIDEO_PART_BYTES): Promise<UploadPart[] | 'not_found' | 'closed'> {
+  const [row] = await db.select().from(media).where(ownMedia(accountId, id));
+  if (!row) return 'not_found';
+  if (row.kind !== 'video' || !row.uploadId || row.receivedAt || row.uploadedAt || row.problem) return 'closed';
+  const arrived = await storage.arrivedParts(uploadKey(id), row.uploadId);
+  if (arrived === 'gone') return 'closed';
+  const parts = partsOf(bytes, partBytes);
+  const missing = parts.filter((part) => !arrived.some((have) => have.number === part.number && have.bytes === part.bytes));
+  if (missing.length === 0) return [];
+  // An address is signed for its part number, so every part is signed and the ones that arrived are left out.
+  const urls = await storage.partUrls(uploadKey(id), row.uploadId, parts.map((part) => part.bytes), VIDEO_UPLOAD_SECONDS);
+  return missing.map((part) => ({ ...part, url: urls[part.number - 1]! }));
+}
+
 export type DoneResult = { kind: 'done'; media: Media } | { kind: 'not_found' } | { kind: 'not_arrived' };
 
 /**

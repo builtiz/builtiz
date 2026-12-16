@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Req, Res, ServiceUnavailableException, Body } from '@nestjs/common';
-import { IMAGE_UPLOAD_MAX_BYTES, UPLOAD_CONTENT_TYPES, VIDEO_UPLOAD_MAX_BYTES, type Media, type MediaUpload, type UploadContentType } from '@builtiz/contracts';
+import { IMAGE_UPLOAD_MAX_BYTES, UPLOAD_CONTENT_TYPES, VIDEO_UPLOAD_MAX_BYTES, type Media, type MediaUpload, type PartsToSend, type UploadContentType } from '@builtiz/contracts';
 import { media as mediaTable, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, QUEUE, STORAGE, VIDEO_PART_BYTES_TOKEN } from '../tokens.js';
-import { deleteMedia, isVideoType, OPEN_VIDEOS_MAX, readMedia, startUpload, uploadDone, whyInUse, type InUse } from './media.js';
+import { deleteMedia, isVideoType, OPEN_VIDEOS_MAX, partsToSend, readMedia, startUpload, uploadDone, whyInUse, type InUse } from './media.js';
 import type { Storage } from './storage.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,6 +103,23 @@ export class MediaController {
     if (result.kind === 'not_found') throw notFound();
     if (result.kind === 'not_arrived') throw new ConflictException(`The ${found.kind} didn't arrive. Nothing was saved. Try adding it again.`);
     return result.media;
+  }
+
+  /** A video upload that stopped: the parts still to send, so "Try again" sends the rest and not the whole file. */
+  @Post(':id/parts')
+  @HttpCode(200)
+  async parts(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<PartsToSend> {
+    const storage = this.stored();
+    if (!UUID.test(id)) throw notFound();
+    const bytes = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).bytes : undefined;
+    if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) {
+      throw new BadRequestException("Builtiz couldn't read the video's size. Send `bytes` as a whole number. Nothing was uploaded.");
+    }
+    if (bytes > VIDEO_UPLOAD_MAX_BYTES) throw new BadRequestException(`A video can be at most ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB. Nothing was uploaded.`);
+    const parts = await partsToSend(this.db, storage, currentAccount(request), id, bytes, this.partBytes);
+    if (parts === 'not_found') throw notFound();
+    if (parts === 'closed') throw new ConflictException('This upload is no longer open. Nothing was uploaded. Add the file again.');
+    return { parts };
   }
 
   @Get(':id')

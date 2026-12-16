@@ -27,6 +27,10 @@ function setup(overrides: Partial<UploadDeps> = {}) {
   let nextId = 1;
   let nextKey = 1;
   const videoIds = new Set<string>();
+  /** The parts of each video storage holds, and a video whose sending stops after so many parts. */
+  const arrived = new Map<string, Set<number>>();
+  const stopAfter = new Map<string, { parts: number; status: number | null }>();
+  const gone = new Set<string>();
   const waits: number[] = [];
   const media = (id: string, state: Media['state']): Media => {
     const video = videoIds.has(id);
@@ -58,7 +62,22 @@ function setup(overrides: Partial<UploadDeps> = {}) {
           fail.delete(picked.name);
           throw status === null ? new Error('no answer') : new Problem(status);
         }
-        onProgress(1);
+        const before = picked.size - parts.reduce((sum, part) => sum + part.bytes, 0);
+        let sent = 0;
+        const stop = stopAfter.get(picked.name);
+        stopAfter.delete(picked.name);
+        for (const [index, part] of parts.entries()) {
+          if (stop && index === stop.parts) throw stop.status === null ? new Error('no answer') : new Problem(stop.status);
+          arrived.set(id, (arrived.get(id) ?? new Set()).add(part.number));
+          sent += part.bytes;
+          onProgress((before + sent) / picked.size);
+        }
+      },
+      async partsToSend(id, bytes) {
+        calls.push(`parts ${id}`);
+        if (gone.has(id)) throw new Problem(409);
+        const all = Array.from({ length: Math.ceil(bytes / 400) }, (_, index) => ({ number: index + 1, start: index * 400, bytes: Math.min(400, bytes - index * 400), url: `https://storage.test/${id}?part=${index + 1}&again` }));
+        return all.filter((part) => !arrived.get(id)?.has(part.number));
       },
       async put(uploadUrl, picked, _contentType, onProgress, signal) {
         const id = uploadUrl.split('/').pop()!;
@@ -108,6 +127,8 @@ function setup(overrides: Partial<UploadDeps> = {}) {
   });
   return {
     uploads,
+    deps,
+    forgetPart: (id: string, number: number) => void arrived.get(id)?.delete(number),
     calls,
     ready,
     released,
@@ -120,6 +141,10 @@ function setup(overrides: Partial<UploadDeps> = {}) {
       if (problem) problems.set(name, problem);
     },
     failPut: (name: string, status: number | null) => void fail.set(name, status),
+    /** A video's sending stops after `parts` parts arrived. */
+    stopAfter: (name: string, parts: number, status: number | null = 0) => void stopAfter.set(name, { parts, status }),
+    /** Storage no longer has the video's open upload (the sweep ended it). */
+    lose: (id: string) => void gone.add(id),
     setOnline: (value: boolean) => void (online = value),
     holdStart: () => void (startHeld = true),
     fill: () => void (full = true),
@@ -307,7 +332,7 @@ describe('an image on its way to a draft', () => {
     const never = async (): Promise<never> => {
       throw new Error('not called');
     };
-    const t = setup({ api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
+    const t = setup({ api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, partsToSend: never, done: never, read: never, remove: async () => undefined } });
     t.uploads.add([file('a.jpg')], 10);
     await settle();
     expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true, problem: "a.jpg wasn't uploaded. Too many images are uploading. Try again when they finish." });
@@ -317,7 +342,7 @@ describe('an image on its way to a draft', () => {
     const never = async (): Promise<never> => {
       throw new Error('not called');
     };
-    const t = setup({ api: { start: async () => Promise.reject(new Problem(507)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
+    const t = setup({ api: { start: async () => Promise.reject(new Problem(507)), put: never, putParts: never, partsToSend: never, done: never, read: never, remove: async () => undefined } });
     t.uploads.add([file('a.jpg')], 10);
     await settle();
     const [tile] = t.uploads.snapshot();
@@ -408,23 +433,90 @@ describe('a video on its way to a draft', () => {
     expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', problem: 'long.mp4 is longer than 10 minutes. Make it shorter and add it again.' });
   });
 
-  it('"Try again" after a lost connection deletes the upload that did not arrive before starting a new one', async () => {
+  it('"Try again" after a lost connection sends only the parts that did not arrive, to the same upload', async () => {
     const t = setup({ videos: () => true });
-    t.failPut('clip.mp4', 0);
+    t.stopAfter('clip.mp4', 2);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    // What was sent stays on the tile's count, and the sentence says where it stopped and that the rest is sent.
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true, progress: 0.8, problem: 'clip.mp4 stopped uploading at 80%. Check your connection, then press Try again to send the rest.' });
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'parts m1', 'put clip.mp4 in 200', 'done clip.mp4 3 parts']);
+    expect(t.ready.map((one) => one.id)).toEqual(['m1']);
+  });
+
+  it('a connection lost mid-upload waits, then sends the rest by itself when the connection is back', async () => {
+    const t = setup({ videos: () => true });
+    t.stopAfter('clip.mp4', 1, null);
+    t.setOnline(false);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    // Offline, nothing starts; online, it starts and the connection goes after one part.
+    t.setOnline(true);
+    t.uploads.resume();
+    t.setOnline(false);
+    await settle();
+    expect(t.tiles()).toEqual([['clip.mp4', 'waiting']]);
+    expect(t.uploads.snapshot()[0]!.progress).toBe(0.4);
+    t.setOnline(true);
+    t.uploads.resume();
+    await settle();
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'parts m1', 'put clip.mp4 in 400+200', 'done clip.mp4 3 parts']);
+    expect(t.ready.map((one) => one.id)).toEqual(['m1']);
+  });
+
+  it('starts again from the first byte only when the open upload is gone, and deletes the old one first', async () => {
+    const t = setup({ videos: () => true });
+    t.stopAfter('clip.mp4', 2);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    t.lose('m1');
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'parts m1', 'delete m1', 'start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'done clip.mp4 3 parts']);
+    expect(t.ready.map((one) => one.id)).toEqual(['m2']);
+  });
+
+  it('a part Builtiz finds missing when the video is said done is sent again alone', async () => {
+    const t = setup({ videos: () => true });
+    let first = true;
+    const t2 = t;
+    const done = t2.deps.api.done;
+    t2.deps.api.done = async (id, parts) => {
+      if (first) {
+        first = false;
+        t2.forgetPart(id, 2);
+        t2.calls.push('done refused');
+        throw new Problem(409);
+      }
+      return done(id, parts);
+    };
     t.uploads.add([video('clip.mp4')], 10);
     await settle();
     expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true });
     t.uploads.retry('k1');
     await settle();
-    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'delete m1', 'start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'done clip.mp4 3 parts']);
-    expect(t.ready.map((one) => one.id)).toEqual(['m2']);
+    expect(t.calls).toEqual(['start video/mp4 1000', 'put clip.mp4 in 400+400+200', 'done refused', 'parts m1', 'put clip.mp4 in 400', 'done clip.mp4 3 parts']);
+    expect(t.ready.map((one) => one.id)).toEqual(['m1']);
+  });
+
+  it('an image that did not arrive is still sent whole again: it is one request', async () => {
+    const t = setup();
+    t.failPut('a.jpg', 0);
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', problem: "a.jpg wasn't uploaded. Check your connection, then try again." });
+    t.uploads.retry('k1');
+    await settle();
+    expect(t.calls).toEqual(['start image/jpeg 1000', 'put a.jpg', 'delete m1', 'start image/jpeg 1000', 'put a.jpg', 'done a.jpg']);
   });
 
   it('too many videos uploading at once is said as videos', async () => {
     const never = async (): Promise<never> => {
       throw new Error('not called');
     };
-    const t = setup({ videos: () => true, api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, done: never, read: never, remove: async () => undefined } });
+    const t = setup({ videos: () => true, api: { start: async () => Promise.reject(new Problem(429)), put: never, putParts: never, partsToSend: never, done: never, read: never, remove: async () => undefined } });
     t.uploads.add([video('a.mp4')], 10);
     await settle();
     expect(t.uploads.snapshot()[0]).toMatchObject({ problem: "a.mp4 wasn't uploaded. Builtiz takes 3 videos at a time. Try again in a few minutes." });
