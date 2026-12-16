@@ -76,6 +76,11 @@ export default function PrivacyPage() {
             The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It keeps
             only that copy, and deletes the file you sent once it is checked. It sends an image only to the networks you post it on.
           </P>
+          <P>
+            The videos you add. Builtiz keeps one copy of each with only its picture and sound. It removes where and when it was filmed, the device
+            and every other detail in the file. It deletes the file you sent once that copy is made. It keeps one picture from the video to show it to
+            you. It sends a video only to the networks you post it on.
+          </P>
           {bluesky || mastodon ? (
             <P>
               {bluesky && mastodon
@@ -95,7 +100,7 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
-          <P>An assistant reads how many images a draft or a post has, and each one's description. It never gets the image itself.</P>
+          <P>An assistant reads how many images and videos a draft or a post has, and each image's description. It never gets the image or the video itself.</P>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
@@ -519,7 +524,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-15"
+      effective="2026-12-16"
       summary={{
         title: 'In short',
         body: (
