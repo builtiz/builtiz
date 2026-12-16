@@ -66,3 +66,16 @@ describe("YouTube's choices before Schedule", () => {
     expect(fit.left.map((row) => row.reason)).toEqual(['YouTube needs a title for the video.']);
   });
 });
+
+describe('a refused Schedule names the tab that fixes it', () => {
+  it("names YouTube's or TikTok's tab when its own choices are why nothing can go", () => {
+    expect(mainButton({ chosen: [YT], connected: 1, draft: draft({}, [video]), now: false }).fixIn).toBe('youtube');
+    expect(mainButton({ chosen: [TT], connected: 1, draft: draft({}), now: false }).fixIn).toBe('tiktok');
+  });
+
+  it('names none when something else is why, or when the post can go', () => {
+    expect(mainButton({ chosen: [SKY], connected: 1, draft: { ...draft({}), text: 'x'.repeat(400) }, now: false }).fixIn).toBeNull();
+    expect(mainButton({ chosen: [TT], connected: 1, draft: draft({ tiktok: CHOSEN }), now: false }).fixIn).toBeNull();
+    expect(mainButton({ chosen: [], connected: 1, draft: draft({}), now: false }).fixIn).toBeNull();
+  });
+});

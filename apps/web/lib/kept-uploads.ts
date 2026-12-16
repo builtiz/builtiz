@@ -23,6 +23,21 @@ export function keptUploads(): UploadKeeper<File> {
   return made;
 }
 
+/** How many files, on any draft, are not on their draft yet: signing out asks first while there are any. */
+export function keptUploadsUnderWay(): number {
+  return keeper?.notReady() ?? 0;
+}
+
+/** How many files are still on their way to one draft: deleting it ends them. */
+export function keptUploadsFor(draftId: string): number {
+  return keeper?.notReadyFor(draftId) ?? 0;
+}
+
+/** A draft deleted from a list ends the uploads still on their way to it; answers how many. */
+export function forgetKeptUploads(draftId: string): number {
+  return keeper?.forget(draftId) ?? 0;
+}
+
 /** The person signed out: every upload ends, and what was sent is deleted. */
 export function stopKeptUploads(): void {
   keeper?.stopAll();

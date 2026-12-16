@@ -163,7 +163,7 @@ function Chip({ id, pressed, label, title, onPress, onDelete }: { id?: string; p
         aria-label={`Delete saved choice: ${label}`}
         title="Delete saved choice"
         onClick={onDelete}
-        className="mr-0.5 flex size-6 flex-none items-center justify-center rounded-full text-card/70 outline-none hover:bg-card/20 hover:text-card focus-visible:ring-2 focus-visible:ring-card pointer-coarse:size-11"
+        className="mr-0.5 flex size-6 flex-none items-center justify-center rounded-full text-card/70 focus-visible:outline-card hover:bg-card/20 hover:text-card pointer-coarse:size-11"
       >
         <X aria-hidden="true" className="size-3" />
       </button>

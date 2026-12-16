@@ -119,7 +119,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
 
   return (
     <Section className="w-full max-w-column" aria-labelledby="ai-assistants">
-      <div ref={heading} tabIndex={-1} id="ai-assistants" className="outline-none">
+      <div ref={heading} tabIndex={-1} id="ai-assistants" className="focus:outline-hidden">
         <SectionHeader title="AI assistants" />
       </div>
       <SectionBody>
@@ -288,7 +288,7 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
             <a
               href={step.download}
               download
-              className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+              className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
             >
               {downloadLabel(step.download)}
             </a>

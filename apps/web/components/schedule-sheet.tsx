@@ -163,7 +163,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
                 aria-pressed={chosen}
                 onFocus={() => setKeyPreset(index)}
                 onClick={() => choose(local)}
-                className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent pointer-coarse:min-h-11"
+                className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 hover:bg-muted aria-pressed:bg-accent pointer-coarse:min-h-11"
               >
                 <span className="font-semibold">{preset.name}</span>
                 {/* The chosen one has a check mark as well as a fill, so it is not told by colour alone. */}

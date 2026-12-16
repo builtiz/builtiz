@@ -41,6 +41,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { Section } from './section';
 import { TopBar } from './top-bar';
+import { OutLink } from './out-link';
 
 /** The site's privacy policy, linked beside YouTube's terms where a person connects it (none on a self-hosted copy). */
 const legal = legalLinks();
@@ -211,7 +212,7 @@ export function SocialAccountsScreen() {
               </span>
               {[0, 1].map((row) => (
                 <div key={row} className="flex items-center gap-3">
-                  <Skeleton className="size-9 rounded-lg" />
+                  <Skeleton className="size-9 rounded-full" />
                   <div className="flex flex-1 flex-col gap-2">
                     <Skeleton className="h-4 w-40" />
                     <Skeleton className="h-3 w-24" />
@@ -239,7 +240,7 @@ export function SocialAccountsScreen() {
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (
-            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="rounded-2xl px-4 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-[22px]">
+            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="rounded-2xl px-4 py-1.5 sm:px-[22px]">
               {accounts.map((account) => (
                 <AccountRow
                   key={account.id}
@@ -274,16 +275,12 @@ export function SocialAccountsScreen() {
               {offered.includes('youtube') ? (
                 <p data-network-note="YouTube" className="text-xs text-ink-secondary">
                   {'Connecting YouTube means you agree to the '}
-                  <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                    YouTube Terms of Service
-                  </a>
+                  <OutLink href="https://www.youtube.com/t/terms">YouTube Terms of Service</OutLink>
                   .
                   {legal ? (
                     <>
                       {' What Builtiz keeps from YouTube is in Builtiz’s '}
-                      <a href={`${legal.privacy}#youtube`} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                        privacy policy
-                      </a>
+                      <OutLink href={`${legal.privacy}#youtube`}>privacy policy</OutLink>
                       .
                     </>
                   ) : null}
@@ -332,7 +329,7 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
         {account.state !== 'disconnected' ? <p className="text-body text-ink-secondary">{words.tip}</p> : null}
         {/* LinkedIn's own page, where Builtiz can be removed on LinkedIn too. */}
         {words.link ? (
-          <a href={words.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="self-start rounded-sm text-body text-link underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
+          <a href={words.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="self-start rounded-sm text-body text-link underline-offset-2 underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
             {words.link.label}
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
@@ -372,7 +369,7 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
       ? `${network} · Private`
       : `${network} · Personal profile`;
   return (
-    <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring">
+    <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 last:border-b-0">
       <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />
       <span className="flex min-w-0 flex-1 basis-40 flex-col">
         <span className="truncate font-semibold" title={shownName(account)}>{shownName(account)}</span>

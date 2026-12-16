@@ -429,6 +429,8 @@ export interface MainButton {
   testNetwork: boolean;
   /** True when no social account is connected yet but one can be: the button opens the connect form, and there is no Post now. */
   connect: boolean;
+  /** The network whose own choices (YouTube's title, TikTok's who can see it) are why nothing can go: a press opens its tab at the field. */
+  fixIn: PostNetwork | null;
 }
 
 /** Each network of some accounts once, in their order. */
@@ -457,7 +459,7 @@ export function mainButton(input: {
   uploading?: number;
 }): MainButton {
   const plain = input.now ? 'Post now' : 'Schedule';
-  const base = { description: null, quiet: false, testNetwork: false, connect: false };
+  const base = { description: null, quiet: false, testNetwork: false, connect: false, fixIn: null };
   const uploading = input.uploading ?? 0;
   if (input.chosen.length === 0) {
     if (input.connected > 0) return { ...base, label: CHOOSE_WHERE, disabled: true, targets: [] };
@@ -472,7 +474,7 @@ export function mainButton(input: {
   if (targets.length === 0 && left.length > 0 && left.every((row) => row.reason === WRITE_FIRST)) {
     return { ...base, label: `${plain} on ${buttonWhere(left.map((row) => row.account))}`, disabled: true, description: WRITE_FIRST, quiet: true, targets };
   }
-  if (targets.length === 0) return { ...base, label: plain, disabled: true, description: left[0]?.reason ?? null, targets };
+  if (targets.length === 0) return { ...base, label: plain, disabled: true, description: left[0]?.reason ?? null, targets, fixIn: left[0]?.details ? left[0].account.network : null };
   return { ...base, label: `${plain} on ${buttonWhere(targets)}`, disabled: false, targets };
 }
 
