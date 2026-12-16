@@ -928,8 +928,9 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const answer = await connect(person);
-      expect(answer.status).toBe(503);
-      expect(answer.body).toEqual({ message: "Builtiz can't save a sign-in right now. Nothing was connected. Try again in a few minutes." });
+      // 500, which the web app reads as "could not connect right now"; 503 it reads as "not turned on".
+      expect(answer.status).toBe(500);
+      expect(answer.body).toEqual({ message: "Builtiz can't connect accounts right now. Nothing was connected. Try again later." });
     } finally {
       said.mockRestore();
     }
@@ -939,6 +940,23 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     // The status check is told, in its own sentence, and not as a sign-in that cannot be read.
     expect((await handle.db.execute(sql`select 1 from job_runs where name = 'newest-key-not-in-use'`)).rows).toHaveLength(1);
     await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use'`);
+  });
+
+  it('an API whose start passed keeps connecting accounts whatever the rows say a newer copy started with', async () => {
+    const mine = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: stand.url });
+    const started = await testApp(handle, queue, { networks: mine });
+    try {
+      // As main.ts does, with the very keys the app was built with.
+      await checkKeysAtStart(handle.db, 'api', mine.keys);
+      await handle.db.execute(sql`delete from job_runs where name like 'token-key:newer:%'`);
+      await startedWith(handle.db, readTokenKeys(`newer:${Buffer.alloc(32, 3).toString('base64')},${TEST_TOKEN_KEYS}`));
+      const person = await started.person();
+      await person.agent.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: APP_PASSWORD }).expect(200);
+    } finally {
+      await started.close();
+      await handle.db.execute(sql`delete from job_runs where name like 'token-key:newer:%'`);
+      await startedWith(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
+    }
   });
 
   it('a start says its keys, makes its check, and only then says what it started with', async () => {
@@ -957,7 +975,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await handle.db.execute(sql`delete from job_runs where name like 'token-key:later:%'`);
   });
 
-  it('a running service keeps storing whatever a newer copy said or did: a deploy that fails, or passes and then dies', async () => {
+  it('a running service keeps storing after newer copies of both services passed their start with another newest key and died', async () => {
     const { sound } = await oneDamaged();
     // The worker that is running: it passed its start here with the key it holds.
     const running = readTokenKeys(TEST_TOKEN_KEYS)!;
@@ -996,6 +1014,8 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
       },
     });
     await expect(refuseUnreadableKeys(racing, mine)).rejects.toThrow(/another key as "racer"/);
+    // Refused by the comparison, not by writing over: the one record under the name is still the other service's.
+    expect((await handle.db.execute(sql`select name from job_runs where name like 'token-key:racer:%'`)).rows).toEqual([{ name: `token-key:racer:${other.checks()[0]!.mark}` }]);
     await handle.db.execute(sql`delete from job_runs where name like 'token-key:racer:%'`);
   });
 

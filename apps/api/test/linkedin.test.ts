@@ -67,6 +67,33 @@ async function connectLinkedIn(person: TestPerson) {
 }
 
 describe('connecting LinkedIn', () => {
+  it('with a newest key this API may not store with: a start is refused in plain words; a return asks LinkedIn nothing and goes back to the page it came from', async () => {
+    const person = await api.person();
+    const record = (await handle.db.execute(sql`select name from job_runs where name like 'token-key:test:%'`)).rows[0] as { name: string };
+    const noted = async () => (await handle.db.execute(sql`delete from job_runs where name = 'newest-key-not-in-use' returning 1`)).rows.length;
+    await noted();
+    const { back } = await startAndAllow(person, { returnPath: '/calendar' });
+    // The key's record goes, as after a restore in place without a restart.
+    await handle.db.execute(sql`delete from job_runs where name = ${record.name}`);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const exchanges = vi.spyOn(networks.connectors.linkedin, 'finishConnect');
+    try {
+      const refused = expectStatus(await person.agent.post('/api/social-accounts/linkedin/start').send({}), 500);
+      expect(refused.body).toEqual({ message: "Builtiz can't connect accounts right now. Nothing was connected. Try again later." });
+      expect(await noted()).toBe(1);
+      const landed = await comeBack(person, back);
+      expect(landed.pathname).toBe('/calendar');
+      expect(landed.searchParams.get('problem')).toBe('network_unreachable');
+      expect(exchanges).not.toHaveBeenCalled();
+      expect(await noted()).toBe(1);
+    } finally {
+      said.mockRestore();
+      exchanges.mockRestore();
+      await handle.db.execute(sql`insert into job_runs (name, period_seconds) values (${record.name}, 0)`);
+    }
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+
   it('is offered only when its app keys are set', async () => {
     const person = await api.person();
     const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200);

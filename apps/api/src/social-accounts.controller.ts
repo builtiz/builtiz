@@ -14,10 +14,9 @@ import { readPictureAgain } from './networks/account-pictures.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
-import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, mayStore, nameAccount, offeredTo, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, offeredTo, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
-import { KeyNotInUse, type TokenKeys } from './networks/secrets.js';
-import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from './job-runs.js';
+import type { TokenKeys } from './networks/secrets.js';
 import type { Storage } from './media/storage.js';
 import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG, STORAGE } from './tokens.js';
 
@@ -219,7 +218,7 @@ export class SocialAccountsController {
     const accountId = currentAccount(request);
     await this.countTry(accountId);
 
-    const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword }).catch((error: unknown) => this.refuseKeyNotInUse(error));
+    const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
     if (result.kind === 'turned_off') {
       throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     }
@@ -233,18 +232,6 @@ export class SocialAccountsController {
       nextAt: result.nextAt?.toISOString() ?? null,
       stillOnHold: result.stillOnHold,
     };
-  }
-
-  /**
-   * A sign-in that cannot be saved now, because this API's newest key in TOKEN_KEYS is not one it started with (a
-   * setting to put right, as after a restore without a restart): a plain "not now", never an error page. Any other
-   * error goes on as it is.
-   */
-  private async refuseKeyNotInUse(error: unknown): Promise<never> {
-    if (!(error instanceof KeyNotInUse)) throw error;
-    console.error(`[social-accounts] ${error.message}`);
-    await recordRun(this.db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).catch(() => undefined);
-    throw new HttpException({ message: `Builtiz can't save a sign-in right now. ${NOTHING} Try again in a few minutes.` }, 503);
   }
 
   /**
@@ -266,8 +253,6 @@ export class SocialAccountsController {
     if (address !== undefined && address !== null && (typeof address !== 'string' || address.length > 300)) throw new BadRequestException({ message: refusal('address_shape', network as SocialNetwork), problem: 'address_shape' });
     const name = RULES[network as SocialNetwork].name;
     const accountId = currentAccount(request);
-    // Before the person is sent to the network: a sign-in made there could not be saved now.
-    if (this.networks.keys && !(await mayStore(this.db, this.networks.keys))) await this.refuseKeyNotInUse(new KeyNotInUse(this.networks.keys.ids()[0] ?? ''));
     await this.countTry(accountId);
     const result = await startConnect(
       this.db,

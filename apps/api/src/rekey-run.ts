@@ -11,8 +11,9 @@ import { askUnreadableToReconnect, reencryptAll, unloadedKeyNames } from './netw
  * connected account needs could not be read, or, after `--ask-to-reconnect`, nothing was stored again yet.
  *
  * With `lostId` (`--ask-to-reconnect <name>`) it first asks the connected accounts stored under that lost key to
- * reconnect. Before that only one thing is checked, that no key held is another than the one on record under its
- * name: the whole start check would refuse exactly the case this is for, every sign-in under the lost key.
+ * reconnect. Before that it is checked that no key held is another than the one on record under its name, and
+ * (in `askUnreadableToReconnect`) that no service was last given the lost key and that a recorded name is not
+ * mistyped: the whole start check would refuse exactly the case this is for, every sign-in under the lost key.
  * Then, always, the check a service makes at its start, reading only: with keys that are not this database's,
  * nothing is stored again. This never puts a key on record, and on both paths the newest key must already be on
  * record, which only a service's start does: with `lostId` the asking still happens first, since that is what lets

@@ -17,7 +17,7 @@ Target: back up and running within an hour, losing at most a day of data.
 
 A backup is a moment in the past. Posts that went out after it are back to `scheduled` in the restored copy, and their jobs are back in the queue. A worker started on that copy would post them a second time. So a restore always starts with publishing paused, and every post that was due is checked on its network before anything else goes out. What the person changed after the backup is gone too (an edit, a new time, a move to drafts), so posts due in the next 24 hours wait for their yes. A restore also brings back accounts deleted after the backup, so it re-applies those deletions from the `deleted_accounts` log.
 
-A restore in place also takes the key records back to the backup's moment (`token-key:`, `token-keys-said:` and `token-keys-started:` rows in `job_runs`, `docs/architecture.md`). Restart the API and the worker after it, before anyone connects an account: a service that kept running saves no sign-in until its start has put its key on record again, and `/api/status` says so.
+A restore in place also takes the key records back to the backup's moment (`token-key:`, `token-keys-said:` and `token-keys-started:` rows in `job_runs`, `docs/architecture.md`). Restart the API and the worker after it, before anyone connects an account: when the newest key in `TOKEN_KEYS` was first used after the backup, a service that kept running saves no sign-in until its start has put that key on record again, and `/api/status` says so once a connect, a renewal or a due post has met it.
 
 ## The local drill (runs today)
 

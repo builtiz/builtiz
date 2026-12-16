@@ -140,7 +140,7 @@ export function judge(s: Snapshot): Status {
   }
   const keyNotInUseAge = s.keyNotInUseAge ?? null;
   if (keyNotInUseAge !== null && keyNotInUseAge <= UNREAD_FRESH_SECONDS) {
-    problems.push('A service is running with a newest key in TOKEN_KEYS that it has not started with, so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.');
+    problems.push('A running service may not store with its newest key in TOKEN_KEYS (this database has no record of that key, as after a restore), so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.');
   }
   const billing = billingDisagreement(modesFrom(s.billingModes ?? []));
   if (billing) problems.push(billing);

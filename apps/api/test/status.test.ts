@@ -194,7 +194,7 @@ describe('recording runs', () => {
     await ran('sweep', 100);
     await ran('newest-key-not-in-use', 100);
     expect((await status().expect(503)).body.problems).toEqual([
-      'A service is running with a newest key in TOKEN_KEYS that it has not started with, so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.',
+      'A running service may not store with its newest key in TOKEN_KEYS (this database has no record of that key, as after a restore), so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.',
     ]);
     await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'newest-key-not-in-use'`);
     await status().expect(200);

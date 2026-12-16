@@ -58,7 +58,7 @@ export class KeysCannotRead extends Error {
  */
 export class KeyNotInUse extends KeysCannotRead {
   constructor(id: string) {
-    super(`Nothing is stored with the key "${id}": it is not the newest key the API or the worker last started with. Nothing was stored and no social account was changed. Set the same TOKEN_KEYS on the API and the worker, and here, and restart them.`);
+    super(`Nothing is stored with the key "${id}": this database has no record of it as that key, or, for a command or script, it is not the newest key the API or the worker last started with. Nothing was stored and no social account was changed. Set the same TOKEN_KEYS on the API and the worker, and here, and restart them.`);
     this.name = 'KeyNotInUse';
   }
 }

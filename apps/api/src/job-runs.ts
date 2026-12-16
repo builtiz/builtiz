@@ -16,8 +16,8 @@ export const UNREAD_JOB = 'sign-ins-unread';
 
 /**
  * The record that a running service refused to store a sign-in because its newest key is not one it may store with
- * (`KeyNotInUse`: no record of that key, as after a restore in place without a restart). Written when a connect, a
- * renewal or a due post meets it; the status check says so while it is fresh. Not a sign-in that cannot be read.
+ * (`KeyNotInUse`: no record of that key, as after a restore in place without a restart). Written when a connect (its start, its
+ * return from a network's page), a renewal or a due post meets it; the status check says so while it is fresh. Not a sign-in that cannot be read.
  */
 export const KEY_NOT_IN_USE_JOB = 'newest-key-not-in-use';
 

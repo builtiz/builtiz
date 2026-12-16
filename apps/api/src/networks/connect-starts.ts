@@ -6,6 +6,7 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { verifierBinding } from './connect-start-keys.js';
+import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from '../job-runs.js';
 import { KeyNotInUse } from './secrets.js';
 import { mayStore, offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
@@ -96,6 +97,8 @@ export async function startConnect(
     const refused = await inTransaction(db, ({ db: tx }) => planRefusesConnect(tx, networks, accountId, network));
     if (refused) return { kind: 'refused', problem: refused };
   }
+  // Before the person is sent to the network's page: a sign-in made there could not be saved now.
+  if (!(await mayStore(db, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
   let serverUrl: string | null = null;
   let typed = typeof input.address === 'string' ? input.address : undefined;
   if (input.socialAccountId) {
@@ -179,8 +182,6 @@ export async function finishConnect(
   let startId: string | undefined;
   const refused = (problem: ConnectRefused['problem'], returnPath = DEFAULT_RETURN) => ({ result: { kind: 'refused' as const, problem }, returnPath, ...(startId ? { startId } : {}) });
   if (!networks.keys) return { result: { kind: 'turned_off' }, returnPath: DEFAULT_RETURN };
-  // Before the network is asked for the sign-in: one made there and then kept nowhere helps nobody.
-  if (!(await mayStore(db, networks.keys))) throw new KeyNotInUse(networks.keys.ids()[0] ?? '');
   if (typeof query.state !== 'string' || query.state.length < 20 || query.state.length > 200) return refused('took_too_long');
   // Used once: the row is taken away as it is read, so a second return with the same state finds nothing. A state
   // another account started answers the same as an unknown one.
@@ -206,6 +207,13 @@ export async function finishConnect(
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);
   const connector = networks.connectors[network];
   if (!connector.finishConnect) return refused('network_unreachable', back);
+  // Before the network is asked for the sign-in: one made there and then kept nowhere helps nobody. The person goes
+  // back to the page they came from with the words for a connect that could not be finished; the status check is told.
+  if (!(await mayStore(db, networks.keys))) {
+    console.error(`[social-accounts] ${new KeyNotInUse(networks.keys.ids()[0] ?? '').message}`);
+    await recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).catch(() => undefined);
+    return refused('network_unreachable', back);
+  }
   let codeVerifier = '';
   try {
     codeVerifier = start.codeVerifier ? networks.keys.decrypt(start.codeVerifier, verifierBinding(start.stateHash)) : '';
