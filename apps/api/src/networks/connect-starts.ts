@@ -6,6 +6,7 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { verifierBinding } from './connect-start-keys.js';
+import { reportError } from '../error-reports.js';
 import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from '../job-runs.js';
 import { KeyNotInUse } from './secrets.js';
 import { mayStore, offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
@@ -70,6 +71,13 @@ export type StartResult =
    * `network_unreachable`). With billing on: the plan refuses a new account there (`needs_plan`, `plan_accounts_used`).
    */
   | { kind: 'refused'; problem: ConnectRefused['problem'] };
+
+/** A connect met a key this API may not store with: logged, reported, and said to the status check, within 2 seconds. */
+export async function noteKeyNotInUse(db: Database, error: KeyNotInUse): Promise<void> {
+  console.error(`[social-accounts] ${error.message}`);
+  reportError(error, { where: 'api', route: 'token-keys' });
+  await Promise.race([recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS), new Promise((done) => setTimeout(done, 2_000).unref())]).catch(() => undefined);
+}
 
 export async function startConnect(
   db: Database,
@@ -210,8 +218,7 @@ export async function finishConnect(
   // Before the network is asked for the sign-in: one made there and then kept nowhere helps nobody. The person goes
   // back to the page they came from with the words for a connect that could not be finished; the status check is told.
   if (!(await mayStore(db, networks.keys))) {
-    console.error(`[social-accounts] ${new KeyNotInUse(networks.keys.ids()[0] ?? '').message}`);
-    await recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).catch(() => undefined);
+    await noteKeyNotInUse(db, new KeyNotInUse(networks.keys.ids()[0] ?? ''));
     return refused('network_unreachable', back);
   }
   let codeVerifier = '';
@@ -254,6 +261,11 @@ export async function finishConnect(
     // Not saved: a sign-in made for this connect alone (a Discord webhook) is ended, so none is left that nobody can use.
     if (connector.rules.newSignInEachConnect) {
       await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
+    }
+    // The key's record went in the moment since the check above: the same answer as there.
+    if (error instanceof KeyNotInUse) {
+      await noteKeyNotInUse(db, error);
+      return refused('network_unreachable', back);
     }
     throw error;
   }

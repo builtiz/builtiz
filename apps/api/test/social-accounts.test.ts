@@ -928,7 +928,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const answer = await connect(person);
-      // 500, which the web app reads as "could not connect right now"; 503 it reads as "not turned on".
+      // 500, for which the web app shows "could not connect right now"; a 503 it shows as "not turned on".
       expect(answer.status).toBe(500);
       expect(answer.body).toEqual({ message: "Builtiz can't connect accounts right now. Nothing was connected. Try again later." });
     } finally {
