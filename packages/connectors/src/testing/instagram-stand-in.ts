@@ -103,6 +103,8 @@ export interface InstagramStandIn {
   statusDown: boolean;
   /** What a second publish of one container does. Not documented by Meta: Builtiz is tested against both. */
   secondPublish: 'refuse' | 'duplicate';
+  /** When set, a publish takes this long: the post is made, and the answer sent, only after it, whoever still listens. */
+  publishHoldMs?: number;
   /** When set, a sign-in's token ends this many seconds on (`expires_in`): a configuration whose tokens end. Unset: never, as Builtiz is set up. */
   tokenSeconds?: number;
   addAccount(id: string, username: string, name: string, options?: { personal?: boolean }): InstagramAccount;
@@ -377,6 +379,7 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (status === 'PUBLISHED' && stand.secondPublish === 'refuse') return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 2207008 });
         if (status === 'IN_PROGRESS') return graphError(res, 400, 9007, 'Media ID is not available', { error_subcode: 2207027 });
         if (status === 'ERROR' || status === 'EXPIRED') return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 2207020 });
+        if (stand.publishHoldMs) await new Promise((resolve) => setTimeout(resolve, stand.publishHoldMs));
         const post = publishContainer(container);
         if (step === 'lost_reply') return void req.socket.destroy();
         if (step === 'stored_limited') return graphError(res, 400, 4, 'Application request limit reached');
