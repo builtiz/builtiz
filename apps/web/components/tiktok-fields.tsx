@@ -53,6 +53,9 @@ export function TikTokFields({
   const ids = useId();
   const [read, setRead] = useState<{ key: string; accounts: AccountChoices[] } | { key: string; failed: string } | null>(null);
   const [tries, setTries] = useState(0);
+  // While Try again reads once more: the failure stays drawn (and its button keeps the keyboard), and the status line
+  // says it is reading, so the same failure a second time is heard again.
+  const [retrying, setRetrying] = useState(false);
   const key = accountIds.join(' ');
   // Disclose this post is saved with the draft, so a switch on with nothing ticked stops Schedule everywhere.
   const disclosing = details.disclose === true || details.discloseYourBrand === true || details.discloseBranded === true;
@@ -62,7 +65,8 @@ export function TikTokFields({
     let live = true;
     Promise.all(accountIds.map((id) => readAccountChoices(id, owner)))
       .then((accounts) => live && setRead({ key, accounts }))
-      .catch((problem: unknown) => live && setRead({ key, failed: problem instanceof SocialAccountsProblem && problem.sentence ? problem.sentence : READ_FAILED }));
+      .catch((problem: unknown) => live && setRead({ key, failed: problem instanceof SocialAccountsProblem && problem.sentence ? problem.sentence : READ_FAILED }))
+      .finally(() => live && setRetrying(false));
     return () => {
       live = false;
     };
@@ -106,7 +110,7 @@ export function TikTokFields({
   // a screen reader hears each change of its words (a region mounted with its words is often not read).
   const status = (
     <p role="status" className="sr-only">
-      {!current ? "Reading your TikTok account's choices…" : 'failed' in current ? current.failed : ''}
+      {!current || retrying ? "Reading your TikTok account's choices…" : 'failed' in current ? current.failed : ''}
     </p>
   );
   if (!current) {
@@ -141,7 +145,14 @@ export function TikTokFields({
         <span aria-hidden="true" className="text-not-posted-foreground">
           {current.failed}
         </span>
-        <QuietLink onClick={() => setTries((n) => n + 1)}>Try again</QuietLink>
+        <QuietLink
+          onClick={() => {
+            setRetrying(true);
+            setTries((n) => n + 1);
+          }}
+        >
+          Try again
+        </QuietLink>
       </div>
       </>
     );

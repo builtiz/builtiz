@@ -33,7 +33,7 @@ const scanned = ['app', 'components', 'lib']
  * rule under `:focus…` that draws a shadow or takes the outline away.
  */
 const LOOK = /^-?(?:ring|inset-ring|border|shadow|inset-shadow|underline|decoration|outline(?!-offset))(?:\b|$)|^\[(?:outline|box-shadow|border|text-decoration)/;
-const GONE = /^outline-(?:none|hidden|0|transparent)$/;
+const GONE = /^outline-(?:none|hidden|0|transparent|\[0(?:px)?\])$|^\[outline(?:-style)?:(?:none|0)\]$/;
 
 /** A class split into its variants and its utility, at the last `:` outside brackets. */
 function parts(token: string): { variants: string; utility: string } {
@@ -50,12 +50,14 @@ function parts(token: string): { variants: string; utility: string } {
 
 function ownFocus(text: string, css = false): string[] {
   if (css) {
-    return [...text.matchAll(/([^{};]*:focus[^{};]*)\{([^{}]*)\}/g)]
-      .filter((rule) => /box-shadow|outline(?:-style)?\s*:\s*(?:none|0)\b/.test(rule[2]!))
+    const gone = /outline(?:-style)?\s*:\s*(?:none|0(?![.\w]))|outline-width\s*:\s*0(?![.\w])|outline\s*:[^;]*\btransparent\b|@apply[^;]*\boutline-(?:none|hidden)\b/;
+    return [...text.matchAll(/([^{};]*)\{([^{}]*)\}/g)]
+      .filter((rule) => gone.test(rule[2]!) || (/:focus/.test(rule[1]!) && /box-shadow/.test(rule[2]!)))
       .map((rule) => `${rule[1]!.trim()} { … }`);
   }
-  const styles = [...text.matchAll(/\boutline(?:Style)?\s*:\s*['"](?:none|0)['"]/g)].map((match) => match[0]);
-  const classes = text.split(/[\s"'`{}(),;]+/).filter((token) => {
+  const styles = [...text.matchAll(/\boutline(?:Style)?\s*:\s*(?:['"](?:none|0)['"]|0(?![.\w]))/g)].map((match) => match[0]);
+  // Split at spaces, quotes and braces only: brackets may hold `(`, `)` and `,` (`[&:not(:disabled)]:ring-2`).
+  const classes = text.split(/[\s"'`{};]+/).map((token) => token.replace(/^[(,]+|[),]+$/g, '')).filter((token) => {
     const { variants, utility } = parts(token);
     if (GONE.test(utility) && !/:$/.test(token)) return true;
     return /focus/i.test(variants) && LOOK.test(utility);
@@ -143,6 +145,17 @@ describe('focus style', () => {
     ]);
     expect(ownFocus('className="focus-visible:-outline-offset-2 focus:bg-accent hover:ring-2 ring-1 border focus-within:flex outline-within"')).toEqual([]);
     expect(ownFocus('.a:focus-visible { box-shadow: 0 0 0 2px red; } .b:focus { outline: none; } :focus-visible { outline: 2px solid var(--ring); }', true)).toEqual(['.a:focus-visible { … }', '.b:focus { … }']);
+    // Second review: brackets holding parentheses or commas, arbitrary outlines with no focus variant, and CSS that
+    // takes the outline away outside a :focus rule, or that only looks like it does.
+    expect(ownFocus('className={cn("[&:not(:disabled)]:focus-visible:ring-2", "[&:is(:focus-visible,:hover)]:ring-2", "[outline:none] outline-[0px]")} style={{ outline: 0 }}')).toEqual([
+      '[&:not(:disabled)]:focus-visible:ring-2',
+      '[&:is(:focus-visible,:hover)]:ring-2',
+      '[outline:none]',
+      'outline-[0px]',
+      'outline: 0',
+    ]);
+    expect(ownFocus('button { outline: none; } .c { @apply outline-none; } .d { outline-width: 0; } .e { outline: 2px solid transparent; }', true)).toHaveLength(4);
+    expect(ownFocus('.y:focus { outline: 0.125rem solid red; } * { @apply border-border outline-ring/50; }', true)).toEqual([]);
   });
 
   it('draws keyboard focus with the page outline only', () => {

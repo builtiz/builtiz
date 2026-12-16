@@ -66,7 +66,7 @@ export function AccountMenu() {
 
   return (
     <>
-      <DropdownMenu open={menuOpen && !signingOut} onOpenChange={setMenuOpen}>
+      <DropdownMenu open={menuOpen && !signingOut} onOpenChange={(open) => setMenuOpen(open && !signingOut)}>
         <DropdownMenuTrigger
           aria-label={signingOut ? 'Signing out…' : `Account: ${email}`}
           ref={trigger}
