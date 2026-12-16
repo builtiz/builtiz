@@ -17,12 +17,15 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * Without flags it reads only: the token's kind and permissions, its portfolio, the account, and how many of the
  * day's 50 posts are used. --post sends ONE image post with a caption that says it is a test, from INSTAGRAM_IMAGE_URL
  * (a JPEG on the open internet, which Meta fetches), follows it to its address, and prints what to delete by hand in
- * the Instagram app. It never sends a post twice. Whether this posts at all answers the open question of whether
+ * the Instagram app. It never sends a post twice. --cut-publish (with --post) stops waiting for the publish's answer
+ * after CUT_MS (150 unless set), as a lost answer would, and never publishes again: it reads the container every 5
+ * seconds for 10 minutes and prints when Meta says it is published, which is how late a publish can land. Whether this posts at all answers the open question of whether
  * Standard Access posts before Business Verification. SOCIAL_ACCOUNT_ID picks the account when more than one is
  * connected. With INSTAGRAM_DEV_URL it runs against the stand-in.
  */
 const args = process.argv.slice(2);
 const posting = args.includes('--post');
+const cutPublish = args.includes('--cut-publish');
 const env = process.env;
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, INSTAGRAM_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen, INSTAGRAM_APP_ID: appId = '', INSTAGRAM_APP_SECRET: appSecret = '', INSTAGRAM_CONFIG_ID: configId = '' } = env;
 if (!databaseUrl || !tokenKeys) {
@@ -132,8 +135,22 @@ try {
   const waited = await connector.waitUntilReady!(ctx, prepared.prepared, prepared.postKey ?? '', AbortSignal.timeout(120_000));
   step('the container is ready', waited === undefined, waited ? said(waited) : '');
   if (waited) process.exit(1);
-  const outcome = await connector.publish(ctx, prepared.prepared, prepared.postKey ?? '');
-  step('Instagram published the post (Standard Access posts)', outcome.kind === 'posted', said(outcome));
+  const sent = Date.now();
+  const outcome = await connector.publish(ctx, prepared.prepared, prepared.postKey ?? '', cutPublish ? AbortSignal.timeout(Number(env.CUT_MS ?? 150)) : undefined);
+  note('the publish answered after', `${Date.now() - sent} ms`);
+  if (cutPublish) {
+    step('the publish was left with no answer, or had already answered', outcome.kind === 'unknown' || outcome.kind === 'posted', said(outcome));
+    const container = (prepared.postKey ?? '').split(':')[0] ?? '';
+    let publishedAfter: number | undefined;
+    for (let i = 0; i < 120 && publishedAfter === undefined; i += 1) {
+      const state = await graph(`/${container}`, { fields: 'status_code', access_token: secrets.accessToken });
+      const code = state.status === 200 ? String(state.body.status_code ?? 'not said') : `answered ${state.status} ${metaError(state.body)}`;
+      if (i === 0 || code === 'PUBLISHED' || i % 12 === 0) note(`the container ${((Date.now() - sent) / 1000).toFixed(1)} s after the publish left`, code);
+      if (code === 'PUBLISHED') publishedAfter = Date.now() - sent;
+      else await new Promise((resolve) => setTimeout(resolve, 5_000));
+    }
+    note('Meta published it', publishedAfter === undefined ? 'not within 10 minutes: the publish did not reach Meta, and nothing was posted unless it lands later' : `within ${(publishedAfter / 1000).toFixed(1)} s of the publish leaving`);
+  } else step('Instagram published the post (Standard Access posts)', outcome.kind === 'posted', said(outcome));
   process.off('SIGINT', whileSending);
   console.log(`\nLook at @${row.handle} in the Instagram app and delete the post starting "Builtiz live check".`);
 } catch (error) {

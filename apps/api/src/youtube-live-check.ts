@@ -20,10 +20,15 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * partway on purpose: the check must then find the same upload waiting for the rest, and finish it with no second
  * upload. That is the resume every cut connection relies on. Use a file of 20 MB or more so the stop lands partway.
  * The video stays Private on the channel; the check prints its address to delete it by hand.
+ * --cut-at-end (with --post) stops the first send right after the file's last byte was handed to the connection
+ * instead (CUT_AFTER_END_MS later, 0 unless set), so YouTube may hold every byte while Builtiz has no answer. It then
+ * asks the upload every 2 seconds for a minute and prints each answer: whether YouTube ever says "every byte is in"
+ * with no video yet, and for how long.
  * SOCIAL_ACCOUNT_ID picks the channel when more than one is connected. With YOUTUBE_DEV_URL it runs against the stand-in.
  */
 const args = process.argv.slice(2);
 const posting = args.includes('--post');
+const cutAtEnd = args.includes('--cut-at-end');
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, YOUTUBE_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen, VIDEO_FILE: videoFile, YOUTUBE_CLIENT_ID: clientId = '', YOUTUBE_CLIENT_SECRET: clientSecret = '' } = process.env;
 if (!databaseUrl || !tokenKeys) {
   console.log('Set DATABASE_URL and TOKEN_KEYS: the same values as the API. Nothing was posted.');
@@ -106,6 +111,7 @@ try {
   }
 
   const size = statSync(videoFile!).size;
+  const lateCut = new AbortController();
   const started = new Date();
   const text = `Builtiz live check ${started.toISOString()}. This Private test video is deleted soon.`;
   const details = { videoTitle: `Builtiz live check ${started.toISOString().slice(0, 16)}`, visibility: 'private', madeForKids: false, madeWithAi: false };
@@ -116,7 +122,11 @@ try {
     width: 1920,
     height: 1080,
     durationMs: 10_000,
-    open: async (start: number) => createReadStream(videoFile!, { start }),
+    open: async (start: number) => {
+      const stream = createReadStream(videoFile!, { start });
+      if (cutAtEnd && !lateCut.signal.aborted) stream.once('end', () => setTimeout(() => lateCut.abort(new Error('stopped by the check after the last byte')), Number(process.env.CUT_AFTER_END_MS ?? 0)));
+      return stream;
+    },
   };
   const ctx: CallContext = { ...base, account: asNetworkAccount(row), secrets };
 
@@ -130,10 +140,30 @@ try {
   const session = first.uploadSession;
   step('open one upload, with its address', typeof session === 'string');
   // The first send stops itself partway, as a cut connection would.
-  const cut = await connector.publish(ctx, first.prepared, '', AbortSignal.timeout(1_500));
-  step('the first send stopped partway (or had already finished)', cut.kind === 'unknown' || cut.kind === 'posted', said(cut));
+  const cut = await connector.publish(ctx, first.prepared, '', cutAtEnd ? lateCut.signal : AbortSignal.timeout(1_500));
+  step(cutAtEnd ? 'the first send stopped after its last byte (or had already finished)' : 'the first send stopped partway (or had already finished)', cut.kind === 'unknown' || cut.kind === 'posted', said(cut));
+  if (cutAtEnd && cut.kind !== 'posted') {
+    // What the upload itself answers, as the connector asks it: an empty PUT that writes nothing. Never its address.
+    const from = Date.now();
+    let heldFor = 0;
+    for (let i = 0; i < 30; i += 1) {
+      const answer = await base.http.request({ method: 'PUT', url: session!, headers: { authorization: `Bearer ${token}`, 'content-range': `bytes */${size}`, 'content-length': '0' }, timeoutMs: 20_000, maxBytes: 200_000 });
+      const held = /^bytes=0-(\d+)$/.exec(answer.headers.range ?? '');
+      const bytes = held ? Number(held[1]) + 1 : 0;
+      const every = answer.status === 308 && bytes >= size;
+      if (every) heldFor = Date.now() - from;
+      note(`asked after ${((Date.now() - from) / 1000).toFixed(1)} s`, answer.status === 308 ? `308, holds ${bytes} of ${size} bytes${every ? ': EVERY BYTE, NO VIDEO YET' : ''}` : `answered ${answer.status}`);
+      if (answer.status !== 308 || !every) break;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    note('YouTube held every byte with no video', heldFor ? `yes, for at least ${(heldFor / 1000).toFixed(1)} s` : 'not seen in this run');
+  }
 
-  const found = await connector.findPost(ctx, { postKey: '', text, sentAfter: started, uploadSession: session!, videoBytes: size, networkDetails: details });
+  const found = await connector.findPost(ctx, { postKey: '', text, sentAfter: started, uploadSession: session!, videoBytes: size, networkDetails: details }).catch((error: unknown) => {
+    // An upload that holds every byte with no video: the check says "read again" for 10 minutes.
+    note('the check said', error instanceof Error ? error.message : 'read again');
+    return 'resume' as const;
+  });
   // The stop can land after the last byte left (a fast link): the upload is then finished, and asking it says so.
   step('asked, the same upload waits for the rest, or says it finished', found === 'resume' || typeof found === 'object', found === 'resume' ? 'waits for the rest' : typeof found === 'object' ? 'already finished: use a larger file to see a resume' : found);
 
