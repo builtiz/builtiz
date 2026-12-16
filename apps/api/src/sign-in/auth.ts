@@ -28,9 +28,10 @@ import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, DEVICE_CODE_MINUTES, DEVICE_CODE_POLL_SECONDS } from './assistant-sign-in.js';
 import { ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
+import { and, eq } from 'drizzle-orm';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
-import { signUpByLink } from './sign-up-by-link.js';
+import { signUpByLink, takeOver } from './sign-up-by-link.js';
 
 /**
  * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
@@ -198,8 +199,12 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }) => {
+        // A reset from the emailed link proves the inbox. An account never confirmed (made before 16 Dec, maybe by a
+        // stranger with this email) is taken over as by Create account's link, on any sign-up setting: it is not a new
+        // account, and its owner has no other way back in where Create account sends nothing.
+        const takenOver = await takeOver(db, user.id);
         // As the person's other devices are signed out, so are their AI assistants.
-        const disconnected = await disconnectEveryAssistant(db, user.id);
+        const disconnected = takenOver.tookOver ? takenOver.assistants : await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email, disconnected));
       },
       onExistingUserSignUp: async ({ user }) => {
@@ -379,6 +384,18 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
           const user = context.context.session?.user;
+          // The library reads the password row, then writes it. If the account was taken over in between (its email's
+          // owner chose a new password), the write lands nowhere and the caller is not the owner: the session the
+          // library just made for them ends, and nothing is said to have changed.
+          const newPassword = (context.body as { newPassword?: unknown } | undefined)?.newPassword;
+          if (user && typeof newPassword === 'string') {
+            const [method] = await db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, user.id), eq(authSignInMethods.providerId, 'credential')));
+            if (!method?.hash || !(await context.context.password.verify({ hash: method.hash, password: newPassword }))) {
+              const token = (context.context.returned as { token?: unknown } | undefined)?.token;
+              if (typeof token === 'string') await db.delete(authSessions).where(eq(authSessions.token, token));
+              throw new APIError('UNAUTHORIZED', { message: 'Your password was not changed: this account changed while you were changing it. Sign in again.' });
+            }
+          }
           // As the person's other devices are signed out, so are their AI assistants.
           const disconnected = user ? await disconnectEveryAssistant(db, user.id) : 0;
           if (withMail && user?.email) send(emails.passwordChanged(user.email, disconnected));

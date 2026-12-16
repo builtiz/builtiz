@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { authOneTimeCodes, authSessions, authSignInMethods, authUsers, type Database } from '@builtiz/db';
+import { authOneTimeCodes, authSessions, authSignInMethods, authUsers, inTransaction, type Database } from '@builtiz/db';
 import type { BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
-import { and, eq, gt, inArray, like, lt } from 'drizzle-orm';
+import { and, eq, gt, like, lt, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { disconnectEveryAssistant } from '../assistants.js';
+import { endEveryAssistantIn, reportEnded } from '../assistants.js';
 
 /**
  * Create account with email (Register, 16 Dec, "1c"). The form asks only for the email. The emailed link opens a
@@ -64,8 +64,34 @@ function emailOf(value: string): string | undefined {
 }
 
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-/** One address, nothing a mail library would read as a list or a name: no comma, semicolon, brackets, quotes or spaces. */
-const EMAIL = /^[^\s@,;:<>()[\]"'\\]+@[^\s@,;:<>()[\]"'\\]+\.[^\s@,;:<>()[\]"'\\]+$/;
+/**
+ * One plain address, lower-cased before it is checked, so the per-address email cap counts one inbox once: ASCII
+ * letters, digits and `. _ + -` before the @, and dot-separated names after it. Nothing a mail library would read as
+ * a list or a name, and no control, invisible or fullwidth character (an international domain is written in its
+ * xn-- form).
+ */
+const EMAIL = /^[a-z0-9._+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+/**
+ * Ends every way into an account never confirmed and confirms it, for its email's owner: the account may have been
+ * made by a stranger with that email. One transaction, the person's row locked: its sessions, its other ways to sign
+ * in and its AI assistants end together, so of two takeovers at once the second finds it confirmed. With `password`
+ * (a hash), that becomes its only password; without, its password is the one a reset just set, and is kept.
+ * Answers whether it was taken over: false when it was confirmed already.
+ */
+export async function takeOver(db: Database, userId: string, password?: string): Promise<{ tookOver: boolean; assistants: number }> {
+  const done = await inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.id, userId)).for('update');
+    if (!row || row.confirmed) return undefined;
+    await tx.delete(authSignInMethods).where(password ? eq(authSignInMethods.userId, userId) : and(eq(authSignInMethods.userId, userId), ne(authSignInMethods.providerId, 'credential')));
+    await tx.delete(authSessions).where(eq(authSessions.userId, userId));
+    if (password) await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password });
+    await tx.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, userId));
+    return { ended: await endEveryAssistantIn(tx as unknown as Database, userId) };
+  });
+  if (!done) return { tookOver: false, assistants: 0 };
+  return { tookOver: true, assistants: reportEnded(db, done.ended) };
+}
 
 export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, report }: SignUpByLinkDeps): BetterAuthPlugin {
   /** The waiting sign-up a token names, while its link lasts. */
@@ -148,25 +174,15 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
             if (may === 'closed') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.closed, code: 'sign_ups_closed' });
             throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
           }
-          const userId = user.id;
-          // One transaction, the person's row locked: of two links finished at once, the second finds it confirmed.
-          const tookOver = await db.transaction(async (tx) => {
-            const [row] = await tx.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.id, userId)).for('update');
-            if (!row || row.confirmed) return false;
-            await tx.delete(authSignInMethods).where(eq(authSignInMethods.userId, userId));
-            await tx.delete(authSessions).where(eq(authSessions.userId, userId));
-            await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password: hash });
-            await tx.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, userId));
-            return true;
-          });
-          if (!tookOver) throw taken();
-          await disconnectEveryAssistant(db, userId).catch((error: unknown) => report(error, 'POST /api/auth/sign-up/finish'));
+          if (!(await takeOver(db, user.id, hash)).tookOver) throw taken();
           user = { ...user, emailVerified: true };
         } else {
           try {
             // Who may create an account is decided in one place, `validateUserInfo` (auth.ts), which reads the set-up
             // code from this browser's cookie.
-            user = await ctx.context.internalAdapter.createUser({ email, name: '', emailVerified: true }, { method: 'email-password' });
+            // Made unconfirmed, and confirmed only once its password is in: if that fails, the given-back link finishes
+            // it later as a takeover, so there is never a confirmed account without its password.
+            user = await ctx.context.internalAdapter.createUser({ email, name: '', emailVerified: false }, { method: 'email-password' });
           } catch (error) {
             const code = (error as { body?: { code?: unknown } }).body?.code;
             if (code === 'sign_ups_closed' || code === 'needs_setup_code') await giveBack();
@@ -176,12 +192,18 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
             if ((await db.select({ id: authUsers.id }).from(authUsers).where(eq(authUsers.email, email))).length > 0) throw taken();
             throw error;
           }
-          await ctx.context.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: hash });
+          const made = user.id;
+          try {
+            await ctx.context.internalAdapter.linkAccount({ userId: made, providerId: 'credential', accountId: made, password: hash });
+          } catch (error) {
+            await giveBack();
+            throw error;
+          }
+          await db.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, made));
+          user = { ...user, emailVerified: true };
         }
-        // The email's other waiting links are spent too: the account is made.
-        const waitingRows = await db.select({ id: authOneTimeCodes.id, value: authOneTimeCodes.value }).from(authOneTimeCodes).where(like(authOneTimeCodes.identifier, `${PREFIX}%`));
-        const spent = waitingRows.filter((row) => emailOf(row.value) === email).map((row) => row.id);
-        if (spent.length > 0) await db.delete(authOneTimeCodes).where(inArray(authOneTimeCodes.id, spent));
+        // The email's other waiting links are spent too: the account is made. Each row's value is exactly what start wrote.
+        await db.delete(authOneTimeCodes).where(and(like(authOneTimeCodes.identifier, `${PREFIX}%`), eq(authOneTimeCodes.value, JSON.stringify({ email } satisfies Waiting))));
         const session = await ctx.context.internalAdapter.createSession(user.id);
         await setSessionCookie(ctx, { session, user });
         return ctx.json({ email });

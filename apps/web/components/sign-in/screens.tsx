@@ -11,7 +11,7 @@ import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, finishSignUp, peekSignUp, requestReset, saveNewPassword, signIn, startSignUp } from '@/lib/sign-in-api';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
-import { CANNOT_CREATE, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { CANNOT_CREATE, NEVER_CONFIRMED, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
@@ -86,6 +86,8 @@ export function SignInScreen() {
     }
     setWaiting(false);
     // An account made before the email link and never finished: its email's owner chooses the password from a new link.
+    // A copy not taking new accounts sends Create account's link to nobody, so there the reset link does it.
+    if (outcome.kind === 'unconfirmed' && options?.signUps !== 'open') return setProblem(NEVER_CONFIRMED);
     if (outcome.kind === 'unconfirmed') {
       const sent = await startSignUp(email);
       if (sent.kind === 'ok') {

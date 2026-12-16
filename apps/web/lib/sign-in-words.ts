@@ -55,6 +55,9 @@ export function problemOf(outcome: Outcome, refused: string): string | null {
 /** Create account's emailed link, run out or used. */
 export const SIGN_UP_LINK_DEAD = 'A link works once, for 24 hours. If you already chose your password, sign in. If not, create your account again to get a new link.';
 /** Create account, refused for something about the email or the password. */
+/** A password sign-in to an account never confirmed, where Create account sends no link: a reset confirms the email. */
+export const NEVER_CONFIRMED = 'This account\'s email was never confirmed. Choose "Forgot password?": the link it sends sets your password and confirms your email.';
+
 export const CANNOT_CREATE = "Builtiz couldn't create the account. Use an email address and a password of 10 to 128 characters.";
 
 /** A sign-in at a network that came back unfinished. The address carries a code; the person sees a sentence. */
