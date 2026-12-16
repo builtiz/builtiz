@@ -15,6 +15,7 @@ import { saveConnection, type Networks } from '../src/networks/social-accounts.j
 import { cancel } from '../src/posts.js';
 import { checkPost, MAX_RESUMES, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
+import { describeConnector, type Harness } from './connector-suite.js';
 import { freshDb, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
 /**
@@ -25,6 +26,54 @@ import { freshDb, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.j
 
 const returnTo = 'https://app.builtiz.test/api/social-accounts/youtube/return';
 const DETAILS = { videoTitle: 'Shipping day', visibility: 'public', madeForKids: false, madeWithAi: false };
+
+/**
+ * YouTube in the shared suite. Every post carries one video and YouTube's own choices. What the suite calls a create
+ * is the start of an upload: each start counts one of Builtiz's day's uploads, and only a started upload can become a
+ * video. A limit, a refusal and a channel that cannot post are answered at that start, before any byte; a lost reply
+ * is the answer to the last byte. The suite counts the videos YouTube holds with the post's words as their description.
+ */
+async function youtubeHarness(): Promise<Harness> {
+  const stand = await startYoutubeStandIn();
+  const channel = stand.addChannel('Builder ships');
+  stand.signInAs(channel.id);
+  const connector = realConnectors({ youtube: { clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: stand.url, tokenUrl: stand.url, apiUrl: stand.url } }).youtube;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+  const steps = { limited: 'channel_limit', refused: 'refused', takedown: 'forbidden' } as const;
+  return {
+    network: 'youtube',
+    connector,
+    post: { media: 'video', networkDetails: DETAILS },
+    async signIn() {
+      const verifier = 'youtube-verifier-0123456789-0123456789-0123456789';
+      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url') }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      return connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, base);
+    },
+    next: (...asked) => {
+      for (const step of asked) {
+        if (step === 'lost_reply') stand.nextBytes('lost_reply');
+        else if (step === 'unknown_unsent') throw new Error('YouTube never answers that a video is not there: the case is named in `covered`');
+        else stand.nextStart(steps[step]);
+      }
+    },
+    expirePass: () => stand.expireAccess(),
+    endSignIn: () => stand.revokeAll(),
+    creates: () => stand.starts,
+    refreshes: () => stand.refreshes,
+    records: ({ text }) => stand.videos.filter((video) => video.channelId === channel.id && video.description === text).length,
+    close: () => stand.close(),
+  };
+}
+
+describeConnector('YouTube', youtubeHarness, {
+  covered: {
+    // An unclear answer with no video made: the upload itself is asked, and it says how many bytes it holds. YouTube
+    // never answers "not there", so the post is never failed for it: the rest is sent into the same upload, or, once
+    // the upload has ended and no video carries the words, the person is asked.
+    unclearNothingStored: { file: 'youtube.test.ts', test: 'sends only the rest into the same upload when the bytes were cut partway' },
+  },
+});
 
 describe('YouTube posting, exactly once', () => {
   let handle: DbHandle;
@@ -363,6 +412,64 @@ describe('YouTube posting, exactly once', () => {
     // The engine hands a post to the person 24 hours after its time: the retry must come first.
     expect(post.notBefore!.getTime()).toBeLessThan(post.publishAt.getTime() + 24 * 3_600_000);
     expect(yt.videos).toHaveLength(0);
+  });
+
+  it('an upload that holds every byte with no video yet is read again, and its video is found when YouTube finishes it', async () => {
+    const { id, sha256 } = await videoPost();
+    yt.nextBytes('held');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    // Nothing is left to send: the check says to read again (the queue does), and the post is not put back to be sent.
+    await expect(checkPost(deps, id)).rejects.toThrow('read again');
+    expect(await row(id)).toMatchObject({ status: 'unconfirmed', problem: null });
+    expect(await publishPost(deps, id)).toBe('skipped');
+    yt.finishHeld();
+    expect(await checkPost(deps, id)).toBe('posted');
+    expect(await row(id)).toMatchObject({ status: 'posted', uploadSessionUrl: null });
+    expect([yt.starts, yt.bytePuts, yt.videos.length]).toEqual([1, 1, 1]);
+    expect(yt.videos[0]!.sha256).toBe(sha256);
+  });
+
+  it('an upload that still holds every byte with no video after 10 minutes asks the person: never failed, never a second upload', async () => {
+    const { id } = await videoPost();
+    yt.nextBytes('held');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    const sentAt = Date.now();
+    networks.base.now = () => new Date(sentAt + 10 * 60_000 - 5_000);
+    await expect(checkPost(deps, id)).rejects.toThrow('read again');
+    networks.base.now = () => new Date(Date.now() + 10 * 60_000 + 5_000);
+    expect(await checkPost(deps, id)).toBe('skipped');
+    // Checking, with the person asked to look. A failed post could be scheduled again while this upload can still
+    // finish: that would be a second video.
+    const asked = await row(id);
+    expect(asked).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(asked.uploadSessionUrl).toBeTruthy();
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect([yt.starts, yt.bytePuts, yt.videos.length]).toEqual([1, 1, 0]);
+    // A try that comes anyway (the post put back to be sent) reads the upload first and sends nothing.
+    await handle.db.update(posts).set({ status: 'scheduled', problem: null, notBefore: null }).where(eq(posts.id, id));
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    expect(await row(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect([yt.starts, yt.bytePuts, yt.videos.length]).toEqual([1, 1, 0]);
+    await noSessionShown(id);
+  });
+
+  it("a refusal for Builtiz's uploads on the last byte keeps the one upload: every later try asks it, and none opens a second", async () => {
+    const { id } = await videoPost();
+    yt.nextBytes('quota_after');
+    networks.base.now = () => new Date('2026-12-15T07:59:00Z');
+    await publishPost(deps, id);
+    const held = await row(id);
+    expect(held).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+    expect(held.uploadSessionUrl).toBeTruthy();
+    // The wait is over: the saved upload is asked, answers the same refusal, and the post waits again. Known gap: it
+    // is tried this way until it is a day late and the person is asked; a second upload is never opened beside it.
+    const asks = yt.asks;
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+    await publishPost(deps, id);
+    expect(await row(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz', uploadSessionUrl: held.uploadSessionUrl });
+    expect(yt.asks).toBeGreaterThan(asks);
+    expect([yt.starts, yt.bytePuts, yt.videos.length]).toEqual([1, 1, 0]);
   });
 
   it('renews an ended access before the upload and posts once', async () => {

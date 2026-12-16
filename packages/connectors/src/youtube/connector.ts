@@ -70,6 +70,8 @@ const RENEW_BEFORE_MS = 5 * 60_000;
 const UPLOADS_READ = 50;
 /** YouTube's times are whole seconds; a post's time is to the millisecond. */
 const CLOCK_SLACK_MS = 5_000;
+/** How long an upload that holds every byte is read again for its video before the person is asked. */
+const HELD_GIVE_UP_MS = 10 * 60_000;
 /**
  * How long Builtiz waits after the channel's own daily limit (`uploadLimitExceeded`): YouTube names no time. Under a
  * day, so a post refused at its time is tried once more before it is 24 hours late (the engine then asks the person).
@@ -496,6 +498,15 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
         if (lookup.videoBytes === undefined) throw new Error('the upload cannot be asked without the size of its video');
         const state = await askSession(ctx, lookup.uploadSession, lookup.videoBytes);
         if (state.kind === 'done') return { externalId: state.videoId, url: videoAddress(state.videoId) };
+        // Every byte is in and YouTube has not made the video yet: there is nothing left to send, and only this upload
+        // can make it. Read again for 10 minutes after the last try, then the person is asked. Never "resume": tries
+        // that can send nothing would run out and fail the post, and the upload, forgotten with it, could still
+        // finish, beside a second video from Schedule again. (Not seen from real YouTube; its pages do not rule it out.)
+        if (state.kind === 'incomplete' && state.next >= lookup.videoBytes) {
+          const since = Math.max(lookup.sentAfter.getTime(), lookup.triedAt?.getTime() ?? 0);
+          if (ctx.now().getTime() - since < HELD_GIVE_UP_MS) throw new Error('the upload holds every byte and is not finished yet; read again');
+          return 'cannot_check';
+        }
         // Bytes are missing and the session waits for them: nothing but the same session can make this video.
         if (state.kind === 'incomplete') return 'resume';
         if (state.kind === 'auth') throw new PassExpired('YouTube refused the read for its sign-in');

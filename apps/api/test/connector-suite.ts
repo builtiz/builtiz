@@ -714,10 +714,12 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       kase('imagesNotTaken', 'a post with images is failed before the network is called, never sent without them', async () => {
         const account = await start();
         const post = await newImagePost(account, 1);
+        // Counted from here: a network that sends a video has read files in the cases before this one.
+        const reads = files.calls.filter((line) => line.startsWith('GET ')).length;
         expect(await publishPost(deps, post.id)).toBe('failed');
         expect(await row(post.id)).toMatchObject({ status: 'failed', problem: 'images_not_taken' });
         expect(harness.creates()).toBe(0);
-        expect(files.calls.filter((line) => line.startsWith('GET '))).toHaveLength(0);
+        expect(files.calls.filter((line) => line.startsWith('GET '))).toHaveLength(reads);
       });
       return;
     }
