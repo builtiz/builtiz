@@ -1,5 +1,7 @@
 'use client';
 
+import { browserStorage } from '@/lib/kept-text';
+import { forgetSignUpPlace } from '@/lib/sign-up-place';
 import { ASSISTANT_REQUEST_ENDED, assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -49,6 +51,8 @@ export function AssistantAllowScreen() {
       listSocialAccounts().then((answer) => answer.accounts).catch(() => null),
       fetchMe().catch(() => null),
     ]);
+    // Signed in and at the place a sign-up kept: the kept email and place are done with (the privacy page says so).
+    if (me) forgetSignUpPlace(browserStorage());
     const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
     // Back from signing in midway: what the person chose before comes back (lib/allow-choices.ts).
     const kept = me ? readKept(tabStorage(), me.accountId, search, usable) : null;

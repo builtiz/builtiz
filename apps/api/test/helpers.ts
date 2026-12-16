@@ -185,10 +185,16 @@ export async function testApp(
     linkSentTo,
     async person(email = `person-${++people}-${Date.now()}@builtiz.test`) {
       const agent = browser();
-      await agent.post('/api/auth/sign-up/email').send({ email, password: TEST_PASSWORD, name: '' }).expect(200);
-      if (config.mail) await agent.get(linkSentTo(email)).expect(302);
-      // Creating an account, and confirming its email, never sign in by themselves.
-      await agent.post('/api/auth/sign-in/email').send({ email, password: TEST_PASSWORD }).expect(200);
+      if (config.mail) {
+        // Create account asks for the email; the emailed link's screen chooses the password and signs in.
+        await agent.post('/api/auth/sign-up/start').send({ email }).expect(200);
+        const token = new URL(linkSentTo(email), config.appUrl).searchParams.get('token');
+        await agent.post('/api/auth/sign-up/finish').send({ token, password: TEST_PASSWORD }).expect(200);
+      } else {
+        await agent.post('/api/auth/sign-up/email').send({ email, password: TEST_PASSWORD, name: '' }).expect(200);
+        // With no email to confirm, creating an account never signs in by itself.
+        await agent.post('/api/auth/sign-in/email').send({ email, password: TEST_PASSWORD }).expect(200);
+      }
       const me = await agent.get('/api/me').expect(200);
       return { agent, email, userId: me.body.user.id, accountId: me.body.accountId };
     },

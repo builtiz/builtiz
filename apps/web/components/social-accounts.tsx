@@ -1,6 +1,6 @@
 'use client';
 
-import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import type { SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { Ellipsis } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -27,24 +27,19 @@ import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
-import { legalLinks } from '../lib/legal-links';
-import { CONNECT_NOTE, connectButtonName, INSTAGRAM_NOTE, privateOnlyNote, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
-import { useLeaving, useLeavingTo } from '../lib/network-sign-in-go';
+import { endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { useLeaving } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
 import { movedWithUndo } from '../lib/social-post-actions';
 import { failureToast, say } from '../lib/toasts';
 import { AccountPicture } from './account-picture';
-import { NetworkIcon } from './network-mark';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { Section } from './section';
 import { TopBar } from './top-bar';
-import { OutLink } from './out-link';
-
-/** The site's privacy policy, linked beside YouTube's terms where a person connects it (none on a self-hosted copy). */
-const legal = legalLinks();
+import { NetworkTiles } from './network-tiles';
 
 /**
  * The Social accounts place: the accounts Builtiz posts to, one row each, and under them one row per network to
@@ -65,10 +60,9 @@ export function SocialAccountsScreen() {
   const askedFor = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLUListElement>(null);
-  const { status, accounts, turnedOn, offered, onTestNetwork, privateOnly } = social;
+  const { status, accounts, turnedOn, onTestNetwork } = social;
   const zone = useTimeZone().shown;
   const leaving = useLeaving();
-  const leavingTo = useLeavingTo();
 
   // The count of posts on the test network changes elsewhere (a post is scheduled or posted): this screen reads
   // the list once more, behind what it shows, each time it is opened.
@@ -149,38 +143,6 @@ export function SocialAccountsScreen() {
     setBusy(false);
     requestAnimationFrame(() => list.current?.focus());
   };
-
-  /**
-   * A tile per network this copy can connect: its mark and name, and "Channel" under a network where Builtiz posts to
-   * a place (Discord). What each network asks is in its own form, or said once under all of them (`CONNECT_NOTE`).
-   */
-  const networks = (
-    // 3 tiles across, 4 once the card is wide enough: the card's own width decides, not the window's.
-    <div className="@container/networks">
-      <ul className="grid grid-cols-3 gap-2 @min-[440px]/networks:grid-cols-4">
-        {offered.map((network: SocialNetwork) => {
-          const going = leavingTo === network;
-          const { name, place } = RULES[network];
-          return (
-            <li key={network} className="flex">
-              <Button
-                variant="outline"
-                className="h-auto min-h-19 w-full flex-col justify-start gap-1.5 px-2 py-3 text-center whitespace-normal aria-disabled:cursor-wait aria-disabled:opacity-60"
-                aria-label={going ? leavingWords(network) : connectButtonName(network, accounts.some((account) => account.network === network))}
-                aria-disabled={leaving || undefined}
-                // While the browser leaves for one network, the others wait: no form opens over a page that is going.
-                onClick={() => (leaving ? undefined : openConnectForm(null, network))}
-              >
-                <NetworkIcon network={network} className="size-5" />
-                <span className="font-semibold">{going ? leavingWords(network) : name}</span>
-                {place && !going ? <span className="text-xs text-muted-foreground">{`${place[0]!.toUpperCase()}${place.slice(1)}`}</span> : null}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
 
   return (
     <>
@@ -264,35 +226,7 @@ export function SocialAccountsScreen() {
           <Section aria-labelledby="connect-networks">
             <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]">
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
-              {networks}
-              <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
-              {offered.includes('instagram') ? (
-                <p data-network-note="Instagram" className="text-xs text-ink-secondary">
-                  {INSTAGRAM_NOTE}
-                </p>
-              ) : null}
-              {/* YouTube's Developer Policies, III.A.1: the terms a person agrees to, linked where they connect (14 Dec 2026). */}
-              {offered.includes('youtube') ? (
-                <p data-network-note="YouTube" className="text-xs text-ink-secondary">
-                  {'Connecting YouTube means you agree to the '}
-                  <OutLink href="https://www.youtube.com/t/terms">YouTube Terms of Service</OutLink>
-                  .
-                  {legal ? (
-                    <>
-                      {' What Builtiz keeps from YouTube is in Builtiz’s '}
-                      <OutLink href={`${legal.privacy}#youtube`}>privacy policy</OutLink>
-                      .
-                    </>
-                  ) : null}
-                </p>
-              ) : null}
-              {privateOnly
-                .filter((network) => offered.includes(network))
-                .map((network) => (
-                  <p key={network} className="text-xs text-ink-secondary">
-                    {privateOnlyNote(network)}
-                  </p>
-                ))}
+              <NetworkTiles />
             </div>
           </Section>
         ) : null}

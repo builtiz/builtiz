@@ -49,10 +49,10 @@ async function addImages(page: Page, files: Array<ReturnType<typeof file>>) {
   await (await chooser).setFiles(files);
 }
 const tiles = (page: Page) => page.getByRole('group', { name: 'Images' }).getByRole('button', { name: /^Image \d+ of \d+/ });
-/** A new draft starts on no account (Register 15 Dec): the one account here is picked as a person picks it. */
+/** A new draft starts on the one connected account when there is exactly one (16 Dec), as here. */
 async function newPostOnBluesky(page: Page) {
   await page.goto('/drafts/new');
-  await page.getByRole('button', { name: 'Bluesky, @pictures.bsky.social' }).click();
+  await expect(page.getByRole('button', { name: 'Bluesky, @pictures.bsky.social' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Choose where this posts' })).toHaveCount(0);
 }
 const names = async (page: Page) => (await tiles(page).evaluateAll((all) => all.map((one) => one.getAttribute('aria-label') ?? ''))) as string[];
@@ -125,8 +125,9 @@ test.describe('images on a post', () => {
     expect(loaded).toBe(true);
   });
 
-  test('a new draft with no set kept in this browser starts nowhere, and the button says to choose where it posts (Register 15 Dec)', async ({ page }) => {
-    await page.goto('/drafts/new');
+  test('a new draft with no set kept in this browser starts on the one connected account; with it unchosen, the button says to choose where it posts (16 Dec)', async ({ page }) => {
+    await newPostOnBluesky(page);
+    await page.getByRole('button', { name: 'Bluesky, @pictures.bsky.social' }).click();
     await expect(page.getByRole('button', { name: 'Choose where this posts' })).toBeVisible();
   });
 

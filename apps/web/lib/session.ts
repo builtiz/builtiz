@@ -19,7 +19,7 @@
  */
 
 import type { Me } from '@builtiz/contracts';
-import { ACCOUNT_KEY, KEPT_PREFIX, NOBODY } from './browser-keys';
+import { ACCOUNT_KEY, KEPT_PREFIX, NOBODY, SIGN_UP_PLACE_KEY } from './browser-keys';
 import { keptTitles } from './kept-text';
 
 export type SessionStatus =
@@ -172,6 +172,12 @@ export function createSession(deps: SessionDeps): Session {
     const accountId = state.me?.accountId ?? readAccount();
     writeAccount(null);
     if (accountId) forgetKept(accountId);
+    // The email and place kept for a sign-up on this browser go too: the next person here sees neither.
+    try {
+      deps.storage?.removeItem(SIGN_UP_PLACE_KEY);
+    } catch {
+      // Nothing kept.
+    }
     deps.forgetDrafts();
   };
 

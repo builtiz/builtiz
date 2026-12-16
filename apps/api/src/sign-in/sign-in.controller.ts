@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
 import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
-import type { SignIn } from './auth.js';
+import { NOT_YOURS_YET, type SignIn } from './auth.js';
 import { NETWORKS, type SignInConfig } from './config.js';
 import { listDevices, signOutDevice } from './devices.js';
 import { emails, type Mailer } from './mailer.js';
@@ -111,6 +111,8 @@ export class SignInController {
     if (!session || Date.now() - new Date(session.session.createdAt).getTime() > SET_PASSWORD_WITHIN_MS) {
       throw new ForbiddenException('Sign in again, then set a password. Nothing was changed.');
     }
+    // As for a changed password (auth.ts): an account never confirmed gets its password from its email's owner only.
+    if (this.config.mail && !session.user.emailVerified) throw new ForbiddenException(NOT_YOURS_YET);
     await this.signIn.api.setPassword({ body: { newPassword: password }, headers });
     await this.signIn.api.revokeOtherSessions({ headers });
     // As for a changed or reset password: an assistant someone else connected does not outlive it.

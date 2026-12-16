@@ -29,14 +29,31 @@ describe("where a draft starts: the accounts it is set to post on", () => {
     expect(startingChoice({ saved: null, last: ['linked', 'gone', 'sky'], accounts: [SKY, LINKED, GONE] })).toEqual(['linked', 'sky']);
   });
 
-  it('a new draft with nothing kept in this browser starts on no account: nothing is posted anywhere the person did not pick (Register 15 Dec)', () => {
-    expect(startingChoice({ saved: null, last: [], accounts: [SKY, GONE] })).toEqual([]);
-    // A kept set whose accounts are all gone says nothing either.
-    expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual([]);
+  it('a new draft with nothing kept in this browser and exactly one connected account starts on it: there is one place to post (Register 16 Dec)', () => {
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY] })).toEqual(['sky']);
+    // A disconnected account is not a place to post: one connected is still one.
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY, GONE] })).toEqual(['sky']);
+    // A kept set whose accounts are all gone says nothing: the one account is chosen.
+    expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual(['sky']);
+    // Only a new draft: a saved draft the person left on no account stays on none when it opens again (review of #218).
+    expect(startingChoice({ saved: [], last: [], accounts: [SKY] })).toEqual([]);
+    expect(startingChoice({ saved: [], last: [], accounts: [SKY], again: true })).toEqual([]);
+  });
+
+  it('with two or more accounts, or none, a new draft with nothing kept starts on no account: nothing is posted anywhere the person did not pick (Register 15 Dec)', () => {
     expect(startingChoice({ saved: null, last: [], accounts: [SKY, LINKED] })).toEqual([]);
+    // One that needs reconnecting is still an account: two in all, so none is chosen.
     expect(startingChoice({ saved: null, last: [], accounts: [SKY, WAITING] })).toEqual([]);
+    // The only account needs reconnecting: not chosen for the person, so its post never waits on hold unasked.
+    expect(startingChoice({ saved: null, last: [], accounts: [WAITING] })).toEqual([]);
     // None connected: the test network, as today.
     expect(startingChoice({ saved: null, last: [], accounts: [] })).toEqual([]);
+    expect(startingChoice({ saved: null, last: [], accounts: [GONE] })).toEqual([]);
+  });
+
+  it('a set kept in this browser wins over the one account', () => {
+    expect(startingChoice({ saved: null, last: ['sky'], accounts: [SKY, GONE] })).toEqual(['sky']);
+    expect(startingChoice({ saved: null, last: ['waiting'], accounts: [SKY, WAITING] })).toEqual(['waiting']);
   });
 });
 
@@ -71,6 +88,47 @@ const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+describe('the first account connected while a draft is open', () => {
+  it('is chosen, once, when the draft had nothing to choose from: the composer stays open while a form connects it', async () => {
+    const { choice, sent, remembered } = setUp();
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [] });
+    expect(choice.chosen()).toEqual([]);
+    choice.accounts([SKY]);
+    expect(choice.chosen()).toEqual(['sky']);
+    await settle(500);
+    expect(sent).toEqual([{ draftId: 'd1', ids: ['sky'] }]);
+    // Chosen for the person, not by them: the next new draft still starts by the rule, not on a kept set.
+    expect(remembered).toEqual([]);
+    // Unticked, it stays unticked when the list is read again.
+    choice.toggle('sky');
+    choice.accounts([SKY]);
+    expect(choice.chosen()).toEqual([]);
+  });
+
+  it('is not chosen when the draft already had an account to choose from, or a second one arrives, or it needs reconnecting', () => {
+    const { choice } = setUp();
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [LINKED_HELD] });
+    choice.accounts([LINKED_HELD, SKY]);
+    expect(choice.chosen()).toEqual([]);
+    choice.open({ draftId: 'd2', saved: [], last: [], accounts: [] });
+    choice.accounts([SKY, LINKED]);
+    expect(choice.chosen()).toEqual([]);
+    choice.open({ draftId: 'd3', saved: [], last: [], accounts: [GONE] });
+    choice.accounts([GONE, WAITING]);
+    expect(choice.chosen()).toEqual([]);
+  });
+
+  it('a new draft not saved yet takes it too, and sends it once the draft has its id', async () => {
+    const { choice, sent } = setUp();
+    choice.open({ draftId: null, saved: null, last: [], accounts: [] });
+    choice.accounts([SKY]);
+    expect(choice.chosen()).toEqual(['sky']);
+    choice.saved('d9', []);
+    await settle(0);
+    expect(sent).toEqual([{ draftId: 'd9', ids: ['sky'] }]);
+  });
+});
 
 describe('choosing accounts for a saved draft', () => {
   it('shows each press at once, and sends the set once after the presses stop', async () => {
@@ -245,6 +303,11 @@ describe('where a dropped draft goes', () => {
     expect(dropChoice(['b'], ['a'], accounts).map((one) => one.id)).toEqual(['b']);
     expect(dropChoice([], ['a', 'c'], accounts).map((one) => one.id)).toEqual(['a']);
     expect(dropChoice([], [], accounts).map((one) => one.id)).toEqual([]);
+  });
+  it('a draft with no set dropped while exactly one account is connected goes there, as a new draft starts', () => {
+    const one = [account('a'), account('c', { state: 'disconnected' })];
+    expect(dropChoice([], [], one).map((it) => it.id)).toEqual(['a']);
+    expect(dropChoice([], [], [account('a', { state: 'needs_reconnecting' })]).map((it) => it.id)).toEqual([]);
   });
 });
 

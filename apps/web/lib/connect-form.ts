@@ -137,8 +137,12 @@ export function openConnectForm(accountId: string | null, network: SocialNetwork
   }
   if (open) return;
   const active = typeof document === 'undefined' ? null : document.activeElement;
+  // Pressed among the networks over the post: they give way to the form, and the form later gives the keyboard back
+  // to what opened them (the composer's Connect button), as the tile pressed is gone by then.
+  const opener = picking ? picking.opener : active && active instanceof HTMLElement && active !== document.body ? active : null;
   turns += 1;
-  set({ accountId, network: target, opener: active && active instanceof HTMLElement && active !== document.body ? active : null, turn: turns });
+  if (picking) setPicking(null);
+  set({ accountId, network: target, opener, turn: turns });
 }
 
 export function closeConnectForm(): void {
@@ -146,6 +150,54 @@ export function closeConnectForm(): void {
 }
 
 export const readFormForTest = (): OpenForm | null => open;
+
+// ---------------------------------------------------------------------------------------------------------
+// The networks to connect, over the place the person is in
+// ---------------------------------------------------------------------------------------------------------
+
+/** The networks to connect, open over the post (components/network-picker.tsx): the person never leaves their post. */
+export interface OpenPicker {
+  /** What had the keyboard when the networks opened. */
+  opener: HTMLElement | null;
+  turn: number;
+}
+
+let picking: OpenPicker | null = null;
+const pickerListeners = new Set<() => void>();
+
+function setPicking(next: OpenPicker | null): void {
+  picking = next;
+  for (const listener of pickerListeners) listener();
+}
+
+/**
+ * Opens the tiles of every network this copy offers over the place the person is in, as the Social accounts screen
+ * lists them. A tile opens its form over the same place (`openConnectForm`, which closes these), or leaves for the
+ * network's own page and comes back to it (lib/network-sign-in-go.ts).
+ */
+export function openNetworkPicker(): void {
+  if (picking || open) return;
+  const active = typeof document === 'undefined' ? null : document.activeElement;
+  turns += 1;
+  setPicking({ opener: active && active instanceof HTMLElement && active !== document.body ? active : null, turn: turns });
+}
+
+export function closeNetworkPicker(): void {
+  if (picking) setPicking(null);
+}
+
+export const readPickerForTest = (): OpenPicker | null => picking;
+
+export function useNetworkPicker(): OpenPicker | null {
+  return useSyncExternalStore(
+    (listener) => {
+      pickerListeners.add(listener);
+      return () => pickerListeners.delete(listener);
+    },
+    () => picking,
+    () => null,
+  );
+}
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);

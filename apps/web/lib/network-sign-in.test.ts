@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, CONNECT_NOTE, INSTAGRAM_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { comeBackPlace, beforeLeaving, CONNECT_NOTE, INSTAGRAM_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -173,5 +173,34 @@ describe('the return never opens another form', () => {
     const { RETURN_NAMES } = await import('./network-sign-in');
     expect(RETURN_NAMES).not.toContain('connect');
     expect(RETURN_NAMES).not.toContain('reconnect');
+  });
+});
+
+describe('the place to come back to from a network', () => {
+  it("is read after the open draft is saved, so a new post's first save gives the address its id", async () => {
+    const where = { pathname: '/drafts/new', search: '?connected=x' };
+    const flush = async () => {
+      where.pathname = '/drafts/0b3c2d1e-0000-4000-8000-000000000001';
+    };
+    expect(await comeBackPlace(flush, () => where)).toBe('/drafts/0b3c2d1e-0000-4000-8000-000000000001');
+  });
+
+  it('a save that fails still leaves: the words stay kept in this browser', async () => {
+    const flush = async () => {
+      throw new Error('offline');
+    };
+    expect(await comeBackPlace(flush, () => ({ pathname: '/calendar', search: '?view=week&network=x' }))).toBe('/calendar?view=week');
+  });
+
+  it("names the saved draft even when the address has not caught up yet (a new post in the Calendar's panel)", async () => {
+    const ID = '0b3c2d1e-0000-4000-8000-000000000002';
+    const still = async () => {};
+    // The panel's address changes through the router, after the save: it still says new.
+    expect(await comeBackPlace(still, () => ({ pathname: '/calendar', search: '?view=week&date=2026-12-16&new=next' }), () => ID)).toBe(`/calendar?view=week&date=2026-12-16&post=${ID}`);
+    expect(await comeBackPlace(still, () => ({ pathname: '/drafts/new', search: '' }), () => ID)).toBe(`/drafts/${ID}`);
+    // A draft that already has its address, or nothing open, keeps the address as it is.
+    expect(await comeBackPlace(still, () => ({ pathname: '/calendar', search: `?view=week&post=${ID}` }), () => ID)).toBe(`/calendar?view=week&post=${ID}`);
+    expect(await comeBackPlace(still, () => ({ pathname: '/drafts/new', search: '' }), () => null)).toBe('/drafts/new');
+    expect(await comeBackPlace(still, () => ({ pathname: '/social-accounts', search: '' }), () => ID)).toBe('/social-accounts');
   });
 });

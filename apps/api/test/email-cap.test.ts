@@ -102,16 +102,16 @@ describe('The cap on emails', () => {
     await api.mailer.send(email(0));
     await api.mailer.send(email(1));
     await expect(api.mailer.send(email(2))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
-    await api.mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await api.mailer.send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
     await api.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
     await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test/sign-in'));
     expect(await counts()).toMatchObject({ 'email-hour': 3, 'email-day': 2, 'email-sign-in-hour': 3, 'email-sign-in-day': 3 });
     expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR']);
     // Their own hour is reached: nobody can sign in without them, so they are still sent, and the cap is reported
     // once under its own code. Then the day's cap, the same way.
-    await api.mailer.send(emails.confirm('dee@builtiz.test', 'https://app.builtiz.test/c'));
+    await api.mailer.send(emails.finishSignUp('dee@builtiz.test', 'https://app.builtiz.test/c'));
     await api.mailer.send(emails.resetPassword('eve@builtiz.test', 'https://app.builtiz.test/r'));
-    await api.mailer.send(emails.confirm('fay@builtiz.test', 'https://app.builtiz.test/c'));
+    await api.mailer.send(emails.finishSignUp('fay@builtiz.test', 'https://app.builtiz.test/c'));
     expect(api.inner.sent).toHaveLength(8);
     expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR', 'EMAIL_CAP_SIGN_IN_HOUR', 'EMAIL_CAP_SIGN_IN_DAY']);
     expect(api.alarms[1]).toMatchObject({ window: 'hour', cap: 3 });
@@ -221,10 +221,10 @@ describe('The cap on emails', () => {
     const worker = process_({ perHour: 50, perDay: 50 });
     // Written another way, it is the same address.
     await api.mailer.send(emails.resetPassword('Ada@Builtiz.test ', 'https://app.builtiz.test/r'));
-    await worker.mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
-    for (let n = 0; n < 3; n += 1) await api.mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await worker.mailer.send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    for (let n = 0; n < 3; n += 1) await api.mailer.send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
     await expect(api.mailer.send(emails.resetPassword('ada@builtiz.test', 'https://app.builtiz.test/r'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
-    await expect(worker.mailer.send(emails.confirm('ADA@builtiz.test', 'https://app.builtiz.test/c'))).rejects.toMatchObject({ code: 'EMAIL_CAP_RECIPIENT' });
+    await expect(worker.mailer.send(emails.finishSignUp('ADA@builtiz.test', 'https://app.builtiz.test/c'))).rejects.toMatchObject({ code: 'EMAIL_CAP_RECIPIENT' });
     expect(api.inner.sent.length + worker.inner.sent.length).toBe(5);
     // Another address is another count.
     await api.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
@@ -269,7 +269,7 @@ describe('The cap on emails', () => {
     const inner = memoryMailer();
     const lines: string[] = [];
     const broken = { take: () => Promise.reject(new Error('the database did not answer')), refused: () => undefined, remember: () => undefined };
-    await cappedMailer(inner, broken, { perHour: 1, perDay: 1, signInPerHour: 1, signInPerDay: 1 }, () => undefined, (line) => lines.push(line), (to, kind) => recipientKey(to, SECRET, kind)).send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await cappedMailer(inner, broken, { perHour: 1, perDay: 1, signInPerHour: 1, signInPerDay: 1 }, () => undefined, (line) => lines.push(line), (to, kind) => recipientKey(to, SECRET, kind)).send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
     expect(inner.sent).toHaveLength(1);
     expect(lines.join(' ')).toContain('sent uncounted');
     expect(lines.join(' ')).not.toContain('ada@');
@@ -295,8 +295,8 @@ describe('The cap on emails', () => {
   });
 
   it('the hash of an address is deleted when its hour ends, not kept two days like other counts', async () => {
-    await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.confirm('ada@builtiz.test', 'https://app.builtiz.test/c'));
-    await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.confirm('bea@builtiz.test', 'https://app.builtiz.test/c'));
+    await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
+    await process_({ perHour: 50, perDay: 50 }).mailer.send(emails.finishSignUp('bea@builtiz.test', 'https://app.builtiz.test/c'));
     const ada = recipientKey('ada@builtiz.test', SECRET);
     await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes' where key = ${ada}`);
     await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '59 minutes' where key = ${recipientKey('bea@builtiz.test', SECRET)}`);

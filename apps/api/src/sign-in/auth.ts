@@ -28,8 +28,10 @@ import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, DEVICE_CODE_MINUTES, DEVICE_CODE_POLL_SECONDS } from './assistant-sign-in.js';
 import { ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
-import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
+import { and, eq } from 'drizzle-orm';
+import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
+import { signUpByLink, takeOver } from './sign-up-by-link.js';
 
 /**
  * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
@@ -43,11 +45,14 @@ export const CLIENT_ADDRESS_HEADER = 'x-builtiz-client-ip';
  */
 export const SIGN_UPS_CLOSED = 'sign_ups_closed';
 export const NEEDS_SETUP_CODE = 'needs_setup_code';
+export const NETWORK_EMAIL_UNCONFIRMED = 'network_email_unconfirmed';
+/** A password change from a session on an account never confirmed. */
+export const NOT_YOURS_YET = 'This account\'s email was never confirmed, so nothing was changed. Confirm it with "Forgot password?" on the sign-in screen.';
 
 const DAY = 24 * 60 * 60;
 
 /** Better Auth's own addresses this copy never uses. Closed, so there is less to attack. */
-const UNUSED_PATHS = ['/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info', ...CLOSED_ASSISTANT_PATHS];
+const UNUSED_PATHS = ['/send-verification-email', '/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info', ...CLOSED_ASSISTANT_PATHS];
 
 export interface SignInDeps {
   db: Database;
@@ -149,6 +154,25 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // allows it on Builtiz's screen, which writes the assistant's row (assistants.controller.ts); the library's own
       // screens for it are closed (CLOSED_ASSISTANT_PATHS).
       oauthDeviceAuthorization({ verificationUri: `${appUrl}/assistants/code`, expiresIn: `${DEVICE_CODE_MINUTES}m`, interval: `${DEVICE_CODE_POLL_SECONDS}s` }),
+      // With mail, Create account asks only for the email; the password is chosen from the emailed link (sign-up-by-link.ts).
+      ...(withMail
+        ? [
+            signUpByLink({
+              db,
+              appUrl,
+              mayStart: async (headers) => {
+                if (config.signUps === 'open') return 'send';
+                if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return 'closed';
+                // A new copy: only a browser that typed the set-up code. The code is used when the account is made.
+                const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
+                return pass && (await isWaitingCodeHash(db, pass, { confirmedOnly: true })) ? 'send' : 'needs_code';
+              },
+              sendLink: (email, link) => send(emails.finishSignUp(email, link)),
+              sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, `${appUrl}/sign-in`)),
+              report: (error, route) => reportError(error, { where: 'api', route }),
+            }),
+          ]
+        : []),
     ],
     advanced: {
       // The database makes every id, as it does for every other table.
@@ -167,8 +191,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       enabled: true,
       minPasswordLength: 10,
       maxPasswordLength: 128,
-      // With mail, a new account confirms its email before the first sign-in. The library then also
-      // answers a sign-up the same way whether or not the email has an account.
+      // With mail, an account made before the email-link sign-up and never confirmed cannot sign in with its
+      // password: whoever set it may not own the email. Every account made now is confirmed by its link.
       requireEmailVerification: withMail,
       // Creating an account never signs in by itself. The library then answers every sign-up the same way, with or
       // without mail settings, so the answer never says whether the email already has an account.
@@ -177,8 +201,12 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }) => {
+        // A reset from the emailed link proves the inbox. An account never confirmed (made before 16 Dec, maybe by a
+        // stranger with this email) is taken over as by Create account's link, on any sign-up setting: it is not a new
+        // account, and its owner has no other way back in where Create account sends nothing.
+        const takenOver = await takeOver(db, user.id);
         // As the person's other devices are signed out, so are their AI assistants.
-        const disconnected = await disconnectEveryAssistant(db, user.id);
+        const disconnected = takenOver.tookOver ? takenOver.assistants : await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email, disconnected));
       },
       onExistingUserSignUp: async ({ user }) => {
@@ -186,18 +214,20 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       },
     },
     emailVerification: {
-      sendOnSignUp: withMail,
-      sendOnSignIn: withMail,
-      // Opening a confirmation link confirms the email and nothing more. If it also signed in, a link sent by a
-      // stranger could sign a person in to the stranger's account without their noticing.
+      // None are sent: email sign-ups confirm by choosing the password from their link (sign-up-by-link.ts), and a
+      // network that does not confirm the email makes no account (`validateUserInfo`).
+      sendOnSignUp: false,
+      // A password sign-in to an account never confirmed sends nothing: the screen asks Create account for a link.
+      sendOnSignIn: false,
+      // No confirmation link is sent; one sent before opens Create account (the before hook), never a session.
       autoSignInAfterVerification: false,
       expiresIn: DAY,
-      sendVerificationEmail: async ({ user, url }) => send(emails.confirm(user.email, url)),
     },
     socialProviders: {
       ...(networks.google ? { google: networks.google } : {}),
       ...(networks.github ? { github: networks.github } : {}),
-      // Microsoft does not say whether an email is confirmed, so a Microsoft sign-in confirms it with us.
+      // Microsoft says an email is confirmed only for some accounts (the library reads `email_verified` and the verified
+      // address lists); a sign-in it does not confirm makes no account here (`validateUserInfo`).
       ...(networks.microsoft ? { microsoft: { ...networks.microsoft, tenantId: 'common', requireEmailVerification: withMail } } : {}),
       ...(networks.twitter ? { twitter: networks.twitter } : {}),
       ...(networks.linkedin ? { linkedin: networks.linkedin } : {}),
@@ -205,6 +235,10 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     account: {
       // A network that confirms the email signs the person in to the account that email already has.
       // No network is trusted beyond that, so an unconfirmed address never joins someone's account.
+      // Never into an account whose email is not confirmed yet: the library's own rule (its switch is deprecated in
+      // 1.7.27 and the rule becomes unconditional next), held by test/network-sign-in-linking.test.ts across upgrades.
+      // A confirmed account's password was always chosen from its email's link (sign-up-by-link.ts), a reset or
+      // Settings, so it is the email owner's own.
       accountLinking: { enabled: true },
       encryptOAuthTokens: true,
     },
@@ -218,6 +252,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       customRules: {
         '/sign-in/email': { window: 60, max: 5 },
         '/sign-up/email': { window: 60, max: 5 },
+        '/sign-up/start': { window: 60, max: 5 },
+        '/sign-up/peek': { window: 60, max: 10 },
+        '/sign-up/finish': { window: 60, max: 5 },
         '/request-password-reset': { window: 60, max: 3 },
         '/send-verification-email': { window: 60, max: 3 },
         '/change-password': { window: 60, max: 5 },
@@ -233,8 +270,11 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
        * for every network. Signing in, and adding a network to an account a
        * person already has, are never stopped here.
        */
-      validateUserInfo: async ({ source }, context) => {
+      validateUserInfo: async ({ user, source }, context) => {
         if (source.action !== 'create-user') return;
+        // A network that did not confirm the email makes no account: anyone can give a network someone else's address,
+        // and the account would be theirs before the owner ever saw it. Create account with the email instead.
+        if (source.method !== 'email-password' && !user.emailVerified) return { error: NETWORK_EMAIL_UNCONFIRMED };
         if (config.signUps === 'open') return;
         if (config.signUps === 'closed') return { error: SIGN_UPS_CLOSED };
         // On a copy that sends email, the copy closes once someone has confirmed their email. Until then the
@@ -274,6 +314,13 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       before: createAuthMiddleware(async (context) => {
         const body = (context.body ?? {}) as Record<string, unknown>;
         // Changing a password always signs out the other devices, whatever the caller asked for.
+        // With mail, only a stranger's session, or one from before 16 Dec, can be on an account never confirmed. Its
+        // password and its ways to sign in are for the email's owner to choose (Create account's link or a reset):
+        // a network added now would outlive the owner's takeover. Without mail nobody confirms, so nothing is refused.
+        if (withMail && (context.path === '/change-password' || context.path === '/link-social')) {
+          const caller = await getSessionFromCtx(context);
+          if (caller && !caller.user.emailVerified) throw new APIError('FORBIDDEN', { message: NOT_YOURS_YET });
+        }
         if (context.path === '/change-password') return { context: { body: { ...body, revokeOtherSessions: true } } };
         if (context.path === '/device/code') return { context: { body: await commandLineCodeRequest(context.request, body) } };
         // An app that registers itself names only return addresses Builtiz sends codes to: web hosts, this computer,
@@ -307,12 +354,19 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           }
           if (!named) return { context: { query } };
         }
+        // With mail, an account is made only from its email's link (sign-up-by-link.ts). A sign-up that brings its own
+        // password would let anyone leave one on an email they do not own.
+        if (withMail && context.path === '/sign-up/email') {
+          throw new APIError('BAD_REQUEST', { message: 'Create your account with your email. Builtiz sends a link to choose your password. Nothing was created.' });
+        }
+        // No confirmation link is sent any more (`sendOnSignUp`, and its route is closed). One sent before opens Create
+        // account, which sends a link that makes the account, or takes an older unconfirmed one over.
+        if (context.path === '/verify-email') throw context.redirect(`${appUrl}/create-account`);
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
         // real Builtiz email whose link opens anywhere they choose.
         if (context.path === '/request-password-reset') return { context: { body: { ...body, redirectTo: `${appUrl}/new-password` } } };
-        // Signing in with an unconfirmed email sends the confirmation link again, so it is covered too.
-        if (context.path === '/sign-up/email' || context.path === '/send-verification-email' || context.path === '/sign-in/email') {
-          return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in?confirmed=1` } } };
+        if (context.path === '/sign-up/email' || context.path === '/sign-in/email') {
+          return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in` } } };
         }
         return;
       }),
@@ -339,6 +393,18 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
           const user = context.context.session?.user;
+          // The library reads the password row, then writes it. If the account was taken over in between (its email's
+          // owner chose a new password), the write lands nowhere and the caller is not the owner: the session the
+          // library just made for them ends, and nothing is said to have changed.
+          const newPassword = (context.body as { newPassword?: unknown } | undefined)?.newPassword;
+          if (user && typeof newPassword === 'string') {
+            const [method] = await db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, user.id), eq(authSignInMethods.providerId, 'credential')));
+            if (!method?.hash || !(await context.context.password.verify({ hash: method.hash, password: newPassword }))) {
+              const token = (context.context.returned as { token?: unknown } | undefined)?.token;
+              if (typeof token === 'string') await db.delete(authSessions).where(eq(authSessions.token, token));
+              throw new APIError('UNAUTHORIZED', { message: 'Your password was not changed: this account changed while you were changing it. Sign in again.' });
+            }
+          }
           // As the person's other devices are signed out, so are their AI assistants.
           const disconnected = user ? await disconnectEveryAssistant(db, user.id) : 0;
           if (withMail && user?.email) send(emails.passwordChanged(user.email, disconnected));

@@ -4,6 +4,7 @@ import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, type Draft, type P
 import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
 import { placeNameForEmail } from './networks/email-name.js';
@@ -152,7 +153,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   if (!now) {
     if (args.publishAt === undefined) return refused(`The request had no time in it. ${nothing} Send \`publishAt\`, or use post_now.`);
     if (!ISO_TIME.test(args.publishAt) || Number.isNaN(Date.parse(args.publishAt))) {
-      return refused(`Builtiz couldn't read the time. ${nothing} Send \`publishAt\` as a date and time with its offset, like \`2026-12-08T09:05:00-08:00\`.`);
+      return refused(`Builtiz couldn't read the time. ${nothing} Send \`publishAt\` as a date and time with its offset, like \`2027-01-12T09:05:00-08:00\`.`);
     }
     at = new Date(args.publishAt);
     const reason = refuseTime(at);
@@ -210,6 +211,11 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   if (!draft) return refused(`Builtiz couldn't find this draft. It may have been deleted. ${nothing}`);
   const targets = [...new Set((args.socialAccountIds ?? draft.socialAccountIds).map((id) => id.toLowerCase()))];
   if (targets.length === 0) return refused(`This draft has no social account to post to. ${nothing} Send \`socialAccountIds\` from list_social_accounts.`);
+  // TikTok's terms are agreed to on the post in Builtiz, by the person (posts.ts, `TIKTOK_ELSEWHERE`): said in the
+  // assistant's own terms, with what it can send instead.
+  if (await anyTikTok(db, assistant.accountId, targets)) {
+    return refused(`Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. ${nothing} To ${now ? 'post' : 'schedule'} the rest, send \`socialAccountIds\` without the TikTok account. The person schedules the TikTok post here: ${draftLink}`);
+  }
 
   // Named before the transaction so the refusal can say which account; checked again inside it.
   const notAllowed = await refuseAccounts(db, assistant, targets, appUrl);
@@ -217,8 +223,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const youtube = await refuseYoutube(db, assistant.accountId, draft, targets, nothing, draftLink);
   if (youtube) return refused(youtube);
 
-  const [account] = await db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, assistant.accountId));
-  const timeZone = account?.timeZone ?? null;
+  const timeZone = await zoneOf(db, assistant.accountId);
   let undo: { id: string; token: string } | undefined;
   // Post now, or a time within the hour by the database clock (read in `beforeWrite`): the person is emailed at once
   // with an Undo, unless the account turned these email notices off (also read there, under the account's lock).
@@ -426,10 +431,11 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   return {
     sentence: parts.join(' '),
     data: {
-      posts: written.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
+      posts: written.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
       leftOut: leftOut.map((left) => ({ socialAccountId: left.socialAccountId, reason: left.reason })),
       ...(planUnchecked && going.length > 0 ? { planCheck: 'pending' } : {}),
       link: `${appUrl}/drafts/${first.draftId}`,
+      timeZone,
     },
   };
 }

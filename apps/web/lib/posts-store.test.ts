@@ -459,3 +459,15 @@ describe('a row for another account than the one signed in now', () => {
     scheduled.unsubscribe();
   });
 });
+
+describe('a row of a list', () => {
+  it("keeps that an earlier YouTube upload may still become the post, so the list's row says it as the post does", async () => {
+    const { isPostSummary } = await import('@builtiz/contracts');
+    const asked = row('y', 30, { state: 'checking', network: 'youtube', problem: 'unclear', earlierMayPost: true });
+    expect(store.rowOf(asked)).toMatchObject({ earlierMayPost: true });
+    expect(isPostSummary(store.rowOf(asked))).toBe(true);
+    // Absent, not false, as the API answers it.
+    expect(store.rowOf(row('n', 30))).not.toHaveProperty('earlierMayPost');
+    expect(isPostSummary({ ...row('w', 30), earlierMayPost: 'yes' })).toBe(false);
+  });
+});

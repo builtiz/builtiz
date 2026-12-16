@@ -1,5 +1,7 @@
 'use client';
 
+import { browserStorage } from '@/lib/kept-text';
+import { forgetSignUpPlace } from '@/lib/sign-up-place';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
@@ -76,6 +78,12 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { status, me } = useSession();
   const wasSignedIn = useRef(false);
+
+  // Signed in and in the app: the email and place kept for a sign-up on this browser have done their work, whichever
+  // way the person signed in (the privacy page says they go at sign-in).
+  useEffect(() => {
+    if (status === 'signed_in') forgetSignUpPlace(browserStorage());
+  }, [status]);
 
   useEffect(() => {
     // Any call the API refuses for not being signed in is told to the session, which decides what it means.

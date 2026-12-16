@@ -34,7 +34,9 @@ function placeNow(): Place {
 }
 
 const Toaster = (props: ToasterProps) => {
-  const [place, setPlace] = useState<Place>({ position: "top-center", offset: { top: 16 } })
+  const [place, setPlaceState] = useState<Place>({ position: "top-center", offset: { top: 16 } })
+  // A new place only when it moved, so a measure that finds the same place draws nothing again.
+  const setPlace = (next: Place) => setPlaceState((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next))
 
   useEffect(() => {
     // Measured when said and again once the press has been drawn (a sheet may grow or a bar move with it).
@@ -45,9 +47,27 @@ const Toaster = (props: ToasterProps) => {
     again()
     window.addEventListener("builtiz:message", again)
     window.addEventListener("resize", again)
+    // A sheet or dialog that opens or closes while a message shows moves it too (on a phone, the check before
+    // Schedule opened under a "connected" message and was covered by it). Dialogs are drawn at the page's end.
+    // Measured on the next frame and again once a sheet has slid in (180 ms); only while a message shows.
+    let waiting = 0
+    let settled: ReturnType<typeof setTimeout> | undefined
+    const layers = new MutationObserver(() => {
+      if (waiting || !document.querySelector("[data-sonner-toast]")) return
+      waiting = requestAnimationFrame(() => {
+        waiting = 0
+        setPlace(placeNow())
+      })
+      clearTimeout(settled)
+      settled = setTimeout(() => setPlace(placeNow()), 220)
+    })
+    layers.observe(document.body, { childList: true })
     return () => {
       window.removeEventListener("builtiz:message", again)
       window.removeEventListener("resize", again)
+      layers.disconnect()
+      cancelAnimationFrame(waiting)
+      clearTimeout(settled)
     }
   }, [])
 

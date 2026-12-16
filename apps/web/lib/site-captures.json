@@ -93,6 +93,7 @@
       "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on LinkedIn, and what Builtiz may do there.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "apps/e2e/tests/captures.capture.ts",
@@ -120,6 +121,7 @@
       "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on X, and what Builtiz may do there.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/x/rules.ts",
         "apps/e2e/tests/captures.capture.ts",
@@ -147,6 +149,7 @@
       "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on YouTube.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/youtube/rules.ts",
         "apps/e2e/tests/captures.capture.ts",
@@ -175,6 +178,7 @@
       "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on Instagram, and what Instagram asks of an account.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/instagram/rules.ts",
         "apps/e2e/tests/captures.capture.ts",
@@ -203,6 +207,7 @@
       "sources": [
         "apps/web/components/discord-dialog.tsx",
         "apps/web/components/social-accounts.tsx",
+        "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/discord/rules.ts",
         "apps/e2e/tests/captures.capture.ts",
@@ -781,7 +786,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {
@@ -811,7 +819,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {
@@ -841,7 +852,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {
@@ -871,7 +885,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {

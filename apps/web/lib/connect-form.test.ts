@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bannerFor, bannerShownAt, closeConnectForm, formAsked, openConnectForm, readFormForTest, reconnectAddress } from './connect-form';
+import { bannerFor, bannerShownAt, closeConnectForm, closeNetworkPicker, formAsked, openConnectForm, openNetworkPicker, readFormForTest, readPickerForTest, reconnectAddress } from './connect-form';
 import { goToNetworkSignIn } from './network-sign-in-go';
 
 // The trip to a network's page, which leaves the page in a browser: only whether it was asked for is checked here.
@@ -73,6 +73,30 @@ describe('what an address opens', () => {
   it('opens nothing where social accounts are turned off', () => {
     expect(formAsked({ reconnect: 'sa-2', connect: null }, accounts, false)).toEqual({ open: null, clear: true });
     expect(formAsked({ reconnect: null, connect: '1' }, accounts, false)).toEqual({ open: null, clear: true });
+  });
+});
+
+describe('the networks to connect, over the post', () => {
+  afterEach(() => {
+    closeConnectForm();
+    closeNetworkPicker();
+    vi.mocked(goToNetworkSignIn).mockClear();
+  });
+
+  it('gives way to the form of the network pressed, and the form gives the keyboard back to what opened the networks', () => {
+    openNetworkPicker();
+    expect(readPickerForTest()).not.toBeNull();
+    openConnectForm(null, 'bluesky');
+    expect(readPickerForTest()).toBeNull();
+    expect(readFormForTest()).toMatchObject({ accountId: null, network: 'bluesky', opener: null });
+  });
+
+  it("stays while the browser leaves for a network's own page, which says it is opening", async () => {
+    openNetworkPicker();
+    openConnectForm(null, 'linkedin');
+    expect(readFormForTest()).toBeNull();
+    expect(readPickerForTest()).not.toBeNull();
+    await vi.waitFor(() => expect(goToNetworkSignIn).toHaveBeenCalledWith('linkedin', null));
   });
 });
 

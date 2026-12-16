@@ -79,6 +79,16 @@ export async function isFirstPersonCode(db: Database, code: string, { confirmedO
   });
 }
 
+/** True when a pass's code hash is the waiting code's, so a sign-up may be started with it. Does not use it up. */
+export async function isWaitingCodeHash(db: Database, codeHash: string, { confirmedOnly = false, now = new Date() } = {}): Promise<boolean> {
+  if ((await countPeople(db, { confirmedOnly })) > 0) return false;
+  const rows = await db
+    .select({ id: authOneTimeCodes.id })
+    .from(authOneTimeCodes)
+    .where(and(eq(authOneTimeCodes.identifier, PURPOSE), eq(authOneTimeCodes.value, codeHash), gt(authOneTimeCodes.expiresAt, now)));
+  return rows.length > 0;
+}
+
 /** The pass a browser carries after typing the code: the code's hash and an end time, signed so it cannot be made up. */
 export function issuePass(secret: string, code: string, now = Date.now()): string {
   const body = `${hashOf(code.trim())}.${now + PASS_LIVES_MS}`;

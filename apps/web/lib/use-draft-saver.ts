@@ -51,6 +51,17 @@ export async function flushOpenDraft(id: string): Promise<void> {
   if (onScreenSaver?.snapshot().id === id) await onScreenSaver.flush();
 }
 
+/** The id of the draft open on screen once the API has it, or null: an address may name it. */
+export function savedOpenDraftId(): string | null {
+  const shown = onScreenSaver?.snapshot();
+  return shown?.exists ? shown.id : null;
+}
+
+/** Sends what is typed in whichever draft is open on screen, before the page leaves for a network's sign-in. */
+export async function flushOnScreenDraft(): Promise<void> {
+  await onScreenSaver?.flush();
+}
+
 /**
  * Connects the draft saver (plain code, tested by itself) to the browser: the
  * API, the kept text, the list on screen, and the moments a save must be sent

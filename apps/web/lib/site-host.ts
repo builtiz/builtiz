@@ -22,6 +22,7 @@ export const APP_ROUTES = [
   'assistants',
   'calendar',
   'check-email',
+  'choose-password',
   'create-account',
   'drafts',
   'forgot-password',

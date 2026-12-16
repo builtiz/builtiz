@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input';
 import { addressHint, addressProblemWords, addressWords, leaving, readAddress } from '../lib/address-connect';
 import { closeConnectForm, type OpenForm } from '../lib/connect-form';
-import { beforeLeaving, returnPathOf } from '../lib/network-sign-in';
+import { beforeLeaving } from '../lib/network-sign-in';
+import { placeToComeBackTo } from '../lib/network-sign-in-go';
 import { theSession } from '../lib/session-store';
 import { startAddressSignIn } from '../lib/social-accounts-api';
 import type { FormProblem } from '../lib/social-accounts';
@@ -66,7 +67,7 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
     setGoing(null);
     setProblem(null);
     try {
-      const answer = await startAddressSignIn(network, address, returnPathOf(window.location), owner);
+      const answer = await startAddressSignIn(network, address, await placeToComeBackTo(), owner);
       if ('refused' in answer) {
         setProblem(answer.refused);
         setProblemTyped(typed);

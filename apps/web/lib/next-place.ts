@@ -1,3 +1,4 @@
+import { machinePath } from '@builtiz/contracts';
 /**
  * Where to go after signing in: the place the person asked for, when it is a place in this app. Anything else
  * (another site, an address made to look like one) becomes the start, so a link cannot send a person elsewhere.
@@ -7,7 +8,8 @@
  * dots: `/x/..//evil.example` reads as `//evil.example`, which is another site.
  */
 const HERE = 'https://builtiz.invalid';
-const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|forgot-password|new-password|set-up)(\/|$)/;
+/** The sign-in screens: never a place to land after signing in. Machine addresses are `machinePath` (packages/contracts). */
+const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|choose-password|forgot-password|new-password|set-up)(\/|$)/;
 
 export function nextPlace(asked: string | null | undefined): string {
   if (!asked || !asked.startsWith('/')) return '/';
@@ -21,6 +23,13 @@ export function nextPlace(asked: string | null | undefined): string {
   }
   const place = `${read.pathname}${read.search}`;
   if (read.origin !== HERE || !/^\/(?!\/)/.test(place) || place.includes('\\')) return '/';
-  if (read.pathname === '/api' || read.pathname.startsWith('/api/') || SIGN_IN_SCREENS.test(read.pathname)) return '/';
+  // Judged as a server may read it: letters written as %xx, and in any case. A path that cannot be read is refused.
+  let path: string;
+  try {
+    path = decodeURIComponent(read.pathname).toLowerCase();
+  } catch {
+    return '/';
+  }
+  if (machinePath(read.pathname) || SIGN_IN_SCREENS.test(path)) return '/';
   return place;
 }

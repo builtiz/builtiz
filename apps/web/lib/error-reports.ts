@@ -29,6 +29,7 @@ const SCREENS: Record<string, string> = {
   'forgot-password': 'forgot-password',
   'new-password': 'new-password',
   'check-email': 'check-email',
+  'choose-password': 'choose-password',
   'set-up': 'set-up',
   undo: 'undo',
   assistants: 'assistants',

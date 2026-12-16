@@ -52,16 +52,28 @@ export function problemOf(outcome: Outcome, refused: string): string | null {
   }
 }
 
-/** A confirmation link that has run out or was used. */
-export const CONFIRM_LINK_DEAD = 'This link no longer works. Sign in to get a new one.';
+/** Create account's emailed link, run out or used. */
+export const SIGN_UP_LINK_DEAD = 'A link works once, for 24 hours. If you already chose your password, sign in. If not, create your account again to get a new link.';
 /** Create account, refused for something about the email or the password. */
+/** A password sign-in to an account never confirmed, where Create account sends no link: a reset confirms the email. */
+export const NEVER_CONFIRMED = 'This account\'s email was never confirmed. Choose "Forgot password?": the link it sends sets your password and confirms your email.';
+
 export const CANNOT_CREATE = "Builtiz couldn't create the account. Use an email address and a password of 10 to 128 characters.";
 
 /** A sign-in at a network that came back unfinished. The address carries a code; the person sees a sentence. */
-export function returnProblem(code: string | null): string | null {
+export function returnProblem(code: string | null, offered: { mail: boolean } = { mail: true }): string | null {
   if (!code) return null;
   if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
   if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
-  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password. Then, in Settings, add this account as a way to sign in.';
+  // A network that did not confirm the email makes no account (the API's `validateUserInfo`): anyone can give a
+  // network someone else's address.
+  if (code === 'network_email_unconfirmed') return "That service didn't confirm your email, so no account was made. Create your account with your email instead.";
+  // An account whose email is not confirmed, or a network that did not confirm it. The account may be someone else's
+  // try with this email, whose password its owner never chose: "Forgot password?" sets one, where this copy sends email.
+  if (code === 'account_not_linked') {
+    return offered.mail
+      ? 'This email already has an account. Sign in with its password, or set one with "Forgot password?". Then add this way to sign in, in Settings.'
+      : 'This email already has an account. Sign in with its password, then add this way to sign in, in Settings.';
+  }
   return 'Sign-in was not finished. Try again.';
 }

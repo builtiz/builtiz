@@ -94,6 +94,35 @@ export function returnPathOf(location: { pathname: string; search: string }): st
   return `${location.pathname}${search ? `?${search}` : ''}`;
 }
 
+/**
+ * The page to come back to from a network's own sign-in page, read once the open draft is saved: a new post's first
+ * save gives the address its id (lib/use-draft-saver.ts), so the person comes back to their post with their words.
+ * A save that fails still leaves: the words stay kept in this browser and are sent when the draft opens again.
+ */
+export async function comeBackPlace(flush: () => Promise<void>, where: () => { pathname: string; search: string }, openId: () => string | null = () => null): Promise<string> {
+  try {
+    await flush();
+  } catch {
+    // Kept in the browser: see above.
+  }
+  return namingDraft(returnPathOf(where()), openId());
+}
+
+/**
+ * A new post's address, made to name the draft once it has an id. The Calendar's panel changes its address through the
+ * router, after the save, so the address read at once can still say new.
+ */
+function namingDraft(path: string, id: string | null): string {
+  if (!id) return path;
+  const [pathname, search = ''] = path.split('?');
+  if (pathname === '/drafts/new') return `/drafts/${id}${search ? `?${search}` : ''}`;
+  const query = new URLSearchParams(search);
+  if (pathname !== '/calendar' || !query.has('new') || query.has('post')) return path;
+  query.delete('new');
+  query.set('post', id);
+  return `/calendar?${query.toString()}`;
+}
+
 /** The parts of the address the API adds when it sends the person back. */
 export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem'] as const;
 

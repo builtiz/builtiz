@@ -7,7 +7,7 @@ import { leadOf } from '../lib/toast-time';
  * A message inside a screen that needs the person: what happened, then the
  * buttons that act on it. Amber when the person must choose, rose when
  * something was not saved or posted, green when it went through after all
- * ("Saved. Builtiz has your newest text."), grey for plain news ("Your email is confirmed").
+ * ("Saved. Builtiz has your newest text."), grey for plain news ("Your new password is saved").
  * Colour never speaks alone: each tone has its mark, the same as a message of that colour (message-card.tsx): a
  * circled "!" amber, a triangle rose (no-signal when offline), a tick green, "i" grey. In rose and green the first
  * sentence of plain words is bold, so the fact is read first.

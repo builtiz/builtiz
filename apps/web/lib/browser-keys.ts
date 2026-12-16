@@ -14,3 +14,9 @@ export const KEPT_PREFIX = 'builtiz:draft:';
  * last, where a new post starts, and the single id kept before 24 Nov (lib/social-account-choice.ts).
  */
 export const SOCIAL_ACCOUNT_PREFIX = 'builtiz:social-account:';
+/**
+ * Kept before any account is signed in: the email that just made an account here and, when there was one, the place
+ * it was going (an AI assistant's Allow screen). Read only on the screen the email's link opens; removed by a
+ * password sign-in, a sign-out, or the first sign-in screen opened after its day (lib/sign-up-place.ts).
+ */
+export const SIGN_UP_PLACE_KEY = 'builtiz:sign-up-place';

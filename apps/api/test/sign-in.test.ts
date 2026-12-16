@@ -26,6 +26,9 @@ afterAll(async () => {
 });
 
 /** The emails of everyone who has an account. A refused sign-up is answered like a new one, so the tests look here. */
+/** The token of the last Create account link emailed to this address. */
+const tokenSentTo = (email: string) => new URL(api!.linkSentTo(email), api!.config.appUrl).searchParams.get('token');
+
 const people = async () => (await handle.db.select({ email: authUsers.email }).from(authUsers)).map((row) => row.email).sort();
 
 const SOME_ID = '00000000-0000-4000-8000-000000000000';
@@ -68,27 +71,6 @@ describe('not signed in', () => {
 });
 
 describe('signing in and out', () => {
-  it('creates an account only after the emailed link is opened, then signs in with the password', async () => {
-    api = await testApp(handle, queue);
-    const browser = api.browser();
-    await browser.post('/api/auth/sign-up/email').send({ email: 'sam@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
-    // Not in yet: the email is not confirmed.
-    await browser.get('/api/me').expect(401);
-    await api.browser().post('/api/auth/sign-in/email').send({ email: 'sam@builtiz.test', password: TEST_PASSWORD }).expect(403);
-
-    await browser.get(api.linkSentTo('sam@builtiz.test')).expect(302);
-    // Opening the link confirms the email. It does not sign anyone in.
-    await browser.get('/api/me').expect(401);
-    await browser.post('/api/auth/sign-in/email').send({ email: 'sam@builtiz.test', password: TEST_PASSWORD }).expect(200);
-    const me = await browser.get('/api/me').expect(200);
-    expect(me.body.user.email).toBe('sam@builtiz.test');
-    expect(me.body.accountId).toMatch(/^[0-9a-f-]{36}$/);
-
-    const second = api.browser();
-    await second.post('/api/auth/sign-in/email').send({ email: 'sam@builtiz.test', password: TEST_PASSWORD }).expect(200);
-    expect((await second.get('/api/me').expect(200)).body.accountId).toBe(me.body.accountId);
-  });
-
   it('answers a wrong password and an unknown email the same way', async () => {
     api = await testApp(handle, queue);
     const person = await api.person('known@builtiz.test');
@@ -97,18 +79,6 @@ describe('signing in and out', () => {
     expect(wrongPassword.status).toBe(401);
     expect(unknownEmail.status).toBe(401);
     expect(unknownEmail.body).toEqual(wrongPassword.body);
-  });
-
-  it('answers a sign-up for an email that has an account like a new one, and tells the owner by email', async () => {
-    api = await testApp(handle, queue);
-    const person = await api.person('taken@builtiz.test');
-    const fresh = await api.browser().post('/api/auth/sign-up/email').send({ email: 'fresh@builtiz.test', password: TEST_PASSWORD, name: '' });
-    const again = await api.browser().post('/api/auth/sign-up/email').send({ email: person.email, password: 'another password!', name: '' });
-    expect(again.status).toBe(fresh.status);
-    expect(Object.keys(again.body).sort()).toEqual(Object.keys(fresh.body).sort());
-    expect(api.mailer.sent.at(-1)).toMatchObject({ to: person.email, subject: 'You already have a Builtiz account' });
-    // The first password still works, the second one never did.
-    await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: 'another password!' }).expect(401);
   });
 
   it('gives each sign-in its own cookie, which scripts cannot read', async () => {
@@ -251,17 +221,6 @@ describe("the sign-in library's own routes", () => {
     await api.browser().get('/api/healthz').expect(200);
   });
 
-  it('send a confirmation link that returns to our own sign-in screen, also when it is sent by a sign-in', async () => {
-    api = await testApp(handle, queue);
-    const browser = api.browser();
-    await browser.post('/api/auth/sign-up/email').send({ email: 'unconfirmed@builtiz.test', password: TEST_PASSWORD, name: '', callbackURL: '/api/drafts' }).expect(200);
-    expect(decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'))).toContain(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`);
-    await browser.post('/api/auth/sign-in/email').send({ email: 'unconfirmed@builtiz.test', password: TEST_PASSWORD, callbackURL: '/api/auth/error?error=hello' }).expect(403);
-    const again = decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'));
-    expect(again).toContain(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`);
-    expect(again).not.toContain('hello');
-  });
-
   it('send a reset link that opens our own new-password screen, whatever the caller asked for', async () => {
     api = await testApp(handle, queue);
     const person = await api.person('reset-target@builtiz.test');
@@ -293,11 +252,8 @@ describe('an answer that does not wait for the mail service', () => {
     const resetUnknown = await timed('/api/auth/request-password-reset', { email: 'nobody@builtiz.test', redirectTo: '/new-password' });
     // Had the answer waited for the mail service, the known email would take 400 ms longer than the unknown one.
     expect(resetKnown - resetUnknown).toBeLessThan(200);
-    const confirmKnown = await timed('/api/auth/send-verification-email', { email: person.email });
-    const confirmUnknown = await timed('/api/auth/send-verification-email', { email: 'nobody@builtiz.test' });
-    expect(confirmKnown - confirmUnknown).toBeLessThan(200);
-    const signUpKnown = await timed('/api/auth/sign-up/email', { email: person.email, password: TEST_PASSWORD, name: '' });
-    const signUpNew = await timed('/api/auth/sign-up/email', { email: 'brand-new@builtiz.test', password: TEST_PASSWORD, name: '' });
+    const signUpKnown = await timed('/api/auth/sign-up/start', { email: person.email });
+    const signUpNew = await timed('/api/auth/sign-up/start', { email: 'brand-new@builtiz.test' });
     expect(Math.abs(signUpKnown - signUpNew)).toBeLessThan(200);
   });
 });
@@ -359,7 +315,7 @@ describe('passwords', () => {
 describe('who may create an account', () => {
   it('closed: nobody can', async () => {
     api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
-    const refused = await api.browser().post('/api/auth/sign-up/email').send({ email: 'new@builtiz.test', password: TEST_PASSWORD, name: '' });
+    const refused = await api.browser().post('/api/auth/sign-up/start').send({ email: 'new@builtiz.test' });
     expect(await people()).toEqual([]);
     // Answered like any sign-up, so the answer says nothing; and it signs nobody in.
     expect(refused.status).toBe(200);
@@ -376,7 +332,7 @@ describe('who may create an account', () => {
     expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('set_up');
 
     // Without the code: refused, and no email goes out.
-    await api.browser().post('/api/auth/sign-up/email').send({ email: 'stranger@builtiz.test', password: TEST_PASSWORD, name: '' });
+    expect((await api.browser().post('/api/auth/sign-up/start').send({ email: 'stranger@builtiz.test' })).status).toBe(403);
     expect(await people()).toEqual([]);
     const wrong = await api.browser().post('/api/setup').send({ code: 'aaaa-bbbb-cccc' });
     expect(wrong.status).toBe(400);
@@ -385,16 +341,25 @@ describe('who may create an account', () => {
     // With the code: this browser may create the first account.
     const owner = api.browser();
     await owner.post('/api/setup').send({ code }).expect(204);
-    await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
-    await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
-    await owner.post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD }).expect(200);
-    await owner.get('/api/me').expect(200);
+    await owner.post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
+    expect(await people()).toEqual([]);
+    // The link may open in another browser (the phone that reads the email). Whoever opens it there needs the code
+    // too, so a link sent to a mistyped address hands the copy to nobody; a refusal does not spend the link.
+    const phone = api.browser();
+    const refused = await phone.post('/api/auth/sign-up/finish').send({ token: tokenSentTo('owner@builtiz.test'), password: TEST_PASSWORD });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('needs_setup_code');
+    expect(await people()).toEqual([]);
+    await phone.post('/api/setup').send({ code }).expect(204);
+    await phone.post('/api/auth/sign-up/finish').send({ token: tokenSentTo('owner@builtiz.test'), password: TEST_PASSWORD }).expect(200);
+    await phone.get('/api/me').expect(200);
 
     // Closed from now on, even for a browser that typed the code.
     expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
     const late = api.browser();
     expect((await late.post('/api/setup').send({ code })).status).toBe(400);
-    await owner.post('/api/auth/sign-up/email').send({ email: 'second@builtiz.test', password: TEST_PASSWORD, name: '' });
+    await owner.post('/api/auth/sign-up/start').send({ email: 'second@builtiz.test' });
+    expect(api.mailer.sent.filter((mail) => mail.to === 'second@builtiz.test')).toEqual([]);
     expect(await people()).toEqual(['owner@builtiz.test']);
     // No second code is ever offered once somebody exists.
     await announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) });
@@ -409,19 +374,22 @@ describe('who may create an account', () => {
     await announce();
     const owner = api.browser();
     await owner.post('/api/setup').send({ code: codeIn(lines[0]!) }).expect(204);
-    await owner.post('/api/auth/sign-up/email').send({ email: 'tpyo@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
-    // The link went to an address nobody reads. The copy is still waiting to be set up, and a new code can be made.
+    await owner.post('/api/auth/sign-up/start').send({ email: 'tpyo@builtiz.test' }).expect(200);
+    // The link went to an address nobody reads. Nothing was made and the code is not used: the owner asks again.
+    expect(await people()).toEqual([]);
     expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('set_up');
     await announce();
-    expect(lines).toHaveLength(2);
-    await owner.post('/api/setup').send({ code: codeIn(lines[1]!) }).expect(204);
-    await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
+    expect(lines).toHaveLength(1);
+    await owner.post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
+    await owner.post('/api/auth/sign-up/finish').send({ token: tokenSentTo('owner@builtiz.test'), password: TEST_PASSWORD }).expect(200);
     expect(await people()).toEqual(['owner@builtiz.test']);
-    await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
-    // Confirmed: now the copy is closed, and no further code is offered.
+    // The mistyped address's link can no longer make a second account.
+    expect((await api.browser().post('/api/auth/sign-up/finish').send({ token: tokenSentTo('tpyo@builtiz.test'), password: TEST_PASSWORD })).status).toBe(403);
+    expect(await people()).toEqual(['owner@builtiz.test']);
+    // Now the copy is closed, and no further code is offered.
     expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
     await announce();
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(1);
   });
 
   it('first person only: an owner who signed in before email was turned on keeps the copy closed, and is never removed', async () => {
@@ -453,11 +421,12 @@ describe('who may create an account', () => {
         return browser;
       }),
     );
-    await Promise.all(
-      racers.map((browser, i) => browser.post('/api/auth/sign-up/email').send({ email: `racer-${i}@builtiz.test`, password: TEST_PASSWORD, name: '' })),
+    for (const [i, browser] of racers.entries()) await browser.post('/api/auth/sign-up/start').send({ email: `racer-${i}@builtiz.test` }).expect(200);
+    const finished = await Promise.all(
+      racers.map((browser, i) => browser.post('/api/auth/sign-up/finish').send({ token: tokenSentTo(`racer-${i}@builtiz.test`), password: TEST_PASSWORD })),
     );
+    expect(finished.filter((answer) => answer.status === 200)).toHaveLength(1);
     expect(await people()).toHaveLength(1);
-    expect(api.mailer.sent).toHaveLength(1);
   });
 });
 

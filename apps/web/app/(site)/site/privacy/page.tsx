@@ -60,6 +60,10 @@ export default function PrivacyPage() {
           <H3>Your account</H3>
           <List>
             <li>Your email address. You need one to have an account.</li>
+            <li>
+              Before your account exists: the email you gave to create it, so the link Builtiz sends can finish it. If you do not choose a password,
+              Builtiz deletes it within about 1 day.
+            </li>
             <li>Your password, stored only as a one-way code. Builtiz cannot read your password.</li>
             <li>
               If you sign in with {signInWith}: your name, email address and picture there, and an ID that links the two accounts. Also the
@@ -284,6 +288,12 @@ export default function PrivacyPage() {
             public pages at builtiz.com set no cookies. Builtiz uses no tracking or advertising cookies, and counts visits without any.
           </P>
           <P>The app keeps text it has not saved yet in your browser, so you do not lose it. It also keeps a few choices there, such as the social accounts you chose. These stay on your device, and unsaved text is removed after 30 days.</P>
+          <P>
+            When you create an account, your browser keeps your email and the Builtiz page you were going to. The screen where you choose your
+            password then takes you back there. They are kept for 1 day. Asking for the link again within 3 days keeps them 1 more day, so 4 days
+            at most. They are removed when you sign in or sign out. This copy stays in your browser and is never sent
+            to Builtiz.
+          </P>
         </>
       ),
     },

@@ -14,6 +14,7 @@ import { loadBillingProvider } from './billing/paddle.js';
 import { liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
+import { forgetEndedSignUps } from './sign-in/sign-up-by-link.js';
 import { readSignInConfig } from './sign-in/config.js';
 import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
@@ -71,6 +72,8 @@ async function main(): Promise<void> {
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();
+  // A Create account link that ran out takes its email with it (sign-up-by-link.ts).
+  setInterval(() => void forgetEndedSignUps(db).catch(() => undefined), 60 * 60 * 1000).unref();
 
   const shutdown = async (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);

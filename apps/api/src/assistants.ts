@@ -550,7 +550,23 @@ export async function disconnectAssistant(db: Database, accountId: string, id: s
  * someone else connected does not outlive a new password. Answers how many were connected, as the email says.
  */
 export async function disconnectEveryAssistant(db: Database, userId: string): Promise<number> {
-  const done = await inTransaction(db, async ({ db: tx }) => {
+  const done = await inTransaction(db, ({ db: tx }) => endEveryAssistantIn(tx as unknown as Database, userId));
+  return reportEnded(db, done);
+}
+
+/** The assistants `endEveryAssistantIn` ended, for `reportEnded` once the transaction is committed. */
+export type EndedAssistants = { accountId: string; gone: Array<{ id: string; clientId: string; name: string; disconnectedAt: Date | null; connected: boolean }> } | undefined;
+
+/** Tells analytics which assistants ended; answers how many were connected. Run after the commit. */
+export function reportEnded(db: Database, done: EndedAssistants): number {
+  if (!done) return 0;
+  reportAssistantsDisconnected(db, done.accountId, done.gone);
+  return done.gone.length;
+}
+
+/** `disconnectEveryAssistant` inside a transaction the caller holds, so the assistants end with whatever else it does. */
+export async function endEveryAssistantIn(tx: Database, userId: string): Promise<EndedAssistants> {
+  {
     const [membership] = await tx.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
     if (!membership) return undefined;
     const gone = await tx
@@ -564,10 +580,7 @@ export async function disconnectEveryAssistant(db: Database, userId: string): Pr
     await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
     await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
     return { accountId: membership.accountId, gone: gone.filter((one) => one.connected) };
-  });
-  if (!done) return 0;
-  reportAssistantsDisconnected(db, done.accountId, done.gone);
-  return done.gone.length;
+  }
 }
 
 /**
