@@ -241,7 +241,7 @@ describe('saving changes', () => {
 describe('the list of drafts', () => {
   it('is empty at first', async () => {
     const list = await http().get('/api/drafts').expect(200);
-    expect(list.body).toEqual({ drafts: [], total: 0, next: null });
+    expect(list.body).toEqual({ drafts: [], total: 0, next: null, approvals: 0 });
   });
 
   it('shows each draft with a short piece of its text, the newest edit first', async () => {
@@ -366,7 +366,7 @@ describe('searching the drafts', () => {
     const found = await http().get('/api/drafts').query({ q: 'CSV' }).expect(200);
     expect(found.body.drafts.map((d: { title: string }) => d.title).sort()).toEqual(['CSV import launch', 'Pricing']);
     expect((await http().get('/api/drafts').query({ q: '  hiring ' })).body.drafts).toHaveLength(1);
-    expect((await http().get('/api/drafts').query({ q: 'no such words' })).body).toEqual({ drafts: [], total: 3, next: null });
+    expect((await http().get('/api/drafts').query({ q: 'no such words' })).body).toEqual({ drafts: [], total: 3, next: null, approvals: 0 });
     expect(found.body.total).toBe(3);
     expect((await http().get('/api/drafts').query({ q: '   ' })).body.drafts).toHaveLength(3);
   });
@@ -385,7 +385,7 @@ describe('searching the drafts', () => {
     await otherAccountsDraft('secret csv plans');
     const gone = await http().post('/api/drafts').send({ text: 'csv, deleted' }).expect(201);
     await http().delete(`/api/drafts/${gone.body.id}`).expect(204);
-    expect((await http().get('/api/drafts').query({ q: 'csv' })).body).toEqual({ drafts: [], total: 0, next: null });
+    expect((await http().get('/api/drafts').query({ q: 'csv' })).body).toEqual({ drafts: [], total: 0, next: null, approvals: 0 });
     expect((await listDrafts(handle.db, someoneElse.accountId, { search: 'csv' })).drafts.map((d) => d.excerpt)).toEqual(['secret csv plans']);
   });
 });

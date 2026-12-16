@@ -3,8 +3,10 @@
  * (docs/architecture.md, "AI assistants"). Plain code with tests; the screen only shows what this says.
  */
 
-import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type ScheduledOne } from '@builtiz/contracts';
+import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledOne, type SocialAccount } from '@builtiz/contracts';
 import { send } from './assistants';
+import { formattedOf } from './draft-saver';
+import { whatFits } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, refuseTime, whenWords } from './schedule-times';
 
 export const listApprovals = () => send('GET', 'approvals', isApprovals);
@@ -36,6 +38,72 @@ export function rowProblem(draft: Pick<ApprovalDraft, 'socialAccountIds'>, at: n
 }
 
 /**
+ * Said on every row that posts to TikTok, in the words Builtiz refuses the press with (`apps/api/src/posts.ts`):
+ * TikTok's choices and its declaration are shown only on the post itself, so Approvals never schedules one.
+ */
+export const TIKTOK_FROM_THE_POST = "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.";
+
+/**
+ * What each chosen network still needs before this draft can post, one sentence each, or none when it can go. The
+ * check is the composer's own (`whatFits` in lib/schedule-actions.ts, the rules the API reads), never a second set of
+ * rules: Instagram's image or video, YouTube's video, title and made-for-kids answer, TikTok's files and choices, a
+ * network over its length. A draft is scheduled whole or not at all, so one sentence here leaves the row out of
+ * Approve all. A row that cannot be read (an API older than this web app, social accounts that did not load) is not
+ * judged here: Builtiz answers at the press.
+ */
+export function rowNeeds(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null): string[] {
+  if (accounts === null || draft.media === undefined) return [];
+  const chosen = draft.socialAccountIds.flatMap((id) => accounts.filter((account) => account.id === id));
+  const fit = {
+    text: draft.text,
+    versions: draft.versions,
+    media: draft.media,
+    mediaChoices: draft.mediaChoices ?? {},
+    // Always an object: without one the composer's check does not ask a network's own choices.
+    networkDetails: draft.networkDetails ?? {},
+    formattedWords: formattedOf({ formatted: draft.formatted ?? false, formattedVersions: draft.formattedVersions ?? [], versions: draft.versions }),
+  };
+  const needs = whatFits(chosen, fit).left.map((left) => left.reason);
+  if (chosen.some((account) => account.network === 'tiktok')) needs.push(TIKTOK_FROM_THE_POST);
+  return [...new Set(needs)];
+}
+
+/** What to do about a row's needs: Edit opens the post, where each is fixed, and where a TikTok post is scheduled. */
+export function needsNext(needs: readonly string[]): string {
+  return needs.includes(TIKTOK_FROM_THE_POST) ? 'Press Edit, then schedule it from there.' : 'Press Edit to change it.';
+}
+
+/**
+ * A network's own choices as the row shows them. YouTube's: only when a YouTube account is chosen on the draft (an
+ * assistant may save them with none chosen; a box for a network the draft does not post to reads as a promise).
+ * Null: no box. With the accounts not loaded nothing can be told, so what the draft holds is shown.
+ */
+export function shownChoices(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null): { youtube: NonNullable<NetworkDetails['youtube']> | null } {
+  const held = draft.networkDetails?.youtube ?? draft.youtube ?? null;
+  if (accounts === null) return { youtube: held && Object.keys(held).length > 0 ? held : null };
+  const posts = draft.socialAccountIds.some((id) => accounts.some((account) => account.id === id && account.network === 'youtube'));
+  return { youtube: posts ? (held ?? {}) : null };
+}
+
+const NAME_CHARACTERS = 40;
+
+/** A draft's name in a sentence and on a button: its title, else the start of its words. */
+export function draftName(draft: Pick<ApprovalDraft, 'title' | 'excerpt'>): string {
+  const letters = Array.from(draft.title.trim() || draft.excerpt.trim());
+  if (letters.length === 0) return 'Untitled draft';
+  return letters.length > NAME_CHARACTERS ? `${letters.slice(0, NAME_CHARACTERS).join('').trimEnd()}…` : letters.join('');
+}
+
+/** The rows Approve all left out because a network still needs something, by name, as the composer's left-out list names accounts. */
+export function leftOutWords(left: ReadonlyArray<Pick<ApprovalDraft, 'title' | 'excerpt'>>): string {
+  if (left.length === 0) return '';
+  if (left.length > 3) return `${left.length} drafts were left out. What each needs is under it.`;
+  const names = left.map((draft) => `"${draftName(draft)}"`);
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`;
+  return `Left out: ${list}. What ${left.length === 1 ? 'it' : 'each'} needs is under it.`;
+}
+
+/**
  * What Approve all sends: each row the person did not skip and that can go as it is, in the order shown. The rest
  * stay on the screen with their reason.
  */
@@ -44,7 +112,7 @@ export function approveItems(
   times: ReadonlyMap<string, number | null>,
   skipped: ReadonlySet<string>,
   now: number,
-  /** Rows Builtiz refused at the last press: left out until the person changes them, so a press never repeats a refusal. */
+  /** Rows Builtiz refused at the last press, and rows a network still needs something for (`rowNeeds`): left out until the person changes them, so a press never repeats a refusal. */
   refused: ReadonlySet<string> = new Set(),
 ): ApproveItem[] {
   return drafts.flatMap((draft) => {
@@ -70,6 +138,64 @@ export function nothingReady(waiting: number, skipped: number, refused = 0): str
   if (waiting > 0 && waiting === skipped) return 'You skipped every draft. Nothing was scheduled.';
   if (refused > 0 && waiting === skipped + refused) return 'Each draft left needs a change first. Its reason is under it. Nothing was scheduled.';
   return 'Choose a time and where each post goes first. Nothing was scheduled.';
+}
+
+/** The rows no press sends as they are: refused at the last press, or a network still needs something. */
+export function rowsOut(problems: ReadonlyMap<string, string>, needs: ReadonlyMap<string, readonly string[]>): Set<string> {
+  return new Set([...problems.keys(), ...[...needs].filter(([, list]) => list.length > 0).map(([id]) => id)]);
+}
+
+/**
+ * What one press sends and what it leaves out by name. Approve all sends every row that is not skipped and can go;
+ * a row's own Approve (`only`) sends that row even when skipped, since the press names it, but never one that was
+ * refused or that a network still needs something for. `left` are the rows Approve all leaves out for what a network
+ * still needs (a skipped row is the person's own choice and is not named).
+ */
+export function pressPlan(
+  drafts: readonly ApprovalDraft[],
+  times: ReadonlyMap<string, number | null>,
+  skipped: ReadonlySet<string>,
+  now: number,
+  problems: ReadonlyMap<string, string>,
+  needs: ReadonlyMap<string, readonly string[]>,
+  only?: ApprovalDraft,
+): { ready: ApproveItem[]; left: ApprovalDraft[] } {
+  const out = rowsOut(problems, needs);
+  if (only) return { ready: approveItems([only], times, new Set(), now, out), left: [] };
+  return { ready: approveItems(drafts, times, skipped, now, out), left: drafts.filter((draft) => !skipped.has(draft.id) && (needs.get(draft.id)?.length ?? 0) > 0) };
+}
+
+/**
+ * Whether the list on screen is behind: the menu's count (read again when the person comes back) differs from what
+ * this screen counted. The screen then says so and offers the newest list; it never swaps rows by itself, so
+ * Approve all sends only rows, and revisions, the person has had in front of them.
+ */
+export function listBehind(menuCount: number | null, counted: number | null): boolean {
+  return menuCount !== null && counted !== null && menuCount !== counted;
+}
+
+/** Said when Approve on one row is pressed and it cannot go: its own reason where one sentence says it, else where to read it. */
+export function oneNotReady(problem: string | null): string {
+  return `${problem ?? 'This draft needs a change first. Its reason is under it.'} Nothing was scheduled.`;
+}
+
+/** A video's length as a phone shows it (0:07, 1:30), as the composer's own tile says it. */
+export function videoLength(durationMs: number): string {
+  const seconds = Math.max(0, Math.round(durationMs / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** The name of a row's files for a screen reader: "2 images", "1 video", "1 video and 2 images". */
+export function filesLabel(media: ReadonlyArray<{ kind?: 'image' | 'video' }>): string {
+  const videos = media.filter((one) => one.kind === 'video').length;
+  const images = media.length - videos;
+  const parts = [...(videos > 0 ? [videos === 1 ? '1 video' : `${videos} videos`] : []), ...(images > 0 ? [images === 1 ? '1 image' : `${images} images`] : [])];
+  return parts.join(' and ');
+}
+
+/** One file's name for a screen reader: its description, else "Video 1, no description". */
+export function fileName(one: { kind?: 'image' | 'video'; description: string }, place: number): string {
+  return one.description.trim() || `${one.kind === 'video' ? 'Video' : 'Image'} ${place}, no description`;
 }
 
 const posts = (n: number) => (n === 1 ? '1 post' : `${n} posts`);

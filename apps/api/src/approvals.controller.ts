@@ -1,10 +1,10 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req } from '@nestjs/common';
-import { APPROVE_MANY_MAX, type Approvals, type CanceledMany, type Post as ApiPost, type ScheduledMany } from '@builtiz/contracts';
+import { APPROVE_MANY_MAX, type Approvals, type ApprovalsCount, type CanceledMany, type Post as ApiPost, type ScheduledMany } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { settleAfterChange } from './billing/billing-job.js';
 import { currentAccount } from './account.js';
-import { cancelMany, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
+import { cancelMany, countApprovals, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
 import { reportError } from './error-reports.js';
 import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
 import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
@@ -35,6 +35,12 @@ export class ApprovalsController {
   @Get('approvals')
   async list(@Req() request: object): Promise<Approvals> {
     return listApprovals(this.db, currentAccount(request));
+  }
+
+  /** How many wait, alone: the menu's count, read again without the list. */
+  @Get('approvals/count')
+  async count(@Req() request: object): Promise<ApprovalsCount> {
+    return { total: await countApprovals(this.db, currentAccount(request)) };
   }
 
   /** Approve all: `items`, each a draft's `id`, the `revision` shown, `publishAt` and `socialAccountIds`. */
