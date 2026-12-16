@@ -364,10 +364,10 @@ export interface Post {
    */
   planUntil?: string;
   /**
-   * Only on a post the person is asked about (`checking` with `unclear`) because an earlier post of the same draft
-   * on the same account may still become the post (YouTube: its upload holds the whole video and has made none yet),
-   * so nothing new was sent. The screen says so beside the question. Absent otherwise, and from an API older than
-   * the web app.
+   * Only on a post the person is asked about (`checking` with `unclear`) while a failed or set-aside post of the same
+   * draft on the same account still keeps an upload (YouTube), which may yet become the post: nothing new is sent
+   * beside it. Read from the rows, not a recorded cause. The screen says so beside the question. Absent otherwise,
+   * and from an API older than the web app.
    */
   earlierMayPost?: true;
   /**

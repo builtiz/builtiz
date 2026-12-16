@@ -508,7 +508,7 @@ describe('a post asked about again because an earlier upload may still finish', 
     const { postLine, needsYou } = await import('./social-accounts');
     const post = { state: 'checking' as const, network: 'youtube' as const, socialAccount: { id: 'y', network: 'youtube' as const, handle: 'mayabuilds', name: 'Maya builds', state: 'connected' as const }, problem: 'unclear' as const, url: null, earlierMayPost: true as const };
     const line = postLine(post);
-    expect(line.words).toBe("We don't know if this was posted on YouTube. YouTube may still be finishing your earlier upload, so Builtiz sent nothing new. Look at your videos there. If it isn't there yet, look again later.");
+    expect(line.words).toBe("We don't know if this was posted on YouTube. YouTube may still be making the video from your earlier try, so Builtiz posted nothing new. Look at your videos there. If it still isn't there later, press \"It's not there\" and schedule it again.");
     expect(line.settle).toEqual({ yes: "It's on YouTube", no: "It's not there" });
     expect(needsYou(post)).toBe(true);
     // Without the flag (an older API, or any other post asked about): the words every such post has.

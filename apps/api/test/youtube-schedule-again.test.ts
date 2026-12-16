@@ -184,13 +184,23 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
   }
 
   it('the upload still holds every byte, and YouTube will not end it: nothing is uploaded, and the person is asked again and told why', async () => {
-    const { me, text, again } = await answeredNotThere();
+    const { me, id, text, again } = await answeredNotThere();
     yt.cancels = 'ignored';
     const next = await again();
     expect(await publishPost(deps, next)).toBe('unconfirmed');
     expect(await read(next)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
     // The API says why the person is asked again, so the screen can: only of this post, never of the first one.
     expect((await me.agent.get(`/api/posts/${next}`).expect(200)).body).toMatchObject({ state: 'checking', problem: 'unclear', earlierMayPost: true });
+    // Only beside an earlier post of the same draft on the same account: were that post another draft's, or on no
+    // account, this one would not say so.
+    const first = await read(id);
+    const other = (await me.agent.post('/api/drafts').send({ title: '', text: 'Another post' }).expect(201)).body;
+    for (const moved of [{ draftId: other.id as string }, { socialAccountId: null }]) {
+      await handle.db.update(posts).set(moved).where(eq(posts.id, id));
+      expect((await me.agent.get(`/api/posts/${next}`).expect(200)).body).not.toHaveProperty('earlierMayPost');
+      await handle.db.update(posts).set({ draftId: first.draftId, socialAccountId: first.socialAccountId }).where(eq(posts.id, id));
+    }
+    expect((await me.agent.get(`/api/posts/${next}`).expect(200)).body).toHaveProperty('earlierMayPost', true);
     yt.finishHeld();
     expect([yt.starts, videosOf(text).length]).toEqual([1, 1]);
   });

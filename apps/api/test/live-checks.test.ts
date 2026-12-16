@@ -144,7 +144,8 @@ describe('the live checks, against the stand-ins', () => {
     });
 
     it('--cut-publish, where Meta refuses the publish before the cut: the check fails, times nothing, and its line says nothing was measured', async () => {
-      const { env } = await ready();
+      // A cut far later than the refusal, so a slow machine cannot turn the refusal into a publish left unanswered.
+      const env = { ...(await ready()).env, CUT_MS: '5000' };
       stand.next('refused');
       const started = Date.now();
       const { lines, code } = await run('instagram-live-check', () => import('../src/instagram-live-check.js'), ['--post', '--cut-publish'], env);
