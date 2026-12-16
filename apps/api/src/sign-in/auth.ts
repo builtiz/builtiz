@@ -31,7 +31,7 @@ import type { SignInConfig } from './config.js';
 import { and, eq } from 'drizzle-orm';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
-import { signUpByLink, takeOver, type TakenOver } from './sign-up-by-link.js';
+import { NOTHING_TAKEN_OVER, signUpByLink, takeOver, type TakenOver } from './sign-up-by-link.js';
 
 /**
  * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
@@ -53,6 +53,20 @@ const DAY = 24 * 60 * 60;
 
 /** Better Auth's own addresses this copy never uses. Closed, so there is less to attack. */
 const UNUSED_PATHS = ['/send-verification-email', '/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info', ...CLOSED_ASSISTANT_PATHS];
+
+/**
+ * Whether a completed reset may confirm an account never confirmed (and so take it over). A reset proves the inbox,
+ * as Create account's link does, but a reset link can be opened in any browser it is sent to: on a new copy with
+ * nobody yet it would make the first account, so there it never does (the installer uses the set-up code and Create
+ * account's link). A rule that cannot be read takes nobody over.
+ */
+export async function resetMayTakeOver(signUps: SignInConfig['signUps'], countConfirmed: () => Promise<number>): Promise<boolean> {
+  if (signUps !== 'first-person') return true;
+  return countConfirmed().then((count) => count > 0, () => false);
+}
+
+/** The answer of `resetMayTakeOver`, read before the library's reset, for its `onPasswordReset`. */
+const resetTakesOver = new WeakMap<Request, boolean>();
 
 export interface SignInDeps {
   db: Database;
@@ -202,23 +216,26 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // without mail settings, so the answer never says whether the email already has an account.
       autoSignIn: false,
       resetPasswordTokenExpiresIn: 60 * 60,
-      // A reset signs out every session, in onPasswordReset below: after the copy's rule is read, which counts a person
-      // who ever signed in by their sessions.
-      revokeSessionsOnPasswordReset: false,
+      // The library signs out every session in the same transaction as the new password, so nothing is half done.
+      revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }, request) => {
         // A reset from the emailed link proves the inbox. An account never confirmed (made before 16 Dec, maybe by a
         // stranger with this email) is taken over as by Create account's link: it is not a new account, and its owner
         // has no other way back in where Create account sends nothing. On a new copy with nobody yet it would be the
         // first account, so the set-up code is needed here too; without it the account stays unconfirmed.
-        // Every session ends whatever happens here: a rule that cannot be read takes nobody over, and a takeover that
-        // fails still leaves the new password, so nobody signed in before keeps a way in.
-        let takenOver: TakenOver = { tookOver: false, assistants: 0, socialAccounts: [], scheduled: 0 };
-        try {
-          if ((await mayStart(request?.headers).catch(() => 'needs_code' as const)) !== 'needs_code') takenOver = await takeOver(db, user.id);
-        } finally {
-          await db.delete(authSessions).where(eq(authSessions.userId, user.id));
+        // The new password and the sign-out are already written. Whether this copy lets a reset confirm an account was
+        // read before them (the before hook, `resetTakesOver`); a takeover that fails is reported, and the rest still
+        // runs, so nobody signed in before keeps a way in through a session or an assistant.
+        let takenOver: TakenOver = NOTHING_TAKEN_OVER;
+        if (request && resetTakesOver.get(request)) {
+          takenOver = await takeOver(db, user.id).catch((error: unknown) => {
+            reportError(error, { where: 'api', route: '/api/auth/reset-password' });
+            return NOTHING_TAKEN_OVER;
+          });
         }
+        // A backstop: the library has signed every session out already.
+        await db.delete(authSessions).where(eq(authSessions.userId, user.id));
         // As the person's other devices are signed out, so are their AI assistants.
         const disconnected = takenOver.tookOver ? takenOver.assistants : await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email, disconnected, takenOver.tookOver ? takenOver : undefined));
@@ -331,6 +348,11 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // With mail, only a stranger's session, or one from before 16 Dec, can be on an account never confirmed. Its
         // password and its ways to sign in are for the email's owner to choose (Create account's link or a reset):
         // a network added now would outlive the owner's takeover. Without mail nobody confirms, so nothing is refused.
+        // Before the library writes the new password and signs everyone out (which would hide who ever signed in), read
+        // whether this reset may confirm an account never confirmed; onPasswordReset gets the answer by its request.
+        if (context.path === '/reset-password' && context.request) {
+          resetTakesOver.set(context.request, await resetMayTakeOver(config.signUps, () => countPeople(db, { confirmedOnly: true })));
+        }
         if (withMail && (context.path === '/change-password' || context.path === '/link-social')) {
           const caller = await getSessionFromCtx(context);
           if (caller && !caller.user.emailVerified) throw new APIError('FORBIDDEN', { message: NOT_YOURS_YET });

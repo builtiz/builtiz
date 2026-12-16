@@ -3,6 +3,7 @@ import { createTransport } from 'nodemailer';
 import { RULES } from '@builtiz/connectors';
 import type { SocialNetwork } from '@builtiz/db';
 import type { CallLimits } from '../call-limit.js';
+import { nameForEmail } from '../networks/email-name.js';
 
 /** One email, as plain text. Every word in it follows docs/ui-copy.md. */
 export interface Email {
@@ -253,15 +254,31 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
 
 /**
  * After a takeover (an account made before 16 Dec whose email was never confirmed, taken back by its email's owner):
- * what the account already held, which may have been someone else's. Handles come from outside, one to a line.
+ * what the account already held, which may have been someone else's. A handle or name comes from outside: only a
+ * plain one is written, with its whitespace collapsed, as networks/reconnect-email.ts names an account.
  */
-function keptLines(kept: { socialAccounts: Array<{ network: SocialNetwork; handle: string }>; scheduled: number } | undefined): string {
-  if (!kept || (kept.socialAccounts.length === 0 && kept.scheduled === 0)) return '';
-  const accounts = kept.socialAccounts.map((account) => `${RULES[account.network].name}: ${account.handle}`).join('\n');
-  const posts = kept.scheduled === 1 ? '1 scheduled post' : `${kept.scheduled} scheduled posts`;
-  return `\n\nThis account was made before its email was confirmed, so someone else may have set it up. ${
-    kept.socialAccounts.length > 0 ? `It already had these social accounts connected:\n\n${accounts}\n\n` : ''
-  }It has ${posts}. If any of this is not yours, disconnect it in Settings, under Social accounts, and check your posts in Calendar.`;
+interface Kept {
+  socialAccounts: Array<{ network: SocialNetwork; handle: string; name: string }>;
+  posts: number;
+}
+
+const SHOWN_ACCOUNTS = 10;
+
+function accountForEmail(account: Kept['socialAccounts'][number]): string {
+  const handle = account.handle.normalize('NFKC').replace(/\s+/g, '').slice(0, 80);
+  const who = /^@?[\p{L}\p{N}._:@-]+$/u.test(handle) ? handle : (nameForEmail(account.name) ?? 'an account');
+  return `${RULES[account.network].name}: ${who}`;
+}
+
+function keptLines(kept: Kept | undefined): string {
+  if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return '';
+  const shown = kept.socialAccounts.slice(0, SHOWN_ACCOUNTS).map(accountForEmail);
+  const more = kept.socialAccounts.length - shown.length;
+  const check = [shown.length > 0 ? 'disconnect it in Settings, under Social accounts' : '', kept.posts > 0 ? 'check your posts in Calendar' : ''].filter(Boolean).join(', and ');
+  const intro = `This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`;
+  const list = shown.length > 0 ? [`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`] : [];
+  const posts = kept.posts > 0 ? `It has ${kept.posts === 1 ? '1 scheduled post' : `${kept.posts} scheduled posts`}. ` : '';
+  return ['', intro, ...list, `${posts}If any of this is not yours, ${check}.`].join('\n\n');
 }
 
 export const emails = {
@@ -279,7 +296,7 @@ export const emails = {
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
-  passwordChanged: (to: string, assistants = 0, kept?: { socialAccounts: Array<{ network: SocialNetwork; handle: string }>; scheduled: number }): Email => ({
+  passwordChanged: (to: string, assistants = 0, kept?: Kept): Email => ({
     to,
     security: 'password',
     subject: 'Your Builtiz password changed',

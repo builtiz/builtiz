@@ -85,10 +85,17 @@ const EMAIL = /^[a-z0-9._+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-
 /** What a takeover ended, and what it left for the owner to look at: social accounts and scheduled posts stay. */
 export interface TakenOver {
   tookOver: boolean;
+  /** AI assistants disconnected. */
   assistants: number;
-  socialAccounts: Array<{ network: SocialNetwork; handle: string }>;
-  scheduled: number;
+  /** Other ways in ended: sessions, and sign-in methods other than the password. */
+  endedWaysIn: number;
+  /** Social accounts still connected, which stay. */
+  socialAccounts: Array<{ network: SocialNetwork; handle: string; name: string }>;
+  /** Posts still to go (scheduled or held), counted as the person counts them: one per draft. */
+  posts: number;
 }
+
+export const NOTHING_TAKEN_OVER: TakenOver = { tookOver: false, assistants: 0, endedWaysIn: 0, socialAccounts: [], posts: 0 };
 
 export async function takeOver(db: Database, userId: string, password?: string): Promise<TakenOver> {
   const done = await inTransaction(db, async ({ db: tx }) => {
@@ -97,18 +104,19 @@ export async function takeOver(db: Database, userId: string, password?: string):
     // The password row is made again, with a new id, even after a reset: a password change already under way writes to
     // the row it read, which is then gone.
     const [kept] = password ? [{ hash: password }] : await tx.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')));
-    await tx.delete(authSignInMethods).where(eq(authSignInMethods.userId, userId));
-    await tx.delete(authSessions).where(eq(authSessions.userId, userId));
+    const methods = await tx.delete(authSignInMethods).where(eq(authSignInMethods.userId, userId)).returning({ providerId: authSignInMethods.providerId });
+    const sessions = await tx.delete(authSessions).where(eq(authSessions.userId, userId)).returning({ id: authSessions.id });
+    const endedWaysIn = sessions.length + methods.filter((method) => method.providerId !== 'credential').length;
     if (kept?.hash) await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password: kept.hash });
     await tx.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, userId));
     // What stays (docs/security.md says why), read in the same transaction, so the owner's email names it.
     const theirs = tx.select({ id: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
-    const social = await tx.select({ network: socialAccounts.network, handle: socialAccounts.handle }).from(socialAccounts).where(and(inArray(socialAccounts.accountId, theirs), ne(socialAccounts.status, 'disconnected')));
-    const [scheduled] = await tx.select({ count: sql<number>`count(*)::int` }).from(posts).where(and(inArray(posts.accountId, theirs), eq(posts.status, 'scheduled')));
-    return { ended: await endEveryAssistantIn(tx as unknown as Database, userId), social, scheduled: scheduled?.count ?? 0 };
+    const social = await tx.select({ network: socialAccounts.network, handle: socialAccounts.handle, name: socialAccounts.name }).from(socialAccounts).where(and(inArray(socialAccounts.accountId, theirs), ne(socialAccounts.status, 'disconnected')));
+    const [toGo] = await tx.select({ count: sql<number>`count(distinct ${posts.draftId})::int` }).from(posts).where(and(inArray(posts.accountId, theirs), inArray(posts.status, ['scheduled', 'on_hold'])));
+    return { ended: await endEveryAssistantIn(tx as unknown as Database, userId), endedWaysIn, social, posts: toGo?.count ?? 0 };
   });
-  if (!done) return { tookOver: false, assistants: 0, socialAccounts: [], scheduled: 0 };
-  return { tookOver: true, assistants: reportEnded(db, done.ended), socialAccounts: done.social, scheduled: done.scheduled };
+  if (!done) return NOTHING_TAKEN_OVER;
+  return { tookOver: true, assistants: reportEnded(db, done.ended), endedWaysIn: done.endedWaysIn, socialAccounts: done.social, posts: done.posts };
 }
 
 export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, sendTakenOver, report }: SignUpByLinkDeps): BetterAuthPlugin {
@@ -133,10 +141,11 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
       signUpStart: createAuthEndpoint('/sign-up/start', { method: 'POST', body: z.object({ email: z.string() }) }, async (ctx) => {
         const email = ctx.body.email.trim().toLowerCase();
         if (!EMAIL.test(email) || email.length > 254) {
-          // Shaped like an address, with a character outside the ones taken (an apostrophe, an &, an accented letter):
-          // said, so the person knows to use another address rather than retype this one.
-          const addressLike = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.length <= 254;
-          throw new APIError('BAD_REQUEST', { message: addressLike ? SIGN_UP_WORDS.emailLetters : SIGN_UP_WORDS.email });
+          // Shaped like an address, refused only for characters Builtiz does not take (an apostrophe, an &, a letter
+          // beyond a to z): said, so the person uses another address rather than retyping this one.
+          const others = email.replace(/[a-z0-9._+@-]/g, '');
+          const lettersOnly = others !== '' && /^[\p{L}\p{M}'&]+$/u.test(others) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.length <= 254;
+          throw new APIError('BAD_REQUEST', { message: lettersOnly ? SIGN_UP_WORDS.emailLetters : SIGN_UP_WORDS.email });
         }
         // The same reads on every path, so the time taken says little about whether the email has an account.
         const may = await mayStart(ctx.headers);
@@ -199,7 +208,9 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
           }
           const takenOver = await takeOver(db, user.id, hash);
           if (!takenOver.tookOver) throw taken();
-          sendTakenOver(email, takenOver);
+          // Told only when there was something to take over: someone who just chose the first password of an account
+          // nobody used is not told their devices were signed out.
+          if (takenOver.assistants + takenOver.endedWaysIn + takenOver.socialAccounts.length + takenOver.posts > 0) sendTakenOver(email, takenOver);
           user = { ...user, emailVerified: true };
         } else {
           try {

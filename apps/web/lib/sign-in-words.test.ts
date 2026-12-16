@@ -50,6 +50,6 @@ describe('an email Create account refused', () => {
   });
 
   it('asks for an address otherwise', () => {
-    for (const email of ['name@company.com', 'Name.Last+x@company.co.uk', 'a@b']) expect(emailRefused(email)).toBe('Enter an email address, like name@company.com.');
+    for (const email of ['name@company.com', 'Name.Last+x@company.co.uk', 'a@b', 'name@my_company.com', 'a@-b.com', 'a@b.com.', '<a@b.com>']) expect(emailRefused(email)).toBe('Enter an email address, like name@company.com.');
   });
 });

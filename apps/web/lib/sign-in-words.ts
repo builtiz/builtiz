@@ -72,11 +72,12 @@ export function neverConfirmed(signUps: 'open' | 'closed' | 'set_up' | undefined
 /** The API's sentence for an address with a character Create account does not take (sign-up-by-link.ts). */
 export const EMAIL_LETTERS = 'Builtiz takes an email address made of the letters a to z, digits, dots, hyphens, underscores and plus signs. Nothing was created.';
 
-/** Create account refused this email: the characters it takes when the address has another, else ask for an address. */
+/** Create account refused this email: the characters it takes when only a letter or an apostrophe or & is wrong, else ask for an address. */
 export function emailRefused(email: string): string {
   const address = email.trim().toLowerCase();
-  const addressLike = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address);
-  return addressLike && !/^[a-z0-9._+@-]+$/.test(address) ? EMAIL_LETTERS : 'Enter an email address, like name@company.com.';
+  const others = address.replace(/[a-z0-9._+@-]/g, '');
+  const lettersOnly = others !== '' && /^[\p{L}\p{M}'&]+$/u.test(others) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address);
+  return lettersOnly ? EMAIL_LETTERS : 'Enter an email address, like name@company.com.';
 }
 
 /** Create account, refused for something about the email or the password. */
