@@ -1,10 +1,10 @@
 import * as contracts from '@builtiz/contracts';
-import { media, storageDeletions, type DbHandle } from '@builtiz/db';
+import { accounts, media, storageDeletions, type DbHandle } from '@builtiz/db';
 import { createQueue, VIDEO_QUEUE, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
-import { removeDeletedFiles, sweepMedia, uploadKey } from '../src/media/media.js';
+import { removeDeletedFiles, startUpload, sweepMedia, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { checkVideo } from '../src/media/video.js';
@@ -361,11 +361,30 @@ describe('an upload in parts never finished', () => {
 });
 
 describe('the upload a check turned into the one stored video', () => {
-  it('is written down to go in the same change that keeps the video, so a check that dies right after leaves no original', async () => {
+  it('is written down to go inside the transaction that keeps the video, not after it', async () => {
     const { started } = await sendVideo(me, standInVideo({ durationMs: 4000, width: 640, height: 360 }, 5000));
     await checkVideo({ ...deps(), db: diesAfterCommit(handle.db) }, started.media.id).catch(() => undefined);
     expect((await me.agent.get(`/api/media/${started.media.id}`).expect(200)).body.state).toBe('ready');
     const marked = await handle.db.select().from(storageDeletions).where(eq(storageDeletions.storageKey, uploadKey(started.media.id)));
     expect(marked).toHaveLength(1);
+  });
+});
+
+describe('an account deleted while storage starts its video upload', () => {
+  it('stops that upload in storage, so its parts are not left without a row', async () => {
+    const person = await api.person();
+    let started: string | undefined;
+    const racing: Storage = {
+      ...storage,
+      async startParts(key, contentType) {
+        started = await storage.startParts(key, contentType);
+        // The account is deleted after its row was made and before the upload's id is saved on it.
+        await handle.db.delete(accounts).where(eq(accounts.id, person.accountId));
+        return started;
+      },
+    };
+    await expect(startUpload(handle.db, racing, person.accountId, 'video/mp4', 10, PART)).rejects.toThrow();
+    const [key] = stand.calls.filter((call) => call.startsWith('POST /files/uploads/')).slice(-1);
+    expect(await storage.arrivedParts(key!.replace('POST /files/', ''), started!)).toBe('gone');
   });
 });

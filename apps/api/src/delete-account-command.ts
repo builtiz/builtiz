@@ -1,9 +1,8 @@
 import { deleterFromEnv } from '@builtiz/analytics';
 import { createDb } from '@builtiz/db';
 import { requireEnv } from './config.js';
-import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, type AnalyticsDeletion, type Removed } from './delete-account.js';
+import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion, type AnalyticsDeletion, type Removed } from './delete-account.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { storageFromEnv } from './media/storage.js';
 import { loadNetworks } from './networks/networks.js';
 
 /**
@@ -49,6 +48,13 @@ if (analytics.kind === 'missing') {
   process.exit(1);
 }
 
+// The storage that stops an account's open video uploads. Half set up, it names what is missing, never a value.
+const storage = analyticsOnly ? null : storageForDeletion(process.env);
+if (storage && 'missing' in storage) {
+  console.error(`[delete-account] Storage is half set up here: ${storage.missing.join(', ')} ${storage.missing.length > 1 ? 'are' : 'is'} not set. Nothing was deleted. Run it on the API's host, or set ${storage.missing.length > 1 ? 'them' : 'it'}.`);
+  process.exit(1);
+}
+
 /** Says what happened at PostHog, and sets the exit code when it did not accept a deletion. */
 const showAnalytics = (result: AnalyticsDeletion) => {
   if (result.kind === 'off') {
@@ -83,15 +89,16 @@ try {
   } else if (again) {
     const networks = await loadNetworks(process.env);
     const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
-    const tally = await deleteAgain(db, networks, { confirm, analytics, billing, storage: storageFromEnv(process.env) });
+    const tally = await deleteAgain(db, networks, { confirm, analytics, billing, storage });
     console.log(
-      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Plan not ended at the provider: ${tally.planNotEnded}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
+      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Plan not ended at the provider: ${tally.planNotEnded}. Refused (video upload open, no storage here): ${tally.noStorage}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
     );
     if (tally.planNotEnded > 0) {
       console.log(`[delete-account] An account that pays for a plan is deleted only once its plan is ended at Paddle: run this on the API's host (or with ${BILLING_SETTINGS()} set here as there), or cancel the subscription in Paddle's dashboard, then run it again.`);
     }
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
-    if (tally.noTokenKeys > 0 || tally.noAnalyticsKeys > 0 || tally.planNotEnded > 0 || tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
+    if (tally.noStorage > 0) console.log('[delete-account] An account with a video upload still open in storage is deleted only where storage is set up (STORAGE_*): run it on the API\'s host.');
+    if (tally.noTokenKeys > 0 || tally.noAnalyticsKeys > 0 || tally.planNotEnded > 0 || tally.noStorage > 0 || tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
     else if (tally.busy > 0) process.exitCode = 2;
     if (confirm && tally.deleted > 0) {
       console.log('[delete-account] Now asking PostHog to delete what the accounts sent since the backup.');
@@ -102,7 +109,7 @@ try {
     // BILLING on: the account's plan is ended at the provider before anything is deleted (PADDLE_API_KEY needed here).
     const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
     // Storage set up: the account's video uploads still open in storage are stopped before anything is deleted.
-    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing, storage: storageFromEnv(process.env) });
+    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing, storage });
     if (report.kind === 'busy') {
       console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
       process.exitCode = 2;

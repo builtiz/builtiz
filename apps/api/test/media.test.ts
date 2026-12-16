@@ -571,7 +571,7 @@ describe('the account’s 5 GB, when the check stores a file', () => {
 });
 
 describe('the upload a check turned into the one stored file', () => {
-  it('is written down to go in the same change that keeps the file, so a check that dies right after leaves no original', async () => {
+  it('is written down to go inside the transaction that keeps the file, not after it', async () => {
     const sent = await upload(me, await photo());
     await checkUpload({ db: diesAfterCommit(handle.db), storage }, sent.id).catch(() => undefined);
     expect((await http().get(`/api/media/${sent.id}`).expect(200)).body.state).toBe('ready');

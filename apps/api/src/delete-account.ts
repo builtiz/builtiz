@@ -3,7 +3,7 @@ import { inTransaction, socialAccounts, socialAccountSecrets, subscriptions, typ
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { ProviderError, type BillingProvider, type ProviderEnv } from './billing/provider.js';
 import { uploadKey } from './media/media.js';
-import type { Storage } from './media/storage.js';
+import { readStorageConfig, createStorage, type Storage } from './media/storage.js';
 import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
 
 /**
@@ -167,6 +167,8 @@ export interface AgainTally {
   noAnalyticsKeys: number;
   /** Accounts that pay for a plan the provider could not end first. */
   planNotEnded: number;
+  /** Accounts with a video upload still open in storage, where storage is not set up. */
+  noStorage: number;
   refused: number;
   failed: number;
 }
@@ -177,7 +179,7 @@ export interface AgainTally {
  */
 export async function deleteAgain(db: Database, networks: Networks, options: DeletionOptions): Promise<AgainTally> {
   const back = await db.execute<{ account_id: string }>(sql`select d.account_id from deleted_accounts d join accounts a on a.id = d.account_id order by d.deleted_at`);
-  const tally: AgainTally = { found: back.rows.length, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, refused: 0, failed: 0 };
+  const tally: AgainTally = { found: back.rows.length, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, noStorage: 0, refused: 0, failed: 0 };
   // Without the key that deletes at PostHog, what the restored accounts sent since the backup could not be deleted there.
   if (options.analytics?.kind === 'missing') return { ...tally, noAnalyticsKeys: tally.found };
   for (const { account_id: accountId } of back.rows) {
@@ -203,6 +205,7 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
     else if (report.kind === 'no_keys') tally.noTokenKeys += 1;
     else if (report.kind === 'no_analytics_keys') tally.noAnalyticsKeys += 1;
     else if (report.kind === 'plan_not_ended') tally.planNotEnded += 1;
+    else if (report.kind === 'no_storage') tally.noStorage += 1;
     else if (report.kind !== 'would_delete') tally.refused += 1;
   }
   return tally;
@@ -275,9 +278,8 @@ async function run(
         throw new DryRun(report.kind === 'deleted' ? { kind: 'would_delete', accountId: report.accountId, removed: report.removed, signIns: planned.signIns.length } : report);
       }
       // Last before the commit, so a deletion refused or rolled back above stops no upload; one storage could not
-      // stop throws, and nothing is deleted. The account's lock keeps a new upload's row from being made meanwhile.
-      // Known gap: an upload whose row was made just before, while storage was still starting it, has no `upload_id`
-      // yet; its parts are left to storage's own 7 days.
+      // stop throws, and nothing is deleted. The account's lock keeps a new upload's row from being made meanwhile;
+      // one made just before, still being started in storage, finds its row gone and stops itself (`startUpload`).
       if (report.kind === 'deleted') for (const open of planned.openParts ?? []) await storage!.stopParts(uploadKey(open.id), open.uploadId);
       return planned;
     });
@@ -407,6 +409,16 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   for (const address of addresses) count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${storedEmail(address)}`));
 
   return { report: { kind: 'deleted', accountId, removed, signIns: signIns.length, signedOut: 0 }, signIns, openParts };
+}
+
+/**
+ * The storage a deletion stops open uploads with, as this process's settings name it: `null` with none set, or the
+ * names of the settings missing when they are half there (never a value).
+ */
+export function storageForDeletion(env: Record<string, string | undefined>): Storage | null | { missing: string[] } {
+  const config = readStorageConfig(env);
+  if (config === null || 'missing' in config) return config;
+  return createStorage(config);
 }
 
 /** How long the sweep and `--analytics` keep asking PostHog again after it accepted a deletion. */

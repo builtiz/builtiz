@@ -118,7 +118,7 @@ export async function startStorageStandIn(options: { port?: number; allowedOrigi
         const open = partUploads.get(uploadId);
         if (!open || open.bucket !== name || open.key !== key) {
           request.resume();
-          if (request.method === 'DELETE') return answer(204);
+          // Stopping an upload storage no longer has: S3 documents 404 NoSuchUpload, as for any other call on it.
           return answer(404, { 'content-type': 'application/xml' }, xml('NoSuchUpload'));
         }
         if (request.method === 'PUT') {
