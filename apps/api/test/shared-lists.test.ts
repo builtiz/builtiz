@@ -12,7 +12,8 @@ import { describe, expect, it } from 'vitest';
 const sorted = (list: readonly string[]) => [...list].sort();
 
 /** True only when the two types are each assignable to the other. */
-type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+// Identical, not only assignable both ways: an optional field added to one side alone is assignable both ways.
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const same = <A, B>(_proof: Same<A, B>) => undefined;
 
 describe('one list of codes, written in two packages', () => {
