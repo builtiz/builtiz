@@ -12,12 +12,12 @@ import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 
 /**
  * The sample post the demo starts with. The sample product is Builtiz itself (Register 10 Dec, 11): every sample says
- * only what is true of Builtiz the day it goes live, and is labelled as a sample under the cards. 303 characters:
- * Bluesky cuts the last 3, LinkedIn folds it after about 210.
+ * only what is true of Builtiz the day it goes live, names no network that is not open (a test holds that), and is
+ * labelled as a sample under the cards. 303 characters: Bluesky cuts the last 3, LinkedIn folds it after about 210.
  */
 export const SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. On both, an emoji counts as 2, so what fits in Builtiz fits there.
 
-Threads is next. Which network should come after that?
+Which network should Builtiz post to next? Reply here.
 
 How it works on Discord: https://builtiz.com/networks/discord`;
 
@@ -46,12 +46,13 @@ export interface DemoNetwork {
 }
 
 /**
- * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet: the demo
- * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X), #44
- * (Threads) and #92 (Telegram). Add a network here, with its sample account, once its pull request is merged.
+ * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet, which
+ * the demo shows marked soon, and the page says are built. Threads (#44) is the only one today: Telegram (#92) left
+ * the list by itself when it went live on 8 Dec 2026. YouTube, Instagram and TikTok are built too and are not here:
+ * a network that is not live is in the demo only when this list names it (docs/site-guide.md, "A new network").
+ * Add a network here, with its sample account, only when the demo may show it before it opens.
  */
-// LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44, Telegram in #92. A network
-// leaves this list by itself when `HOSTED_NETWORKS` marks it live, so opening one is one line there.
+// A network leaves this list by itself when `HOSTED_NETWORKS` marks it live, so opening one is one line there.
 export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>((['threads', 'telegram'] as const).filter((network) => HOSTED_NETWORKS[network] !== 'live'));
 
 /**
@@ -269,7 +270,7 @@ You don't need a Builtiz account. It is Builtiz's first free tool for builders w
     label: 'A milestone',
     text: `Builtiz now posts to 6 networks: Bluesky, Mastodon, Discord, LinkedIn, Telegram and X.
 
-Next up: Threads.`,
+Write a post once, and see how it looks on each of them.`,
   },
 ];
 

@@ -24,7 +24,7 @@ import { TikTokFields } from './tiktok-fields';
 import { checkDeclaration, detailsMissing } from '../lib/tiktok-tab';
 import { useComposerImages } from '../lib/use-composer-images';
 import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
-import { isImageFile } from '../lib/image-uploads';
+import { filesNotReady, isImageFile } from '../lib/image-uploads';
 import { withEmoji } from '../lib/emoji';
 import { cardLink } from '../lib/link-card';
 import { DRAFT_IMAGES_MAX } from '@builtiz/connectors/rules';
@@ -88,7 +88,7 @@ import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-
 import { keepCheckAnswers, leftOutByPlan, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
-import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, whatFits, type TargetAccount } from '../lib/schedule-actions';
+import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, stillUploading, whatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
 import { clearTimedMessages, say } from '../lib/toasts';
@@ -237,8 +237,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // No account chosen while some are connected: no counter until one is (the button says to choose).
   const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
+  // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
+  const online = useOnline();
+  // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
+  const images = useComposerImages(saver, owner, online, social.videos);
+  /** Files not on the post yet: Schedule, Post now and Update post wait for them (lib/schedule-actions.ts). */
+  const uploading = filesNotReady(images.uploads);
+  const uploadingRef = useRef(uploading);
+  uploadingRef.current = uploading;
   // Nothing connected where one can be: the button connects one (`canConnect`); a local build keeps the test network.
-  const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn });
+  const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn, uploading });
   const addable = addToPostOffer(posts, pressed).filter((account): account is SocialAccount => 'avatarUrl' in account);
   /** What the press compares with: the accounts the chips showed. */
   const shownTargets = useRef<TargetAccount[]>([]);
@@ -532,10 +540,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   useEffect(() => {
     if (settledKind === 'posted' && pressedHere && settledNow.current) setBarSaid(settledSaid(settledNow.current, zone.shown, Date.now()));
   }, [settledKind, pressedHere, zone.shown]);
-  // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
-  const online = useOnline();
-  // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
-  const images = useComposerImages(saver, owner, online, social.videos);
   /** True where this copy of Builtiz stores images; without storage the composer is text only, and nothing says so. */
   const imagesOnHere = social.images;
   const [openImage, setOpenImage] = useState<string | null>(null);
@@ -645,7 +649,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits);
       // without a check, TikTok gets no consent and the API leaves it out in its own words.
       const agreed = checked?.some((account) => account.network === 'tiktok') === true;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -737,6 +741,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     async (at: number | null): Promise<string | null> => {
       const id = saver.snapshot().id;
       if (!id || updating) return null;
+      // A file still uploading is not in the post yet: Update post waits for it, as Schedule does.
+      if (uploadingRef.current > 0) {
+        setActionProblem(stillUploading(uploadingRef.current, 'Nothing was changed.'));
+        return null;
+      }
       setActionProblem(null);
       setUpdating(true);
       const snap = saver.snapshot();

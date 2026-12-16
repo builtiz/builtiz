@@ -137,9 +137,9 @@ export default function DataDeletionPage() {
           <li>Builtiz emails you when it is done.</li>
           </List>
         ),
-        // `max-[20rem]`: at a 20 px browser font on a phone, the address takes a second line, not the page's width.
+        // An edge that shows on the white card (`outline`'s own is near white). `max-[20rem]`: at a 20 px browser font on a phone, the address takes a second line, not the page's width.
         action: (
-          <Button asChild variant="outline" size="hero" className="max-[20rem]:h-auto max-[20rem]:min-h-12 max-[20rem]:py-2 max-[20rem]:text-center max-[20rem]:whitespace-normal">
+          <Button asChild variant="outline" size="hero" className="border-input-edge/60 transition-colors max-[20rem]:h-auto max-[20rem]:min-h-12 max-[20rem]:py-2 max-[20rem]:text-center max-[20rem]:whitespace-normal">
             <a href={request}>{`Email ${PRIVACY_EMAIL}`}</a>
           </Button>
         ),

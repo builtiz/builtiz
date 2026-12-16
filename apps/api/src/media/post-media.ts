@@ -1,9 +1,9 @@
 import type { AttachedMedia, MediaChoices, PostNetwork } from '@builtiz/contracts';
 import { imageProblems, imagesByChoice, RULES, type ImageProblem } from '@builtiz/connectors/rules';
 import { draftMedia, draftMediaChoices, draftMediaNetworks, media, postMedia, type Database, type TxDatabase } from '@builtiz/db';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Refusal } from '../networks/schedule-checks.js';
-import { readDraftMedia, readMediaChoices } from './draft-media.js';
+import { readDraftMedia, readMediaChoices, withSmall } from './draft-media.js';
 import { fileUrl, lockReadyMedia } from './media.js';
 
 /**
@@ -73,10 +73,25 @@ export function chooseImages<T extends Image>(network: PostNetwork, all: readonl
   return imagesByChoice(network, all, network === 'test' ? undefined : choices[network]);
 }
 
+/** A draft holds a file Builtiz has not finished checking. Said before the outcome sentence, with what to do after it. */
+export const FILE_NOT_READY: Required<Refusal> = { reason: "One of this post's files isn't ready yet.", more: 'Wait a few seconds, then try again.' };
+
 /** For one draft, read once: each network's images, or why it cannot take them with these words. */
 export async function imagesOfDraft(db: Reader, draftId: string): Promise<(network: PostNetwork, text: string) => { images: AttachedMedia[] } | { refusal: Required<Refusal> }> {
   const all = await readDraftMedia(db, draftId);
   const choices = all.length > 0 ? await readMediaChoices(db, draftId, all.map((image) => image.id)) : {};
+  // A save puts only a checked file on a draft (`saveDraftMedia`), so this finds nothing. If a file that is still
+  // uploading, being checked or refused is ever there, no network posts: never the words without it.
+  const [unready] =
+    all.length > 0
+      ? await db
+          .select({ id: media.id })
+          .from(draftMedia)
+          .innerJoin(media, eq(media.id, draftMedia.mediaId))
+          .where(and(eq(draftMedia.draftId, draftId), isNull(media.deletedAt), or(isNull(media.uploadedAt), isNotNull(media.problem))))
+          .limit(1)
+      : [];
+  if (unready) return () => ({ refusal: FILE_NOT_READY });
   return (network, text) => {
     const images = chooseImages(network, all, choices);
     const refusal = refuseImages(network, images, text);
@@ -101,14 +116,14 @@ export async function readPostMedia(db: Reader, postIds: string[]): Promise<Map<
   const answer = new Map<string, AttachedMedia[]>();
   if (postIds.length === 0) return answer;
   const rows = await db
-    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs })
+    .select({ postId: postMedia.postId, id: media.id, kind: media.kind, description: postMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs, smallKey: media.smallKey })
     .from(postMedia)
     .innerJoin(media, eq(media.id, postMedia.mediaId))
     .where(and(inArray(postMedia.postId, postIds), isNull(media.deletedAt)))
     .orderBy(asc(postMedia.position));
   for (const row of rows) {
     const list = answer.get(row.postId) ?? [];
-    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) });
+    list.push({ id: row.id, kind: row.kind, url: fileUrl(row.id), ...withSmall(row), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) });
     answer.set(row.postId, list);
   }
   return answer;

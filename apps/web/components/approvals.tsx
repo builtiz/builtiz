@@ -476,11 +476,13 @@ function ApprovalRow({
           <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">
             {files.map((file, at) => (
               <li key={file.id} className="group/tile relative size-16 overflow-hidden rounded-md border border-border bg-secondary" data-kind={file.kind ?? 'image'}>
-                {file.kind === 'video' ? (
+                {file.kind === 'video' && !file.smallUrl ? (
+                  // A video with no kept first frame: the frame is read from the file itself, once its row is near.
                   <VideoFrame url={file.url} />
                 ) : (
+                  // The small copy where there is one (a video's is its first frame), else the stored image.
                   // eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address
-                  <img src={file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                  <img src={(file.kind !== undefined && file.smallUrl) || file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                 )}
                 {file.kind === 'video' && typeof file.durationMs === 'number' ? (
                   <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums">

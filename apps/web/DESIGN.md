@@ -233,7 +233,7 @@ All three are SIL Open Font License and served from the site's own address: Fred
 
 ### Hierarchy
 - **Display** (`landing`, 600, 64/66, -0.035em; `landing-phone` 40/44, -0.03em under 1024px): the landing page's one `h1`. It is held to about 12 characters a line.
-- **Headline** (`statement`, Fredoka 600, 36/44, -0.02em from 640px; `display` 24/32 under it): a section's `h2`. The numeral of a step has the same size in Figtree 800.
+- **Headline** (`statement`, Fredoka 600, 36/44, -0.02em from 640px; `display` 24/32 under it): a section's `h2` on Home and Pricing. A page a person reads to do something (a network, an assistant, a free tool, a legal page) uses `heading`, 28/36, from 640px. Both are defined once, in `components/site/site-pieces.tsx`. The numeral of a step has the same size in Figtree 800.
 - **Statement sentence** (`statement`, Figtree 700, from 640px; `promise` 26/36, -0.015em under it): a sentence set large on the canvas, such as the promises and the demo's "Too long for…".
 - **Title** (`step`, 600, 22/32, -0.01em): the heading of one step.
 - **Body** (`title`, 400, 17/28): reading text on a page, in secondary ink, held to between 30rem and 38rem wide. Also the words in the box to type in, in ink. At 600 it is a question in the list of questions.
@@ -252,7 +252,7 @@ Headings balance their lines. Paragraphs wrap "pretty".
 
 Bar, main and footer line up on one column at most 1200px wide (`max-w-site`), with 16px gutters and 24px from 640px.
 
-Sections are stacked with 96px above and below from 640px (`py-section`), and 64px under it. A section is either one column or two. Two-column sections put the heading and its sentence on the left and the content on the right from 1024px, with a 96px gap. Under 1024px everything is one column.
+Sections are stacked with one gap between them: 96px from 640px (`pb-section`), and 64px under it. Each section carries the gap below itself only, so two never meet and double it; the first section after the demo also has it above, under its rule. A section is either one column or two. Two-column sections put the heading and its sentence on the left and the content on the right from 1024px, with a 96px gap. Under 1024px everything is one column.
 
 The first screen is two columns from 1024px. The left is the headline, one sentence, and the box to type in, at most 480px wide. The right is the demo's sentence, its pills and "See all {n} networks", then up to three network cards, stacked, 40px apart. Dashed lines run from the box to each card. Under 1024px all of it goes under the box, with one card, and the lines are not drawn.
 
@@ -293,7 +293,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **Quiet (the bar's button while the form is in view):** white fill, ink words, a 1px field-edge ring at 60%. The colour changes over 150ms and the width stays.
 
 ### Chips
-- **Note pill:** a white pill, 32px tall, 13px semibold ink, `shadow-card` and a 1px field-edge ring. It starts with an 8px dot in the state's dark colour, then the words ("Bluesky · 3 characters over"). From 640px it hangs on the top right corner of its card. On a phone it sits above the card and may wrap.
+- **Note pill:** a white pill, 32px tall, 13px semibold ink, `shadow-card` and a 1px field-edge ring. It starts with an 8px dot in the state's dark colour, then the words ("Bluesky · 3 characters over"). A pill that can be pressed (over the list, to show a network's card) stays white under the pointer while its ring darkens, and takes the hover grey while pressed; the note on a card does neither. From 640px it hangs on the top right corner of its card. On a phone it sits above the card and may wrap.
 - **State badge:** the app's own badge. 22px tall, fully round, 12px semibold, in the state's pastel pair. Checking is grey.
 - **"Soon in Builtiz":** a 24px white pill with a hairline ring, under the card of a network not open yet.
 

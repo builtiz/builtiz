@@ -26,6 +26,7 @@ import captureList from '@/lib/site-captures.json';
 import { numbersFont } from '@/components/site/numbers-font';
 import { TextLink } from '@/components/site/text-link';
 import { SiteRow, SiteRows } from '@/components/site/site-row';
+import { H2, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
@@ -49,10 +50,13 @@ function captureAlt(id: string): string {
   return capture.alt;
 }
 
-const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
-/** The first section after the demo: a rule above it marks where the demo ends. */
-const AFTER_DEMO = 'border-t border-input-edge/30 py-16 sm:py-section';
-const LEAD = 'text-title leading-7 text-ink-secondary';
+/**
+ * One gap between sections (apps/web/DESIGN.md, Layout): each section carries it below itself, so no two meet and
+ * double it (the 15 Dec audits measured 96 px between the first sections and 192 px between the later ones).
+ */
+const SECTION = 'pb-16 sm:pb-section';
+/** The first section after the demo: a rule above it marks where the demo ends, with the same gap under the rule. */
+const AFTER_DEMO = `border-t border-input-edge/30 pt-16 sm:pt-section ${SECTION}`;
 
 export default function SiteHome() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
@@ -100,7 +104,7 @@ export default function SiteHome() {
                 Where Builtiz posts
               </h2>
               <p className="mt-5 text-lead">
-                <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+                <Link href={NETWORKS_HREF} className={STANDALONE_LINK}>
                   {allOf('networks')}
                 </Link>
               </p>
@@ -108,7 +112,7 @@ export default function SiteHome() {
               {tools.map((tool) => (
                 <p key={tool.href} className="mt-1 text-lead text-ink-secondary">
                   {`${HOME_WORDS.freeTool} `}
-                  <Link href={tool.href} className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4">
+                  <Link href={tool.href} className={`${STANDALONE_LINK} text-foreground`}>
                     {tool.label}
                   </Link>
                 </p>
@@ -126,14 +130,14 @@ export default function SiteHome() {
 
       {/* The assistants it works in, in the rows the networks have (Register 13 Dec, 3): each to its own page. */}
       {assistants.length > 0 ? (
-        <section aria-labelledby="assistants" className={pages.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
+        <section aria-labelledby="assistants" className={pages.length > 0 ? SECTION : AFTER_DEMO}>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
             <div>
               <h2 id="assistants" className={H2}>
                 {ASSISTANTS_WORDS.title}
               </h2>
               <p className="mt-5 text-lead">
-                <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+                <Link href={ASSISTANTS_HREF} className={STANDALONE_LINK}>
                   {allOf('assistants')}
                 </Link>
               </p>
@@ -147,7 +151,7 @@ export default function SiteHome() {
         </section>
       ) : null}
 
-      <section aria-labelledby="week" className={pages.length > 0 || assistants.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
+      <section aria-labelledby="week" className={pages.length > 0 || assistants.length > 0 ? SECTION : AFTER_DEMO}>
         <h2 id="week" className={H2}>
           {HOME_WORDS.weekTitle}
         </h2>
@@ -175,7 +179,7 @@ export default function SiteHome() {
         </figure>
       </section>
 
-      <section aria-labelledby="once" className="py-16 sm:py-section">
+      <section aria-labelledby="once" className={SECTION}>
         <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
           <div>
             <h2 id="once" className={H2}>
@@ -193,7 +197,7 @@ export default function SiteHome() {
         </div>
       </section>
 
-      <section aria-labelledby="promises" className="py-16 sm:py-section">
+      <section aria-labelledby="promises" className={SECTION}>
         <h2 id="promises" className="sr-only">
           {HOME_WORDS.promisesTitle}
         </h2>
@@ -204,7 +208,7 @@ export default function SiteHome() {
         </ul>
       </section>
 
-      <section aria-labelledby="questions" className="py-16 sm:py-section">
+      <section aria-labelledby="questions" className={SECTION}>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
           <h2 id="questions" className={H2}>
             {HOME_WORDS.questionsTitle}
@@ -232,7 +236,7 @@ export default function SiteHome() {
       </section>
 
       {prelaunch && emailList ? (
-        <section id={EARLY_ACCESS_ID} aria-labelledby="launch" className="pt-8 pb-20 sm:pb-28">
+        <section id={EARLY_ACCESS_ID} aria-labelledby="launch" className="pb-20 sm:pb-28">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-8 rounded-panel bg-card px-6 py-10 shadow-lift sm:px-12 sm:py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start lg:gap-20">
             <div>
               <h2 id="launch" className={H2}>

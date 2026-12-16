@@ -4,6 +4,7 @@ import type { ApprovalDraft, Approvals, AttachedMedia, CanceledMany, MediaChoice
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { withSmall } from './media/draft-media.js';
 import { fileUrl } from './media/media.js';
 import type { CheckPlace } from './networks/schedule-checks.js';
 import type { ReadFirst } from './read-before-new-post.js';
@@ -50,7 +51,7 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
       versions: sql<Record<string, string>>`coalesce((select jsonb_object_agg(v.network, v.text) from draft_versions v where v.draft_id = "drafts"."id"), '{}'::jsonb)`,
       // Its files in the order they post, as the draft itself answers them (`readDraftMedia`), read with the row
       // (never one more query per draft). A file that was deleted is not answered.
-      media: sql<Array<{ id: string; kind: MediaKind; description: string; contentType: string | null; width: number | null; height: number | null; bytes: number | null; durationMs: number | null }>>`coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'kind', f.kind, 'description', m.description, 'contentType', f.content_type, 'width', f.width, 'height', f.height, 'bytes', f.bytes, 'durationMs', f.duration_ms) order by m.position, m.id) from draft_media m join media f on f.id = m.media_id where m.draft_id = "drafts"."id" and f.deleted_at is null), '[]'::jsonb)`,
+      media: sql<Array<{ id: string; kind: MediaKind; description: string; contentType: string | null; width: number | null; height: number | null; bytes: number | null; durationMs: number | null; smallKey: string | null }>>`coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'kind', f.kind, 'smallKey', f.small_key, 'description', m.description, 'contentType', f.content_type, 'width', f.width, 'height', f.height, 'bytes', f.bytes, 'durationMs', f.duration_ms) order by m.position, m.id) from draft_media m join media f on f.id = m.media_id where m.draft_id = "drafts"."id" and f.deleted_at is null), '[]'::jsonb)`,
       // Each network's choice of files, and the files ticked for a `chosen` one (`readMediaChoices`).
       choices: sql<Record<string, string>>`coalesce((select jsonb_object_agg(c.network, c.mode) from draft_media_choices c where c.draft_id = "drafts"."id"), '{}'::jsonb)`,
       ticks: sql<Array<{ network: string; mediaId: string }>>`coalesce((select jsonb_agg(jsonb_build_object('network', t.network, 'mediaId', t.media_id)) from draft_media_networks t where t.draft_id = "drafts"."id"), '[]'::jsonb)`,
@@ -75,7 +76,7 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
   return {
     drafts: rows.map((row): ApprovalDraft => {
       const letters = Array.from(row.start ?? '');
-      const media: AttachedMedia[] = row.media.map((one) => ({ id: one.id, kind: one.kind, url: fileUrl(one.id), description: one.description, contentType: one.contentType ?? '', width: one.width ?? 0, height: one.height ?? 0, bytes: one.bytes ?? 0, ...(one.durationMs !== null ? { durationMs: one.durationMs } : {}) }));
+      const media: AttachedMedia[] = row.media.map((one) => ({ id: one.id, kind: one.kind, url: fileUrl(one.id), ...withSmall(one), description: one.description, contentType: one.contentType ?? '', width: one.width ?? 0, height: one.height ?? 0, bytes: one.bytes ?? 0, ...(one.durationMs !== null ? { durationMs: one.durationMs } : {}) }));
       const mediaChoices: MediaChoices = {};
       // As the draft answers them: a draft with no files has no choices to read.
       for (const [network, mode] of (media.length > 0 ? Object.entries(row.choices) : []) as Array<[SocialNetwork, string]>) {

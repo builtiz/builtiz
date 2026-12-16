@@ -376,10 +376,11 @@ describe('drafts from an assistant', () => {
       .expect(200);
 
     const [row] = (await ada.agent.get('/api/approvals').expect(200)).body.drafts;
-    // A video is said as a video, with its length: the screen never draws it as a picture.
+    // A video is said as a video, with its length: the screen never draws it as a picture. An image answers its small
+    // copy's address for the tile; a video with no kept first frame answers none.
     expect(row.media).toEqual([
       { id: video!.id, kind: 'video', url: `/api/media/${video!.id}/file`, description: '', contentType: 'video/mp4', width: 1080, height: 1920, bytes: 4_000_000, durationMs: 30_000 },
-      { id: photo!.id, kind: 'image', url: `/api/media/${photo!.id}/file`, description: 'The settings screen', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
+      { id: photo!.id, kind: 'image', url: `/api/media/${photo!.id}/file`, smallUrl: `/api/media/${photo!.id}/small`, description: 'The settings screen', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
     ]);
     expect(row.mediaChoices).toEqual({ x: { mode: 'chosen', mediaIds: [photo!.id] }, bluesky: { mode: 'none' } });
     expect(row.networkDetails).toEqual({ youtube: { videoTitle: 'Dark mode in one minute', visibility: 'unlisted' } });

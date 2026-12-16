@@ -178,6 +178,54 @@ describe('POST /api/media/:id/done with a video', () => {
   });
 });
 
+describe('POST /api/media/:id/parts: the parts of a stopped upload still to send', () => {
+  const start = async (bytes: number) => (await me.agent.post('/api/media').send({ contentType: 'video/mp4', bytes }).expect(201)).body as contracts.MediaUpload;
+  const put = (part: contracts.UploadPart, whole: Buffer) => fetch(part.url, { method: 'PUT', body: new Uint8Array(whole.subarray(part.start, part.start + part.bytes)) });
+
+  it('answers only the parts that did not arrive, each with a new address that takes it, and the upload then finishes', async () => {
+    const whole = standInVideo({ durationMs: 10_000, width: 640, height: 360 }, PART * 2 + 100);
+    const started = await start(whole.length);
+    expect((await put(started.parts![0]!, whole)).status).toBe(200);
+    expect((await put(started.parts![2]!, whole)).status).toBe(200);
+    const answer = (await me.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: whole.length }).expect(200)).body as contracts.PartsToSend;
+    expect(contracts.isPartsToSend(answer)).toBe(true);
+    expect(answer.parts.map(({ number, start: at, bytes }) => ({ number, at, bytes }))).toEqual([{ number: 2, at: PART, bytes: PART }]);
+    expect((await put(answer.parts[0]!, whole)).status).toBe(200);
+    expect((await me.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: whole.length }).expect(200)).body.parts).toEqual([]);
+    const done = await me.agent.post(`/api/media/${started.media.id}/done`).send({ parts: 3 }).expect(200);
+    expect(done.body.state).toBe('checking');
+    expect((await storage.head(uploadKey(started.media.id)))?.bytes).toBe(whole.length);
+  });
+
+  it('answers every part when none arrived', async () => {
+    const started = await start(PART + 5);
+    const answer = (await me.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: PART + 5 }).expect(200)).body as contracts.PartsToSend;
+    expect(answer.parts.map((part) => part.number)).toEqual([1, 2]);
+  });
+
+  it('is not found for another account, and needs the size as a whole number', async () => {
+    const started = await start(PART + 5);
+    const other = await someoneElse.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: PART + 5 }).expect(404);
+    expect(other.body.message).toBe("Builtiz couldn't find this image. It may have been deleted.");
+    await me.agent.post('/api/media/not-an-id/parts').send({ bytes: 5 }).expect(404);
+    const odd = await me.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: 'many' }).expect(400);
+    expect(odd.body.message).toBe("Builtiz couldn't read the video's size. Send `bytes` as a whole number. Nothing was uploaded.");
+    await me.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: contracts.VIDEO_UPLOAD_MAX_BYTES + 1 }).expect(400);
+  });
+
+  it('says the upload is no longer open for an image, a video already sent, and one storage no longer holds', async () => {
+    const words = 'This upload is no longer open. Nothing was uploaded. Add the file again.';
+    const image = (await me.agent.post('/api/media').send({ contentType: 'image/png', bytes: 10 }).expect(201)).body as contracts.MediaUpload;
+    expect((await me.agent.post(`/api/media/${image.media.id}/parts`).send({ bytes: 10 }).expect(409)).body.message).toBe(words);
+    const { started } = await sendVideo(me, standInVideo({ durationMs: 10_000, width: 640, height: 360 }, PART + 5));
+    expect((await me.agent.post(`/api/media/${started.media.id}/parts`).send({ bytes: PART + 5 }).expect(409)).body.message).toBe(words);
+    const lost = await start(PART + 5);
+    const [row] = await handle.db.select({ uploadId: media.uploadId }).from(media).where(eq(media.id, lost.media.id));
+    await storage.stopParts(uploadKey(lost.media.id), row!.uploadId!);
+    expect((await me.agent.post(`/api/media/${lost.media.id}/parts`).send({ bytes: PART + 5 }).expect(409)).body.message).toBe(words);
+  });
+});
+
 describe('checking a video on the worker', () => {
   it('stores one MP4 with its length and size, and removes the upload', async () => {
     const { started } = await sendVideo(me, standInVideo({ durationMs: 61_500, width: 1920, height: 1080 }, 2000));
