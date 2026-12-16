@@ -59,6 +59,8 @@ export interface TikTokStandIn {
   calls: string[];
   /** Refresh tokens TikTok still accepts; a used one is gone. */
   liveRefreshTokens: Set<string>;
+  /** Renewals TikTok answered with a new pair of tokens. */
+  refreshes: number;
   /** Fetch each media address after a create, and finish the post (or fail it as a pull that failed). */
   fetchMedia: boolean;
   /** Lifetimes answered (seconds). */
@@ -130,6 +132,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
     calls: [],
     liveRefreshTokens: new Set(),
     validAccessTokens: new Set(),
+    refreshes: 0,
     fetchMedia: options.fetchMedia ?? false,
     expiresIn: 86_400,
     refreshExpiresIn: 31_536_000,
@@ -229,6 +232,7 @@ export async function startTikTokStandIn(options: { fetchMedia?: boolean; port?:
           const refresh = form.get('refresh_token') ?? '';
           // "If you keep using a refresh token that has been replaced, later refresh requests fail."
           if (!stand.liveRefreshTokens.delete(refresh)) return send(400, { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired.' });
+          stand.refreshes += 1;
           return send(200, tokens());
         }
         return send(400, { error: 'unsupported_grant_type' });
