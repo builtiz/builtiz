@@ -103,6 +103,8 @@ export interface InstagramStandIn {
   statusDown: boolean;
   /** What a second publish of one container does. Not documented by Meta: Builtiz is tested against both. */
   secondPublish: 'refuse' | 'duplicate';
+  /** When set, a sign-in's token ends this many seconds on (`expires_in`): a configuration whose tokens end. Unset: never, as Builtiz is set up. */
+  tokenSeconds?: number;
   addAccount(id: string, username: string, name: string, options?: { personal?: boolean }): InstagramAccount;
   /** The accounts the next sign-in shares (tests). Default: the first account added. */
   share(...ids: string[]): void;
@@ -333,8 +335,8 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (!code || code.redirectUri !== param('redirect_uri')) return graphError(res, 400, 100, 'This authorization code has been used.', { error_subcode: 36009 });
         const token = `EAA${randomBytes(24).toString('base64url')}`;
         tokens.set(token, { businessId: '2370000000000001', shared: code.shared, scopes: code.scopes });
-        // A system user's token from a configuration that never ends: no `expires_in`.
-        return send(res, 200, { access_token: token, token_type: 'bearer' });
+        // A system user's token from a configuration that never ends: no `expires_in`, unless the test asks for one.
+        return send(res, 200, { access_token: token, token_type: 'bearer', ...(stand.tokenSeconds ? { expires_in: stand.tokenSeconds } : {}) });
       }
       if (path === '/debug_token' && req.method === 'GET') {
         if (stand.debugTokenDown) return graphError(res, 500, 2, 'Service temporarily unavailable');

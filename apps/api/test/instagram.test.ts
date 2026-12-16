@@ -349,6 +349,24 @@ describe('Instagram, the whole send through the API', () => {
     expect(await read(post.id)).toMatchObject({ status: 'posted', url: stand.posts.at(-1)!.permalink });
   });
 
+  it('a token Meta gave an end, past that end: the post goes on hold, the account asks to reconnect, and nothing is made or published', async () => {
+    // Not how Builtiz is set up with Meta (its token has no end): a configuration whose tokens do end.
+    stand.tokenSeconds = 3_600;
+    const row = await connected().finally(() => delete stand.tokenSeconds);
+    expect(row.signInEndsAt!.getTime()).toBeGreaterThan(Date.now() + 3_000_000);
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    const [containers, publishes] = [stand.containerCreates, stand.creates];
+    // The hour passed (the end is compared by the database's clock too, so the saved end is moved, not the test's clock).
+    await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 60_000) }).where(eq(socialAccounts.id, row.id));
+    expect(await publishPost(deps, post.id)).toBe('on_hold');
+    expect(await read(post.id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, row.id)))[0]).toMatchObject({ status: 'needs_reconnecting' });
+    expect([stand.containerCreates - containers, stand.creates - publishes, onInstagram(post.text).length]).toEqual([0, 0, 0]);
+    // A later try sends nothing either.
+    expect(await publishPost(deps, post.id)).not.toBe('posted');
+    expect(stand.creates - publishes).toBe(0);
+  });
+
   /** What a worker that stopped while a publish was on its way leaves: the post publishing, its try armed with no outcome, 11 minutes ago. */
   async function asIfTheWorkerStopped(id: string) {
     await handle.db.update(posts).set({ status: 'publishing', problem: null }).where(eq(posts.id, id));
