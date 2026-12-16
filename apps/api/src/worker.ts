@@ -13,12 +13,12 @@ import { loadNetworks } from './networks/networks.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
-import { countUnreadableByKey, endLapsedSignIns, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
+import { endLapsedSignIns, recordUnreadableByKey, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
 import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
-import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS, UNREAD_JOB } from './job-runs.js';
+import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
@@ -186,11 +186,10 @@ async function main(): Promise<void> {
       // for as long as it is so.
       name: 'sign-ins under a key that is not loaded',
       run: async () => {
-        const unread = networks.keys ? await countUnreadableByKey(db, networks.keys) : 0;
+        const unread = networks.keys ? await recordUnreadableByKey(db, networks.keys) : 0;
         if (unread === 0) return;
         console.error(`[worker] connected accounts whose sign-in is stored under a key that is not in TOKEN_KEYS: ${unread}`);
         reportError(new KeysCannotRead(`${unread} stored sign-ins are under a key that is not in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
-        await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
       },
     },
     {

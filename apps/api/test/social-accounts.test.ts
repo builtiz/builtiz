@@ -13,7 +13,7 @@ import { verifierBinding } from '../src/networks/connect-start-keys.js';
 import { runRekey } from '../src/rekey-run.js';
 import { refuseUnreadableKeys } from '../src/networks/keys-check.js';
 import { KeysCannotRead, readTokenKeys } from '../src/networks/secrets.js';
-import { askUnreadableToReconnect, countUnreadableByKey, freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { askUnreadableToReconnect, countUnreadableByKey, freshSecrets, recordUnreadableByKey, markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { reencryptUploadSessions, sessionContext } from '../src/networks/upload-session.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
@@ -854,6 +854,11 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 1 });
     expect(await statusOf(lost)).toBe('connected');
     expect(await countUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(1);
+    // The sweep's own step: it counts them whatever is due, and leaves the record the status check reads.
+    const unreadRecord = async () => (await handle.db.execute(sql`select 1 from job_runs where name = 'sign-ins-unread'`)).rows.length;
+    await handle.db.execute(sql`delete from job_runs where name = 'sign-ins-unread'`);
+    expect(await recordUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(1);
+    expect(await unreadRecord()).toBe(1);
     // The person names the lost key. One that is still in TOKEN_KEYS is refused: its sign-ins are not lost.
     await expect(askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'test')).rejects.toThrow(/is in TOKEN_KEYS.*take it out of TOKEN_KEYS first/s);
     expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'another')).toBe(0);
@@ -862,6 +867,10 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     expect(await statusOf(sound)).toBe('connected');
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 0 });
     expect(await countUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(0);
+    // With none left the step writes nothing, so the status check stops saying so by itself.
+    await handle.db.execute(sql`delete from job_runs where name = 'sign-ins-unread'`);
+    expect(await recordUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(0);
+    expect(await unreadRecord()).toBe(0);
   });
 
   it('rekey never brings in a key name of its own: a newest key no service has started with is refused, and nothing is stored again', async () => {
@@ -963,12 +972,26 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const id = `raced${Date.now()}`;
     const one = readTokenKeys(`${id}:${Buffer.alloc(32, 1).toString('base64')}`)!;
     const other = readTokenKeys(`${id}:${Buffer.alloc(32, 2).toString('base64')}`)!;
-    for (let round = 0; round < 5; round += 1) {
-      await handle.db.execute(sql`delete from job_runs where name like ${`token-key:${id}:%`}`);
-      const outcomes = await Promise.allSettled([refuseUnreadableKeys(handle.db, one), refuseUnreadableKeys(handle.db, other)]);
+    // Another connection holds the name's lock, so both starts have looked (no record, nothing stored) and both
+    // wait at the same point: without the lock neither would wait, and both would go on to record.
+    const holder = await handle.pool.connect();
+    const waiting = `select 1 from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database()) and objid = (hashtext($1)::bigint & 4294967295)::oid`;
+    try {
+      await holder.query('select pg_advisory_lock(hashtext($1))', [`token-key:${id}:`]);
+      const starts = Promise.allSettled([refuseUnreadableKeys(handle.db, one), refuseUnreadableKeys(handle.db, other)]);
+      for (let tries = 0; tries < 200; tries += 1) {
+        if ((await handle.pool.query(waiting, [`token-key:${id}:`])).rowCount === 2) break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      expect((await handle.pool.query(waiting, [`token-key:${id}:`])).rowCount).toBe(2);
+      await holder.query('select pg_advisory_unlock(hashtext($1))', [`token-key:${id}:`]);
+      const outcomes = await starts;
       expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
-      expect((await handle.db.execute(sql`select 1 from job_runs where name like ${`token-key:${id}:%`}`)).rows).toHaveLength(1);
+      expect(String((outcomes.find((outcome) => outcome.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(new RegExp(`another key as "${id}"`));
+    } finally {
+      holder.release();
     }
+    expect((await handle.db.execute(sql`select 1 from job_runs where name like ${`token-key:${id}:%`}`)).rows).toHaveLength(1);
     await handle.db.execute(sql`delete from job_runs where name like ${`token-key:${id}:%`}`);
   });
 
