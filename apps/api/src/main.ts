@@ -7,6 +7,8 @@ import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { closeErrorReports, errorReportsOn, reportError, startErrorReports } from './error-reports.js';
+import { sayBillingMode } from './billing/billing-agree.js';
+import { refuseUnreadableKeys } from './networks/keys-check.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { liveNeedsErrorReports } from './billing/plans.js';
@@ -34,6 +36,8 @@ async function main(): Promise<void> {
   useAnalytics(analyticsFromEnv());
   // A person is waiting on the API, so it gives up sooner than the worker does.
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
+  // The keys must read the sign-ins already stored, or the start stops here: nothing is served on a wrong TOKEN_KEYS.
+  await refuseUnreadableKeys(db, networks.keys);
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
   const { connectionString, ssl } = connectionSettings(databaseUrl);
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
@@ -59,6 +63,11 @@ async function main(): Promise<void> {
   // can (analytics-ready.ts). At start, then hourly.
   await markDeletionReady(db, deleter, analyticsOn());
   setInterval(() => void markDeletionReady(db, deleter, analyticsOn()), 60 * 60 * 1000).unref();
+  // BILLING as this API reads it, said to the worker through the database: the status check fails while the two
+  // differ (billing/billing-agree.ts). At start, then every 5 minutes as the worker does, so it is never read as a service that stopped, and an older copy's last word during a deploy is soon said over.
+  const billingMode = networks.billing?.mode ?? 'off';
+  await sayBillingMode(db, 'api', billingMode);
+  setInterval(() => void sayBillingMode(db, 'api', billingMode), 5 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();

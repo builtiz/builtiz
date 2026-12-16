@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addressKey, callLimits } from '../src/call-limit.js';
 import { TOO_MANY_REQUESTS } from '../src/request-limit.js';
-import { keptFor } from '../src/health.controller.js';
+import { HealthController, keptFor, READY_KEPT_MS, readyReader } from '../src/health.controller.js';
 import { createQueue } from '@builtiz/queue';
 import { HttpFailure } from '@builtiz/connectors';
 import request from 'supertest';
@@ -281,6 +281,44 @@ describe('Calls a minute to the API', () => {
     }
     await api.close();
     api = undefined;
+  });
+
+  it('the readiness check keeps its answer for 2 seconds, a failing one too, so a flood of it costs one read', async () => {
+    let clock = 0;
+    let reads = 0;
+    let up = true;
+    const counting = new Proxy(handle.db, {
+      get(target, name) {
+        if (name === 'execute') return () => ((reads += 1), up ? Promise.resolve({ rows: [] }) : Promise.reject(new Error('down')));
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const ready = readyReader(counting, READY_KEPT_MS, () => clock);
+    expect(await Promise.all([ready(), ready(), ready()])).toEqual([true, true, true]);
+    clock = READY_KEPT_MS - 1;
+    expect(await ready()).toBe(true);
+    expect(reads).toBe(1);
+    // The database goes away: seen at the next read, and that answer is kept as long.
+    up = false;
+    clock = READY_KEPT_MS;
+    expect(await Promise.all([ready(), ready(), ready()])).toEqual([false, false, false]);
+    clock = 2 * READY_KEPT_MS - 1;
+    expect(await ready()).toBe(false);
+    expect(reads).toBe(2);
+    up = true;
+    clock = 2 * READY_KEPT_MS;
+    expect(await ready()).toBe(true);
+    expect(READY_KEPT_MS).toBe(2_000);
+    // Wired: the real API (its status answer kept) answers readiness from what it kept, while the route still says 503 when it is down.
+    const health = new HealthController(counting, 10_000);
+    reads = 0;
+    for (let call = 0; call < 5; call += 1) expect(await health.readyz()).toEqual({ status: 'ok' });
+    expect(reads).toBe(1);
+    const down = new HealthController(new Proxy(counting, { get: (target, name) => (name === 'execute' ? () => ((reads += 1), Promise.reject(new Error('down'))) : Reflect.get(target, name, target)) }), 10_000);
+    reads = 0;
+    for (let call = 0; call < 5; call += 1) await expect(down.readyz()).rejects.toMatchObject({ status: 503 });
+    expect(reads).toBe(1);
   });
 
   it('a count that cannot be made answers 503 with a sentence: the API\'s routes, connect tries and the Mastodon tool', async () => {

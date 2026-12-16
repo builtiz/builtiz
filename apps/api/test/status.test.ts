@@ -4,7 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { recordRun, startHeartbeat } from '../src/job-runs.js';
+import { recordRun, startHeartbeat, startRun } from '../src/job-runs.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
@@ -122,6 +122,74 @@ describe('GET /api/status', () => {
 });
 
 describe('recording runs', () => {
+  it('fails when a step after the clean-up check has not finished for over 20 minutes, and says so apart from the check', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    // One step that failed once (the record is then up to 10 minutes old), or twice: not yet a problem.
+    await ran('sweep-steps', 1_100);
+    await status().expect(200);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '1300 seconds' where name = 'sweep-steps'`);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing or too slow: every step last finished 130\d seconds ago\.$/)]);
+    expect(response.body.cleanUp.everyStepLastFinishedSecondsAgo).toBeGreaterThanOrEqual(1300);
+  });
+
+  it('is healthy while the steps finish, and before a worker that records them has ever run', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    expect((await status().expect(200)).body.cleanUp.everyStepLastFinishedSecondsAgo).toBeNull();
+    await ran('sweep-steps', 100);
+    await status().expect(200);
+  });
+
+  it('fails when a video worker that has reported goes silent for over 2 minutes; a copy with none is healthy', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    expect((await status().expect(200)).body.videoService).toEqual({ lastReportedSecondsAgo: null });
+    await ran('video-worker', 20);
+    expect((await status().expect(200)).body.videoService.lastReportedSecondsAgo).toBeGreaterThanOrEqual(20);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '130 seconds' where name = 'video-worker'`);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^The video service last reported 13\d seconds ago\. Uploaded videos are not being converted\.$/)]);
+  });
+
+  it('a step that fails from a worker\'s very first sweep shows too: the worker records its start, once', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await startRun(handle.db, 'sweep-steps', 300);
+    await status().expect(200);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '1300 seconds' where name = 'sweep-steps'`);
+    // A restart never moves the record: only a sweep whose every step finished does.
+    await startRun(handle.db, 'sweep-steps', 300);
+    expect((await status().expect(503)).body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing/)]);
+  });
+
+  it('a video worker silent for over a day counts only while a video waits: a retired one stops failing the check by itself', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('video-worker', 86_000);
+    await status().expect(503);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '90000 seconds' where name = 'video-worker'`);
+    await status().expect(200);
+    const account = await handle.pool.query(`insert into accounts default values returning id`);
+    await handle.pool.query(`insert into media (account_id, kind, received_at) values ($1, 'video', now())`, [account.rows[0].id]);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^The video service last reported 9000\d seconds ago\. Uploaded videos are not being converted\.$/)]);
+    await handle.pool.query(`delete from accounts where id = $1`, [account.rows[0].id]);
+  });
+
+  it('fails when BILLING is set differently on the API and the worker, and not while only one has said', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('billing-mode:api:sandbox', 30);
+    await status().expect(200);
+    await ran('billing-mode:worker:off', 30);
+    const response = await status().expect(503);
+    expect(response.body.problems).toEqual(['BILLING is "sandbox" on the API and "off" on the worker. Plans are not applied until both are set the same.']);
+    await handle.pool.query(`update job_runs set name = 'billing-mode:worker:sandbox' where name = 'billing-mode:worker:off'`);
+    await status().expect(200);
+  });
+
   it('keeps the first time a job ran and moves the last', async () => {
     await ran('worker', 500, 500);
     await recordRun(handle.db, 'worker', 30);

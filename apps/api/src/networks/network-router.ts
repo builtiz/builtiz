@@ -3,9 +3,12 @@ import { RULES } from '@builtiz/connectors/rules';
 import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { MEDIA_PULL_WINDOW_MS } from '../media/media-host.js';
+import { reportError } from '../error-reports.js';
 import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, readPostVideo, saveUploads, videoToSend } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
+import { KeysCannotRead } from './secrets.js';
+import { sessionContext } from './upload-session.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
 import { nothingCanStillPost } from '../late-success.js';
@@ -231,6 +234,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         // The person reconnected meanwhile: nothing was sent, and the new sign-in is tried later.
         if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while it was being renewed');
         throw new SendError('auth', error.message, undefined, { problem: error.problem });
+      }
+      // The keys cannot read the stored sign-in (a wrong TOKEN_KEYS, most likely): the post waits and is tried again,
+      // its account is left as it is, and a person is told through the log and the error reports.
+      if (error instanceof KeysCannotRead) {
+        console.error(`[publish] social account ${account.id}: ${error.message}`);
+        reportError(error, { where: 'worker', route: 'token-keys', network: account.network });
+        throw new SendError('not_sent', 'the stored sign-in could not be read with the keys in TOKEN_KEYS');
       }
       // A renewal that failed for another reason sent no post: try again later.
       throw new SendError('not_sent', `the sign-in could not be renewed: ${text(error)}`);
@@ -818,10 +828,6 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
   };
 }
 
-/** What an upload address is encrypted with, so it can be read back only as this post's. */
-function sessionContext(postId: string): string {
-  return `posts:${postId}:upload_session_url`;
-}
 
 /** When the last try of a post went to the network (it was armed), or null when none did. */
 async function lastArmed(db: Database, postId: string): Promise<Date | null> {
