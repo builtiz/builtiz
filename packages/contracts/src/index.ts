@@ -384,6 +384,13 @@ export interface Post {
    */
   planUntil?: string;
   /**
+   * Only on a post the person is asked about (`checking` with `unclear`) while a failed or set-aside post of the same
+   * draft on the same account still keeps an upload (YouTube), which may yet become the post: nothing new is sent
+   * beside it. Read from the rows, not a recorded cause. The screen says so beside the question. Absent otherwise,
+   * and from an API older than the web app.
+   */
+  earlierMayPost?: true;
+  /**
    * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
    * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
    * 13 Dec 2026), each as it stands now. Absent when there are none, and from an API older than the web app. Only

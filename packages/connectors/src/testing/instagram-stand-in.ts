@@ -27,7 +27,9 @@ export type InstagramPublishStep =
   /** Code 100: refused for a reason Builtiz does not name. */
   | 'refused'
   /** (#10) the account was switched to a personal one. */
-  | 'personal';
+  | 'personal'
+  /** Code 368: Meta blocked the account from posting for a while. */
+  | 'blocked';
 
 /** What the next container create does. `error`: made, then its status turns ERROR. */
 export type InstagramContainerStep = 'ok' | 'error' | 'revoked' | 'limited' | 'error_unsent' | 'aspect';
@@ -101,6 +103,10 @@ export interface InstagramStandIn {
   statusDown: boolean;
   /** What a second publish of one container does. Not documented by Meta: Builtiz is tested against both. */
   secondPublish: 'refuse' | 'duplicate';
+  /** When set, a publish takes this long: the post is made, and the answer sent, only after it, whoever still listens. */
+  publishHoldMs?: number;
+  /** When set, a sign-in's token ends this many seconds on (`expires_in`): a configuration whose tokens end. Unset: never, as Builtiz is set up. */
+  tokenSeconds?: number;
   addAccount(id: string, username: string, name: string, options?: { personal?: boolean }): InstagramAccount;
   /** The accounts the next sign-in shares (tests). Default: the first account added. */
   share(...ids: string[]): void;
@@ -115,6 +121,8 @@ export interface InstagramStandIn {
   postsOf(userId: string): number;
   /** A post on Instagram made outside Builtiz. */
   postedByHand(userId: string, mediaType: InstagramPost['mediaType'], images?: number, caption?: string): InstagramPost;
+  /** A publish Meta answered with an error, or never answered, goes through after all: the container's post appears now. */
+  publishLate(containerId: string): InstagramPost;
   close(): Promise<void>;
 }
 
@@ -183,7 +191,25 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
       stand.posts.push(post);
       return post;
     },
+    publishLate(containerId) {
+      const container = stand.containers.get(containerId);
+      if (!container) throw new Error(`no container ${containerId}`);
+      // Already published, and a container is published once (`secondPublish: 'refuse'`): the late publish adds nothing.
+      const published = stand.posts.find((post) => post.containerId === containerId);
+      if (published && stand.secondPublish === 'refuse') return published;
+      return publishContainer(container);
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+
+  /** The container's post, as a publish makes it. */
+  const publishContainer = (container: InstagramContainer): InstagramPost => {
+    const images = container.children ? container.children.map((id) => stand.containers.get(id)!.altText ?? '') : container.mediaType === 'IMAGE' ? [container.altText ?? ''] : [];
+    const mediaType = container.mediaType === 'CAROUSEL' ? 'CAROUSEL_ALBUM' : container.mediaType === 'REELS' ? 'VIDEO' : 'IMAGE';
+    const post: InstagramPost = { id: nextId(), userId: container.userId, containerId: container.id, caption: container.caption, permalink: `https://www.instagram.com/${mediaType === 'VIDEO' ? 'reel' : 'p'}/${shortcode()}/`, at: Date.now(), mediaType, images };
+    stand.posts.push(post);
+    container.status = 'PUBLISHED';
+    return post;
   };
 
   const shortcode = () => randomBytes(8).toString('base64url').replace(/[-_]/g, 'x').slice(0, 11);
@@ -311,8 +337,8 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (!code || code.redirectUri !== param('redirect_uri')) return graphError(res, 400, 100, 'This authorization code has been used.', { error_subcode: 36009 });
         const token = `EAA${randomBytes(24).toString('base64url')}`;
         tokens.set(token, { businessId: '2370000000000001', shared: code.shared, scopes: code.scopes });
-        // A system user's token from a configuration that never ends: no `expires_in`.
-        return send(res, 200, { access_token: token, token_type: 'bearer' });
+        // A system user's token from a configuration that never ends: no `expires_in`, unless the test asks for one.
+        return send(res, 200, { access_token: token, token_type: 'bearer', ...(stand.tokenSeconds ? { expires_in: stand.tokenSeconds } : {}) });
       }
       if (path === '/debug_token' && req.method === 'GET') {
         if (stand.debugTokenDown) return graphError(res, 500, 2, 'Service temporarily unavailable');
@@ -343,6 +369,7 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (!token.scopes.includes('instagram_content_publish')) return graphError(res, 403, 10, 'Application does not have permission for this action');
         if (step === 'personal') return graphError(res, 400, 10, '(#10) Access is denied because the instagram account type is not business or creator.');
         if (step === 'limited') return graphError(res, 400, 9, 'Application request limit reached', { error_subcode: 2207042 });
+        if (step === 'blocked') return graphError(res, 400, 368, 'The action attempted has been deemed abusive or is otherwise disallowed');
         if (step === 'refused') return graphError(res, 400, 100, 'Invalid parameter');
         if (step === 'error_unsent') return graphError(res, 500, 2, 'An unexpected error has occurred. Please retry your request later.', { is_transient: true });
         const container = stand.containers.get(param('creation_id') ?? '');
@@ -352,11 +379,8 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (status === 'PUBLISHED' && stand.secondPublish === 'refuse') return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 2207008 });
         if (status === 'IN_PROGRESS') return graphError(res, 400, 9007, 'Media ID is not available', { error_subcode: 2207027 });
         if (status === 'ERROR' || status === 'EXPIRED') return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 2207020 });
-        const images = container.children ? container.children.map((id) => stand.containers.get(id)!.altText ?? '') : container.mediaType === 'IMAGE' ? [container.altText ?? ''] : [];
-        const mediaType = container.mediaType === 'CAROUSEL' ? 'CAROUSEL_ALBUM' : container.mediaType === 'REELS' ? 'VIDEO' : 'IMAGE';
-        const post: InstagramPost = { id: nextId(), userId: container.userId, containerId: container.id, caption: container.caption, permalink: `https://www.instagram.com/${mediaType === 'VIDEO' ? 'reel' : 'p'}/${shortcode()}/`, at: Date.now(), mediaType, images };
-        stand.posts.push(post);
-        container.status = 'PUBLISHED';
+        if (stand.publishHoldMs) await new Promise((resolve) => setTimeout(resolve, stand.publishHoldMs));
+        const post = publishContainer(container);
         if (step === 'lost_reply') return void req.socket.destroy();
         if (step === 'stored_limited') return graphError(res, 400, 4, 'Application request limit reached');
         return send(res, 200, { id: post.id });
