@@ -6,8 +6,6 @@ import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
 import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
-import { reportError } from '../error-reports.js';
-import { markPasswordUsed } from './accounts.js';
 import type { SignIn } from './auth.js';
 import { NETWORKS, type SignInConfig } from './config.js';
 import { listDevices, signOutDevice } from './devices.js';
@@ -114,9 +112,6 @@ export class SignInController {
       throw new ForbiddenException('Sign in again, then set a password. Nothing was changed.');
     }
     await this.signIn.api.setPassword({ body: { newPassword: password }, headers });
-    // Set by the person, signed in: a network sign-in leaves it (`dropUnusedPassword`). A mark that fails costs no more
-    // than a password set again.
-    await markPasswordUsed(this.db, who.userId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/password' }));
     await this.signIn.api.revokeOtherSessions({ headers });
     // As for a changed or reset password: an assistant someone else connected does not outlive it.
     const disconnected = await disconnectEveryAssistant(this.db, who.userId);

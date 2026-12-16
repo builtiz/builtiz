@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setFirstPassword, signIn } from './sign-in-api';
+import { finishSignUp, peekSignUp, setFirstPassword, signIn } from './sign-in-api';
 
 const answer = (status: number, body: object) => vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
 
@@ -20,5 +20,33 @@ describe('a refusal (403) is told apart by what it says', () => {
   it('any other refusal keeps the screen’s own words, never "open Builtiz at its usual address"', async () => {
     vi.stubGlobal('fetch', answer(403, { message: 'Sign in again, then set a password. Nothing was changed.' }));
     expect(await setFirstPassword('a-new-password-1')).toEqual({ kind: 'refused' });
+  });
+});
+
+describe('the emailed link of Create account', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('names its email, or says it no longer works, or that Builtiz did not answer', async () => {
+    vi.stubGlobal('fetch', answer(200, { email: 'sam@builtiz.test' }));
+    expect(await peekSignUp('t')).toEqual({ kind: 'ok', email: 'sam@builtiz.test' });
+    vi.stubGlobal('fetch', answer(400, { code: 'link_dead' }));
+    expect(await peekSignUp('t')).toEqual({ kind: 'dead' });
+    vi.stubGlobal('fetch', answer(502, {}));
+    expect(await peekSignUp('t')).toEqual({ kind: 'unreachable' });
+  });
+
+  it('tells each refusal of the password screen apart by its code', async () => {
+    for (const [status, code, kind] of [
+      [400, 'link_dead', 'dead'],
+      [400, 'account_exists', 'taken'],
+      [403, 'sign_ups_closed', 'closed'],
+      [403, 'needs_setup_code', 'needs_code'],
+      [400, 'VALIDATION_ERROR', 'refused'],
+    ] as const) {
+      vi.stubGlobal('fetch', answer(status, { code }));
+      expect(await finishSignUp('t', 'a-password-1')).toEqual({ kind });
+    }
+    vi.stubGlobal('fetch', answer(200, { email: 'sam@builtiz.test' }));
+    expect(await finishSignUp('t', 'a-password-1')).toEqual({ kind: 'ok' });
   });
 });

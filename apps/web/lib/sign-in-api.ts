@@ -78,9 +78,36 @@ export async function fetchSignInOptions(): Promise<SignInOptions | null> {
 }
 
 export const signIn = (email: string, password: string) => post('auth/sign-in/email', { email, password });
-/** Answered the same way whether or not the email has an account. Creating an account never signs in by itself. */
+/** A copy with no email: email and password at once. Answered the same whether or not the email has an account; it never signs in by itself. */
 export const createAccount = (email: string, password: string) => post('auth/sign-up/email', { email, password, name: '' });
-export const sendConfirmation = (email: string) => post('auth/send-verification-email', { email });
+/**
+ * Create account on a copy that sends email: only the email. Answered the same whether or not it has an account; the
+ * link it sends opens `/choose-password`. Refused on a new copy when this browser has no set-up code.
+ */
+export const startSignUp = (email: string) => post('auth/sign-up/start', { email });
+
+/** Whose link this is: its email, or `dead` when it ran out or was used. */
+export async function peekSignUp(token: string): Promise<{ kind: 'ok'; email: string } | { kind: 'dead' } | { kind: 'unreachable' }> {
+  const response = await call('POST', 'auth/sign-up/peek', { token });
+  if (!response || response.status >= 500 || response.status === 429) return { kind: 'unreachable' };
+  const answer = (await response.json().catch(() => null)) as { email?: unknown } | null;
+  return response.ok && typeof answer?.email === 'string' ? { kind: 'ok', email: answer.email } : { kind: 'dead' };
+}
+
+export type FinishOutcome = Outcome | { kind: 'dead' } | { kind: 'taken' } | { kind: 'closed' } | { kind: 'needs_code' };
+
+/** Chooses the password from the link: makes the account and signs this browser in. */
+export async function finishSignUp(token: string, password: string): Promise<FinishOutcome> {
+  const response = await call('POST', 'auth/sign-up/finish', { token, password });
+  if (response && (response.status === 400 || response.status === 403)) {
+    const code = ((await response.clone().json().catch(() => null)) as { code?: unknown } | null)?.code;
+    if (code === 'link_dead') return { kind: 'dead' };
+    if (code === 'account_exists') return { kind: 'taken' };
+    if (code === 'sign_ups_closed') return { kind: 'closed' };
+    if (code === 'needs_setup_code') return { kind: 'needs_code' };
+  }
+  return outcomeOf(response);
+}
 export const requestReset = (email: string) => post('auth/request-password-reset', { email });
 export const saveNewPassword = (token: string, newPassword: string) => post('auth/reset-password', { token, newPassword });
 export const changePassword = (currentPassword: string, newPassword: string) => postSignedIn('auth/change-password', { currentPassword, newPassword });

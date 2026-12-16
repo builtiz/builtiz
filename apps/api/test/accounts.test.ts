@@ -53,9 +53,9 @@ describe('a person and their account', () => {
     await announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) });
     const owner = api.browser();
     await owner.post('/api/setup').send({ code: lines[0]!.match(/code: (\S+)$/)![1] }).expect(204);
-    await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
-    await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
-    await owner.post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD }).expect(200);
+    await owner.post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
+    const token = new URL(api.linkSentTo('owner@builtiz.test'), api.config.appUrl).searchParams.get('token');
+    await owner.post('/api/auth/sign-up/finish').send({ token, password: TEST_PASSWORD }).expect(200);
     expect((await owner.get('/api/me').expect(200)).body.accountId).toBe(earlier!.id);
     expect((await owner.get('/api/drafts').expect(200)).body.drafts.map((d: { title: string }) => d.title)).toEqual(['From before sign-in']);
   });

@@ -89,8 +89,8 @@ describe('the place kept in this browser for the email link', () => {
 });
 
 describe('where Sign in sends a person (review of #218)', () => {
-  const back = { confirmed: true };
-  const plain = { confirmed: false };
+  const back = { fromLink: true };
+  const plain = { fromLink: false };
 
   it('uses the kept place only on the screen the email link opens, and never over a place in the address', () => {
     const storage = memory();
@@ -147,11 +147,11 @@ describe('where Sign in sends a person (review of #218)', () => {
 describe('a network sign-in from the screen the email link opens', () => {
   it('comes back to that screen, which then uses the place kept for the email the network gave', () => {
     // The network tells the email only once it is back, so the choice waits for the return: never sent out with it.
-    expect(networkComeBack('/', true)).toBe('/sign-in?confirmed=1');
+    expect(networkComeBack('/', true)).toBe('/choose-password');
     // A place in the address, or a Sign in typed afresh, goes where it went before.
     expect(networkComeBack('/calendar', true)).toBe('/calendar');
     expect(networkComeBack('/', false)).toBe('/');
-    // Its own failure returns without "confirmed", so the screen never says the email link ran out.
+    // Its own failure returns to Sign in with no place: the link's screen is never a place to go next.
     expect(withNext('/sign-in', networkComeBack('/', true))).toBe('/sign-in');
   });
 });

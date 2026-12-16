@@ -9,7 +9,7 @@ import { machinePath } from '@builtiz/contracts';
  */
 const HERE = 'https://builtiz.invalid';
 /** The sign-in screens: never a place to land after signing in. Machine addresses are `machinePath` (packages/contracts). */
-const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|forgot-password|new-password|set-up)(\/|$)/;
+const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|choose-password|forgot-password|new-password|set-up)(\/|$)/;
 
 export function nextPlace(asked: string | null | undefined): string {
   if (!asked || !asked.startsWith('/')) return '/';

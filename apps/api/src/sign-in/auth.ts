@@ -22,15 +22,16 @@ import {
 } from '@builtiz/db';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { jwt } from 'better-auth/plugins';
 import { addressOf, allPlacesAllowed, disconnectEveryAssistant, ensureCommandLineClient, markConnected, samePlaceAsAllowed, hasLiveAssistant } from '../assistants.js';
 import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, DEVICE_CODE_MINUTES, DEVICE_CODE_POLL_SECONDS } from './assistant-sign-in.js';
-import { dropUnusedPassword, markPasswordUsed, ensureAccountFor, reportAccountCreated } from './accounts.js';
+import { ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
-import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
+import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
+import { signUpByLink } from './sign-up-by-link.js';
 
 /**
  * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
@@ -150,6 +151,21 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // allows it on Builtiz's screen, which writes the assistant's row (assistants.controller.ts); the library's own
       // screens for it are closed (CLOSED_ASSISTANT_PATHS).
       oauthDeviceAuthorization({ verificationUri: `${appUrl}/assistants/code`, expiresIn: `${DEVICE_CODE_MINUTES}m`, interval: `${DEVICE_CODE_POLL_SECONDS}s` }),
+      // With mail, Create account asks only for the email; the password is chosen from the emailed link (sign-up-by-link.ts).
+      signUpByLink({
+        db,
+        appUrl,
+        mayStart: async (headers) => {
+          if (config.signUps === 'open') return { kind: 'send' };
+          if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return { kind: 'closed' };
+          // A new copy: only the browser that typed the set-up code. The code is used when the account is made.
+          const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
+          return pass && (await isWaitingCodeHash(db, pass, { confirmedOnly: true })) ? { kind: 'send', setupPass: pass } : { kind: 'needs_code' };
+        },
+        sendLink: (email, link) => send(emails.finishSignUp(email, link)),
+        sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, `${appUrl}/sign-in`)),
+        report: (error, route) => reportError(error, { where: 'api', route }),
+      }),
     ],
     advanced: {
       // The database makes every id, as it does for every other table.
@@ -168,8 +184,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       enabled: true,
       minPasswordLength: 10,
       maxPasswordLength: 128,
-      // With mail, a new account confirms its email before the first sign-in. The library then also
-      // answers a sign-up the same way whether or not the email has an account.
+      // With mail, an account made before the email-link sign-up and never confirmed cannot sign in with its
+      // password: whoever set it may not own the email. Every account made now is confirmed by its link.
       requireEmailVerification: withMail,
       // Creating an account never signs in by itself. The library then answers every sign-up the same way, with or
       // without mail settings, so the answer never says whether the email already has an account.
@@ -178,8 +194,6 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }) => {
-        // A reset from the email proves the password is the person's: a network sign-in leaves it (`dropUnusedPassword`).
-        await markPasswordUsed(db, user.id).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/reset-password' }));
         // As the person's other devices are signed out, so are their AI assistants.
         const disconnected = await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email, disconnected));
@@ -189,8 +203,10 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       },
     },
     emailVerification: {
+      // Only Microsoft's sign-in uses these links now (below): email sign-ups confirm by choosing the password.
       sendOnSignUp: withMail,
-      sendOnSignIn: withMail,
+      // A password sign-in to an account never confirmed sends nothing: the screen asks Create account for a link.
+      sendOnSignIn: false,
       // Opening a confirmation link confirms the email and nothing more. If it also signed in, a link sent by a
       // stranger could sign a person in to the stranger's account without their noticing.
       autoSignInAfterVerification: false,
@@ -210,12 +226,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // No network is trusted beyond that, so an unconfirmed address never joins someone's account.
       // Never into an account whose email is not confirmed yet: the library's own rule (its switch is deprecated in
       // 1.7.27 and the rule becomes unconditional next), held by test/network-sign-in-linking.test.ts across upgrades.
-      // A confirmed email can still carry a stranger's password: a network sign-in takes away one never used
-      // (dropUnusedPassword, accounts.ts). One the stranger signed in with after the owner confirmed stays: see
-      // docs/security.md.
+      // A confirmed account's password was always chosen from its email's link (sign-up-by-link.ts), a reset or
+      // Settings, so it is the email owner's own.
       accountLinking: { enabled: true },
-      // Ours, not the library's: written by the library so Create account can mark its password as not yet proved.
-      additionalFields: { passwordUsedAt: { type: 'date', required: false, input: false } },
       encryptOAuthTokens: true,
     },
     // Reset links are stored hashed, so a copy of the database cannot be used to reset a password.
@@ -228,6 +241,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       customRules: {
         '/sign-in/email': { window: 60, max: 5 },
         '/sign-up/email': { window: 60, max: 5 },
+        '/sign-up/start': { window: 60, max: 5 },
+        '/sign-up/peek': { window: 60, max: 10 },
+        '/sign-up/finish': { window: 60, max: 5 },
         '/request-password-reset': { window: 60, max: 3 },
         '/send-verification-email': { window: 60, max: 3 },
         '/change-password': { window: 60, max: 5 },
@@ -251,7 +267,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // code can be used again, so a first try with a mistyped email is not the end of the road.
         const confirmedOnly = withMail;
         if ((await countPeople(db, { confirmedOnly })) > 0) return { error: SIGN_UPS_CLOSED };
-        const pass = readPass(config.secret, cookieFrom(context.headers?.get('cookie'), PASS_COOKIE));
+        // The email link's sign-up carries the code from the browser that typed it (sign-up-by-link.ts); the rest read the cookie.
+        const carried = (source as { setupPass?: unknown }).setupPass;
+        const pass = typeof carried === 'string' ? carried : readPass(config.secret, cookieFrom(context.headers?.get('cookie'), PASS_COOKIE));
         if (!pass || !(await useFirstPersonCode(db, pass, { confirmedOnly }))) return { error: NEEDS_SETUP_CODE };
         // Whoever holds the code runs this copy. Any earlier try that was never confirmed is removed.
         await forgetUnconfirmedPeople(db);
@@ -272,12 +290,6 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // A person's first way to sign in (a password, or a network) is how their account was made: counted once.
       account: {
         create: {
-          // Create account's password is not proved yet: anyone may sign up with any email. Every other password
-          // row (a reset, a first password set in Settings) keeps the column's default, now (`dropUnusedPassword`).
-          before: async (method, context) => {
-            if (method.providerId === 'credential' && context?.path === '/sign-up/email') return { data: { ...method, passwordUsedAt: null } };
-            return;
-          },
           // Not awaited: a slow read for analytics never delays a sign-up. It never throws.
           after: async (method) => {
             void reportAccountCreated(db, method.userId, { id: method.id, providerId: method.providerId });
@@ -323,10 +335,20 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           }
           if (!named) return { context: { query } };
         }
+        // With mail, an account is made only from its email's link (sign-up-by-link.ts). A sign-up that brings its own
+        // password would let anyone leave one on an email they do not own.
+        if (withMail && context.path === '/sign-up/email') {
+          throw new APIError('BAD_REQUEST', { message: 'Create your account with your email. Builtiz sends a link to choose your password. Nothing was created.' });
+        }
+        // A confirmation link from before the email-link sign-up confirms no account that has a password: whoever set
+        // it may not own the email. Create account sends a new link, and choosing the password there takes the account
+        // over. The token's email is read here only to refuse; the library checks the token itself.
+        if (context.path === '/verify-email' && (await hasUnprovedPassword(String((context.query as { token?: unknown } | undefined)?.token ?? '')))) {
+          throw context.redirect(`${appUrl}/create-account`);
+        }
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
         // real Builtiz email whose link opens anywhere they choose.
         if (context.path === '/request-password-reset') return { context: { body: { ...body, redirectTo: `${appUrl}/new-password` } } };
-        // Signing in with an unconfirmed email sends the confirmation link again, so it is covered too.
         if (context.path === '/sign-up/email' || context.path === '/send-verification-email' || context.path === '/sign-in/email') {
           return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in?confirmed=1` } } };
         }
@@ -352,35 +374,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           }
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }
-        // Whose password it is (`dropUnusedPassword`): a sign-in with it proves it the person's, and a sign-in with a
-        // network takes away one never proved, a stranger's who signed up with the email first.
-        const made = context.context.newSession;
-        if (made && context.path === '/sign-in/email') {
-          // A password removed between its check and this mark (by the owner's network sign-in) opens nothing, and
-          // neither does one that could not be marked: the session just made ends. The screen says "don't match" for
-          // the first, "not signed in, try again" for the second.
-          const marked = await markPasswordUsed(db, made.user.id).catch((error: unknown) => (reportError(error, { where: 'api', route: 'POST /api/auth/sign-in/email' }), -1));
-          if (marked !== 1) {
-            await db.delete(authSessions).where(eq(authSessions.id, made.session.id));
-            if (marked === 0) throw new APIError('UNAUTHORIZED', { message: "That email and password don't match." });
-            throw new APIError('SERVICE_UNAVAILABLE', { message: 'Builtiz did not answer, so you are not signed in. Try again in 1 minute.' });
-          }
-        }
-        if (made && (context.path.startsWith('/callback/') || context.path === '/sign-in/social')) {
-          const route = `${context.path === '/sign-in/social' ? 'POST' : 'GET'} /api/auth${context.path}`;
-          // A removal that fails is done at the next network sign-in; this one is not held up for it.
-          const removed = await dropUnusedPassword(db, made.user.id, made.session.id).catch((error: unknown) => (reportError(error, { where: 'api', route }), false));
-          if (removed) {
-            // As a reset does: the assistants someone else may have connected go too, and the owner is told why.
-            const disconnected = await disconnectEveryAssistant(db, made.user.id).catch((error: unknown) => (reportError(error, { where: 'api', route }), 0));
-            const network = networkName(context.params?.id ?? (context.body as { provider?: unknown } | undefined)?.provider);
-            if (withMail) send(emails.passwordRemoved(made.user.email, network, disconnected));
-          }
-        }
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
           const user = context.context.session?.user;
-          if (user) await markPasswordUsed(db, user.id).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/change-password' }));
           // As the person's other devices are signed out, so are their AI assistants.
           const disconnected = user ? await disconnectEveryAssistant(db, user.id) : 0;
           if (withMail && user?.email) send(emails.passwordChanged(user.email, disconnected));
@@ -388,6 +384,23 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       }),
     },
   });
+  /** True when the confirmation token names an unconfirmed account that has a password (an older sign-up's). */
+  async function hasUnprovedPassword(token: string): Promise<boolean> {
+    let email: unknown;
+    try {
+      email = (JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { email?: unknown }).email;
+    } catch {
+      return false;
+    }
+    if (typeof email !== 'string') return false;
+    const rows = await db
+      .select({ id: authUsers.id })
+      .from(authUsers)
+      .innerJoin(authSignInMethods, and(eq(authSignInMethods.userId, authUsers.id), eq(authSignInMethods.providerId, 'credential')))
+      .where(and(eq(authUsers.email, email.toLowerCase()), eq(authUsers.emailVerified, false)));
+    return rows.length > 0;
+  }
+
   /**
    * A terminal's request for a code: only Builtiz's own command line, for the MCP server alone, tied to nobody in
    * advance (the library would otherwise let the caller name the person the code is for). The library reads a form
@@ -445,10 +458,4 @@ export async function announceFirstPersonCode(
   if (code) {
     log(`[api] Nobody has an account on this copy of Builtiz yet. To create the first one, open ${config.appUrl}/set-up and enter this code: ${code}`);
   }
-}
-
-/** A sign-in network's name as people know it, for the email that says a password was removed. */
-function networkName(id: unknown): string {
-  const names: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft', twitter: 'X', linkedin: 'LinkedIn' };
-  return (typeof id === 'string' && names[id]) || 'another service';
 }

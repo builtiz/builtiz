@@ -8,12 +8,12 @@ export { SIGN_UP_PLACE_KEY };
  * tests (sign-up-place.test.ts).
  *
  * The place rides in the sign-in screens' addresses (`?next=`) from Sign in to Create account, Check email and back.
- * The confirmation email's link never carries it: the API alone says where an emailed link leads, so a stranger
- * cannot make Builtiz email a link that ends on their own Allow request (apps/api/src/sign-in/auth.ts). That link
- * opens in a new tab, so this browser keeps the place under one key for the email that made the account, for as long
- * as the link works (1 day). It is read only on the screen the link opens (`/sign-in?confirmed=1`), by that email's
- * sign-in; a password sign-in or a sign-out forgets it, used or not, and a record too old or broken is removed when
- * read. Every place, kept or read, goes through `nextPlace`: only a place in this app.
+ * The emailed link never carries it: the API alone says where an emailed link leads, so a stranger cannot make
+ * Builtiz email a link that ends on their own Allow request (apps/api/src/sign-in/sign-up-by-link.ts). That link
+ * opens in a new tab, so this browser keeps the place under one key for the email that asked for the link, for as
+ * long as the link works (1 day). It is read only on the screen the link opens (`/choose-password`), once the account
+ * of that email is signed in there; any other sign-in or a sign-out forgets it, used or not, and a record too old or
+ * broken is removed when read. Every place, kept or read, goes through `nextPlace`: only a place in this app.
  */
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -29,7 +29,7 @@ export function withNext(path: string, next: string | null | undefined): string 
   return `${path}${path.includes('?') ? '&' : '?'}next=${encodeURIComponent(place)}`;
 }
 
-/** Kept when an account is made and its email must be confirmed first: the email, and the place when there is one. */
+/** Kept when Create account sends its link: the email, and the place when there is one. */
 export function keepSignUpPlace(storage: Store | null, email: string, next: string | null | undefined, now: number, first = now): void {
   // Each keep replaces the record whole: a place is never carried over from an earlier one, which may have been left
   // on a shared browser by someone else.
@@ -42,7 +42,7 @@ export function keepSignUpPlace(storage: Store | null, email: string, next: stri
 }
 
 /**
- * The confirmation email was sent again: the record kept for that email gets a new day, as the new link has. Only a
+ * The link was sent again: the record kept for that email gets a new day, as the new link has. Only a
  * record this browser already holds for that email, with its own place: a resend never brings a place of its own.
  * The email stays in this browser at most 4 days in all: renewed for up to 3 days, each renewal good for 1.
  */
@@ -90,18 +90,18 @@ export function signUpPlaceFor(storage: Store | null, email: string, now: number
   return kept && sameEmail(kept.email, email) ? kept.next : null;
 }
 
-/** The email that made an account on this browser in the last day: the Sign in screen after the link starts with it. */
+/** The email that asked for a link on this browser in the last day. Reading it removes a record past its day. */
 export function signUpEmail(storage: Store | null, now: number): string | null {
   return read(storage, now)?.email ?? null;
 }
 
 /**
- * Where Sign in sends a person who just signed in with their password, and the record forgotten whoever it was. A place
- * in the address always wins. The kept place is used only on the screen the confirmation link opens (`confirmed`, with
- * no error), so a record left on a shared browser never redirects a Sign in typed afresh.
+ * Where a person goes once signed in, and the record forgotten whoever it was. A place in the address always wins. The
+ * kept place is used only on the screen the emailed link opens (`fromLink`), for the email signed in there, so a
+ * record left on a shared browser never redirects a Sign in typed afresh.
  */
-export function placeAfterSignIn(storage: Store | null, email: string, next: string, from: { confirmed: boolean }, now: number): string {
-  const kept = next === '/' && from.confirmed && email.trim() !== '' ? signUpPlaceFor(storage, email, now) : null;
+export function placeAfterSignIn(storage: Store | null, email: string, next: string, from: { fromLink: boolean }, now: number): string {
+  const kept = next === '/' && from.fromLink && email.trim() !== '' ? signUpPlaceFor(storage, email, now) : null;
   forgetSignUpPlace(storage);
   return kept ?? next;
 }
@@ -111,9 +111,12 @@ export function placeAfterSignIn(storage: Store | null, email: string, next: str
  * back to that screen: the network tells who signed in only then, and the screen uses the kept place only for that
  * email (`placeAfterSignIn`). Never the kept place itself, which would go out before anyone knows who signs in.
  */
-export function networkComeBack(next: string, confirmed: boolean): string {
-  return next === '/' && confirmed ? '/sign-in?confirmed=1' : next;
+export function networkComeBack(next: string, fromLink: boolean): string {
+  return next === '/' && fromLink ? CHOOSE_PASSWORD : next;
 }
+
+/** The screen the emailed link opens. */
+export const CHOOSE_PASSWORD = '/choose-password';
 
 export function forgetSignUpPlace(storage: Store | null): void {
   try {

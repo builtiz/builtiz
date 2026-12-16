@@ -118,6 +118,9 @@ const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads on
 const SIGN_IN_POSTS = new Set([
   'sign-in/email',
   'sign-up/email',
+  'sign-up/start',
+  'sign-up/peek',
+  'sign-up/finish',
   'sign-in/social',
   'sign-out',
   'request-password-reset',

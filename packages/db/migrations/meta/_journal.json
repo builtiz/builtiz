@@ -281,20 +281,6 @@
       "when": 1797406959551,
       "tag": "0039_media_small_key",
       "breakpoints": true
-    },
-    {
-      "idx": 40,
-      "version": "7",
-      "when": 1797441842875,
-      "tag": "0040_password_used_at",
-      "breakpoints": true
-    },
-    {
-      "idx": 41,
-      "version": "7",
-      "when": 1797448075339,
-      "tag": "0041_password_used_at_default",
-      "breakpoints": true
     }
   ]
 }

@@ -1,1 +1,0 @@
-ALTER TABLE "auth_sign_in_methods" ALTER COLUMN "password_used_at" SET DEFAULT now();

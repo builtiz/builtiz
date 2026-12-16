@@ -9,22 +9,23 @@ import { legalLinks, type LegalLinks } from '@/lib/legal-links';
 import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
-import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
+import { createAccount, enterSetupCode, finishSignUp, peekSignUp, requestReset, saveNewPassword, signIn, startSignUp } from '@/lib/sign-in-api';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
-import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
 const PASSWORD_MAX = 128;
 const TOO_SHORT = 'A password needs at least 10 characters.';
+const SETUP_CODE_GONE = 'The set-up code has run out or was already used. Enter the newest code from the log.';
 
 /**
  * Someone already signed in has no use for these screens: they go to where they were heading, and the place kept for a
  * sign-up is forgotten. Off while Sign in's own press is sending, which chooses the place itself (`placeAfterSignIn`).
- * On the screen the email link opens (`confirmed`), the place kept for the email now signed in is used, as after a
- * password: back from a network sign-in, or the link opened where its person is signed in already.
+ * On the screen the email link opens (`fromLink`), the place kept for the email now signed in is used: after the
+ * password is chosen, back from a network sign-in, or the link opened where its person is signed in already.
  */
-function useLeaveWhenSignedIn(to: string, active = true, confirmed = false): void {
+function useLeaveWhenSignedIn(to: string, active = true, fromLink = false): void {
   const router = useRouter();
   const { status, me } = useSession();
   const email = me?.user.email ?? null;
@@ -39,9 +40,9 @@ function useLeaveWhenSignedIn(to: string, active = true, confirmed = false): voi
   useEffect(() => {
     if (!active || status !== 'signed_in') return;
     // With no email (a network that gave none), no kept place can be this person's: the address's place, record forgotten.
-    chosen.current ??= placeAfterSignIn(browserStorage(), email ?? '', to, { confirmed: confirmed && Boolean(email) }, Date.now());
+    chosen.current ??= placeAfterSignIn(browserStorage(), email ?? '', to, { fromLink: fromLink && Boolean(email) }, Date.now());
     router.replace(chosen.current);
-  }, [status, email, router, to, active, confirmed]);
+  }, [status, email, router, to, active, fromLink]);
 }
 
 export function SignInScreen() {
@@ -49,26 +50,10 @@ export function SignInScreen() {
   const query = useSearchParams();
   const next = nextPlace(query.get('next'));
   const options = useSignInOptions();
-  // A confirmation link that ran out also comes back here, marked as confirmed and with a reason it was not.
+  // A confirmation link (a Microsoft sign-in's) that ran out also comes back here, marked as confirmed and with a reason it was not.
   const [problem, setProblem] = useState<string | null>(query.get('confirmed') && query.get('error') ? CONFIRM_LINK_DEAD : returnProblem(query.get('error')));
   const [waiting, setWaiting] = useState(false);
-  const form = useRef<HTMLFormElement>(null);
-  // Back from the confirmation link: the email that made an account on this browser is filled in, chosen, with the
-  // cursor in it. On a shared browser it may be someone else's: typing replaces it, and Tab goes on to the password,
-  // so nobody types a password against an email they did not see. Once the form shows, never over what was typed.
-  const [filledEmail, setFilledEmail] = useState<string | null>(null);
-  useEffect(() => {
-    if (!options || !query.get('confirmed') || query.get('error')) return;
-    const box = form.current?.elements.namedItem('email');
-    const email = signUpEmail(browserStorage(), Date.now());
-    if (!email || !(box instanceof HTMLInputElement) || box.value !== '') return;
-    box.value = email;
-    box.focus();
-    box.select();
-    setFilledEmail(email);
-  }, [options, query]);
-  const confirmed = Boolean(query.get('confirmed')) && !query.get('error');
-  useLeaveWhenSignedIn(next, !waiting, confirmed);
+  useLeaveWhenSignedIn(next, !waiting);
 
   useEffect(() => {
     if (options?.signUps === 'set_up') router.replace(withNext('/set-up', next));
@@ -78,9 +63,7 @@ export function SignInScreen() {
     problem || query.get('error')
       ? null
       : query.get('confirmed')
-        ? filledEmail
-          ? `Your email is confirmed. Sign in as ${filledEmail} to start, or type your own email.`
-          : 'Your email is confirmed. Sign in to start.'
+        ? 'Your email is confirmed. Sign in to start.'
         : query.get('reset')
           ? 'Your new password is saved. Sign in with it.'
           : null;
@@ -98,17 +81,21 @@ export function SignInScreen() {
     if (outcome.kind === 'ok') {
       const learned = await theSession().signedIn();
       if (learned === 'signed_in') {
-        // Back from the email's link in a new tab, the address has no place: the one kept for this email is used once.
-        return router.replace(placeAfterSignIn(browserStorage(), email, next, { confirmed }, Date.now()));
+        return router.replace(placeAfterSignIn(browserStorage(), email, next, { fromLink: false }, Date.now()));
       }
       // Going on would bounce back here with no word, so it is said here: no answer, or a sign-in not kept.
       setWaiting(false);
       return setProblem(learned === 'nobody' ? NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
+    // An account made before the email link and never finished: its email's owner chooses the password from a new link.
     if (outcome.kind === 'unconfirmed') {
-      keepSignUpPlace(browserStorage(), email, next, Date.now());
-      return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
+      const sent = await startSignUp(email);
+      if (sent.kind === 'ok') {
+        keepSignUpPlace(browserStorage(), email, next, Date.now());
+        return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
+      }
+      return setProblem(problemOf(sent, UNREACHABLE));
     }
     setProblem(signInProblem(outcome));
     // The email stays. The password is emptied and takes the cursor, ready for another try.
@@ -123,12 +110,12 @@ export function SignInScreen() {
     <SignInCard title="Sign in to Builtiz">
       {note ? <CardMessage tone="note">{note}</CardMessage> : null}
       {options === null ? <CardMessage tone="problem">{UNREACHABLE}</CardMessage> : null}
-      {options ? <NetworkButtons networks={options.networks} comeBackTo={networkComeBack(next, confirmed)} onProblem={setProblem} /> : null}
+      {options ? <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} /> : null}
       {/* A first sign-in with a network makes an account while sign-ups are open: the same line as Create account. */}
       {options?.signUps === 'open' && options.networks.length > 0 ? <LegalLine /> : null}
       {/* Until it is known what this copy offers, grey shapes stand where the form will be. */}
       {options === undefined ? <CardLoading /> : null}
-      <form ref={form} className={options === undefined ? 'hidden' : 'flex flex-col gap-3.5'} noValidate onSubmit={(event) => void submit(event)}>
+      <form className={options === undefined ? 'hidden' : 'flex flex-col gap-3.5'} noValidate onSubmit={(event) => void submit(event)}>
         <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
         <Field
           label="Password"
@@ -175,6 +162,20 @@ export function CreateAccountScreen() {
     const email = String(data.get('email') ?? '').trim();
     const password = String(data.get('password') ?? '');
     if (!/^\S+@\S+\.\S+$/.test(email)) return setProblem('Enter an email address, like name@company.com.');
+    // A copy that sends email asks only for the email here: the password is chosen from the emailed link, so only
+    // the email's owner ever sets one.
+    if (options?.email) {
+      setWaiting(true);
+      setProblem(null);
+      const sent = await startSignUp(email);
+      if (sent.kind !== 'ok') {
+        setWaiting(false);
+        if (sent.kind === 'refused' && options.signUps === 'set_up') return setProblem(SETUP_CODE_GONE);
+        return setProblem(problemOf(sent, 'Enter an email address, like name@company.com.'));
+      }
+      keepSignUpPlace(browserStorage(), email, next, Date.now());
+      return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
+    }
     if (password.length < PASSWORD_MIN) return setProblem(TOO_SHORT);
     if (password.length > PASSWORD_MAX) return setProblem('A password can have at most 128 characters.');
     setWaiting(true);
@@ -184,11 +185,7 @@ export function CreateAccountScreen() {
       setWaiting(false);
       return setProblem(problemOf(created, CANNOT_CREATE));
     }
-    // A copy that sends email asks for the email to be confirmed first. One that does not signs in straight away.
-    if (options?.email) {
-      keepSignUpPlace(browserStorage(), email, next, Date.now());
-      return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
-    }
+    // A copy with no email signs in straight away.
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
       const learned = await theSession().signedIn();
@@ -198,7 +195,7 @@ export function CreateAccountScreen() {
     }
     setWaiting(false);
     // The account was not made. On a new copy that means the set-up code ran out or was used.
-    if (options?.signUps === 'set_up') return setProblem('The set-up code has run out or was already used. Enter the newest code from the log.');
+    if (options?.signUps === 'set_up') return setProblem(SETUP_CODE_GONE);
     setProblem(signInProblem(outcome) ?? CANNOT_CREATE);
   };
 
@@ -228,13 +225,17 @@ export function CreateAccountScreen() {
       ) : null}
       <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} />
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
-        <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" placeholder="name@company.com" data-first-field required />}</Field>
-        <Field label="Password" hint="At least 10 characters.">
-          {(field) => <PasswordInput {...field} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} required />}
+        <Field label="Email" hint={options.email ? 'We email you a link to choose your password.' : undefined}>
+          {(field) => <Input {...field} name="email" type="email" autoComplete={options.email ? 'email' : 'username'} inputMode="email" placeholder="name@company.com" data-first-field required />}
         </Field>
+        {options.email ? null : (
+          <Field label="Password" hint="At least 10 characters.">
+            {(field) => <PasswordInput {...field} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} required />}
+          </Field>
+        )}
         {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
-        <MainButton waiting={waiting} waitingWords="Creating your account…">
-          Create account
+        <MainButton waiting={waiting} waitingWords={options.email ? 'Sending the link…' : 'Creating your account…'}>
+          {options.email ? 'Continue with email' : 'Create account'}
         </MainButton>
       </form>
       <LegalLine />
@@ -261,18 +262,18 @@ export function CheckEmailScreen() {
   const resend = async () => {
     setState('sending');
     setProblem(null);
-    const outcome = await sendConfirmation(email);
+    const outcome = await startSignUp(email);
     if (outcome.kind === 'ok') renewSignUpPlace(browserStorage(), email, Date.now());
     setState(outcome.kind === 'ok' ? 'sent' : 'idle');
     setProblem(problemOf(outcome, UNREACHABLE));
   };
 
   return (
-    <SignInCard title="Confirm your email">
+    <SignInCard title="Check your email">
       {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
       {state === 'sent' ? <CardMessage tone="note">We sent the email again.</CardMessage> : null}
       <p className="text-body text-ink-secondary">
-        We sent a link to <strong className="font-semibold break-all text-foreground">{email || 'your email'}</strong>. Open it to confirm your email, then sign in.
+        We sent a link to <strong className="font-semibold break-all text-foreground">{email || 'your email'}</strong>. Open it to choose your password and finish creating your account. It works for 24 hours.
       </p>
       <p className="text-body text-ink-secondary">The email can take about 1 minute. Look in your spam folder too.</p>
       {options?.email === false ? <CardMessage tone="problem">This copy of Builtiz sends no email, so no link is coming. Sign in with your password.</CardMessage> : null}
@@ -354,6 +355,109 @@ export function ForgotPasswordScreen() {
       <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
         Back to sign in
       </Link>
+    </SignInCard>
+  );
+}
+
+/**
+ * The screen Create account's emailed link opens: the inbox's owner chooses the password, typed once, and that makes
+ * the account and signs in. The email shown is the one the link was sent to, read from Builtiz, never from this
+ * browser. Opening the link changes nothing: only Create account here does.
+ */
+export function ChoosePasswordScreen() {
+  const router = useRouter();
+  const token = useSearchParams().get('token');
+  const options = useSignInOptions();
+  const { status } = useSession();
+  const [link, setLink] = useState<{ kind: 'reading' } | { kind: 'ok'; email: string } | { kind: 'dead' } | { kind: 'unreachable' }>(token ? { kind: 'reading' } : { kind: 'dead' });
+  const [problem, setProblem] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [made, setMade] = useState(false);
+  // Signed in here (the password just chosen, back from a network, or the link opened where its person is signed in
+  // already): on to where they were going, kept on this browser for that email.
+  useLeaveWhenSignedIn('/', !waiting, true);
+
+  useEffect(() => {
+    if (!token) return;
+    let gone = false;
+    void peekSignUp(token).then((read) => {
+      if (!gone) setLink(read);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [token]);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (link.kind !== 'ok' || !token) return;
+    const password = String(new FormData(event.currentTarget).get('password') ?? '');
+    if (password.length < PASSWORD_MIN) return setProblem(TOO_SHORT);
+    if (password.length > PASSWORD_MAX) return setProblem('A password can have at most 128 characters.');
+    setWaiting(true);
+    setProblem(null);
+    const outcome = await finishSignUp(token, password);
+    if (outcome.kind === 'ok') {
+      setMade(true);
+      const learned = await theSession().signedIn();
+      if (learned === 'signed_in') return router.replace(placeAfterSignIn(browserStorage(), link.email, '/', { fromLink: true }, Date.now()));
+      setWaiting(false);
+      return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
+    }
+    setWaiting(false);
+    if (outcome.kind === 'dead') return setLink({ kind: 'dead' });
+    if (outcome.kind === 'taken') return setProblem('You already have an account with this email. Sign in, or choose "Forgot password?" there.');
+    if (outcome.kind === 'closed') return setProblem('This copy of Builtiz is not taking new accounts. Nothing was created.');
+    if (outcome.kind === 'needs_code') return setProblem(SETUP_CODE_GONE);
+    setProblem(problemOf(outcome, TOO_SHORT));
+  };
+
+  // A person signed in already is on their way out (above): no link to read or dead link to show them.
+  if (status === 'signed_in' || link.kind === 'reading' || options === undefined) {
+    return (
+      <SignInCard title="Choose your password">
+        <CardLoading />
+      </SignInCard>
+    );
+  }
+  if (link.kind === 'dead') {
+    return (
+      <SignInCard title="This link no longer works">
+        <p className="text-body text-ink-secondary">{SIGN_UP_LINK_DEAD}</p>
+        <Button asChild size="lg" className="h-10 w-full font-semibold">
+          <Link href="/create-account">Create account</Link>
+        </Button>
+        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+          Back to sign in
+        </Link>
+      </SignInCard>
+    );
+  }
+  if (link.kind === 'unreachable') {
+    return (
+      <SignInCard title="Choose your password">
+        <CardMessage tone="problem">{UNREACHABLE}</CardMessage>
+      </SignInCard>
+    );
+  }
+  return (
+    <SignInCard title="Choose your password">
+      <p className="text-body text-ink-secondary">
+        For <strong className="font-semibold break-all text-foreground">{link.email}</strong>. This finishes creating your account and signs you in.
+      </p>
+      {options ? <NetworkButtons networks={options.networks} comeBackTo={networkComeBack('/', true)} onProblem={setProblem} /> : null}
+      <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
+        {/* For password managers: the account this password is saved under. */}
+        <input type="email" name="email" autoComplete="username" value={link.email} readOnly hidden />
+        <Field label="Password" hint="At least 10 characters.">
+          {(field) => <PasswordInput {...field} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} data-first-field required />}
+        </Field>
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
+        <MainButton waiting={waiting || made} waitingWords="Creating your account…">
+          Create account
+        </MainButton>
+      </form>
+      <LegalLine />
     </SignInCard>
   );
 }
