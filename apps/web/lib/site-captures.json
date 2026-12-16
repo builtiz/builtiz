@@ -37,7 +37,11 @@
     "packages/connectors/src/x/count.ts",
     "packages/connectors/src/x/endings.ts",
     "packages/connectors/src/youtube/details.ts",
-    "packages/connectors/src/youtube/rules.ts"
+    "packages/connectors/src/youtube/rules.ts",
+    "apps/web/components/out-link.tsx",
+    "apps/web/lib/details-fields.ts",
+    "apps/web/lib/image-uploads.ts",
+    "apps/web/lib/upload-keeper.ts"
   ],
   "captures": [
     {

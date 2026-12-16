@@ -28,6 +28,7 @@ function build(): Session {
         }
       : null,
     forgetDrafts: () => forgetDrafts(),
+    uploading: () => countUploads(),
   });
   // Another tab signing in or out changes what the browser remembers. This tab asks again, even if the message
   // between tabs did not arrive.
@@ -47,6 +48,12 @@ let session: Session | undefined;
 let forgetDrafts: () => void = () => undefined;
 export function whenForgettingDrafts(run: () => void): void {
   forgetDrafts = run;
+}
+
+/** How many files are still uploading. Set by the app's own screens, so the sign-in screens load no upload code. */
+let countUploads: () => number = () => 0;
+export function whenCountingUploads(count: () => number): void {
+  countUploads = count;
 }
 
 /** The one session of this tab. Made on first use, in the browser only. */

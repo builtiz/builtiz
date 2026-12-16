@@ -186,7 +186,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                 </Button>
               </div>
             </div>
-            <TabsContent value="drafts" aria-busy={status === 'loading'} className="flex min-h-0 flex-col text-body">
+            <TabsContent value="drafts" tabIndex={-1} aria-busy={status === 'loading'} className="flex min-h-0 flex-col text-body">
               {status === 'loading' ? (
                 // The same shape as the rows, so nothing jumps when they arrive.
                 <div className="flex flex-col gap-4 p-4">
@@ -303,7 +303,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
               ) : null}
             </TabsContent>
             {lists.slice(1).map((name) => (
-              <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
+              <TabsContent key={name} value={name} tabIndex={-1} className="flex min-h-0 flex-col text-body">
                 <PostList view={name as Exclude<WriteList, 'drafts'>} openDraftId={openId} />
               </TabsContent>
             ))}

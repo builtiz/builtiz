@@ -12,7 +12,7 @@ function NativeSelect({ className, children, ...props }: React.ComponentProps<'s
     <span className={cn('relative block w-full', className)}>
       <select
         data-slot="native-select"
-        className="h-10 w-full appearance-none rounded-lg border border-input-edge bg-card pr-9 pl-3 text-base outline-none transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 md:text-sm pointer-coarse:h-11"
+        className="h-10 w-full appearance-none rounded-lg border border-input-edge bg-card pr-9 pl-3 text-base transition-colors disabled:opacity-50 md:text-sm pointer-coarse:h-11"
         {...props}
       >
         {children}

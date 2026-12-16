@@ -115,7 +115,7 @@ export function PostPreviews({
           type="button"
           aria-pressed={frame === value}
           onClick={() => setFrame(value)}
-          className="h-full rounded-md px-2.5 text-xs font-semibold text-ink-secondary outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-card pointer-coarse:min-h-11"
+          className="h-full rounded-md px-2.5 text-xs font-semibold text-ink-secondary hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-card pointer-coarse:min-h-11"
         >
           {value === 'phone' ? 'Phone' : 'Computer'}
         </button>
@@ -149,7 +149,7 @@ export function PostPreviews({
                   onPointerLeave={() => setHovered(null)}
                   onFocus={() => setFocused(one.network)}
                   onBlur={() => setFocused(null)}
-                  className={`relative flex size-9 items-center justify-center rounded-[10px] outline-none hover:bg-card hover:ring-1 hover:ring-input-edge focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11 ${on ? 'bg-card ring-[1.5px] ring-foreground' : ''}`}
+                  className={`relative flex size-9 items-center justify-center rounded-[10px] hover:bg-card hover:ring-1 hover:ring-input-edge pointer-coarse:size-11 ${on ? 'bg-card ring-[1.5px] ring-foreground' : ''}`}
                 >
                   <NetworkIcon network={one.network} className="size-6" />
                   {red ? (
@@ -175,7 +175,7 @@ export function PostPreviews({
           <div className="flex flex-col gap-3 px-4 pt-3 pb-6">
             {nets.map((one) => (
               <section key={one.network} aria-label={RULES[one.network].name} className="flex flex-col gap-1">
-                <button type="button" onClick={() => onShow(one.network)} className="flex h-7 w-full items-center gap-2 rounded-lg px-1 text-left text-xs outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11" aria-label={`${RULES[one.network].name}: show it larger`}>
+                <button type="button" onClick={() => onShow(one.network)} className="flex h-7 w-full items-center gap-2 rounded-lg px-1 text-left text-xs hover:bg-card pointer-coarse:h-11" aria-label={`${RULES[one.network].name}: show it larger`}>
                   <NetworkIcon network={one.network} className="size-4" />
                   <span className="font-semibold text-ink-secondary">{RULES[one.network].name}</span>
                   <State one={one} />

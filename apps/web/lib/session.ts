@@ -37,7 +37,7 @@ export interface SessionState {
   me: Me | null;
 }
 
-export type SignOutResult = 'signed_out' | 'unsaved' | 'failed';
+export type SignOutResult = 'signed_out' | 'unsaved' | 'uploading' | 'failed';
 
 /**
  * What one check learned. A screen that was already "signed out" cannot tell "nobody" from "no answer" by the
@@ -55,6 +55,8 @@ export interface SessionDeps {
   channel: { post(message: SessionMessage): void; listen(hear: (message: SessionMessage) => void): void } | null;
   /** Empties the list of drafts and the drafts opened before. */
   forgetDrafts(): void;
+  /** How many files, on any draft, are still on their way to it. Signing out stops them. */
+  uploading?(): number;
 }
 
 export type SessionMessage = { kind: 'signed_out' } | { kind: 'signed_in'; accountId: string };
@@ -82,9 +84,12 @@ export interface Session {
   signedIn(): Promise<CheckResult>;
   /**
    * Signs out. Saves first; if text is still not saved it answers `unsaved`
-   * and changes nothing, unless `deleteUnsaved` says to go on.
+   * and changes nothing, unless `deleteUnsaved` says to go on. Then, while a file is still uploading, it answers
+   * `uploading` and changes nothing, unless `stopUploads` (or `deleteUnsaved`, whose question names them too) says to go on.
    */
-  signOut(options?: { deleteUnsaved?: boolean }): Promise<SignOutResult>;
+  signOut(options?: { deleteUnsaved?: boolean; stopUploads?: boolean }): Promise<SignOutResult>;
+  /** How many files are still uploading: signing out stops them. */
+  uploading(): number;
   /** The open draft's saver says how to save now, and whether text is still unsaved. */
   watchUnsaved(work: UnsavedWork | null): void;
   /** Runs when a person signs in again after their sign-in ended, so a held save can be sent. */
@@ -256,13 +261,15 @@ export function createSession(deps: SessionDeps): Session {
 
     signedIn: () => session.check(),
 
-    async signOut({ deleteUnsaved = false } = {}) {
+    async signOut({ deleteUnsaved = false, stopUploads = false } = {}) {
       if (!deleteUnsaved) {
         // The save gets a few seconds. A save that hangs must not make Sign out do nothing.
         await Promise.race([work?.flush().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, FLUSH_WITHIN_MS))]);
         // Unsaved text is not only what is on this screen: a draft left "not saved", or open in another tab, has
         // its text kept in the browser. Signing out would delete it, so it stops and asks, whichever draft it is.
         if (session.hasUnsaved()) return 'unsaved';
+        // A file still on its way is lost too: closing the tab asks first, so signing out does as well.
+        if (!stopUploads && session.uploading() > 0) return 'uploading';
       }
       signOuts += 1;
       try {
@@ -279,6 +286,8 @@ export function createSession(deps: SessionDeps): Session {
       deps.channel?.post({ kind: 'signed_out' });
       return 'signed_out';
     },
+
+    uploading: () => deps.uploading?.() ?? 0,
 
     watchUnsaved(next) {
       work = next;

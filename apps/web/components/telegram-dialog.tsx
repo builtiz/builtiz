@@ -272,7 +272,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                     target="_blank"
                     rel="noopener noreferrer"
                     data-slot="quiet-link"
-                    className="rounded-sm text-link underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-3.5"
+                    className="rounded-sm text-link underline underline-offset-2 pointer-coarse:py-3.5"
                   >
                     @BotFather
                     <span className="sr-only"> (opens in a new tab)</span>
@@ -351,12 +351,12 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                   {chats.map((chat) => (
                     <label
                       key={chat.id}
-                      className="flex min-w-0 cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-foreground has-[:checked]:bg-secondary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
+                      className="flex min-w-0 cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-foreground has-[:checked]:bg-secondary"
                     >
                       <input
                         type="radio"
                         name="telegram-chat"
-                        className="mt-0.5 size-4 shrink-0 accent-foreground outline-none"
+                        className="mt-0.5 size-4 shrink-0 accent-foreground"
                         checked={chosenId === chat.id}
                         disabled={busy}
                         onChange={() => {

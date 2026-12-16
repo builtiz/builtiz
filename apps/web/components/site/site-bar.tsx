@@ -49,7 +49,7 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
       {places.length > 0 ? (
         // Under the bar, not in it, so it scrolls away while the bar stays. The links never wrap or shrink: when they
         // do not fit, the row scrolls sideways, with no scroll bar, opening on the place the visitor is in. Its padding
-        // keeps the focus ring inside the row, which clips what overflows it.
+        // keeps the focus outline inside the row, which clips what overflows it.
         <nav aria-label="Pages" className="md:hidden">
           <ul className="mx-auto flex w-full max-w-site gap-1 overflow-x-auto p-1 text-lead [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden">
             {places.map((place) => (

@@ -19,7 +19,7 @@ export function BarLink({ href, label, className, reveal = false }: { href: stri
   useEffect(() => {
     const row = link.current?.closest('ul');
     if (!reveal || !current || !link.current || !row) return;
-    // 4 px: the row's padding, which holds the focus ring.
+    // 4 px: the row's padding, which holds the focus outline.
     row.scrollLeft += revealBy(link.current.getBoundingClientRect(), row.getBoundingClientRect(), 4);
   }, [reveal, current]);
 

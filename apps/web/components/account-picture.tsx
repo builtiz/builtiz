@@ -40,7 +40,8 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
     if (!img || !img.complete) return;
     if (img.naturalWidth === 0 && img.naturalHeight === 0) onError();
     else if (shown && loaded !== shown) setLoaded(shown);
-  });
+    // Once per picture shown, not after every draw of the screen around it.
+  }, [shown, loaded]);
 
   if (size === 'chip') {
     return (
