@@ -97,7 +97,7 @@ jobs:
     services:
       postgres:
         # Docker's official image from AWS's public mirror of it (same digest, same bytes): Docker Hub refused GitHub's
-        # runners on 16 Dec, and this registry asks no sign-in and sets no pull limit for them.
+        # runners on 16 Dec, and this registry asks no sign-in.
         image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -225,7 +225,7 @@ jobs:
     services:
       postgres:
         # Docker's official image from AWS's public mirror of it (same digest, same bytes): Docker Hub refused GitHub's
-        # runners on 16 Dec, and this registry asks no sign-in and sets no pull limit for them.
+        # runners on 16 Dec, and this registry asks no sign-in.
         image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_HOST_AUTH_METHOD: trust

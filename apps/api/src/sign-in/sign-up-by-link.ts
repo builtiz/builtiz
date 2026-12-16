@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { authOneTimeCodes, authSessions, authSignInMethods, authUsers, inTransaction, type Database } from '@builtiz/db';
+import { authOneTimeCodes, authSessions, authSignInMethods, authUsers, inTransaction, memberships, posts, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
 import type { BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
-import { and, eq, gt, like, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, like, lt, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { endEveryAssistantIn, reportEnded } from '../assistants.js';
 
@@ -24,6 +24,7 @@ const LINK_LIVES_MS = 24 * 60 * 60 * 1000;
 export const SIGN_UP_WORDS = {
   dead: 'This link no longer works. Create your account again to get a new one.',
   email: 'Enter an email address, like name@company.com.',
+  emailLetters: 'Builtiz takes an email address made of the letters a to z, digits, dots, hyphens, underscores and plus signs. Nothing was created.',
   tooShort: 'Choose a password of at least 10 characters. Nothing was created.',
   tooLong: 'A password can have at most 128 characters. Nothing was created.',
   taken: 'You already have an account with this email. Sign in, or choose "Forgot password?" there.',
@@ -42,6 +43,8 @@ export interface SignUpByLinkDeps {
   mayStart: (headers: Headers | undefined) => Promise<'send' | 'closed' | 'needs_code'>;
   sendLink: (email: string, link: string) => void;
   sendAlreadyHave: (email: string) => void;
+  /** An account taken over by its link: its owner is told what it already held. */
+  sendTakenOver: (email: string, takenOver: TakenOver) => void;
   report: (error: unknown, route: string) => void;
 }
 
@@ -79,7 +82,15 @@ const EMAIL = /^[a-z0-9._+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-
  * (a hash), that becomes its only password; without, its password is the one a reset just set, and is kept.
  * Answers whether it was taken over: false when it was confirmed already.
  */
-export async function takeOver(db: Database, userId: string, password?: string): Promise<{ tookOver: boolean; assistants: number }> {
+/** What a takeover ended, and what it left for the owner to look at: social accounts and scheduled posts stay. */
+export interface TakenOver {
+  tookOver: boolean;
+  assistants: number;
+  socialAccounts: Array<{ network: SocialNetwork; handle: string }>;
+  scheduled: number;
+}
+
+export async function takeOver(db: Database, userId: string, password?: string): Promise<TakenOver> {
   const done = await inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.id, userId)).for('update');
     if (!row || row.confirmed) return undefined;
@@ -90,13 +101,17 @@ export async function takeOver(db: Database, userId: string, password?: string):
     await tx.delete(authSessions).where(eq(authSessions.userId, userId));
     if (kept?.hash) await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password: kept.hash });
     await tx.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, userId));
-    return { ended: await endEveryAssistantIn(tx as unknown as Database, userId) };
+    // What stays (docs/security.md says why), read in the same transaction, so the owner's email names it.
+    const theirs = tx.select({ id: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
+    const social = await tx.select({ network: socialAccounts.network, handle: socialAccounts.handle }).from(socialAccounts).where(and(inArray(socialAccounts.accountId, theirs), ne(socialAccounts.status, 'disconnected')));
+    const [scheduled] = await tx.select({ count: sql<number>`count(*)::int` }).from(posts).where(and(inArray(posts.accountId, theirs), eq(posts.status, 'scheduled')));
+    return { ended: await endEveryAssistantIn(tx as unknown as Database, userId), social, scheduled: scheduled?.count ?? 0 };
   });
-  if (!done) return { tookOver: false, assistants: 0 };
-  return { tookOver: true, assistants: reportEnded(db, done.ended) };
+  if (!done) return { tookOver: false, assistants: 0, socialAccounts: [], scheduled: 0 };
+  return { tookOver: true, assistants: reportEnded(db, done.ended), socialAccounts: done.social, scheduled: done.scheduled };
 }
 
-export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, report }: SignUpByLinkDeps): BetterAuthPlugin {
+export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, sendTakenOver, report }: SignUpByLinkDeps): BetterAuthPlugin {
   /** The waiting sign-up a token names, while its link lasts. */
   const waitingFor = async (token: string): Promise<Waiting | undefined> => {
     const [row] = await db
@@ -117,7 +132,12 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
        */
       signUpStart: createAuthEndpoint('/sign-up/start', { method: 'POST', body: z.object({ email: z.string() }) }, async (ctx) => {
         const email = ctx.body.email.trim().toLowerCase();
-        if (!EMAIL.test(email) || email.length > 254) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.email });
+        if (!EMAIL.test(email) || email.length > 254) {
+          // Shaped like an address, with a character outside the ones taken (an apostrophe, an &, an accented letter):
+          // said, so the person knows to use another address rather than retype this one.
+          const addressLike = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.length <= 254;
+          throw new APIError('BAD_REQUEST', { message: addressLike ? SIGN_UP_WORDS.emailLetters : SIGN_UP_WORDS.email });
+        }
         // The same reads on every path, so the time taken says little about whether the email has an account.
         const may = await mayStart(ctx.headers);
         const [existing] = await db.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.email, email));
@@ -177,7 +197,9 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
             if (may === 'closed') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.closed, code: 'sign_ups_closed' });
             throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
           }
-          if (!(await takeOver(db, user.id, hash)).tookOver) throw taken();
+          const takenOver = await takeOver(db, user.id, hash);
+          if (!takenOver.tookOver) throw taken();
+          sendTakenOver(email, takenOver);
           user = { ...user, emailVerified: true };
         } else {
           try {

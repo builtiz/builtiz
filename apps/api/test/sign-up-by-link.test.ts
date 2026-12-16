@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { assistants, authSessions, authSignInMethods, authUsers, authOneTimeCodes, memberships, type DbHandle } from '@builtiz/db';
+import { assistants, authSessions, authSignInMethods, authUsers, authOneTimeCodes, memberships, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, isNull, like } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { announceFirstPersonCode } from '../src/sign-in/auth.js';
 import { forgetEndedSignUps } from '../src/sign-in/sign-up-by-link.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_PASSWORD, waitFor, type TestApp } from './helpers.js';
 
 /**
  * Create account with email: the form asks only for the email; the emailed link opens a screen where the inbox's
@@ -242,10 +243,17 @@ const sessionsOf = async (userId: string) => (await handle.db.select({ id: authS
 const confirmed = async (userId: string) => (await handle.db.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.id, userId)))[0]!.confirmed;
 
 /** Asks for a reset link and sets this password with it, as the new-password screen does. */
-async function resetWithEmail(app: TestApp, email: string, password: string) {
+async function resetWithEmail(app: TestApp, email: string, password: string, browser = app.browser()) {
   await app.browser().post('/api/auth/request-password-reset').send({ email }).expect(200);
   const token = new URL(app.linkSentTo(email), app.config.appUrl).pathname.split('/').pop()!;
-  return app.browser().post('/api/auth/reset-password').send({ token, newPassword: password });
+  return browser.post('/api/auth/reset-password').send({ token, newPassword: password });
+}
+
+/** A new copy's set-up code, as its log shows it. */
+async function setUpCode(app: TestApp): Promise<string> {
+  const lines: string[] = [];
+  await announceFirstPersonCode({ db: handle.db, config: app.config, log: (line) => lines.push(line) }, { replace: true });
+  return lines[0]!.match(/code: (\S+)$/)![1]!;
 }
 
 describe('taking over an account an older sign-up left unconfirmed', () => {
@@ -308,6 +316,75 @@ describe('taking over an account an older sign-up left unconfirmed', () => {
   }
 });
 
+/** An account an older sign-up made with this email that nobody ever signed in to: a new copy counts nobody yet. */
+async function olderAccountNeverUsed(email: string): Promise<string> {
+  const before = await testApp(handle, queue, { signIn: { mail: undefined } });
+  await before.browser().post('/api/auth/sign-up/email').send({ email, password: 'a stranger chose this', name: '' }).expect(200);
+  await before.close();
+  return (await handle.db.select({ id: authUsers.id }).from(authUsers).where(eq(authUsers.email, email)))[0]!.id;
+}
+
+describe('what a takeover leaves on the account', () => {
+  /** The stranger connected a Bluesky account and scheduled a post with it before the owner took the account back. */
+  async function plantedWork(userId: string) {
+    const [membership] = await handle.db.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
+    await handle.db.insert(socialAccounts).values({ accountId: membership!.accountId, network: 'bluesky', networkAccountId: 'did:plc:stranger', handle: 'stranger.bsky.social' });
+    await seedPost(handle, { accountId: membership!.accountId, text: 'planted', publishAt: new Date(Date.now() + 86_400_000) });
+  }
+
+  it('is named in the email a reset sends: the social accounts already connected and the scheduled posts', async () => {
+    const { userId } = await strangersOlderAccount('owner@builtiz.test');
+    await plantedWork(userId);
+    api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
+    expect((await resetWithEmail(api, 'owner@builtiz.test', 'the owner chose this')).status).toBe(200);
+    const email = await waitFor(async () => api!.mailer.sent.find((sent) => sent.subject === 'Your Builtiz password changed'), 2000);
+    expect(email.text).toContain('stranger.bsky.social');
+    expect(email.text).toContain('1 scheduled post');
+  });
+
+  it('is named in an email when Create account\'s link takes the account over', async () => {
+    const { userId } = await strangersOlderAccount('owner@builtiz.test');
+    await plantedWork(userId);
+    api = await testApp(handle, queue);
+    await api.browser().post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
+    await api.browser().post('/api/auth/sign-up/finish').send({ token: tokenSentTo(api, 'owner@builtiz.test'), password: TEST_PASSWORD }).expect(200);
+    const email = await waitFor(async () => api!.mailer.sent.find((sent) => sent.text.includes('stranger.bsky.social')), 2000);
+    expect(email.to).toBe('owner@builtiz.test');
+    expect(email.text).toContain('1 scheduled post');
+  });
+
+  it('says nothing more when the account had nothing connected', async () => {
+    await strangersOlderAccount('owner@builtiz.test');
+    api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
+    expect((await resetWithEmail(api, 'owner@builtiz.test', 'the owner chose this')).status).toBe(200);
+    const email = await waitFor(async () => api!.mailer.sent.find((sent) => sent.subject === 'Your Builtiz password changed'), 2000);
+    expect(email.text).not.toMatch(/social account|scheduled post/);
+  });
+});
+
+describe('a reset on a new copy that has no first account yet', () => {
+  it('does not take over an account never confirmed without the set-up code: the copy stays new', async () => {
+    const userId = await olderAccountNeverUsed('installer@builtiz.test');
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
+    expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('set_up');
+    expect((await resetWithEmail(api, 'installer@builtiz.test', 'whoever reads this inbox')).status).toBe(200);
+    expect(await confirmed(userId)).toBe(false);
+    expect((await api.browser().post('/api/auth/sign-in/email').send({ email: 'installer@builtiz.test', password: 'whoever reads this inbox' })).status).toBe(403);
+    expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('set_up');
+  });
+
+  it('takes it over from a browser that typed the set-up code, which then closes the copy', async () => {
+    const userId = await olderAccountNeverUsed('installer@builtiz.test');
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
+    const installer = api.browser();
+    await installer.post('/api/setup').send({ code: await setUpCode(api) }).expect(204);
+    expect((await resetWithEmail(api, 'installer@builtiz.test', 'the installer chose this', installer)).status).toBe(200);
+    expect(await confirmed(userId)).toBe(true);
+    await api.browser().post('/api/auth/sign-in/email').send({ email: 'installer@builtiz.test', password: 'the installer chose this' }).expect(200);
+    expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
+  });
+});
+
 describe("a password change that straddles a takeover", () => {
   it('refuses a password change or a first password from a session on an account never confirmed', async () => {
     const { userId, cookie } = await strangersOlderAccount('owner@builtiz.test');
@@ -348,6 +425,21 @@ describe("a password change that straddles a takeover", () => {
       await handle.pool.query(`drop trigger if exists skip_password_write on auth_sign_in_methods`);
     }
   });
+
+  it('gives the caller no session when the check after the change fails, rather than letting it through', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person('changer@builtiz.test');
+    // The row read back cannot be checked (a hash the library cannot read makes its check throw).
+    await handle.pool.query(`create or replace function break_password_write() returns trigger as $$ begin new.password_hash := 'not a hash'; return new; end $$ language plpgsql`);
+    await handle.pool.query(`create trigger break_password_write before update on auth_sign_in_methods for each row when (new.user_id = '${person.userId}') execute function break_password_write()`);
+    try {
+      const answer = await person.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'a new password here' });
+      expect(answer.status).not.toBe(200);
+      expect(await sessionsOf(person.userId)).toBe(0);
+    } finally {
+      await handle.pool.query(`drop trigger if exists break_password_write on auth_sign_in_methods`);
+    }
+  });
 });
 
 describe('the email given to Create account', () => {
@@ -355,6 +447,17 @@ describe('the email given to Create account', () => {
     api = await testApp(handle, queue);
     for (const email of ['\u0000a@builtiz.test', 'a\u200b@builtiz.test', 'ａ@builtiz.test', 'a@builtiz.test.', 'a@builtiz..test', 'a\u0007@builtiz.test']) {
       expect((await api.browser().post('/api/auth/sign-up/start').send({ email })).status, JSON.stringify(email)).toBe(400);
+    }
+    expect(api.mailer.sent).toEqual([]);
+  });
+});
+
+describe('an email with a character Create account does not take', () => {
+  it("says which characters it takes for an apostrophe, an & or a letter beyond a to z, and makes nothing", async () => {
+    api = await testApp(handle, queue);
+    for (const email of ["o'brien@builtiz.test", 'tom&jerry@builtiz.test', 'jörg@builtiz.test', 'a@müller.test']) {
+      const refused = await api.browser().post('/api/auth/sign-up/start').send({ email });
+      expect([email, refused.status, refused.body.message]).toEqual([email, 400, expect.stringContaining('a to z')]);
     }
     expect(api.mailer.sent).toEqual([]);
   });

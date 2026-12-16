@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NEVER_CONFIRMED, returnProblem } from './sign-in-words';
+import { EMAIL_LETTERS, emailRefused, NEVER_CONFIRMED, neverConfirmed, returnProblem } from './sign-in-words';
 
 describe('a network sign-in refused because the email has an account already', () => {
   it('offers the password and "Forgot password?", for an owner who never chose the password a stranger set', () => {
@@ -25,5 +25,31 @@ describe('a password sign-in to an account never confirmed, on a copy not taking
   it('sends the person to "Forgot password?", which confirms the email, and never says a link was sent', () => {
     expect(NEVER_CONFIRMED).toContain('"Forgot password?"');
     expect(NEVER_CONFIRMED).not.toMatch(/we sent/i);
+  });
+});
+
+describe('a password sign-in to an account whose email was never confirmed', () => {
+  it('asks an open copy for a new Create account link (no words), and points a closed one to the reset', () => {
+    expect(neverConfirmed('open')).toBeNull();
+    expect(neverConfirmed('closed')).toBe(NEVER_CONFIRMED);
+    expect(neverConfirmed(undefined)).toBe(NEVER_CONFIRMED);
+  });
+
+  it('sends a new copy to its set-up code, never to "Forgot password?", which confirms nobody there without it', () => {
+    const words = neverConfirmed('set_up');
+    expect(words).toContain('set-up code');
+    expect(words).not.toContain('Forgot password');
+    expect(words).not.toMatch(/we sent/i);
+  });
+});
+
+describe('an email Create account refused', () => {
+  it('says which characters it takes when the address has one it does not', () => {
+    for (const email of ["o'brien@company.com", 'tom&jerry@company.com', 'Jörg@company.com', 'a@müller.de']) expect(emailRefused(email)).toBe(EMAIL_LETTERS);
+    expect(EMAIL_LETTERS).toContain('a to z');
+  });
+
+  it('asks for an address otherwise', () => {
+    for (const email of ['name@company.com', 'Name.Last+x@company.co.uk', 'a@b']) expect(emailRefused(email)).toBe('Enter an email address, like name@company.com.');
   });
 });

@@ -1,5 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { createTransport } from 'nodemailer';
+import { RULES } from '@builtiz/connectors';
+import type { SocialNetwork } from '@builtiz/db';
 import type { CallLimits } from '../call-limit.js';
 
 /** One email, as plain text. Every word in it follows docs/ui-copy.md. */
@@ -249,6 +251,19 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
   }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`;
 }
 
+/**
+ * After a takeover (an account made before 16 Dec whose email was never confirmed, taken back by its email's owner):
+ * what the account already held, which may have been someone else's. Handles come from outside, one to a line.
+ */
+function keptLines(kept: { socialAccounts: Array<{ network: SocialNetwork; handle: string }>; scheduled: number } | undefined): string {
+  if (!kept || (kept.socialAccounts.length === 0 && kept.scheduled === 0)) return '';
+  const accounts = kept.socialAccounts.map((account) => `${RULES[account.network].name}: ${account.handle}`).join('\n');
+  const posts = kept.scheduled === 1 ? '1 scheduled post' : `${kept.scheduled} scheduled posts`;
+  return `\n\nThis account was made before its email was confirmed, so someone else may have set it up. ${
+    kept.socialAccounts.length > 0 ? `It already had these social accounts connected:\n\n${accounts}\n\n` : ''
+  }It has ${posts}. If any of this is not yours, disconnect it in Settings, under Social accounts, and check your posts in Calendar.`;
+}
+
 export const emails = {
   /** Create account's link (sign-up-by-link.ts): the account is made when the password is chosen there. */
   finishSignUp: (to: string, link: string): Email => ({
@@ -264,7 +279,7 @@ export const emails = {
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
-  passwordChanged: (to: string, assistants = 0): Email => ({
+  passwordChanged: (to: string, assistants = 0, kept?: { socialAccounts: Array<{ network: SocialNetwork; handle: string }>; scheduled: number }): Email => ({
     to,
     security: 'password',
     subject: 'Your Builtiz password changed',
@@ -274,7 +289,7 @@ export const emails = {
         : assistants > 1
           ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
           : ''
-    }\n\nIf you did not change it, reset your password now from the sign-in screen.`,
+    }${keptLines(kept)}\n\nIf you did not change it, reset your password now from the sign-in screen.`,
   }),
   /**
    * A security email, like "your password changed": an AI assistant was allowed on the account. The assistant's

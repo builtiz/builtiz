@@ -70,6 +70,15 @@ export interface SignInDeps {
 export function createSignIn({ db, config, mailer, log = console.log }: SignInDeps): SignIn {
   const { appUrl, networks } = config;
   const withMail = Boolean(config.mail);
+  // Who may make an account here: anyone (open), nobody (closed, or a new copy whose first person exists), or on a new
+  // copy only a browser that typed the set-up code. Create account's link and a reset that confirms an email both ask it.
+  const mayStart = async (headers: Headers | undefined): Promise<'send' | 'closed' | 'needs_code'> => {
+    if (config.signUps === 'open') return 'send';
+    if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return 'closed';
+    // A new copy: only a browser that typed the set-up code. The code is used when the account is made.
+    const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
+    return pass && (await isWaitingCodeHash(db, pass, { confirmedOnly: true })) ? 'send' : 'needs_code';
+  };
 
   /**
    * Emails are sent without making the caller wait. An answer that waited for the mail service would take longer
@@ -160,15 +169,10 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
             signUpByLink({
               db,
               appUrl,
-              mayStart: async (headers) => {
-                if (config.signUps === 'open') return 'send';
-                if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return 'closed';
-                // A new copy: only a browser that typed the set-up code. The code is used when the account is made.
-                const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
-                return pass && (await isWaitingCodeHash(db, pass, { confirmedOnly: true })) ? 'send' : 'needs_code';
-              },
+              mayStart,
               sendLink: (email, link) => send(emails.finishSignUp(email, link)),
               sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, `${appUrl}/sign-in`)),
+              sendTakenOver: (email, takenOver) => send(emails.passwordChanged(email, takenOver.assistants, takenOver)),
               report: (error, route) => reportError(error, { where: 'api', route }),
             }),
           ]
@@ -198,16 +202,20 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // without mail settings, so the answer never says whether the email already has an account.
       autoSignIn: false,
       resetPasswordTokenExpiresIn: 60 * 60,
-      revokeSessionsOnPasswordReset: true,
+      // A reset signs out every session, in onPasswordReset below: after the copy's rule is read, which counts a person
+      // who ever signed in by their sessions.
+      revokeSessionsOnPasswordReset: false,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
-      onPasswordReset: async ({ user }) => {
+      onPasswordReset: async ({ user }, request) => {
         // A reset from the emailed link proves the inbox. An account never confirmed (made before 16 Dec, maybe by a
-        // stranger with this email) is taken over as by Create account's link, on any sign-up setting: it is not a new
-        // account, and its owner has no other way back in where Create account sends nothing.
-        const takenOver = await takeOver(db, user.id);
+        // stranger with this email) is taken over as by Create account's link: it is not a new account, and its owner
+        // has no other way back in where Create account sends nothing. On a new copy with nobody yet it would be the
+        // first account, so the set-up code is needed here too; without it the account stays unconfirmed.
+        const takenOver = (await mayStart(request?.headers)) === 'needs_code' ? { tookOver: false, assistants: 0, socialAccounts: [], scheduled: 0 } : await takeOver(db, user.id);
+        await db.delete(authSessions).where(eq(authSessions.userId, user.id));
         // As the person's other devices are signed out, so are their AI assistants.
         const disconnected = takenOver.tookOver ? takenOver.assistants : await disconnectEveryAssistant(db, user.id);
-        if (withMail) send(emails.passwordChanged(user.email, disconnected));
+        if (withMail) send(emails.passwordChanged(user.email, disconnected, takenOver.tookOver ? takenOver : undefined));
       },
       onExistingUserSignUp: async ({ user }) => {
         if (withMail) send(emails.alreadyHaveAccount(user.email, `${appUrl}/sign-in`));
@@ -398,8 +406,12 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           // library just made for them ends, and nothing is said to have changed.
           const newPassword = (context.body as { newPassword?: unknown } | undefined)?.newPassword;
           if (user && typeof newPassword === 'string') {
-            const [method] = await db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, user.id), eq(authSignInMethods.providerId, 'credential')));
-            if (!method?.hash || !(await context.context.password.verify({ hash: method.hash, password: newPassword }))) {
+            // A check that cannot run counts as a failed one: the session ends either way.
+            const isTheirs = async () => {
+              const [method] = await db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, user.id), eq(authSignInMethods.providerId, 'credential')));
+              return Boolean(method?.hash) && (await context.context.password.verify({ hash: method!.hash!, password: newPassword }));
+            };
+            if (!(await isTheirs().catch(() => false))) {
               const token = (context.context.returned as { token?: unknown } | undefined)?.token;
               if (typeof token === 'string') await db.delete(authSessions).where(eq(authSessions.token, token));
               throw new APIError('UNAUTHORIZED', { message: 'Your password was not changed: this account changed while you were changing it. Sign in again.' });
