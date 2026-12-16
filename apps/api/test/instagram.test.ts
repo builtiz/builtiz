@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startInstagramStandIn, type InstagramStandIn } from '@builtiz/connectors/testing';
-import { accounts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, media, postMedia, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
@@ -17,6 +17,7 @@ import { createNetworks, readGate } from '../src/networks/networks.js';
 import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { refuseText } from '../src/posts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { sweep } from '../src/sweeper.js';
 import { describeConnector, type Harness } from './connector-suite.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
 
@@ -168,6 +169,8 @@ describe('Instagram, the whole send through the API', () => {
   beforeEach(async () => {
     await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${media} cascade`);
     stand.fetches.length = 0;
+    stand.secondPublish = 'refuse';
+    networks.base.now = () => new Date();
   });
   afterAll(async () => {
     await api.close();
@@ -345,6 +348,131 @@ describe('Instagram, the whole send through the API', () => {
     expect(await checkPost(deps, post.id)).toBe('posted');
     expect(stand.posts.filter((one) => one.caption === post.text)).toHaveLength(1);
     expect(await read(post.id)).toMatchObject({ status: 'posted', url: stand.posts.at(-1)!.permalink });
+  });
+
+  /** What a worker that stopped while a publish was on its way leaves: the post publishing, its try armed with no outcome, 11 minutes ago. */
+  async function asIfTheWorkerStopped(id: string) {
+    await handle.db.update(posts).set({ status: 'publishing', problem: null }).where(eq(posts.id, id));
+    await handle.db.update(publishAttempts).set({ phase: 'sending', outcome: null, finishedAt: null, error: null, armedAt: sql`now() - interval '11 minutes'` }).where(eq(publishAttempts.postId, id));
+  }
+  const onInstagram = (text: string) => stand.posts.filter((one) => one.caption === text);
+  /** The person presses Schedule again on a failed post: it is set aside, and a new one written in its place, due now. */
+  async function scheduledAgain(row: { id: string; accountId: string }, earlierId: string) {
+    const earlier = await read(earlierId);
+    await handle.db.update(posts).set({ status: 'canceled' }).where(eq(posts.id, earlierId));
+    const [again] = await handle.db.insert(posts).values({ accountId: row.accountId, draftId: earlier.draftId, socialAccountId: row.id, network: 'instagram', text: earlier.text, publishAt: new Date(Date.now() - 1_000) }).returning();
+    for (const one of await handle.db.select().from(postMedia).where(eq(postMedia.postId, earlierId))) await handle.db.insert(postMedia).values({ postId: again!.id, mediaId: one.mediaId, position: one.position, description: one.description });
+    return again!.id;
+  }
+
+  it('a worker stopped after the publish left: the sweep hands the post to the check, which reads the container and never publishes again', async () => {
+    const row = await connected();
+    // A second publish of one container would make a second post here (Meta does not say what it does).
+    stand.secondPublish = 'duplicate';
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    const publishes = stand.creates;
+    stand.next('lost_reply');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    await asIfTheWorkerStopped(post.id);
+    // The queue delivers the job again while the post is still marked as being sent: it finds nothing to claim.
+    expect(await publishPost(deps, post.id)).toBe('skipped');
+    const reads = stand.statusReads;
+    await sweep(deps);
+    expect(await read(post.id)).toMatchObject({ status: 'unconfirmed', problem: null });
+    expect(await checkPost(deps, post.id)).toBe('posted');
+    // The check read the container; it never called the publish.
+    expect(stand.statusReads).toBeGreaterThan(reads);
+    expect(await publishPost(deps, post.id)).toBe('skipped');
+    expect(stand.creates - publishes).toBe(1);
+    expect(onInstagram(post.text)).toHaveLength(1);
+    expect(await read(post.id)).toMatchObject({ status: 'posted', url: onInstagram(post.text)[0]!.permalink });
+  });
+
+  it('a worker stopped before the publish reached Instagram: the container reads as not published, the post is failed, and nothing is published', async () => {
+    const row = await connected();
+    stand.secondPublish = 'duplicate';
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    const publishes = stand.creates;
+    // The call never arrives: the worker stops between arming the try and sending it.
+    const connector = networks.connectors.instagram;
+    const publish = connector.publish.bind(connector);
+    connector.publish = () => new Promise(() => undefined);
+    try {
+      void publishPost(deps, post.id).catch(() => undefined);
+      await expect.poll(async () => (await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, post.id)))[0]?.armedAt ?? null, { timeout: 10_000 }).not.toBeNull();
+    } finally {
+      connector.publish = publish;
+    }
+    expect(await read(post.id)).toMatchObject({ status: 'publishing' });
+    await handle.db.update(publishAttempts).set({ armedAt: sql`now() - interval '11 minutes'` }).where(eq(publishAttempts.postId, post.id));
+    await sweep(deps);
+    expect((await read(post.id)).status).toBe('unconfirmed');
+    // Past the 2 minutes in which a publish could still be running at Meta (the next test is about them).
+    networks.base.now = () => new Date(Date.now() + 3 * 60_000);
+    expect(await checkPost(deps, post.id)).toBe('failed');
+    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    expect(await publishPost(deps, post.id)).toBe('skipped');
+    expect(stand.creates - publishes).toBe(0);
+    expect(onInstagram(post.text)).toHaveLength(0);
+  });
+
+  it('for 2 minutes after an unclear publish, a container not yet published is read again and never called absent; after them the post is failed', async () => {
+    const row = await connected();
+    stand.secondPublish = 'duplicate';
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    const publishes = stand.creates;
+    stand.next('error_unsent');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    const sentAt = Date.now();
+    // Just inside the 2 minutes: Meta may still be publishing it, so the check says to read again (the queue does),
+    // the post stays Checking and nothing is sent.
+    networks.base.now = () => new Date(sentAt + 2 * 60_000 - 5_000);
+    await expect(checkPost(deps, post.id)).rejects.toThrow('read again');
+    expect(await read(post.id)).toMatchObject({ status: 'unconfirmed', problem: null });
+    expect(await publishPost(deps, post.id)).toBe('skipped');
+    // Just past them, and still not published: it is not there.
+    networks.base.now = () => new Date(Date.now() + 2 * 60_000 + 5_000);
+    expect(await checkPost(deps, post.id)).toBe('failed');
+    expect(await read(post.id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    expect(stand.creates - publishes).toBe(1);
+    expect(onInstagram(post.text)).toHaveLength(0);
+  });
+
+  it('a publish that lands after the check called it absent is found by Schedule again, by its container, and never published twice', async () => {
+    const row = await connected();
+    stand.secondPublish = 'duplicate';
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    const publishes = stand.creates;
+    stand.next('error_unsent');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    networks.base.now = () => new Date(Date.now() + 3 * 60_000);
+    expect(await checkPost(deps, post.id)).toBe('failed');
+    const failed = await read(post.id);
+    // Meta finishes the publish it had answered with an error.
+    const late = stand.publishLate(failed.postKey!.split(':')[0]!);
+    const again = await scheduledAgain(row, post.id);
+    const containers = stand.containerCreates;
+    expect(await publishPost(deps, again)).toBe('posted');
+    // Nothing was made or published for the new post: it is the earlier one, found by its container.
+    expect([stand.creates - publishes, stand.containerCreates - containers]).toEqual([1, 0]);
+    expect(onInstagram(post.text)).toHaveLength(1);
+    expect(await read(again)).toMatchObject({ status: 'posted', externalId: late.id, url: late.permalink, postKey: failed.postKey });
+  });
+
+  it('Schedule again on a post Instagram still does not have publishes it once, in a container of its own', async () => {
+    const row = await connected();
+    stand.secondPublish = 'duplicate';
+    const post = await postWith(row, [await jpeg(500, 500)]);
+    const publishes = stand.creates;
+    stand.next('error_unsent');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    networks.base.now = () => new Date(Date.now() + 3 * 60_000);
+    expect(await checkPost(deps, post.id)).toBe('failed');
+    const again = await scheduledAgain(row, post.id);
+    expect(await publishPost(deps, again)).toBe('posted');
+    expect(stand.creates - publishes).toBe(2);
+    expect(onInstagram(post.text)).toHaveLength(1);
+    expect((await read(again)).postKey).not.toBe((await read(post.id)).postKey);
   });
 
   it('a sign-in the person removed in Meta Business puts the post on hold for a reconnect, and nothing is posted', async () => {

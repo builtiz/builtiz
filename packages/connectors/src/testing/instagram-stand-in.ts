@@ -117,6 +117,8 @@ export interface InstagramStandIn {
   postsOf(userId: string): number;
   /** A post on Instagram made outside Builtiz. */
   postedByHand(userId: string, mediaType: InstagramPost['mediaType'], images?: number, caption?: string): InstagramPost;
+  /** A publish Meta answered with an error, or never answered, goes through after all: the container's post appears now. */
+  publishLate(containerId: string): InstagramPost;
   close(): Promise<void>;
 }
 
@@ -185,7 +187,22 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
       stand.posts.push(post);
       return post;
     },
+    publishLate(containerId) {
+      const container = stand.containers.get(containerId);
+      if (!container) throw new Error(`no container ${containerId}`);
+      return publishContainer(container);
+    },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+
+  /** The container's post, as a publish makes it. */
+  const publishContainer = (container: InstagramContainer): InstagramPost => {
+    const images = container.children ? container.children.map((id) => stand.containers.get(id)!.altText ?? '') : container.mediaType === 'IMAGE' ? [container.altText ?? ''] : [];
+    const mediaType = container.mediaType === 'CAROUSEL' ? 'CAROUSEL_ALBUM' : container.mediaType === 'REELS' ? 'VIDEO' : 'IMAGE';
+    const post: InstagramPost = { id: nextId(), userId: container.userId, containerId: container.id, caption: container.caption, permalink: `https://www.instagram.com/${mediaType === 'VIDEO' ? 'reel' : 'p'}/${shortcode()}/`, at: Date.now(), mediaType, images };
+    stand.posts.push(post);
+    container.status = 'PUBLISHED';
+    return post;
   };
 
   const shortcode = () => randomBytes(8).toString('base64url').replace(/[-_]/g, 'x').slice(0, 11);
@@ -355,11 +372,7 @@ export async function startInstagramStandIn(options: { port?: number; appId?: st
         if (status === 'PUBLISHED' && stand.secondPublish === 'refuse') return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 2207008 });
         if (status === 'IN_PROGRESS') return graphError(res, 400, 9007, 'Media ID is not available', { error_subcode: 2207027 });
         if (status === 'ERROR' || status === 'EXPIRED') return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 2207020 });
-        const images = container.children ? container.children.map((id) => stand.containers.get(id)!.altText ?? '') : container.mediaType === 'IMAGE' ? [container.altText ?? ''] : [];
-        const mediaType = container.mediaType === 'CAROUSEL' ? 'CAROUSEL_ALBUM' : container.mediaType === 'REELS' ? 'VIDEO' : 'IMAGE';
-        const post: InstagramPost = { id: nextId(), userId: container.userId, containerId: container.id, caption: container.caption, permalink: `https://www.instagram.com/${mediaType === 'VIDEO' ? 'reel' : 'p'}/${shortcode()}/`, at: Date.now(), mediaType, images };
-        stand.posts.push(post);
-        container.status = 'PUBLISHED';
+        const post = publishContainer(container);
         if (step === 'lost_reply') return void req.socket.destroy();
         if (step === 'stored_limited') return graphError(res, 400, 4, 'Application request limit reached');
         return send(res, 200, { id: post.id });
