@@ -26,13 +26,6 @@ afterAll(async () => {
 });
 
 /** The emails of everyone who has an account. A refused sign-up is answered like a new one, so the tests look here. */
-/** An account Create account made before the email link (16 Dec): unconfirmed, with a password. */
-async function olderUnconfirmed(email: string) {
-  const before = await testApp(handle, queue, { signIn: { mail: undefined } });
-  await before.browser().post('/api/auth/sign-up/email').send({ email, password: TEST_PASSWORD, name: '' }).expect(200);
-  await before.close();
-}
-
 /** The token of the last Create account link emailed to this address. */
 const tokenSentTo = (email: string) => new URL(api!.linkSentTo(email), api!.config.appUrl).searchParams.get('token');
 
@@ -228,37 +221,6 @@ describe("the sign-in library's own routes", () => {
     await api.browser().get('/api/healthz').expect(200);
   });
 
-  it('send a confirmation link that returns to our own sign-in screen, and none at a password sign-in', async () => {
-    await olderUnconfirmed('unconfirmed@builtiz.test');
-    api = await testApp(handle, queue);
-    const browser = api.browser();
-    await browser.post('/api/auth/send-verification-email').send({ email: 'unconfirmed@builtiz.test', callbackURL: '/api/drafts' }).expect(200);
-    expect(decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'))).toContain(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`);
-    // A password sign-in to it sends nothing: the sign-in screen asks Create account for a link instead.
-    const sent = api.mailer.sent.length;
-    await browser.post('/api/auth/sign-in/email').send({ email: 'unconfirmed@builtiz.test', password: TEST_PASSWORD, callbackURL: '/api/auth/error?error=hello' }).expect(403);
-    expect(api.mailer.sent).toHaveLength(sent);
-  });
-
-  it("send a confirmation link that never carries a caller's place, so a stranger cannot email a person a link to their own Allow request", async () => {
-    await olderUnconfirmed('unconfirmed@builtiz.test');
-    api = await testApp(handle, queue);
-    const browser = api.browser();
-    const stranger = `${api.config.appUrl}/sign-in?confirmed=1&next=${encodeURIComponent('/assistants/allow?client_id=stranger')}`;
-    await browser.post('/api/auth/send-verification-email').send({ email: 'unconfirmed@builtiz.test', callbackURL: stranger }).expect(200);
-    const links = [decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'))];
-    // Asked again with each place: an address the library refuses sends nothing; any link that is sent ends on our own screen.
-    for (const callbackURL of [stranger, '/assistants/allow?client_id=stranger', '//evil.example/assistants/allow']) {
-      await browser.post('/api/auth/send-verification-email').send({ email: 'unconfirmed@builtiz.test', callbackURL });
-      links.push(decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test')));
-    }
-    for (const link of links) {
-      expect(link.endsWith(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`)).toBe(true);
-      expect(link).not.toContain('stranger');
-      expect(link).not.toContain('evil');
-    }
-  });
-
   it('send a reset link that opens our own new-password screen, whatever the caller asked for', async () => {
     api = await testApp(handle, queue);
     const person = await api.person('reset-target@builtiz.test');
@@ -290,9 +252,6 @@ describe('an answer that does not wait for the mail service', () => {
     const resetUnknown = await timed('/api/auth/request-password-reset', { email: 'nobody@builtiz.test', redirectTo: '/new-password' });
     // Had the answer waited for the mail service, the known email would take 400 ms longer than the unknown one.
     expect(resetKnown - resetUnknown).toBeLessThan(200);
-    const confirmKnown = await timed('/api/auth/send-verification-email', { email: person.email });
-    const confirmUnknown = await timed('/api/auth/send-verification-email', { email: 'nobody@builtiz.test' });
-    expect(confirmKnown - confirmUnknown).toBeLessThan(200);
     const signUpKnown = await timed('/api/auth/sign-up/start', { email: person.email });
     const signUpNew = await timed('/api/auth/sign-up/start', { email: 'brand-new@builtiz.test' });
     expect(Math.abs(signUpKnown - signUpNew)).toBeLessThan(200);
@@ -384,8 +343,14 @@ describe('who may create an account', () => {
     await owner.post('/api/setup').send({ code }).expect(204);
     await owner.post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
     expect(await people()).toEqual([]);
-    // The link may open in another browser (the phone that reads the email): the code travels with it.
+    // The link may open in another browser (the phone that reads the email). Whoever opens it there needs the code
+    // too, so a link sent to a mistyped address hands the copy to nobody; a refusal does not spend the link.
     const phone = api.browser();
+    const refused = await phone.post('/api/auth/sign-up/finish').send({ token: tokenSentTo('owner@builtiz.test'), password: TEST_PASSWORD });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe('needs_setup_code');
+    expect(await people()).toEqual([]);
+    await phone.post('/api/setup').send({ code }).expect(204);
     await phone.post('/api/auth/sign-up/finish').send({ token: tokenSentTo('owner@builtiz.test'), password: TEST_PASSWORD }).expect(200);
     await phone.get('/api/me').expect(200);
 

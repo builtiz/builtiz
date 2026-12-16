@@ -22,7 +22,6 @@ import {
 } from '@builtiz/db';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import { and, eq } from 'drizzle-orm';
 import { jwt } from 'better-auth/plugins';
 import { addressOf, allPlacesAllowed, disconnectEveryAssistant, ensureCommandLineClient, markConnected, samePlaceAsAllowed, hasLiveAssistant } from '../assistants.js';
 import { reportError } from '../error-reports.js';
@@ -45,11 +44,12 @@ export const CLIENT_ADDRESS_HEADER = 'x-builtiz-client-ip';
  */
 export const SIGN_UPS_CLOSED = 'sign_ups_closed';
 export const NEEDS_SETUP_CODE = 'needs_setup_code';
+export const NETWORK_EMAIL_UNCONFIRMED = 'network_email_unconfirmed';
 
 const DAY = 24 * 60 * 60;
 
 /** Better Auth's own addresses this copy never uses. Closed, so there is less to attack. */
-const UNUSED_PATHS = ['/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info', ...CLOSED_ASSISTANT_PATHS];
+const UNUSED_PATHS = ['/send-verification-email', '/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info', ...CLOSED_ASSISTANT_PATHS];
 
 export interface SignInDeps {
   db: Database;
@@ -152,20 +152,24 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // screens for it are closed (CLOSED_ASSISTANT_PATHS).
       oauthDeviceAuthorization({ verificationUri: `${appUrl}/assistants/code`, expiresIn: `${DEVICE_CODE_MINUTES}m`, interval: `${DEVICE_CODE_POLL_SECONDS}s` }),
       // With mail, Create account asks only for the email; the password is chosen from the emailed link (sign-up-by-link.ts).
-      signUpByLink({
-        db,
-        appUrl,
-        mayStart: async (headers) => {
-          if (config.signUps === 'open') return { kind: 'send' };
-          if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return { kind: 'closed' };
-          // A new copy: only the browser that typed the set-up code. The code is used when the account is made.
-          const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
-          return pass && (await isWaitingCodeHash(db, pass, { confirmedOnly: true })) ? { kind: 'send', setupPass: pass } : { kind: 'needs_code' };
-        },
-        sendLink: (email, link) => send(emails.finishSignUp(email, link)),
-        sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, `${appUrl}/sign-in`)),
-        report: (error, route) => reportError(error, { where: 'api', route }),
-      }),
+      ...(withMail
+        ? [
+            signUpByLink({
+              db,
+              appUrl,
+              mayStart: async (headers) => {
+                if (config.signUps === 'open') return 'send';
+                if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return 'closed';
+                // A new copy: only a browser that typed the set-up code. The code is used when the account is made.
+                const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
+                return pass && (await isWaitingCodeHash(db, pass, { confirmedOnly: true })) ? 'send' : 'needs_code';
+              },
+              sendLink: (email, link) => send(emails.finishSignUp(email, link)),
+              sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, `${appUrl}/sign-in`)),
+              report: (error, route) => reportError(error, { where: 'api', route }),
+            }),
+          ]
+        : []),
     ],
     advanced: {
       // The database makes every id, as it does for every other table.
@@ -203,8 +207,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       },
     },
     emailVerification: {
-      // Only Microsoft's sign-in uses these links now (below): email sign-ups confirm by choosing the password.
-      sendOnSignUp: withMail,
+      // None are sent: email sign-ups confirm by choosing the password from their link (sign-up-by-link.ts), and a
+      // network that does not confirm the email makes no account (`validateUserInfo`).
+      sendOnSignUp: false,
       // A password sign-in to an account never confirmed sends nothing: the screen asks Create account for a link.
       sendOnSignIn: false,
       // Opening a confirmation link confirms the email and nothing more. If it also signed in, a link sent by a
@@ -259,17 +264,18 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
        * for every network. Signing in, and adding a network to an account a
        * person already has, are never stopped here.
        */
-      validateUserInfo: async ({ source }, context) => {
+      validateUserInfo: async ({ user, source }, context) => {
         if (source.action !== 'create-user') return;
+        // A network that did not confirm the email makes no account: anyone can give a network someone else's address,
+        // and the account would be theirs before the owner ever saw it. Create account with the email instead.
+        if (source.method !== 'email-password' && !user.emailVerified) return { error: NETWORK_EMAIL_UNCONFIRMED };
         if (config.signUps === 'open') return;
         if (config.signUps === 'closed') return { error: SIGN_UPS_CLOSED };
         // On a copy that sends email, the copy closes once someone has confirmed their email. Until then the
         // code can be used again, so a first try with a mistyped email is not the end of the road.
         const confirmedOnly = withMail;
         if ((await countPeople(db, { confirmedOnly })) > 0) return { error: SIGN_UPS_CLOSED };
-        // The email link's sign-up carries the code from the browser that typed it (sign-up-by-link.ts); the rest read the cookie.
-        const carried = (source as { setupPass?: unknown }).setupPass;
-        const pass = typeof carried === 'string' ? carried : readPass(config.secret, cookieFrom(context.headers?.get('cookie'), PASS_COOKIE));
+        const pass = readPass(config.secret, cookieFrom(context.headers?.get('cookie'), PASS_COOKIE));
         if (!pass || !(await useFirstPersonCode(db, pass, { confirmedOnly }))) return { error: NEEDS_SETUP_CODE };
         // Whoever holds the code runs this copy. Any earlier try that was never confirmed is removed.
         await forgetUnconfirmedPeople(db);
@@ -340,17 +346,14 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         if (withMail && context.path === '/sign-up/email') {
           throw new APIError('BAD_REQUEST', { message: 'Create your account with your email. Builtiz sends a link to choose your password. Nothing was created.' });
         }
-        // A confirmation link from before the email-link sign-up confirms no account that has a password: whoever set
-        // it may not own the email. Create account sends a new link, and choosing the password there takes the account
-        // over. The token's email is read here only to refuse; the library checks the token itself.
-        if (context.path === '/verify-email' && (await hasUnprovedPassword(String((context.query as { token?: unknown } | undefined)?.token ?? '')))) {
-          throw context.redirect(`${appUrl}/create-account`);
-        }
+        // No confirmation link is sent any more (`sendOnSignUp`, and its route is closed). One sent before opens Create
+        // account, which sends a link that makes the account, or takes an older unconfirmed one over.
+        if (context.path === '/verify-email') throw context.redirect(`${appUrl}/create-account`);
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
         // real Builtiz email whose link opens anywhere they choose.
         if (context.path === '/request-password-reset') return { context: { body: { ...body, redirectTo: `${appUrl}/new-password` } } };
-        if (context.path === '/sign-up/email' || context.path === '/send-verification-email' || context.path === '/sign-in/email') {
-          return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in?confirmed=1` } } };
+        if (context.path === '/sign-up/email' || context.path === '/sign-in/email') {
+          return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in` } } };
         }
         return;
       }),
@@ -384,23 +387,6 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       }),
     },
   });
-  /** True when the confirmation token names an unconfirmed account that has a password (an older sign-up's). */
-  async function hasUnprovedPassword(token: string): Promise<boolean> {
-    let email: unknown;
-    try {
-      email = (JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { email?: unknown }).email;
-    } catch {
-      return false;
-    }
-    if (typeof email !== 'string') return false;
-    const rows = await db
-      .select({ id: authUsers.id })
-      .from(authUsers)
-      .innerJoin(authSignInMethods, and(eq(authSignInMethods.userId, authUsers.id), eq(authSignInMethods.providerId, 'credential')))
-      .where(and(eq(authUsers.email, email.toLowerCase()), eq(authUsers.emailVerified, false)));
-    return rows.length > 0;
-  }
-
   /**
    * A terminal's request for a code: only Builtiz's own command line, for the MCP server alone, tied to nobody in
    * advance (the library would otherwise let the caller name the person the code is for). The library reads a form

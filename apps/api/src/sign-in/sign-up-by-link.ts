@@ -3,7 +3,7 @@ import { authOneTimeCodes, authSessions, authSignInMethods, authUsers, type Data
 import type { BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
-import { and, eq, gt, like, lt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, like, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import { disconnectEveryAssistant } from '../assistants.js';
 
@@ -14,8 +14,9 @@ import { disconnectEveryAssistant } from '../assistants.js';
  * finds a stranger's password on their account.
  *
  * A waiting sign-up is a row in `auth_one_time_codes`: `sign-up:` and the hash of the link's token, so a copy of the
- * database cannot finish one. Its value holds the email and, on a new copy, the set-up code's hash from the browser
- * that started it, so the link may be opened in another browser.
+ * database cannot finish one. Its value holds the email. On a new copy the browser that finishes needs the set-up
+ * code too (the cookie `/api/setup` gives), so a link sent to a mistyped address hands the copy to nobody.
+ * Only a copy that sends email has these routes (auth.ts); one without takes the email and the password at once.
  */
 const PREFIX = 'sign-up:';
 const LINK_LIVES_MS = 24 * 60 * 60 * 1000;
@@ -32,15 +33,13 @@ export const SIGN_UP_WORDS = {
 
 interface Waiting {
   email: string;
-  /** The set-up code's hash, on a copy still waiting for its first person. */
-  setupPass?: string;
 }
 
 export interface SignUpByLinkDeps {
   db: Database;
   appUrl: string;
   /** Who may start a sign-up: `send` mails a link, `closed` sends nothing, `needs_code` refuses (a new copy without its code). */
-  mayStart: (headers: Headers | undefined) => Promise<{ kind: 'send'; setupPass?: string } | { kind: 'closed' } | { kind: 'needs_code' }>;
+  mayStart: (headers: Headers | undefined) => Promise<'send' | 'closed' | 'needs_code'>;
   sendLink: (email: string, link: string) => void;
   sendAlreadyHave: (email: string) => void;
   report: (error: unknown, route: string) => void;
@@ -54,8 +53,19 @@ export async function forgetEndedSignUps(db: Database, now = new Date()): Promis
   await db.delete(authOneTimeCodes).where(and(like(authOneTimeCodes.identifier, `${PREFIX}%`), lt(authOneTimeCodes.expiresAt, now)));
 }
 
+/** The email a waiting row holds, or nothing for a row that is not one of ours. */
+function emailOf(value: string): string | undefined {
+  try {
+    const email = (JSON.parse(value) as { email?: unknown }).email;
+    return typeof email === 'string' ? email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-const EMAIL = /^\S+@\S+\.\S+$/;
+/** One address, nothing a mail library would read as a list or a name: no comma, semicolon, brackets, quotes or spaces. */
+const EMAIL = /^[^\s@,;:<>()[\]"'\\]+@[^\s@,;:<>()[\]"'\\]+\.[^\s@,;:<>()[\]"'\\]+$/;
 
 export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, report }: SignUpByLinkDeps): BetterAuthPlugin {
   /** The waiting sign-up a token names, while its link lasts. */
@@ -64,7 +74,8 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
       .select({ value: authOneTimeCodes.value })
       .from(authOneTimeCodes)
       .where(and(eq(authOneTimeCodes.identifier, PREFIX + hashOf(token)), gt(authOneTimeCodes.expiresAt, new Date())));
-    return row ? (JSON.parse(row.value) as Waiting) : undefined;
+    const email = row ? emailOf(row.value) : undefined;
+    return email ? { email } : undefined;
   };
 
   return {
@@ -78,18 +89,21 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
       signUpStart: createAuthEndpoint('/sign-up/start', { method: 'POST', body: z.object({ email: z.string() }) }, async (ctx) => {
         const email = ctx.body.email.trim().toLowerCase();
         if (!EMAIL.test(email) || email.length > 254) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.email });
+        // The same reads on every path, so the time taken says little about whether the email has an account.
+        const may = await mayStart(ctx.headers);
         const [existing] = await db.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.email, email));
+        await forgetEndedSignUps(db).catch((error: unknown) => report(error, 'POST /api/auth/sign-up/start'));
         if (existing?.confirmed) {
           sendAlreadyHave(email);
           return ctx.json({});
         }
-        // An older account never confirmed is not a new account: its email's owner may always finish it.
-        const may: Awaited<ReturnType<SignUpByLinkDeps['mayStart']>> = existing ? { kind: 'send' } : await mayStart(ctx.headers);
-        if (may.kind === 'needs_code') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
-        if (may.kind === 'closed') return ctx.json({});
-        await forgetEndedSignUps(db).catch((error: unknown) => report(error, 'POST /api/auth/sign-up/start'));
+        // An older account never confirmed is not a new account: its email's owner may always finish it, on a copy
+        // with sign-ups closed too (it may be the owner's from before the copy sent email). Every other email is a new
+        // account and passes the copy's rule.
+        if (!existing && may === 'needs_code') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
+        if (!existing && may === 'closed') return ctx.json({});
         const token = randomBytes(32).toString('base64url');
-        const waiting: Waiting = { email, ...(may.setupPass ? { setupPass: may.setupPass } : {}) };
+        const waiting: Waiting = { email };
         await db.insert(authOneTimeCodes).values({ identifier: PREFIX + hashOf(token), value: JSON.stringify(waiting), expiresAt: new Date(Date.now() + LINK_LIVES_MS) });
         sendLink(email, `${appUrl}/choose-password?token=${token}`);
         return ctx.json({});
@@ -112,53 +126,59 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
         const { token, password } = ctx.body;
         if (password.length < 10) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.tooShort });
         if (password.length > 128) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.tooLong });
+        const identifier = PREFIX + hashOf(token);
         const [used] = await db
           .delete(authOneTimeCodes)
-          .where(and(eq(authOneTimeCodes.identifier, PREFIX + hashOf(token)), gt(authOneTimeCodes.expiresAt, new Date())))
-          .returning({ value: authOneTimeCodes.value });
-        if (!used) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.dead, code: 'link_dead' });
-        const waiting = JSON.parse(used.value) as Waiting;
+          .where(and(eq(authOneTimeCodes.identifier, identifier), gt(authOneTimeCodes.expiresAt, new Date())))
+          .returning({ value: authOneTimeCodes.value, expiresAt: authOneTimeCodes.expiresAt });
+        const email = used ? emailOf(used.value) : undefined;
+        if (!used || !email) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.dead, code: 'link_dead' });
+        // A refusal that is not about the link (the set-up code, sign-ups closed) does not spend it.
+        const giveBack = () => db.insert(authOneTimeCodes).values({ identifier, value: used.value, expiresAt: used.expiresAt }).catch(() => undefined);
+        const taken = () => new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.taken, code: 'account_exists' });
         const hash = await ctx.context.password.hash(password);
-        const found = await ctx.context.internalAdapter.findUserByEmail(waiting.email);
-        if (found?.user.emailVerified) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.taken, code: 'account_exists' });
+        const found = await ctx.context.internalAdapter.findUserByEmail(email);
+        if (found?.user.emailVerified) throw taken();
 
         let user = found?.user;
         if (user) {
           const userId = user.id;
-          await db.transaction(async (tx) => {
+          // One transaction, the person's row locked: of two links finished at once, the second finds it confirmed.
+          const tookOver = await db.transaction(async (tx) => {
+            const [row] = await tx.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.id, userId)).for('update');
+            if (!row || row.confirmed) return false;
             await tx.delete(authSignInMethods).where(eq(authSignInMethods.userId, userId));
             await tx.delete(authSessions).where(eq(authSessions.userId, userId));
+            await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password: hash });
             await tx.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, userId));
+            return true;
           });
+          if (!tookOver) throw taken();
           await disconnectEveryAssistant(db, userId).catch((error: unknown) => report(error, 'POST /api/auth/sign-up/finish'));
           user = { ...user, emailVerified: true };
         } else {
           try {
             // Who may create an account is decided in one place, `validateUserInfo` (auth.ts), which reads the set-up
-            // code carried here: the browser that opens the link may not be the one that typed it.
-            user = await ctx.context.internalAdapter.createUser(
-              { email: waiting.email, name: '', emailVerified: true },
-              { method: 'email-password', ...(waiting.setupPass ? { setupPass: waiting.setupPass } : {}) } as { method: 'email-password' },
-            );
+            // code from this browser's cookie.
+            user = await ctx.context.internalAdapter.createUser({ email, name: '', emailVerified: true }, { method: 'email-password' });
           } catch (error) {
             const code = (error as { body?: { code?: unknown } }).body?.code;
+            if (code === 'sign_ups_closed' || code === 'needs_setup_code') await giveBack();
             if (code === 'sign_ups_closed') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.closed, code: 'sign_ups_closed' });
             if (code === 'needs_setup_code') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.needsCode, code: 'needs_setup_code' });
             // Made by a network sign-in in the meantime: the person has an account.
-            if ((await db.select({ id: authUsers.id }).from(authUsers).where(eq(authUsers.email, waiting.email))).length > 0) {
-              throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.taken, code: 'account_exists' });
-            }
+            if ((await db.select({ id: authUsers.id }).from(authUsers).where(eq(authUsers.email, email))).length > 0) throw taken();
             throw error;
           }
+          await ctx.context.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: hash });
         }
-        await ctx.context.internalAdapter.linkAccount({ userId: user.id, providerId: 'credential', accountId: user.id, password: hash });
         // The email's other waiting links are spent too: the account is made.
-        await db
-          .delete(authOneTimeCodes)
-          .where(and(like(authOneTimeCodes.identifier, `${PREFIX}%`), sql`${authOneTimeCodes.value}::jsonb->>'email' = ${waiting.email}`));
+        const waitingRows = await db.select({ id: authOneTimeCodes.id, value: authOneTimeCodes.value }).from(authOneTimeCodes).where(like(authOneTimeCodes.identifier, `${PREFIX}%`));
+        const spent = waitingRows.filter((row) => emailOf(row.value) === email).map((row) => row.id);
+        if (spent.length > 0) await db.delete(authOneTimeCodes).where(inArray(authOneTimeCodes.id, spent));
         const session = await ctx.context.internalAdapter.createSession(user.id);
         await setSessionCookie(ctx, { session, user });
-        return ctx.json({ email: waiting.email });
+        return ctx.json({ email });
       }),
     },
   };

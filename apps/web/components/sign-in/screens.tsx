@@ -368,14 +368,18 @@ export function ChoosePasswordScreen() {
   const router = useRouter();
   const token = useSearchParams().get('token');
   const options = useSignInOptions();
-  const { status } = useSession();
+  const { status, me } = useSession();
   const [link, setLink] = useState<{ kind: 'reading' } | { kind: 'ok'; email: string } | { kind: 'dead' } | { kind: 'unreachable' }>(token ? { kind: 'reading' } : { kind: 'dead' });
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [made, setMade] = useState(false);
+  // On a new copy whose set-up code this browser does not hold (the link opened on a phone): asked for here.
+  const [askCode, setAskCode] = useState(false);
+  // Signed in as someone else: this link is not theirs, so the screen says so and stays.
+  const someoneElse = status === 'signed_in' && link.kind === 'ok' && me?.user.email.toLowerCase() !== link.email.toLowerCase();
   // Signed in here (the password just chosen, back from a network, or the link opened where its person is signed in
   // already): on to where they were going, kept on this browser for that email.
-  useLeaveWhenSignedIn('/', !waiting, true);
+  useLeaveWhenSignedIn('/', !waiting && link.kind !== 'reading' && !someoneElse, true);
 
   useEffect(() => {
     if (!token) return;
@@ -391,27 +395,54 @@ export function ChoosePasswordScreen() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (link.kind !== 'ok' || !token) return;
-    const password = String(new FormData(event.currentTarget).get('password') ?? '');
+    const data = new FormData(event.currentTarget);
+    const password = String(data.get('password') ?? '');
     if (password.length < PASSWORD_MIN) return setProblem(TOO_SHORT);
     if (password.length > PASSWORD_MAX) return setProblem('A password can have at most 128 characters.');
+    const code = String(data.get('code') ?? '').trim();
+    if (askCode && !code) return setProblem('Enter the code from the log.');
     setWaiting(true);
     setProblem(null);
+    if (askCode) {
+      const entered = await enterSetupCode(code);
+      if (entered.kind !== 'ok') {
+        setWaiting(false);
+        return setProblem(problemOf(entered, "That code doesn't match the one in the log."));
+      }
+    }
     const outcome = await finishSignUp(token, password);
     if (outcome.kind === 'ok') {
       setMade(true);
       const learned = await theSession().signedIn();
       if (learned === 'signed_in') return router.replace(placeAfterSignIn(browserStorage(), link.email, '/', { fromLink: true }, Date.now()));
       setWaiting(false);
+      setMade(false);
       return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
     if (outcome.kind === 'dead') return setLink({ kind: 'dead' });
     if (outcome.kind === 'taken') return setProblem('You already have an account with this email. Sign in, or choose "Forgot password?" there.');
     if (outcome.kind === 'closed') return setProblem('This copy of Builtiz is not taking new accounts. Nothing was created.');
-    if (outcome.kind === 'needs_code') return setProblem(SETUP_CODE_GONE);
+    if (outcome.kind === 'needs_code') {
+      if (!askCode) return setAskCode(true);
+      return setProblem(SETUP_CODE_GONE);
+    }
     setProblem(problemOf(outcome, TOO_SHORT));
   };
 
+  if (someoneElse && link.kind === 'ok') {
+    return (
+      <SignInCard title="This link is for another account">
+        <p className="text-body text-ink-secondary">
+          You are signed in as <strong className="font-semibold break-all text-foreground">{me?.user.email}</strong>. This link is for{' '}
+          <strong className="font-semibold break-all text-foreground">{link.email}</strong>. Sign out, then open the link again. It still works.
+        </p>
+        <Button asChild size="lg" className="h-10 w-full font-semibold">
+          <Link href="/">Go to Builtiz</Link>
+        </Button>
+      </SignInCard>
+    );
+  }
   // A person signed in already is on their way out (above): no link to read or dead link to show them.
   if (status === 'signed_in' || link.kind === 'reading' || options === undefined) {
     return (
@@ -452,6 +483,11 @@ export function ChoosePasswordScreen() {
         <Field label="Password" hint="At least 10 characters.">
           {(field) => <PasswordInput {...field} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} data-first-field required />}
         </Field>
+        {askCode ? (
+          <Field label="Set-up code" hint="This browser has not entered it yet. It is in the log of this copy of Builtiz.">
+            {(field) => <Input {...field} name="code" autoComplete="off" spellCheck={false} required />}
+          </Field>
+        ) : null}
         {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting || made} waitingWords="Creating your account…">
           Create account

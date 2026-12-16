@@ -14,3 +14,9 @@ describe('a network sign-in refused because the email has an account already', (
     expect(words).not.toContain('Forgot password');
   });
 });
+
+describe('a network that did not confirm the email', () => {
+  it('says no account was made and sends the person to Create account with their email', () => {
+    expect(returnProblem('network_email_unconfirmed')).toBe("That service didn't confirm your email, so no account was made. Create your account with your email instead.");
+  });
+});

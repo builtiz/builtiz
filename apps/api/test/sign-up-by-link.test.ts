@@ -143,6 +143,42 @@ describe('create account with email only', () => {
     expect(api.mailer.sent).toEqual([]);
   });
 
+  it('refuses a list of addresses, so one link never goes to two inboxes', async () => {
+    api = await testApp(handle, queue);
+    for (const email of ['a@builtiz.test,b@builtiz.test', 'a@builtiz.test;b@builtiz.test', '"a" <a@builtiz.test>', 'a b@builtiz.test']) {
+      expect((await api.browser().post('/api/auth/sign-up/start').send({ email })).status).toBe(400);
+    }
+    expect(api.mailer.sent).toEqual([]);
+  });
+
+  it('is closed on a copy with no mail, which takes the email and the password at once', async () => {
+    api = await testApp(handle, queue, { signIn: { mail: undefined } });
+    expect((await api.browser().post('/api/auth/sign-up/start').send({ email: 'sam@builtiz.test' })).status).toBe(404);
+    expect((await api.browser().post('/api/auth/sign-up/finish').send({ token: 'x', password: TEST_PASSWORD })).status).toBe(404);
+    expect(await handle.db.select().from(authOneTimeCodes).where(like(authOneTimeCodes.identifier, 'sign-up:%'))).toEqual([]);
+  });
+
+  it('of two links finished at once for an older account, one takes it and the other is told it exists', async () => {
+    const before = await testApp(handle, queue, { signIn: { mail: undefined } });
+    await before.browser().post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: 'a stranger chose this', name: '' }).expect(200);
+    await before.close();
+    api = await testApp(handle, queue);
+    await api.browser().post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
+    const first = tokenSentTo(api, 'owner@builtiz.test');
+    await api.browser().post('/api/auth/sign-up/start').send({ email: 'owner@builtiz.test' }).expect(200);
+    const second = tokenSentTo(api, 'owner@builtiz.test');
+    const answers = await Promise.all([first, second].map((token) => api!.browser().post('/api/auth/sign-up/finish').send({ token, password: TEST_PASSWORD })));
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 400]);
+    expect(answers.find((answer) => answer.status === 400)?.body.code).toBe('account_exists');
+  });
+
+  it('finishes with an unrelated row under the same prefix that is not JSON', async () => {
+    api = await testApp(handle, queue);
+    await handle.db.insert(authOneTimeCodes).values({ identifier: 'sign-up:not-json', value: 'not json', expiresAt: new Date(Date.now() + 60_000) });
+    await api.browser().post('/api/auth/sign-up/start').send({ email: 'sam@builtiz.test' }).expect(200);
+    await api.browser().post('/api/auth/sign-up/finish').send({ token: tokenSentTo(api, 'sam@builtiz.test'), password: TEST_PASSWORD }).expect(200);
+  });
+
   it('takes the same time for an email that has an account as for one that has none', async () => {
     api = await testApp(handle, queue);
     const app = api;

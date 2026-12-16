@@ -94,10 +94,18 @@ describe('a network sign-in joining an account with the same email', () => {
     expect(methods.map((method) => method.providerId)).toEqual(['credential']);
   });
 
-  it("an older confirmation link no longer confirms a stranger's account: it opens Create account", async () => {
+  it('makes no account from a network that did not confirm the email: the person is sent to Create account', async () => {
+    standInGitHub(VICTIM, false);
+    const { browser, landed } = await signInWithGitHub();
+    expect(landed).toContain('error=network_email_unconfirmed');
+    await browser.get('/api/me').expect(401);
+    expect(await userId(VICTIM)).toBeUndefined();
+  });
+
+  it("an older confirmation link no longer confirms anything: it opens Create account, and no new one is sent", async () => {
     await strangersOlderSignUp();
-    await api.browser().post('/api/auth/send-verification-email').send({ email: VICTIM }).expect(200);
-    const opened = await api.browser().get(api.linkSentTo(VICTIM)).expect(302);
+    expect((await api.browser().post('/api/auth/send-verification-email').send({ email: VICTIM })).status).toBe(404);
+    const opened = await api.browser().get('/api/auth/verify-email?token=an-older-link').expect(302);
     expect(opened.headers.location).toBe(`${api.config.appUrl}/create-account`);
     expect((await handle.db.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.email, VICTIM)))[0]?.confirmed).toBe(false);
     expect((await api.browser().post('/api/auth/sign-in/email').send({ email: VICTIM, password: STRANGERS_PASSWORD })).status).toBe(403);

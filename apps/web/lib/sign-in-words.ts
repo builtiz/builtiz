@@ -64,6 +64,9 @@ export function returnProblem(code: string | null, offered: { mail: boolean } = 
   if (!code) return null;
   if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
   if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
+  // A network that did not confirm the email makes no account (the API's `validateUserInfo`): anyone can give a
+  // network someone else's address.
+  if (code === 'network_email_unconfirmed') return "That service didn't confirm your email, so no account was made. Create your account with your email instead.";
   // An account whose email is not confirmed, or a network that did not confirm it. The account may be someone else's
   // try with this email, whose password its owner never chose: "Forgot password?" sets one, where this copy sends email.
   if (code === 'account_not_linked') {
