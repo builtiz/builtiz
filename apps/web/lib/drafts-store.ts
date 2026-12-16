@@ -1,7 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { isTurnedOff, listDrafts, type DraftSummary } from './drafts-api';
+import { countWaiting, isTurnedOff, listDrafts, type DraftSummary } from './drafts-api';
 
 /**
  * The one list of drafts in the browser. The Write screen and the menu's count
@@ -85,19 +85,25 @@ export function loadMoreDrafts(): void {
   );
 }
 
+/** Counts the reads of the Approvals count, and what the Approvals screen said: an answer older than either is ignored. */
+let countAsked = 0;
+
 /** The Approvals screen knows the count now (it read its list, approved, deleted or undid): the menu follows with no request. */
 export function approvalsCounted(approvals: number): void {
+  countAsked += 1;
   if (state.approvals !== approvals) set({ approvals });
 }
 
 /**
- * Reads only how many drafts wait in Approvals, when the person comes back to the app: an assistant may have written
- * some meanwhile. The rows shown, the search and the pages read stay as they are; a read that fails keeps the last count.
+ * Reads only how many drafts wait in Approvals: when the person comes back to the app (an assistant may have written
+ * some meanwhile), and when a draft is scheduled, deleted or comes back while some wait (it may have been one of them).
+ * The rows shown, the search and the pages read stay as they are; a read that fails keeps the last count.
  */
 export function readApprovalsCount(): void {
-  listDrafts().then(
-    ({ approvals }) => {
-      if (approvals !== undefined) approvalsCounted(approvals);
+  const mine = ++countAsked;
+  countWaiting().then(
+    (approvals) => {
+      if (mine === countAsked && state.approvals !== approvals) set({ approvals });
     },
     () => undefined,
   );
@@ -106,6 +112,7 @@ export function readApprovalsCount(): void {
 /** For tests: start again from nothing. */
 export function resetDraftsStore(): void {
   asked += 1;
+  countAsked += 1;
   started = false;
   clearTimeout(searchTimer);
   state = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, now: Date.now() };
@@ -135,6 +142,8 @@ export function draftCreated(): void {
 /** A draft was deleted: its row goes and there is one fewer, with no request. Call it once for each delete. */
 export function draftDeleted(id: string): void {
   set({ drafts: state.drafts.filter((draft) => draft.id !== id), ...(state.total === null ? {} : { total: Math.max(0, state.total - 1) }) });
+  // It may have been one an assistant wrote: while some wait, the menu's count there is read again.
+  if (state.approvals !== null && state.approvals > 0) readApprovalsCount();
 }
 
 /** A draft was scheduled: it leaves Drafts (it shows under Scheduled now), with no request. */
@@ -147,6 +156,8 @@ export function draftScheduled(id: string): void {
  * and there is one more. While searching it is not added, since it may not match.
  */
 export function draftReturned(draft: { id: string; title: string; text: string; updatedAt: string }): void {
+  // One an assistant wrote waits in Approvals again.
+  if (state.approvals !== null) readApprovalsCount();
   if (state.drafts.some((existing) => existing.id === draft.id)) return;
   const total = state.total === null ? {} : { total: state.total + 1 };
   if (state.search.trim() !== '') return set(total);

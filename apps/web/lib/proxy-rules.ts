@@ -139,6 +139,7 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
   // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
   if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
+  if (area === 'approvals' && rest.length === 1 && rest[0] === 'count') return method === 'GET' ? { kind: 'forward', path: '/api/approvals/count', hasBody: false, search: 'none' } : NOT_FOUND;
   // The editor's lists: people found for the letters after @, and the person's own tags (docs/architecture.md, "Names and tags").
   if (area === 'name-suggestions' && rest.length === 0) return method === 'POST' ? { kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' } : NOT_FOUND;
   if (area === 'tags' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/tags', hasBody: false, search: 'none' } : NOT_FOUND;

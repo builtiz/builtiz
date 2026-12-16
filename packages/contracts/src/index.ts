@@ -1253,6 +1253,15 @@ export interface Approvals {
   total: number;
 }
 
+/** How many drafts wait in Approvals, alone: what the menu reads again when the list of drafts is not read. */
+export interface ApprovalsCount {
+  total: number;
+}
+
+export function isApprovalsCount(value: unknown): value is ApprovalsCount {
+  return isRecord(value) && typeof value.total === 'number';
+}
+
 export function isApprovalDraft(value: unknown): value is ApprovalDraft {
   return (
     isRecord(value) &&

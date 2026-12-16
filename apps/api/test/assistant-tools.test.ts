@@ -414,6 +414,10 @@ describe('drafts from an assistant', () => {
     expect((await bea.agent.get('/api/drafts').expect(200)).body.approvals).toBe(0);
     await ada.agent.delete(`/api/drafts/${second.data.draft.id}`).expect(204);
     expect((await ada.agent.get('/api/drafts').expect(200)).body.approvals).toBe(1);
+    // The count alone, read when a draft is scheduled or deleted elsewhere and when the person comes back to the tab.
+    expect((await ada.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 1 });
+    expect((await bea.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 0 });
+    await server().get('/api/approvals/count').expect(401);
   });
 
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {

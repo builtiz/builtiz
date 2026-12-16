@@ -313,6 +313,9 @@ describe('Approvals', () => {
     expect(planCall(call('GET', 'approvals'))).toEqual({ kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' });
     expect(planCall(call('POST', 'drafts/schedule-many'))).toEqual({ kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' });
     expect(planCall(call('POST', 'posts/cancel-many'))).toEqual({ kind: 'forward', path: '/api/posts/cancel-many', hasBody: true, search: 'none' });
+    expect(planCall(call('GET', 'approvals/count'))).toEqual({ kind: 'forward', path: '/api/approvals/count', hasBody: false, search: 'none' });
+    expect(forwarded('POST', 'approvals/count')).toBe('refused 404');
+    expect(forwarded('GET', 'approvals/count/more')).toBe('refused 404');
     expect(forwarded('POST', 'approvals')).toBe('refused 404');
     expect(forwarded('GET', 'approvals/more')).toBe('refused 404');
     expect(forwarded('GET', 'drafts/schedule-many')).toBe('refused 404');

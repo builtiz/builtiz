@@ -1,6 +1,6 @@
 /** Calls to the drafts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, isScheduleCheckAnswer, type DraftPage, type DraftSummary, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isApprovalsCount, isDraftPage, isDraft, isScheduleCheckAnswer, type DraftPage, type DraftSummary, type Draft, type SocialNetwork } from '@builtiz/contracts';
 import type { DetailsChange, MediaChoiceChange, MediaSave, VersionChange } from './draft-saver';
 
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -33,8 +33,8 @@ export class ApiProblem extends Error {
 /** The header in which a call names the account it is meant for. The API refuses a call meant for another account. */
 export const ACCOUNT_HEADER = 'x-builtiz-account';
 
-async function send(path: string, init?: RequestInit, account: string | null = currentAccount()): Promise<Response> {
-  const response = await fetch(`/api/drafts${path}`, {
+async function send(path: string, init?: RequestInit, account: string | null = currentAccount(), area = '/api/drafts'): Promise<Response> {
+  const response = await fetch(`${area}${path}`, {
     ...init,
     // Every call that changes something says it comes from this app's own pages (lib/proxy-rules.ts).
     headers: { ...(init?.body ? { 'content-type': 'application/json' } : {}), ...(init?.method ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}), ...(account ? { [ACCOUNT_HEADER]: account } : {}) },
@@ -71,6 +71,8 @@ export async function listDrafts(search = '', after: string | null = null): Prom
   const asked = query.toString();
   return readAs(await send(asked ? `?${asked}` : ''), isDraftPage);
 }
+/** How many drafts wait in Approvals, alone: the menu reads it again without reading a list. */
+export const countWaiting = async (): Promise<number> => (await readAs(await send('/count', undefined, currentAccount(), '/api/approvals'), isApprovalsCount)).total;
 export const readDraft = async (id: string, account?: string | null) => readAs(await send(`/${id}`, undefined, account), isDraft);
 /**
  * Safe to send again: the same `id` answers the first draft. `existed` is true
