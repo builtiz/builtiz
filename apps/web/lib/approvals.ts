@@ -179,6 +179,12 @@ export function oneNotReady(problem: string | null): string {
   return `${problem ?? 'This draft needs a change first. Its reason is under it.'} Nothing was scheduled.`;
 }
 
+/** A video's length as a phone shows it (0:07, 1:30), as the composer's own tile says it. */
+export function videoLength(durationMs: number): string {
+  const seconds = Math.max(0, Math.round(durationMs / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 /** The name of a row's files for a screen reader: "2 images", "1 video", "1 video and 2 images". */
 export function filesLabel(media: ReadonlyArray<{ kind?: 'image' | 'video' }>): string {
   const videos = media.filter((one) => one.kind === 'video').length;

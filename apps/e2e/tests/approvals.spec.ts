@@ -204,8 +204,8 @@ test.describe('Approvals', () => {
 
   test('a draft written while the list is open is announced, and joins only when the person asks for it', async ({ page }) => {
     await page.goto('/approvals');
+    await expect(rows(page).first()).toBeVisible();
     const before = await rows(page).count();
-    expect(before).toBeGreaterThan(0);
     const button = await page.locator('[data-approve-bar] button').first().textContent();
     const account = sql('select id from accounts order by created_at limit 1');
     const id = sql(`insert into drafts (account_id, title, assistant_id, proposed_publish_at) values ('${account}', '${ARRIVES}', '${ASSISTANT}', now() + interval '1 day') returning id`).split('\n')[0]!;

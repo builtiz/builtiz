@@ -21,6 +21,7 @@ import {
   leftOutWords,
   listApprovals,
   listBehind,
+  videoLength,
   needsNext,
   oneNotReady,
   pressPlan,
@@ -470,7 +471,7 @@ function ApprovalRow({
             {youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
           </div>
         ) : null}
-        {/* Its files, in the order they post: Approve all posts them too, so they are shown, each named by its description. A video is its first frame with a play mark, never a picture. */}
+        {/* Its files, in the order they post: Approve all posts them too, so they are shown, each named by its description. A video is its first frame with its length and a play mark, never a picture. */}
         {files.length > 0 ? (
           <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">
             {files.map((file, at) => (
@@ -481,6 +482,11 @@ function ApprovalRow({
                   // eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address
                   <img src={file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
                 )}
+                {file.kind === 'video' && typeof file.durationMs === 'number' ? (
+                  <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums">
+                    {videoLength(file.durationMs)}
+                  </span>
+                ) : null}
                 {file.kind === 'video' ? (
                   <span aria-hidden="true" className="pointer-events-none absolute right-1 bottom-1 flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card">
                     <Play className="size-3 fill-current" />
@@ -538,7 +544,7 @@ function ApprovalRow({
           </Link>
         </Button>
         {/* On a phone the five do not fit one line: the two quiet ones take a line of their own, never one left alone. */}
-        <span aria-hidden="true" className="basis-full sm:hidden" />
+        <span aria-hidden="true" className="-mt-2 basis-full sm:hidden" />
         <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
           {skipped ? 'Include' : 'Skip'}
         </Button>
