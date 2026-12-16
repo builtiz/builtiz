@@ -25,6 +25,17 @@ test('only a missing set-up code sends the installer back for another code', asy
   await expect(retry).toHaveAttribute('href', '/set-up?next=%2Fdrafts');
 });
 
+test('a copy without email also offers a fresh set-up code when required', async ({ page }) => {
+  await page.route('**/api/sign-in-options', (route) => route.fulfill({ json: { signUps: 'set_up', networks: [], email: false } }));
+  await page.route('**/api/auth/sign-up/email', (route) => route.fulfill({ status: 403, json: { code: 'needs_setup_code' } }));
+  await page.goto('/create-account?next=%2Fdrafts');
+  await page.getByLabel('Email').fill(PERSON.email);
+  await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.locator('form').getByRole('alert')).toContainText('The set-up code has run out');
+  await expect(page.getByRole('link', { name: 'Enter the set-up code' })).toHaveAttribute('href', '/set-up?next=%2Fdrafts');
+});
+
 /**
  * The first account on a new copy, made as its owner makes it: the set-up screen asks for the code the API wrote to
  * its log (scripts/run.mjs reads it), then the account is created and signed in. The cookie is saved for the tests.
