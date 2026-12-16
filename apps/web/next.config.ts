@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { phaseFrom, phaseMismatch } from './lib/site-phase';
+import { SECURITY_HEADERS } from './lib/security-headers';
 import { readSiteSettings, siteAddress } from './lib/site-host';
 
 const config: NextConfig = {
@@ -11,6 +12,8 @@ const config: NextConfig = {
   transpilePackages: ['@builtiz/contracts', '@builtiz/connectors'],
   // The public site's address, built into the app so its menu can link the privacy policy (empty without a site).
   env: { BUILTIZ_SITE_URL: siteAddress(process.env) ?? '' },
+  // No framing, no type guessing, a short referrer: on every address of both hosts (lib/security-headers.ts).
+  headers: async () => [{ source: '/:path*', headers: SECURITY_HEADERS }],
 };
 
 /**
