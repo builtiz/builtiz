@@ -34,7 +34,8 @@ const env = {
   APP_URL: WEB,
   BETTER_AUTH_SECRET: randomBytes(32).toString('base64'),
   SIGNUPS: 'open',
-  TOKEN_KEYS: `e2e:${randomBytes(32).toString('base64')}`,
+  // A name of its own each run: a name stands for one key on a database (networks/key-records.ts).
+  TOKEN_KEYS: `e2e${randomBytes(3).toString('hex')}:${randomBytes(32).toString('base64')}`,
   LINKEDIN_DEV_URL: LINKEDIN,
   LINKEDIN_DEV_PORT: String(LINKEDIN_PORT),
   LINKEDIN_POSTING_CLIENT_ID: 'stand-in-client',

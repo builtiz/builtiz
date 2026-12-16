@@ -18,6 +18,13 @@ export interface TokenKeys {
   /** The ids of these keys, newest first. Never a key. */
   ids(): string[];
   /**
+   * For each key, a mark only that key can make, from a key of its own (HKDF) so it never reveals the key. Kept beside
+   * the stored sign-ins (key-records.ts) to tell, later, whether the key loaded under an id is still the same one.
+   */
+  checks(): Array<{ id: string; mark: string }>;
+  /** For each key, the mark it would make under another name: tells a key on record under `name` that is held under a name of its own. */
+  checksAs(name: string): Array<{ id: string; mark: string }>;
+  /**
    * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
    * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
    * key, from a key of its own for each purpose (HKDF), so it never reveals or reuses the key that encrypts sign-ins.
@@ -41,6 +48,18 @@ export class KeysCannotRead extends Error {
   constructor(detail: string) {
     super(detail);
     this.name = 'KeysCannotRead';
+  }
+}
+
+/**
+ * Nothing may be stored with the newest key held here: no service started with it, another key is on record under
+ * its name, or it is not the newest key of the API or of the worker (key-records.ts, keys-held.ts). A setting of
+ * whoever is storing, never a stored sign-in that cannot be read: nothing was read wrongly, and nobody is marked.
+ */
+export class KeyNotInUse extends KeysCannotRead {
+  constructor(id: string) {
+    super(`Nothing is stored with the key "${id}": this database has no record of it as that key, or, for a command or script, it is not the newest key the API or the worker last started with. Nothing was stored and no social account was changed. Set the same TOKEN_KEYS on the API and the worker, and here, and restart them.`);
+    this.name = 'KeyNotInUse';
   }
 }
 
@@ -77,6 +96,12 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       if (given.length !== 32 || given.toString('base64url') !== mark) return false;
       return [...keys.values()].some((key) => timingSafeEqual(markWith(key, purpose, value), given));
     },
+    checks() {
+      return [...keys.entries()].map(([id, key]) => ({ id, mark: markWith(key, 'key check', id).toString('base64url') }));
+    },
+    checksAs(name) {
+      return [...keys.entries()].map(([id, key]) => ({ id, mark: markWith(key, 'key check', name).toString('base64url') }));
+    },
     ids() {
       return [...keys.keys()];
     },
@@ -103,7 +128,10 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
   };
 }
 
-/** A new key in the form `TOKEN_KEYS` takes. */
+/**
+ * A new key in the form `TOKEN_KEYS` takes. Its name is the day and four characters of its own: a name stands for one
+ * key (key-records.ts), so two keys made on one day must not share one.
+ */
 export function newTokenKey(now = new Date()): string {
-  return `k${now.toISOString().slice(0, 10).replaceAll('-', '')}:${randomBytes(32).toString('base64')}`;
+  return `k${now.toISOString().slice(0, 10).replaceAll('-', '')}${randomBytes(2).toString('hex')}:${randomBytes(32).toString('base64')}`;
 }
