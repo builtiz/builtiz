@@ -362,6 +362,22 @@ describe('what a takeover leaves on the account', () => {
   });
 });
 
+describe('a reset whose takeover fails', () => {
+  it('still signs out every session, so a stranger kept out by the new password stays out', async () => {
+    const { userId, cookie } = await strangersOlderAccount('owner@builtiz.test');
+    api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
+    await handle.pool.query(`create or replace function refuse_confirm() returns trigger as $$ begin raise exception 'refused for the test'; end $$ language plpgsql`);
+    await handle.pool.query(`create trigger refuse_confirm before update on auth_users for each row when (new.id = '${userId}') execute function refuse_confirm()`);
+    try {
+      await resetWithEmail(api, 'owner@builtiz.test', 'the owner chose this');
+      expect(await sessionsOf(userId)).toBe(0);
+      await api.browser().get('/api/me').set('Cookie', cookie).expect(401);
+    } finally {
+      await handle.pool.query(`drop trigger if exists refuse_confirm on auth_users`);
+    }
+  });
+});
+
 describe('a reset on a new copy that has no first account yet', () => {
   it('does not take over an account never confirmed without the set-up code: the copy stays new', async () => {
     const userId = await olderAccountNeverUsed('installer@builtiz.test');

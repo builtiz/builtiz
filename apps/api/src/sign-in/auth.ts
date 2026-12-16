@@ -31,7 +31,7 @@ import type { SignInConfig } from './config.js';
 import { and, eq } from 'drizzle-orm';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
-import { signUpByLink, takeOver } from './sign-up-by-link.js';
+import { signUpByLink, takeOver, type TakenOver } from './sign-up-by-link.js';
 
 /**
  * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
@@ -211,8 +211,14 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // stranger with this email) is taken over as by Create account's link: it is not a new account, and its owner
         // has no other way back in where Create account sends nothing. On a new copy with nobody yet it would be the
         // first account, so the set-up code is needed here too; without it the account stays unconfirmed.
-        const takenOver = (await mayStart(request?.headers)) === 'needs_code' ? { tookOver: false, assistants: 0, socialAccounts: [], scheduled: 0 } : await takeOver(db, user.id);
-        await db.delete(authSessions).where(eq(authSessions.userId, user.id));
+        // Every session ends whatever happens here: a rule that cannot be read takes nobody over, and a takeover that
+        // fails still leaves the new password, so nobody signed in before keeps a way in.
+        let takenOver: TakenOver = { tookOver: false, assistants: 0, socialAccounts: [], scheduled: 0 };
+        try {
+          if ((await mayStart(request?.headers).catch(() => 'needs_code' as const)) !== 'needs_code') takenOver = await takeOver(db, user.id);
+        } finally {
+          await db.delete(authSessions).where(eq(authSessions.userId, user.id));
+        }
         // As the person's other devices are signed out, so are their AI assistants.
         const disconnected = takenOver.tookOver ? takenOver.assistants : await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email, disconnected, takenOver.tookOver ? takenOver : undefined));
