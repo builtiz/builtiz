@@ -1,0 +1,259 @@
+import type { AttachedMedia, Media } from '@builtiz/contracts';
+import { describe, expect, it } from 'vitest';
+import { createImageUploads, type PickedFile, type UploadDeps } from './image-uploads';
+import { addedAway, createUploadKeeper, notFinishedAway, stillUploadingAway, takeInto, type DraftWork } from './upload-keeper';
+
+/**
+ * Leaving the composer while a file uploads must lose nothing: the upload goes on, the file joins the draft it was
+ * added to, and the person is told. A draft opened again shows the upload again.
+ */
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = async () => {
+  for (let i = 0; i < 20; i += 1) await tick();
+};
+const file = (name: string): PickedFile => ({ name, type: 'image/jpeg', size: 1000 });
+
+function world() {
+  const calls: string[] = [];
+  const said: string[] = [];
+  const held = new Map<string, () => void>();
+  const failing = new Set<string>();
+  const refusedByCheck = new Set<string>();
+  const names = new Map<string, string>();
+  let nextId = 1;
+  let nextKey = 1;
+  const media = (id: string, state: Media['state']): Media => ({ id, kind: 'image', state, problem: state === 'refused' ? 'not_an_image' : null, url: state === 'ready' ? `/api/media/${id}/file` : null, contentType: state === 'ready' ? 'image/jpeg' : null, width: 40, height: 30, bytes: 900 });
+  const deps: UploadDeps = {
+    api: {
+      start: async () => ({ media: media(`m${nextId}`, 'uploading'), uploadUrl: `https://storage.test/m${nextId++}`, contentType: 'image/jpeg', expiresAt: '2026-12-13T00:00:00.000Z' }),
+      async put(uploadUrl, picked) {
+        names.set(uploadUrl.split('/').pop()!, picked.name);
+        if (failing.has(picked.name)) throw new Error('no answer');
+        if (held.has(picked.name)) await new Promise<void>((resolve) => held.set(picked.name, resolve));
+      },
+      putParts: async () => undefined,
+      partsToSend: async () => [],
+      done: async (id) => media(id, refusedByCheck.has(names.get(id)!) ? 'refused' : 'ready'),
+      read: async (id) => media(id, 'ready'),
+      async remove(id) {
+        calls.push(`delete ${id}`);
+      },
+    },
+    statusOf: () => null,
+    wait: () => tick().then(() => undefined),
+    online: () => true,
+    newKey: () => `k${nextKey++}`,
+    preview: () => null,
+    release: () => undefined,
+  };
+  const keeper = createUploadKeeper<PickedFile>({ say: (words) => said.push(words) });
+  /** A draft's saver, as much as the keeper uses of it. */
+  const work = (id: string | null, owner = 'ada'): DraftWork & { media: AttachedMedia[]; flushed: number; answer: boolean | 'later' | null } => {
+    const one = {
+      key: {},
+      owner,
+      media: [] as AttachedMedia[],
+      flushed: 0,
+      answer: null as boolean | 'later' | null,
+      draftId: () => id,
+      take(image: AttachedMedia) {
+        if (one.answer !== null) return one.answer;
+        one.media.push(image);
+        return true;
+      },
+      flush() {
+        one.flushed += 1;
+      },
+    };
+    return one;
+  };
+  const open = (draft: DraftWork, added: string[] = []) => keeper.open(draft, (onReady) => createImageUploads(deps, onReady), (_image, upload) => added.push(upload.name));
+  return {
+    keeper,
+    work,
+    open,
+    said,
+    calls,
+    failing,
+    refusedByCheck,
+    hold: (name: string) => held.set(name, () => undefined),
+    release: (name: string) => held.get(name)?.(),
+  };
+}
+
+describe('leaving the composer while a file uploads', () => {
+  it('the upload goes on, the file joins the draft and is saved at once, and the person is told both times', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    const added: string[] = [];
+    const uploads = t.open(draft, added);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    expect(t.said).toEqual([stillUploadingAway(1)]);
+    expect(t.keeper.notReady()).toBe(1);
+    t.release('a.jpg');
+    await settle();
+    expect(draft.media.map((image) => image.id)).toEqual(['m1']);
+    expect(draft.flushed).toBe(1);
+    expect(t.said).toEqual([stillUploadingAway(1), addedAway('a.jpg')]);
+    // The screen that left is told nothing more, and no file was deleted.
+    expect(added).toEqual([]);
+    expect(t.calls).toEqual([]);
+    expect(t.keeper.notReady()).toBe(0);
+  });
+
+  it('with nothing uploading, leaving says nothing and keeps nothing', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    t.open(draft);
+    t.keeper.leave(draft);
+    expect(t.said).toEqual([]);
+    expect(t.keeper.notReady()).toBe(0);
+  });
+
+  it('the draft opened again shows the upload again, and the file joins the screen that is open', async () => {
+    const t = world();
+    const first = t.work('d1');
+    const uploads = t.open(first);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(first);
+    const again = t.work('d1');
+    const added: string[] = [];
+    const adopted = t.open(again, added);
+    expect(adopted).toBe(uploads);
+    expect(adopted.snapshot().map((upload) => upload.name)).toEqual(['a.jpg']);
+    t.release('a.jpg');
+    await settle();
+    // Only the saver on screen is written to: two savers never write one draft.
+    expect(first.media).toEqual([]);
+    expect(again.media.map((image) => image.id)).toEqual(['m1']);
+    expect(added).toEqual(['a.jpg']);
+    expect(t.said).toEqual([stillUploadingAway(1)]);
+  });
+
+  it('another draft, or another account, never gets the upload', async () => {
+    const t = world();
+    const first = t.work('d1');
+    const uploads = t.open(first);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(first);
+    expect(t.open(t.work('d2'))).not.toBe(uploads);
+    expect(t.open(t.work('d1', 'grace'))).not.toBe(uploads);
+    expect(t.open(t.work(null))).not.toBe(uploads);
+  });
+
+  it('a file that joins while the draft opened again is still loading waits for it, and is not deleted', async () => {
+    const t = world();
+    const first = t.work('d1');
+    const uploads = t.open(first);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(first);
+    const again = t.work('d1');
+    again.answer = 'later';
+    t.open(again);
+    t.release('a.jpg');
+    await settle();
+    expect(t.calls).toEqual([]);
+    again.answer = null;
+    uploads.resume();
+    await settle();
+    expect(again.media.map((image) => image.id)).toEqual(['m1']);
+  });
+
+  it('a file the check refuses while away is said once, and nothing is kept', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    t.refusedByCheck.add('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    t.release('a.jpg');
+    await settle();
+    expect(t.said).toHaveLength(2);
+    expect(t.said[1]).toMatch(/^a\.jpg was not added\. /);
+    expect(t.keeper.notReady()).toBe(0);
+    expect(t.open(t.work('d1'))).not.toBe(uploads);
+  });
+
+  it('a file whose sending stopped while away stays with its draft, so Try again is there when it opens', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    t.hold('b.jpg');
+    t.failing.add('b.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    uploads.add([file('b.jpg')], 10);
+    await settle();
+    expect(t.said).toEqual([stillUploadingAway(1), notFinishedAway('b.jpg')]);
+    const adopted = t.open(t.work('d1'));
+    expect(adopted).toBe(uploads);
+    expect(adopted.snapshot().find((upload) => upload.name === 'b.jpg')).toMatchObject({ state: 'refused', canRetry: true });
+  });
+
+  it('signing out stops every upload and deletes what was sent', async () => {
+    const t = world();
+    const draft = t.work('d1');
+    const uploads = t.open(draft);
+    t.hold('a.jpg');
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    t.keeper.leave(draft);
+    t.keeper.stopAll();
+    t.release('a.jpg');
+    await settle();
+    expect(draft.media).toEqual([]);
+    expect(t.calls).toEqual(['delete m1']);
+    expect(t.keeper.notReady()).toBe(0);
+  });
+});
+
+describe('the words', () => {
+  it('are whole sentences for one file and for several', () => {
+    expect(stillUploadingAway(1)).toBe('1 file is still uploading. Builtiz adds it to your draft when it is ready.');
+    expect(stillUploadingAway(3)).toBe('3 files are still uploading. Builtiz adds them to your draft when they are ready.');
+    expect(addedAway('a.jpg')).toBe('a.jpg was added to your draft.');
+    expect(notFinishedAway('a.jpg')).toBe('a.jpg did not finish uploading. Open its draft and press Try again.');
+  });
+});
+
+describe('a file handed to a draft', () => {
+  const image: AttachedMedia = { id: 'm1', kind: 'image', url: '/api/media/m1/file', contentType: 'image/jpeg', width: 4, height: 3, description: '' } as AttachedMedia;
+  const saver = (phase: string, media: AttachedMedia[] = [], saveState = 'saved') => {
+    const changes: AttachedMedia[][] = [];
+    return { changes, snapshot: () => ({ phase, media, saveState }) as never, change: (next: { media?: readonly AttachedMedia[] }) => void changes.push([...(next.media ?? [])]) };
+  };
+
+  it('joins a draft that is ready, once', () => {
+    const one = saver('ready');
+    expect(takeInto(one, () => true, 10)(image)).toBe(true);
+    expect(one.changes).toEqual([[image]]);
+    const has = saver('ready', [image]);
+    expect(takeInto(has, () => true, 10)(image)).toBe(true);
+    expect(has.changes).toEqual([]);
+  });
+
+  it('waits for a draft still loading, and is refused by a full draft, a draft that is gone, and another account', () => {
+    expect(takeInto(saver('loading'), () => true, 10)(image)).toBe('later');
+    expect(takeInto(saver('load_failed'), () => true, 10)(image)).toBe('later');
+    expect(takeInto(saver('ready', [{ ...image, id: 'm0' }]), () => true, 1)(image)).toBe(false);
+    expect(takeInto(saver('missing'), () => true, 10)(image)).toBe(false);
+    expect(takeInto(saver('ready', [], 'gone'), () => true, 10)(image)).toBe(false);
+    const other = saver('ready');
+    expect(takeInto(other, () => false, 10)(image)).toBe(false);
+    expect(other.changes).toEqual([]);
+  });
+});

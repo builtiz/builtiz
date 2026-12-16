@@ -6,7 +6,7 @@ import { Check, Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { movedSaid, notOn, pickedUpSaid, putBackSaid, smallPicture, tickName, tileName } from '../lib/draft-images';
-import type { Upload } from '../lib/image-uploads';
+import { tileSaid, type Upload } from '../lib/image-uploads';
 import { createPointerDrag } from '../lib/pointer-drag';
 
 /**
@@ -308,7 +308,7 @@ export function MediaStrip({
         })}
         {shown.map((upload, at) => (
           // A group, not an image: a screen reader enters it and reaches Stop adding inside.
-          <div key={upload.key} role="group" aria-label={upload.state === 'checking' ? `${upload.name}, getting it ready` : `${upload.name}, uploading`} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
+          <div key={upload.key} role="group" aria-label={tileSaid(upload)} className={`relative flex-none overflow-hidden rounded-[10px] bg-muted ring-1 ring-input-edge ${tile}`}>
             {upload.preview ? (
               upload.video ? (
                 <video src={upload.preview} muted playsInline preload="metadata" aria-hidden="true" className="size-full object-contain opacity-40" />
@@ -322,6 +322,9 @@ export function MediaStrip({
                   <span aria-hidden="true" className="size-2 rounded-full bg-foreground motion-safe:animate-pulse" />
                   <span>Getting it ready…</span>
                 </>
+              ) : upload.state === 'waiting' ? (
+                // Its turn has not come (three files are sent at a time), or the connection is gone.
+                <span>Waiting…</span>
               ) : (
                 <Ring part={upload.progress} />
               )}
@@ -352,8 +355,8 @@ export function MediaStrip({
         {phone ? null : addTile}
       </div>
       {shown.some((upload) => upload.video && upload.state === 'checking') ? (
-        // A video takes minutes to get ready, and joins the draft only while the composer is open.
-        <p className="text-xs text-ink-secondary">Getting a video ready can take a few minutes. Keep this page open.</p>
+        // A video takes minutes to get ready. It joins the draft even after the composer closes, while the tab stays open.
+        <p className="text-xs text-ink-secondary">Getting a video ready can take a few minutes. Keep this tab open.</p>
       ) : null}
       {full ? (
         <p id={fullId} className="text-xs text-ink-secondary">

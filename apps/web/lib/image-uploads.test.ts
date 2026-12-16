@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MEDIA_PROBLEMS, type AttachedMedia, type Media, type MediaProblem } from '@builtiz/contracts';
-import { capWords, createImageUploads, filesNotReady, isImageFile, refusedWords, uploadTypeOf, type PickedFile, type Upload, type UploadDeps } from './image-uploads';
+import { capWords, createImageUploads, filesNotReady, tileSaid, isImageFile, refusedWords, uploadTypeOf, type PickedFile, type Upload, type UploadDeps } from './image-uploads';
 
 class Problem extends Error {
   constructor(readonly status: number) {
@@ -559,5 +559,63 @@ describe('files not ready yet', () => {
     expect(filesNotReady([upload('waiting'), upload('uploading'), upload('checking'), upload('refused')])).toBe(3);
     expect(filesNotReady([upload('refused')])).toBe(0);
     expect(filesNotReady([])).toBe(0);
+  });
+});
+
+describe('work that is not wasted', () => {
+  const video = (name: string, size = 1000) => file(name, 'video/mp4', size);
+
+  it('a file sent in a thousand steps redraws the strip once per whole percent, not once per step', async () => {
+    const t = setup();
+    const put: UploadDeps['api']['put'] = async (_url, _file, _type, onProgress) => {
+      for (let step = 1; step <= 1000; step += 1) onProgress(step / 1000);
+    };
+    const uploads = createImageUploads({ ...t.deps, api: { ...t.deps.api, put } }, () => true);
+    let drawn = 0;
+    uploads.subscribe(() => (drawn += 1));
+    uploads.add([file('a.jpg')], 10);
+    await settle();
+    expect(drawn).toBeGreaterThan(100);
+    expect(drawn).toBeLessThan(120);
+  });
+
+  it('a video still getting ready after a minute is asked about every 10 seconds, not every 3', async () => {
+    const t = setup({ videos: () => true });
+    t.check('clip.mp4', [...Array.from({ length: 23 }, () => 'checking' as const), 'ready']);
+    t.uploads.add([video('clip.mp4')], 10);
+    await settle();
+    await settle();
+    expect(t.ready).toHaveLength(1);
+    expect(t.waits).toEqual([...Array.from({ length: 20 }, () => 3000), 10_000, 10_000, 10_000]);
+  });
+
+  it('a tab nobody is looking at asks far less often', async () => {
+    const t = setup({ videos: () => true, visible: () => false });
+    t.check('a.jpg', ['checking', 'checking', 'ready']);
+    t.check('clip.mp4', ['checking', 'checking', 'ready']);
+    t.uploads.add([file('a.jpg'), video('clip.mp4')], 10);
+    await settle();
+    expect(t.ready).toHaveLength(2);
+    expect([...t.waits].sort((a, b) => a - b)).toEqual([5000, 5000, 30_000, 30_000]);
+  });
+
+  it('still gives up on a file that never gets ready after the same time as before', async () => {
+    const t = setup({ checkTries: 3, visible: () => false });
+    t.check('a.jpg', Array.from({ length: 20 }, () => 'checking' as const));
+    t.uploads.add([file('a.jpg')], 10);
+    await settle();
+    // 3 tries of 700 ms is 2.1 seconds: one wait of 5 seconds uses it.
+    expect(t.waits).toEqual([5000]);
+    expect(t.uploads.snapshot()[0]).toMatchObject({ state: 'refused', canRetry: true });
+  });
+});
+
+describe('what a tile says', () => {
+  const tile = (state: Upload['state']): Upload => ({ key: 'k', name: 'a.jpg', state, progress: 0, problem: null, canRetry: false, preview: null, video: false });
+
+  it('says waiting for a file whose turn has not come, never uploading', () => {
+    expect(tileSaid(tile('waiting'))).toBe('a.jpg, waiting to upload');
+    expect(tileSaid(tile('uploading'))).toBe('a.jpg, uploading');
+    expect(tileSaid(tile('checking'))).toBe('a.jpg, getting it ready');
   });
 });
