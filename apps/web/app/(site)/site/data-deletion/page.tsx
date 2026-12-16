@@ -127,7 +127,7 @@ export default function DataDeletionPage() {
   return (
     <LegalPage
       title="Delete your Builtiz data"
-      effective="2026-12-15"
+      effective="2026-12-16"
       summary={{
         title: 'How to delete your data',
         body: (

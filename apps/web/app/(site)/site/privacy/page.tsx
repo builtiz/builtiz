@@ -78,8 +78,8 @@ export default function PrivacyPage() {
           </P>
           <P>
             The videos you add, and their descriptions. Builtiz keeps one copy of each with only its picture and sound. It removes where and when it
-            was filmed, the device and every other detail in the file. It deletes the file you sent once that copy is made, or within 4 hours if it
-            can't make one. It keeps one picture from the video to show it to you. It sends a video only to the networks you post it on.
+            was filmed, the device and every other detail in the file. It deletes the file you sent once that copy is made, or within 1 day if it
+            can't make one. It keeps one frame of the video as a small picture, to show it to you. It sends a video only to the networks you post it on.
           </P>
           {bluesky || mastodon ? (
             <P>
