@@ -11,8 +11,9 @@ export { SIGN_UP_PLACE_KEY };
  * The confirmation email's link never carries it: the API alone says where an emailed link leads, so a stranger
  * cannot make Builtiz email a link that ends on their own Allow request (apps/api/src/sign-in/auth.ts). That link
  * opens in a new tab, so this browser keeps the place under one key for the email that made the account, for as long
- * as the link works (1 day). It is used once, by that email's sign-in, and then forgotten. Every place, kept or read,
- * goes through `nextPlace`: only a place in this app.
+ * as the link works (1 day). It is read only on the screen the link opens (`/sign-in?confirmed=1`), by that email's
+ * sign-in, and every sign-in forgets it, used or not; a record too old or broken is removed when read. Every place,
+ * kept or read, goes through `nextPlace`: only a place in this app.
  */
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -30,7 +31,9 @@ export function withNext(path: string, next: string | null | undefined): string 
 
 /** Kept when an account is made and its email must be confirmed first: the email, and the place when there is one. */
 export function keepSignUpPlace(storage: Store | null, email: string, next: string | null | undefined, now: number): void {
-  const place = nextPlace(next);
+  let place = nextPlace(next);
+  // A second try for the same email with no place (Sign in typed afresh before the link was opened) keeps the first's.
+  if (place === '/') place = signUpPlaceFor(storage, email, now) ?? '/';
   try {
     storage?.setItem(SIGN_UP_PLACE_KEY, JSON.stringify({ email: email.trim().toLowerCase(), ...(place === '/' ? {} : { next: place }), at: now }));
   } catch {
@@ -41,16 +44,28 @@ export function keepSignUpPlace(storage: Store | null, email: string, next: stri
 function read(storage: Store | null, now: number): { email: string; next: string | null } | null {
   if (!storage) return null;
   let value: unknown;
+  let raw: string | null;
   try {
-    value = JSON.parse(storage.getItem(SIGN_UP_PLACE_KEY) ?? 'null');
+    raw = storage.getItem(SIGN_UP_PLACE_KEY);
   } catch {
     return null;
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  if (raw === null) return null;
+  // A record not trusted is removed, so an email does not stay in the browser past the link's life.
+  const untrusted = () => {
+    forgetSignUpPlace(storage);
+    return null;
+  };
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return untrusted();
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return untrusted();
   const { email, next, at } = value as { email?: unknown; next?: unknown; at?: unknown };
-  if (typeof email !== 'string' || typeof at !== 'number' || !Number.isFinite(at)) return null;
+  if (typeof email !== 'string' || typeof at !== 'number' || !Number.isFinite(at)) return untrusted();
   // Older than the link, or from a clock that has since moved back: not trusted.
-  if (at > now || now - at > DAY) return null;
+  if (at > now || now - at > DAY) return untrusted();
   const place = typeof next === 'string' ? nextPlace(next) : '/';
   return { email, next: place === '/' ? null : place };
 }
@@ -64,6 +79,17 @@ export function signUpPlaceFor(storage: Store | null, email: string, now: number
 /** The email that made an account on this browser in the last day: the Sign in screen after the link starts with it. */
 export function signUpEmail(storage: Store | null, now: number): string | null {
   return read(storage, now)?.email ?? null;
+}
+
+/**
+ * Where Sign in sends a person who just signed in with their password, and the record forgotten whoever it was. A place
+ * in the address always wins. The kept place is used only on the screen the confirmation link opens (`confirmed`, with
+ * no error), so a record left on a shared browser never redirects a Sign in typed afresh.
+ */
+export function placeAfterSignIn(storage: Store | null, email: string, next: string, from: { confirmed: boolean }, now: number): string {
+  const kept = next === '/' && from.confirmed ? signUpPlaceFor(storage, email, now) : null;
+  forgetSignUpPlace(storage);
+  return kept ?? next;
 }
 
 export function forgetSignUpPlace(storage: Store | null): void {

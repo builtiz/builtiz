@@ -47,8 +47,17 @@ export function onLeavingChange(listener: () => void): () => void {
  * on the page when a post is open, so the frame of every screen does not carry it.
  */
 export function placeToComeBackTo(): Promise<string> {
-  const flush = () => import('./use-draft-saver').then((saver) => saver.flushOnScreenDraft());
-  return comeBackPlace(flush, () => window.location);
+  let openId: () => string | null = () => null;
+  // A save that hangs does not keep the person here: after 5 seconds they go, as at sign-out, and the words stay kept.
+  const flush = () =>
+    Promise.race([
+      import('./use-draft-saver').then((saver) => {
+        openId = saver.savedOpenDraftId;
+        return saver.flushOnScreenDraft();
+      }),
+      new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+    ]);
+  return comeBackPlace(flush, () => window.location, () => openId());
 }
 
 /**

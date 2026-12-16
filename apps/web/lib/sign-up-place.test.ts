@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forgetSignUpPlace, keepSignUpPlace, SIGN_UP_PLACE_KEY, signUpEmail, signUpPlaceFor, withNext } from './sign-up-place';
+import { forgetSignUpPlace, keepSignUpPlace, placeAfterSignIn, SIGN_UP_PLACE_KEY, signUpEmail, signUpPlaceFor, withNext } from './sign-up-place';
 
 function memory(): Storage & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -85,5 +85,53 @@ describe('the place kept in this browser for the email link', () => {
     expect(signUpPlaceFor(refusing, 'maya@builtiz.test', NOW)).toBeNull();
     expect(() => forgetSignUpPlace(refusing)).not.toThrow();
     expect(signUpPlaceFor(null, 'maya@builtiz.test', NOW)).toBeNull();
+  });
+});
+
+describe('where Sign in sends a person (review of #218)', () => {
+  const back = { confirmed: true };
+  const plain = { confirmed: false };
+
+  it('uses the kept place only on the screen the email link opens, and never over a place in the address', () => {
+    const storage = memory();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    // A place in the address always wins, and the record is used up all the same.
+    expect(placeAfterSignIn(storage, 'maya@builtiz.test', '/calendar', back, NOW + HOUR)).toBe('/calendar');
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+    // A record planted on a shared browser does nothing on a Sign in typed afresh: only the link's screen reads it.
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    expect(placeAfterSignIn(storage, 'maya@builtiz.test', '/', plain, NOW + HOUR)).toBe('/');
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    expect(placeAfterSignIn(storage, 'maya@builtiz.test', '/', back, NOW + HOUR)).toBe(ALLOW);
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+  });
+
+  it('forgets the record whoever signs in, and gives another email nothing', () => {
+    const storage = memory();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    expect(placeAfterSignIn(storage, 'sam@builtiz.test', '/', back, NOW + HOUR)).toBe('/');
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+  });
+
+  it('a second keep with no place does not erase the place kept for the same email', () => {
+    const storage = memory();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    keepSignUpPlace(storage, 'Maya@builtiz.test', '/', NOW + HOUR);
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 2 * HOUR)).toBe(ALLOW);
+    // Another email's keep replaces it, place and all.
+    keepSignUpPlace(storage, 'sam@builtiz.test', null, NOW + HOUR);
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 2 * HOUR)).toBeNull();
+    expect(signUpEmail(storage, NOW + 2 * HOUR)).toBe('sam@builtiz.test');
+  });
+
+  it('removes a record it no longer trusts when it reads it', () => {
+    const storage = memory();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    expect(signUpEmail(storage, NOW + 25 * HOUR)).toBeNull();
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+    storage.setItem(SIGN_UP_PLACE_KEY, '{broken');
+    expect(signUpEmail(storage, NOW)).toBeNull();
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
   });
 });

@@ -41,8 +41,9 @@ export function localTime(iso: string, zone: string): string {
 /** The sentence with the zone, or the one that asks the assistant to ask, never to guess. */
 export function zoneSentence(zone: string | null, now: Date): string {
   if (!zone) return 'The person has not set a time zone in Builtiz. Ask them which time zone they mean before you choose a time.';
-  const offset = offsetAt(zone, now);
-  return `The person's time zone is ${zone} (UTC${offset} now). Send each time with its offset, like 2026-12-08T09:05:00${offset}.`;
+  // The offset can change with the date (a clock change), so the example's is the one its own date has.
+  const example = '2026-12-08T09:05:00';
+  return `The person's time zone is ${zone} (UTC${offsetAt(zone, now)} now). Send each time with the offset ${zone} has on that date, like ${example}${offsetAt(zone, new Date(`${example}Z`))}. It can differ after a clock change.`;
 }
 
 /**

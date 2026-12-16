@@ -10,7 +10,7 @@ import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
-import { forgetSignUpPlace, keepSignUpPlace, signUpEmail, signUpPlaceFor, withNext } from '@/lib/sign-up-place';
+import { forgetSignUpPlace, keepSignUpPlace, placeAfterSignIn, signUpEmail, withNext } from '@/lib/sign-up-place';
 import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
@@ -18,16 +18,21 @@ const PASSWORD_MIN = 10;
 const PASSWORD_MAX = 128;
 const TOO_SHORT = 'A password needs at least 10 characters.';
 
-/** Someone already signed in has no use for these screens: they go to where they were heading. */
-function useLeaveWhenSignedIn(to: string): void {
+/**
+ * Someone already signed in has no use for these screens: they go to where they were heading, and the place kept for a
+ * sign-up is forgotten. Off while Sign in's own press is sending, which chooses the place itself (`placeAfterSignIn`).
+ */
+function useLeaveWhenSignedIn(to: string, active = true): void {
   const router = useRouter();
   const { status } = useSession();
   useEffect(() => {
     void theSession().check();
   }, []);
   useEffect(() => {
-    if (status === 'signed_in') router.replace(to);
-  }, [status, router, to]);
+    if (!active || status !== 'signed_in') return;
+    forgetSignUpPlace(browserStorage());
+    router.replace(to);
+  }, [status, router, to, active]);
 }
 
 export function SignInScreen() {
@@ -51,7 +56,7 @@ export function SignInScreen() {
     box.value = email;
     if (password instanceof HTMLInputElement) password.focus();
   }, [options, query]);
-  useLeaveWhenSignedIn(next);
+  useLeaveWhenSignedIn(next, !waiting);
 
   useEffect(() => {
     if (options?.signUps === 'set_up') router.replace(withNext('/set-up', next));
@@ -80,9 +85,8 @@ export function SignInScreen() {
       const learned = await theSession().signedIn();
       if (learned === 'signed_in') {
         // Back from the email's link in a new tab, the address has no place: the one kept for this email is used once.
-        const kept = signUpPlaceFor(browserStorage(), email, Date.now());
-        forgetSignUpPlace(browserStorage());
-        return router.replace(next === '/' && kept ? kept : next);
+        const confirmed = Boolean(query.get('confirmed')) && !query.get('error');
+        return router.replace(placeAfterSignIn(browserStorage(), email, next, { confirmed }, Date.now()));
       }
       // Going on would bounce back here with no word, so it is said here: no answer, or a sign-in not kept.
       setWaiting(false);

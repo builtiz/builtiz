@@ -214,7 +214,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   // TikTok's terms are agreed to on the post in Builtiz, by the person (posts.ts, `TIKTOK_ELSEWHERE`): said in the
   // assistant's own terms, with what it can send instead.
   if (await anyTikTok(db, assistant.accountId, targets)) {
-    return refused(`Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. ${nothing} To schedule the rest, send \`socialAccountIds\` without the TikTok account. The person schedules the TikTok post here: ${draftLink}`);
+    return refused(`Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. ${nothing} To ${now ? 'post' : 'schedule'} the rest, send \`socialAccountIds\` without the TikTok account. The person schedules the TikTok post here: ${draftLink}`);
   }
 
   // Named before the transaction so the refusal can say which account; checked again inside it.

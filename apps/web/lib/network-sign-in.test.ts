@@ -191,4 +191,16 @@ describe('the place to come back to from a network', () => {
     };
     expect(await comeBackPlace(flush, () => ({ pathname: '/calendar', search: '?view=week&network=x' }))).toBe('/calendar?view=week');
   });
+
+  it("names the saved draft even when the address has not caught up yet (a new post in the Calendar's panel)", async () => {
+    const ID = '0b3c2d1e-0000-4000-8000-000000000002';
+    const still = async () => {};
+    // The panel's address changes through the router, after the save: it still says new.
+    expect(await comeBackPlace(still, () => ({ pathname: '/calendar', search: '?view=week&date=2026-12-16&new=next' }), () => ID)).toBe(`/calendar?view=week&date=2026-12-16&post=${ID}`);
+    expect(await comeBackPlace(still, () => ({ pathname: '/drafts/new', search: '' }), () => ID)).toBe(`/drafts/${ID}`);
+    // A draft that already has its address, or nothing open, keeps the address as it is.
+    expect(await comeBackPlace(still, () => ({ pathname: '/calendar', search: `?view=week&post=${ID}` }), () => ID)).toBe(`/calendar?view=week&post=${ID}`);
+    expect(await comeBackPlace(still, () => ({ pathname: '/drafts/new', search: '' }), () => null)).toBe('/drafts/new');
+    expect(await comeBackPlace(still, () => ({ pathname: '/social-accounts', search: '' }), () => ID)).toBe('/social-accounts');
+  });
 });

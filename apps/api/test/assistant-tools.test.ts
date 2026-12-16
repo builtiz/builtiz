@@ -1330,7 +1330,12 @@ describe("what an assistant is told about the person's time and what only the pe
     await zone(ada, 'Asia/Kolkata');
     const set = await tool(token, 'list_social_accounts');
     expect(set.data).toMatchObject({ timeZone: 'Asia/Kolkata', utcOffsetNow: '+05:30' });
-    expect(set.text).toContain("The person's time zone is Asia/Kolkata (UTC+05:30 now). Send each time with its offset, like 2026-12-08T09:05:00+05:30.");
+    expect(set.text).toContain("The person's time zone is Asia/Kolkata (UTC+05:30 now). Send each time with the offset Asia/Kolkata has on that date, like 2026-12-08T09:05:00+05:30. It can differ after a clock change.");
+    // A zone with clock changes: the example's offset is its own date's (winter), whatever the date the test runs.
+    await zone(ada, 'America/Los_Angeles');
+    const changing = await tool(token, 'list_social_accounts');
+    expect(changing.text).toContain('Send each time with the offset America/Los_Angeles has on that date, like 2026-12-08T09:05:00-08:00. It can differ after a clock change.');
+    await zone(ada, 'Asia/Kolkata');
     const listed = (await rpc(token, 'tools/list')).message.result.tools as Array<{ name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } }>;
     for (const name of ['schedule_post', 'create_draft', 'update_draft']) {
       const one = listed.find((tool) => tool.name === name)!;
@@ -1380,6 +1385,9 @@ describe("what an assistant is told about the person's time and what only the pe
     const refused = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, publishAt: inHours(3) });
     expect(refused.isError).toBe(true);
     expect(refused.text).toBe(`Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Nothing was scheduled. To schedule the rest, send \`socialAccountIds\` without the TikTok account. The person schedules the TikTok post here: http://builtiz.test/drafts/${made.data.draft.id}`);
+    const now = await tool(token, 'post_now', { draftId: made.data.draft.id, revision: again.data.draft.revision });
+    expect(now.isError).toBe(true);
+    expect(now.text).toContain('Nothing was posted. To post the rest, send `socialAccountIds` without the TikTok account.');
     const rest = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, publishAt: inHours(3), socialAccountIds: [bluesky] });
     expect(rest.isError, rest.text).toBe(false);
     // A draft with no TikTok account hears nothing of it.
