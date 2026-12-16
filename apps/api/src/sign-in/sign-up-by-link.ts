@@ -3,7 +3,7 @@ import { authOneTimeCodes, authSessions, authSignInMethods, authUsers, inTransac
 import type { BetterAuthPlugin } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
-import { and, eq, gt, like, lt, ne } from 'drizzle-orm';
+import { and, eq, gt, like, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import { endEveryAssistantIn, reportEnded } from '../assistants.js';
 
@@ -83,9 +83,12 @@ export async function takeOver(db: Database, userId: string, password?: string):
   const done = await inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx.select({ confirmed: authUsers.emailVerified }).from(authUsers).where(eq(authUsers.id, userId)).for('update');
     if (!row || row.confirmed) return undefined;
-    await tx.delete(authSignInMethods).where(password ? eq(authSignInMethods.userId, userId) : and(eq(authSignInMethods.userId, userId), ne(authSignInMethods.providerId, 'credential')));
+    // The password row is made again, with a new id, even after a reset: a password change already under way writes to
+    // the row it read, which is then gone.
+    const [kept] = password ? [{ hash: password }] : await tx.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')));
+    await tx.delete(authSignInMethods).where(eq(authSignInMethods.userId, userId));
     await tx.delete(authSessions).where(eq(authSessions.userId, userId));
-    if (password) await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password });
+    if (kept?.hash) await tx.insert(authSignInMethods).values({ userId, providerId: 'credential', accountId: userId, password: kept.hash });
     await tx.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, userId));
     return { ended: await endEveryAssistantIn(tx as unknown as Database, userId) };
   });

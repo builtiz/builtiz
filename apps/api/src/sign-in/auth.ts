@@ -46,6 +46,8 @@ export const CLIENT_ADDRESS_HEADER = 'x-builtiz-client-ip';
 export const SIGN_UPS_CLOSED = 'sign_ups_closed';
 export const NEEDS_SETUP_CODE = 'needs_setup_code';
 export const NETWORK_EMAIL_UNCONFIRMED = 'network_email_unconfirmed';
+/** A password change from a session on an account never confirmed. */
+export const NOT_YOURS_YET = 'This account\'s email was never confirmed, so its password was not changed. Confirm it with "Forgot password?" on the sign-in screen.';
 
 const DAY = 24 * 60 * 60;
 
@@ -312,7 +314,13 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       before: createAuthMiddleware(async (context) => {
         const body = (context.body ?? {}) as Record<string, unknown>;
         // Changing a password always signs out the other devices, whatever the caller asked for.
-        if (context.path === '/change-password') return { context: { body: { ...body, revokeOtherSessions: true } } };
+        if (context.path === '/change-password') {
+          // Only a stranger's session, or one from before 16 Dec, can be on an account never confirmed: its password
+          // is for the email's owner to choose, by Create account's link or a reset.
+          const caller = await getSessionFromCtx(context);
+          if (caller && !caller.user.emailVerified) throw new APIError('FORBIDDEN', { message: NOT_YOURS_YET });
+          return { context: { body: { ...body, revokeOtherSessions: true } } };
+        }
         if (context.path === '/device/code') return { context: { body: await commandLineCodeRequest(context.request, body) } };
         // An app that registers itself names only return addresses Builtiz sends codes to: web hosts, this computer,
         // or its own link in a form that stays here (assistants.ts `addressOf`).

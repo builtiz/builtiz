@@ -307,6 +307,33 @@ describe('taking over an account an older sign-up left unconfirmed', () => {
 });
 
 describe("a password change that straddles a takeover", () => {
+  it('refuses a password change or a first password from a session on an account never confirmed', async () => {
+    const { userId, stranger } = await strangersOlderAccount('owner@builtiz.test');
+    api = await testApp(handle, queue);
+    const before = (await handle.db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'))))[0]!.hash;
+    // The stranger's cookie, from the copy without mail, on this one.
+    const cookie = (await handle.db.select({ token: authSessions.token }).from(authSessions).where(eq(authSessions.userId, userId)))[0];
+    expect(cookie).toBeDefined();
+    const changed = await stranger.post('/api/auth/change-password').send({ currentPassword: 'a stranger chose this', newPassword: 'a stranger chose again' });
+    expect(changed.status).toBe(403);
+    const after = (await handle.db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'))))[0]!.hash;
+    expect(after).toBe(before);
+    // A first password, on an older account with only a network sign-in.
+    await handle.db.delete(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')));
+    expect((await stranger.post('/api/password').send({ password: 'a stranger chose again' })).status).toBe(403);
+    expect(await methodsOf(userId)).toEqual(['github']);
+  });
+
+  it('gives the password row a new id at a takeover by reset, so a write already under way lands nowhere', async () => {
+    const { userId } = await strangersOlderAccount('owner@builtiz.test');
+    api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
+    const idOf = async () => (await handle.db.select({ id: authSignInMethods.id }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'))))[0]?.id;
+    const before = await idOf();
+    expect((await resetWithEmail(api, 'owner@builtiz.test', 'the owner chose this')).status).toBe(200);
+    expect(await idOf()).not.toBe(before);
+    await api.browser().post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: 'the owner chose this' }).expect(200);
+  });
+
   it("gives the caller no session when the password they set is not the account's", async () => {
     api = await testApp(handle, queue);
     const person = await api.person('changer@builtiz.test');
