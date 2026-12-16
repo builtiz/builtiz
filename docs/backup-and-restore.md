@@ -1,6 +1,6 @@
 # Backups and restore
 
-As of 13 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
+As of 15 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
 
 ## What protects the data
 
@@ -44,7 +44,7 @@ Run once Supabase has made its first daily backup (the day after the project is 
 
 ## A real restore
 
-1. **Stop the worker,** and set `PUBLISHING_PAUSED=true` on it for when it starts again (`apps/api/src/publisher.ts`). Stopped, not only paused: a paused worker still sweeps and checks, and would read the restored copy before step 5 settles it.
+1. **Stop the worker,** and set `PUBLISHING_PAUSED=on` on it for when it starts again (`apps/api/src/publisher.ts`; `true` pauses too, and any value that is not on, true, off or false stops the worker's start instead of leaving it posting). Stopped, not only paused: a paused worker still sweeps and checks, and would read the restored copy before step 5 settles it.
 2. **Save what the backup lacks.** If the damaged database still answers, export `deleted_accounts` rows newer than the backup.
 3. **Restore.** Either in place (**Database**, **Backups**, pick a backup, **Restore**; the project is unreachable while it runs) or to a new project, then point `DATABASE_URL` and `DIRECT_DATABASE_URL` on the API and the worker at it.
 4. **Re-apply deletions.** Add the rows saved in step 2 to `deleted_accounts`, then run `node apps/api/dist/delete-account-command.js --again --confirm` (`docs/account-deletion.md`). It deletes again every logged account the backup brought back.
