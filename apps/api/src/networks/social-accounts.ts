@@ -20,13 +20,15 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, not, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
+import { reencryptConnectStarts } from './connect-start-keys.js';
+import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
+import { keyStanding, mayStoreUnderNewest } from './key-records.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
-import { reencryptConnectStarts } from './connect-start-keys.js';
 import { reencryptUploadSessions } from './upload-session.js';
 import { contextFor, reencryptServerApps } from './server-apps.js';
 
@@ -186,7 +188,7 @@ async function keepOtherSignIn(db: Database, networks: Networks, accountId: stri
     if (!stored) return false;
     await tx
       .update(socialAccountSecrets)
-      .set({ secrets: keys.encrypt(JSON.stringify(connection.secrets), boundTo(other.id)), renewedAt: sql`now()` })
+      .set({ secrets: await sealSignIn(tx, keys, JSON.stringify(connection.secrets), other.id), renewedAt: sql`now()` })
       .where(eq(socialAccountSecrets.socialAccountId, other.id));
     return true;
   });
@@ -312,7 +314,7 @@ export async function saveConnection(
     const [replaced] = networks.connectors[network].rules.newSignInEachConnect
       ? await tx.select({ secrets: socialAccountSecrets.secrets }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update')
       : [];
-    const encrypted = keys.encrypt(JSON.stringify(secrets), boundTo(row.id));
+    const encrypted = await sealSignIn(tx, keys, JSON.stringify(secrets), row.id);
     await tx
       .insert(socialAccountSecrets)
       .values({ socialAccountId: row.id, secrets: encrypted })
@@ -684,17 +686,34 @@ const SAME_KEY_SAMPLE = 5;
  * - Another sign-in stored under the same key reads: the key is right and this one row was changed or damaged. It
  *   will never read again, and only the person can mend it: `SignInEnded`, as when the network ends a sign-in.
  */
-async function unreadableAs(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<KeysCannotRead | SignInEnded> {
-  if (keys.holds(stored)) {
-    const sameKey = await tx
-      .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
-      .from(socialAccountSecrets)
-      .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${stored.split('.')[0]}.`})`))
-      .orderBy(desc(socialAccountSecrets.renewedAt))
-      .limit(SAME_KEY_SAMPLE);
-    if (sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined)) return new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read');
-  }
-  return new KeysCannotRead(UNREAD_BY_KEYS);
+async function unreadableAs(tx: Database | TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<KeysCannotRead | SignInEnded> {
+  return (await unreadableBecause(tx, keys, socialAccountId, stored)) === 'damaged'
+    ? new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read')
+    : new KeysCannotRead(UNREAD_BY_KEYS);
+}
+
+/**
+ * Why a stored sign-in does not read: `damaged` (this one row; only its person can mend it) or `keys` (the setting;
+ * no row is touched). The start check asks the same question (keys-check.ts), so a start and a post never disagree.
+ * - The key it names is not loaded, or another key is on record under that name (key-records.ts): `keys`.
+ * - Other sign-ins are stored under the same name: one of them reads, so the key is right and this row is `damaged`;
+ *   none of the ones tried reads, so it is `keys`, even with the key on record: every row at once is never one row's
+ *   own damage (a changed format, a bad restore).
+ * - It is the only one under that name: `damaged` when the key is the one on record, since every service checked its
+ *   keys against that record before it stored anything; `keys` with no record, when nothing can tell.
+ */
+export async function unreadableBecause(tx: Database | TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<'damaged' | 'keys'> {
+  if (!keys.holds(stored)) return 'keys';
+  const standing = await keyStanding(tx, keys, stored);
+  if (standing === 'changed') return 'keys';
+  const sameKey = await tx
+    .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+    .from(socialAccountSecrets)
+    .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${stored.split('.')[0]!}.`})`))
+    .orderBy(desc(socialAccountSecrets.renewedAt))
+    .limit(SAME_KEY_SAMPLE);
+  if (sameKey.length > 0) return sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined) ? 'damaged' : 'keys';
+  return standing === 'recorded' ? 'damaged' : 'keys';
 }
 
 /** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
@@ -725,11 +744,36 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  * A renewal that tells when the sign-in now ends writes that date, as a connect does; a date that changed clears the
  * reminder already sent, so the person is reminded before the new end, and the same date keeps it, so never twice.
  */
+/**
+ * Refuses, with nothing written and before any network is asked, when the key that would store a sign-in is not the
+ * one on record under its name (key-records.ts). The services check that at their start; this holds it for a script
+ * that never made that check too, so no sign-in is ever stored that the right key would call damaged, and no
+ * renewal is asked of a network only to be thrown away.
+ */
+async function refuseStoringUnderAnotherKey(tx: TxDatabase, keys: TokenKeys): Promise<void> {
+  const allowed = await mayStoreUnderNewest(tx, keys, async (inner, id) => {
+    const under = await inner
+      .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+      .from(socialAccountSecrets)
+      .where(sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`)
+      .orderBy(desc(socialAccountSecrets.renewedAt))
+      .limit(SAME_KEY_SAMPLE);
+    return under.length === 0 ? 'none' : under.some((one) => readStored(keys, one.id, one.secrets) !== undefined) ? 'reads' : 'unread';
+  });
+  if (!allowed) throw new KeysCannotRead(UNREAD_BY_KEYS);
+}
+
+/** A sign-in encrypted for storing, once `refuseStoringUnderAnotherKey` lets it. */
+async function sealSignIn(tx: TxDatabase, keys: TokenKeys, text: string, socialAccountId: string): Promise<string> {
+  await refuseStoringUnderAnotherKey(tx, keys);
+  return keys.encrypt(text, boundTo(socialAccountId));
+}
+
 async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, answer: Secrets | Renewal): Promise<Secrets> {
   const { secrets, signInEndsAt, profile } = renewalOf(answer);
   await tx
     .update(socialAccountSecrets)
-    .set({ secrets: keys.encrypt(JSON.stringify(secrets), boundTo(socialAccountId)), renewedAt: sql`now()` })
+    .set({ secrets: await sealSignIn(tx, keys, JSON.stringify(secrets), socialAccountId), renewedAt: sql`now()` })
     .where(eq(socialAccountSecrets.socialAccountId, socialAccountId));
   // Read again with the renewal (YouTube): the account shows its name and picture as they are now, read just now.
   if (profile) {
@@ -775,6 +819,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
+    await refuseStoringUnderAnotherKey(tx, keys);
     const ctx = await contextFor(db, networks, row);
     let answer;
     try {
@@ -822,8 +867,8 @@ const RENEW_AFTER_DAYS = 25;
  * details are that old), so an account a person posts to rarely never needs
  * reconnecting only because time passed. A refusal for good marks the account; any other failure waits for the next run.
  */
-export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number }> {
-  if (!networks.keys) return { renewed: 0, ended: 0 };
+export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number; unread: number }> {
+  if (!networks.keys) return { renewed: 0, ended: 0, unread: 0 };
   const due = await db
     .select({ account: socialAccounts })
     .from(socialAccountSecrets)
@@ -853,7 +898,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     .limit(limit);
   let renewed = 0;
   let ended = 0;
-  let unread: KeysCannotRead | undefined;
+  let unread = 0;
   for (const { account } of due) {
     try {
       // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
@@ -872,14 +917,16 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         const readable = readStored(keys, account.id, stored.secrets);
         if (readable === undefined) throw await unreadableAs(tx, keys, account.id, stored.secrets);
         const secrets = JSON.parse(readable) as Secrets;
+        await refuseStoringUnderAnotherKey(tx, keys);
         await storeRenewal(tx, keys, account.id, await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account)));
         renewed += 1;
       });
     } catch (error) {
       // The keys cannot read this stored sign-in: a setting to put right, so its row is left exactly as it was (putting
-      // it off a day would be a change made for a wrong setting). The others are still tried; the run fails at its end.
+      // it off a day would be a change made for a wrong setting). The others are still tried, and the count is
+      // answered and recorded (`UNREAD_JOB`).
       if (error instanceof KeysCannotRead) {
-        unread = error;
+        unread += 1;
         continue;
       }
       if (error instanceof SignInEnded) {
@@ -895,9 +942,49 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       }
     }
   }
-  // Thrown once every other account was tried, so the sweep reports it and the status check shows a step failing.
-  if (unread) throw unread;
-  return { renewed, ended };
+  // The status check says so, with the way out, whichever key they are under (status.ts).
+  if (unread > 0) await recordRun(db, UNREAD_JOB, SWEEP_SECONDS).catch(() => undefined);
+  return { renewed, ended, unread };
+}
+
+/** How many connected accounts have a sign-in stored under a key that is not in `TOKEN_KEYS`. The status check says so (status.ts). */
+export async function countUnreadableByKey(db: Database, keys: TokenKeys): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(and(eq(socialAccounts.status, 'connected'), not(heldKey(keys))));
+  return row?.count ?? 0;
+}
+
+/** The names of the keys, not in `TOKEN_KEYS`, that connected accounts' sign-ins are stored under. For a sentence to the operator. */
+export async function unloadedKeyNames(db: Database, keys: TokenKeys): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ id: sql<string>`split_part(${socialAccountSecrets.secrets}, '.', 1)` })
+    .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(and(eq(socialAccounts.status, 'connected'), not(heldKey(keys))))
+    .limit(10);
+  return rows.map((row) => row.id).sort();
+}
+
+/**
+ * The way out when a key was removed from `TOKEN_KEYS` before `rekey` ran and cannot be put back: every connected
+ * account whose stored sign-in is under that key's name is asked to reconnect, and its posts wait for that. Only a
+ * person runs it (`rekey --ask-to-reconnect <name>`), and names the lost key: a name that is in `TOKEN_KEYS` is
+ * refused, since its sign-ins are not lost, and no other name is touched, so a wrong `TOKEN_KEYS` where it is run
+ * cannot ask everyone. Answers how many accounts were asked.
+ */
+export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, lostId: string, onMarked?: (socialAccountId: string) => void): Promise<number> {
+  if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. Nothing was changed.`);
+  const lost = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(and(eq(socialAccounts.status, 'connected'), sql`starts_with(${socialAccountSecrets.secrets}, ${`${lostId}.`})`));
+  let asked = 0;
+  for (const { id } of lost) if (await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, onMarked)) asked += 1;
+  return asked;
 }
 
 /** The networks whose accounts' name, handle and picture are kept only `profileDays` without being read again. */
@@ -1156,9 +1243,8 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
 
 /**
  * Stores every sign-in, Builtiz's app secret on each server and each open video upload again under the newest key in
- * TOKEN_KEYS, so an older key can then be removed from it. Not stored again, because they end by themselves: a
- * connect in progress (`connect_starts.code_verifier`, 10 minutes) and the Undo of a move of test posts (sealed into
- * the page that offers it). The codes of forgotten accounts are marks, checked against every key still held. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
+ * TOKEN_KEYS, so an older key can then be removed from it; so is each connect in progress. Not stored again, because
+ * it ends by itself: the Undo of a move of test posts (sealed into the page that offers it). The codes of forgotten accounts are marks, checked against every key still held. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
  * and left as it is. Never prints a value.
  */
 export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number }; connectStarts: { stored: number; unreadable: number } }> {
@@ -1180,5 +1266,6 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
   }
   // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
   // And each open video upload (`posts.upload_session_url`): under the old key it could not be read once that key goes.
+  // And each connect a person is in the middle of (`connect_starts.code_verifier`, 10 minutes): they come back to one that still finishes.
   return { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys), connectStarts: await reencryptConnectStarts(db, keys) };
 }

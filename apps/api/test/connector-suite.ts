@@ -564,7 +564,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const later = await newPost(account, new Date(Date.now() + 3_600_000));
       // Not renewed for 40 days: a network Builtiz renews would be renewed now. This one is left alone.
       await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 40 * 86_400_000) }).where(eq(socialAccountSecrets.socialAccountId, account.id));
-      expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0 });
+      expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 0 });
       expect(await social(account.id)).toMatchObject({ status: 'connected' });
       expect(await endLapsedSignIns(handle.db, networks)).toBe(0);
       await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1_000) }).where(eq(socialAccounts.id, account.id));

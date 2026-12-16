@@ -695,7 +695,7 @@ describe('the engine, for what the three networks need', () => {
       const row = await connected(new FakeConnector('exact'));
       fake.renewalEndsAt = ends;
       await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
-      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0, unread: 0 });
       expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: null });
       // The renewed pass is the one stored.
       expect(await renewNow(row)).toEqual({ pass: 'fake-pass-3' });
@@ -735,13 +735,13 @@ describe('the engine, for what the three networks need', () => {
       try {
         await busy.query('begin');
         await busy.query('select id from social_accounts where id = $1 for update', [row.id]);
-        expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0 });
+        expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0, unread: 0 });
         expect(fake.refreshes).toBe(0);
       } finally {
         await busy.query('rollback');
         busy.release();
       }
-      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     });
 
     it('the quiet renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
@@ -762,7 +762,7 @@ describe('the engine, for what the three networks need', () => {
       await calling;
       const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
       release();
-      expect(await sweep).toEqual({ renewed: 1, ended: 0 });
+      expect(await sweep).toEqual({ renewed: 1, ended: 0, unread: 0 });
       expect(await refusal).toBe(false);
       expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
     });

@@ -13,12 +13,12 @@ import { loadNetworks } from './networks/networks.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
-import { endLapsedSignIns, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
+import { countUnreadableByKey, endLapsedSignIns, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
 import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
-import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
+import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS, UNREAD_JOB } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
@@ -26,6 +26,7 @@ import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents
 import { ProviderError } from './billing/provider.js';
 import { readPaused, refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS, type SweepStep } from './sweep-steps.js';
+import { KeysCannotRead } from './networks/secrets.js';
 import { sayBillingMode } from './billing/billing-agree.js';
 import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
@@ -176,6 +177,20 @@ async function main(): Promise<void> {
       run: async () => {
         const quiet = await renewQuietSignIns(db, networks);
         if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
+        if (quiet.unread > 0) console.error(`[worker] sign-ins due for renewal that the keys in TOKEN_KEYS cannot read: ${quiet.unread}. Their rows are left as they are.`);
+      },
+    },
+    {
+      // Counted at every sweep, whatever is due: connected accounts whose sign-in is stored under a key that is not
+      // in TOKEN_KEYS. Not a failure of a step: said on its own by the status check, with the way out (status.ts),
+      // for as long as it is so.
+      name: 'sign-ins under a key that is not loaded',
+      run: async () => {
+        const unread = networks.keys ? await countUnreadableByKey(db, networks.keys) : 0;
+        if (unread === 0) return;
+        console.error(`[worker] connected accounts whose sign-in is stored under a key that is not in TOKEN_KEYS: ${unread}`);
+        reportError(new KeysCannotRead(`${unread} stored sign-ins are under a key that is not in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
+        await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
       },
     },
     {
