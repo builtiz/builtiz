@@ -667,6 +667,11 @@ export async function markNeedsReconnecting(
 /** What is logged and reported when the keys cannot read a stored sign-in. Never a value. */
 const UNREAD_BY_KEYS = 'A stored sign-in could not be read with the keys in TOKEN_KEYS. Nothing was sent and no social account was changed. Check that TOKEN_KEYS on the API and the worker hold the same keys, the key it was stored with among them.';
 
+/** Whether a stored sign-in names a key that is loaded, as SQL. The ids are checked at start (`KEY_ID`): letters, digits, `_` and `-`. */
+function heldKey(keys: TokenKeys) {
+  return or(...keys.ids().map((id) => sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`)) ?? sql`false`;
+}
+
 /** How many other stored sign-ins under the same key are tried, to tell a damaged row from a wrong key. */
 const SAME_KEY_SAMPLE = 5;
 
@@ -841,7 +846,9 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         ),
       ),
     )
-    .orderBy(asc(socialAccountSecrets.renewedAt))
+    // Sign-ins stored under a key that is not loaded come last: they cannot be renewed until the key is back, and
+    // must never fill the run in front of the ones that can.
+    .orderBy(sql`case when ${heldKey(networks.keys)} then 0 else 1 end`, asc(socialAccountSecrets.renewedAt))
     .limit(limit);
   let renewed = 0;
   let ended = 0;

@@ -15,6 +15,8 @@ export interface TokenKeys {
   decrypt(stored: string, boundTo: string): string;
   /** Whether the key a stored value names is among these keys. Says nothing of whether the value then reads. */
   holds(stored: string): boolean;
+  /** The ids of these keys, newest first. Never a key. */
+  ids(): string[];
   /**
    * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
    * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
@@ -74,6 +76,9 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       // Only a whole mark: base64url of 32 bytes is 43 characters, and nothing else reads as one.
       if (given.length !== 32 || given.toString('base64url') !== mark) return false;
       return [...keys.values()].some((key) => timingSafeEqual(markWith(key, purpose, value), given));
+    },
+    ids() {
+      return [...keys.keys()];
     },
     holds(stored) {
       return keys.has(stored.split('.')[0] ?? '');

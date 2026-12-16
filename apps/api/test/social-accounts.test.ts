@@ -709,7 +709,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
       expect(await publishPost(deps, scheduled.body.id)).toBe('posted');
     });
 
-    it(`the quiet renewal stops and changes no row: ${what}`, async () => {
+    it(`the quiet renewal fails and changes no row: ${what}`, async () => {
       const person = await api.person();
       const { body } = await connect(person).expect(200);
       await connect(person, 'friend.test', 'abcd-efgh-ijkl-mnop').expect(200);
@@ -764,13 +764,43 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
   });
 
-  it('a start does not go by the sign-in of an account that already needs reconnecting', async () => {
+  it('a start goes by connected accounts, and by any sign-in that reads: the rule posting goes by', async () => {
     const { damaged, sound } = await oneDamaged();
     await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, sound));
-    // Only the damaged one is connected: nothing reads, so the start stops. Once it needs reconnecting too, nothing is left to go by.
+    // Only the damaged one is connected, and another account's sign-in reads: the keys are right, the start goes on,
+    // and the damaged one's account is asked to reconnect when its post comes due.
+    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
+    // Nothing reads at all: the start stops.
+    await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).rejects.toThrow(/TOKEN_KEYS/);
+    // No account is connected: nothing to go by.
     await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, damaged));
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
+  });
+
+  it('a damaged sign-in with no other to read beside it cannot be told from a wrong key: its post waits and nothing is marked', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'` });
+    const scheduled = expectStatus(await schedule(person, 'due on the only account'), 201);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, scheduled.body.id)).toBe('not_sent');
+    } finally {
+      said.mockRestore();
+    }
+    expect(await statusOf(body.account.id)).toBe('connected');
+  });
+
+  it('sign-ins under a key that is not loaded are tried last, so they never fill the run in front of the others', async () => {
+    const { damaged, sound } = await oneDamaged();
+    const newer = readTokenKeys(`newer:${Buffer.alloc(32, 3).toString('base64')}`)!;
+    await handle.db.update(socialAccountSecrets).set({ secrets: newer.encrypt('{}', `social_account_secrets:${damaged}:secrets`), renewedAt: sql`now() - interval '40 days'` }).where(eq(socialAccountSecrets.socialAccountId, damaged));
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
+    // One a run: the older row is the one no loaded key reads, and the other is still the one renewed.
+    expect(await renewQuietSignIns(handle.db, networks, 1)).toEqual({ renewed: 1, ended: 0 });
+    expect(stand.refreshes).toBe(1);
   });
 
   it('one damaged sign-in, while another under the same key reads, is its own account\'s to mend: that account is asked to reconnect', async () => {
