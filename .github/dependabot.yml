@@ -1,0 +1,58 @@
+# Dependabot: one pull request a week per group, into dev (the default branch, so no target-branch is set:
+# with one set, GitHub ignores this file's groups for security updates). Its pull requests get no Actions
+# secret, so the name check warns there, and its description needs no scope line (scripts/check-names.mjs,
+# scripts/check-pr-body.mjs). Alerts and security updates are switched on in the repo's settings, not here.
+# A release must be 7 days old before it is offered: time for a bad one to be found and pulled.
+# Security updates skip that wait.
+version: 2
+updates:
+  # The pnpm workspace: the root manifest and every package under apps/ and packages/, one lockfile.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      # Every minor and patch release in one pull request. A major release comes alone: it needs reading.
+      minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # The image's base (Dockerfile): a newer digest for the same tag, so the pinned base never grows old.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      docker:
+        patterns: ["*"]
+
+  # The local database (docker-compose.yml).
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      docker-compose:
+        patterns: ["*"]
+
+  # The actions the workflows use, each pinned to a commit with its release in a comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

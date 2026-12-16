@@ -8,7 +8,30 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/readyz
-    # Migrations run before each deploy on their own session connection; if they fail, the old version keeps running.
+    # A merge deploys this service only when it changes a file the image is built from: the API, the workspace
+    # packages it depends on, and the root files its build reads. Docs alone restart nothing. The list is derived
+    # (scripts/deploy-paths.mjs), and scripts/deploy-paths.test.mjs fails when this copy differs from it.
+    buildFilter:
+      paths:
+        - apps/api/**
+        - packages/analytics/**
+        - packages/connectors/**
+        - packages/contracts/**
+        - packages/db/**
+        - packages/queue/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .pnpmfile.cjs
+        - tsconfig.base.json
+        - Dockerfile
+        - .dockerignore
+        - render.yaml
+        - certs/**
+      ignoredPaths:
+        - "**/*.md"
+    # Migrations run before each deploy on their own session connection. A migration that cannot get a lock within
+    # 5 seconds is tried 5 times, then fails; a failed step fails the deploy and the old version keeps running.
     preDeployCommand: node apps/api/dist/migrate.js
     envVars:
       - key: DATABASE_URL # Supabase's dedicated pooler, transaction mode (the db host, port 6543), over the IPv4 add-on
@@ -134,6 +157,29 @@ services:
     name: builtiz-worker
     runtime: docker
     region: oregon
+    # The same list as the API's: one image, so the three deploy together or not at all.
+    buildFilter:
+      paths:
+        - apps/api/**
+        - packages/analytics/**
+        - packages/connectors/**
+        - packages/contracts/**
+        - packages/db/**
+        - packages/queue/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .pnpmfile.cjs
+        - tsconfig.base.json
+        - Dockerfile
+        - .dockerignore
+        - render.yaml
+        - certs/**
+      ignoredPaths:
+        - "**/*.md"
+    # Only the API's deploy runs the migrations. This waits up to 15 minutes for them; when they are not applied
+    # (the migration failed), this deploy fails and the worker that is running stays, on the old tables.
+    preDeployCommand: node apps/api/dist/await-migrations.js
     plan: starter
     dockerfilePath: ./Dockerfile
     dockerCommand: node apps/api/dist/worker.js
@@ -220,6 +266,28 @@ services:
     name: builtiz-video-worker
     runtime: docker
     region: oregon
+    # The same list as the API's.
+    buildFilter:
+      paths:
+        - apps/api/**
+        - packages/analytics/**
+        - packages/connectors/**
+        - packages/contracts/**
+        - packages/db/**
+        - packages/queue/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - .pnpmfile.cjs
+        - tsconfig.base.json
+        - Dockerfile
+        - .dockerignore
+        - render.yaml
+        - certs/**
+      ignoredPaths:
+        - "**/*.md"
+    # As the worker's: wait for the API's deploy to apply the migrations, or fail and keep the running one.
+    preDeployCommand: node apps/api/dist/await-migrations.js
     plan: 1c-2g
     dockerfilePath: ./Dockerfile
     dockerCommand: node apps/api/dist/video-worker.js

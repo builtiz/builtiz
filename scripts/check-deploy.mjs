@@ -1,24 +1,31 @@
 #!/usr/bin/env node
-// After a merge into dev: is production running that commit, and is it healthy? (docs/testing.md, rule 2)
+// After a merge into dev: is production running what that commit needs, and is it healthy? (docs/testing.md, rule 2)
 //
 //   GITHUB_TOKEN=$(gh auth token) node scripts/check-deploy.mjs <commit>
 //
+// A merge deploys a part only when it changes a file that part is built from (scripts/deploy-paths.mjs), so the
+// check first works out, from dev's history, the commit each part should run: the newest one, at or before this
+// commit, that changed its files. It needs the full history (a shallow clone stops it with a sentence).
 // It waits, up to DEADLINE_MINUTES (20), until all of these hold, and fails loudly if they never do:
-// - Render reported a successful deploy of this commit for the API and for the worker (GitHub's deployments);
-// - the API answers this commit at /api/healthz, directly and through app.builtiz.com;
-// - the web app on Vercel answers this commit (its header x-builtiz-web-commit);
+// - Render reported a successful deploy of the image's commit for the API, the worker and the video worker
+//   (GitHub's deployments);
+// - the API answers that commit at /api/healthz, directly and through app.builtiz.com;
+// - the web app on Vercel answers its commit (its header x-builtiz-web-commit);
 // - builtiz.com is served by that same Vercel deployment (the page's deployment id matches app.builtiz.com's);
 // - the API's /api/status says posting works, read at least 4 minutes after Render reported the new worker live:
 //   /api/status fails only after 2 minutes without a heartbeat, so an earlier read could still see the old worker's.
+// A part deployed anyway from a later commit that changed none of its files passes too: it holds the same code.
 // The API's own address comes from Render's deploy record, so no file here names it. Nothing seen is a failure,
 // never a pass: a missing commit, header, deployment id or record keeps the check red.
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { commitsFor, historyOf } from './deploy-paths.mjs';
 
 export const APP = 'https://app.builtiz.com';
 export const SITE = 'https://builtiz.com';
 const API_ENV = 'dev - builtiz-api';
 const WORKER_ENV = 'dev - builtiz-worker';
+const VIDEO_ENV = 'dev - builtiz-video-worker';
 /**
  * /api/status calls posting stopped after 120 s without a heartbeat (apps/api/src/status.ts), and the worker beats every
  * 30 s. That Render stops the old worker by the time it reports the new one live is not verified, so two minutes more.
@@ -26,18 +33,38 @@ const WORKER_ENV = 'dev - builtiz-worker';
 export const WORKER_SETTLE_MS = 240_000;
 
 /**
- * Judges one look at production. Pure, so its tests need no network and no clock.
+ * What production should run once `sha` is merged. A merge deploys a part only when it changes a file that part is
+ * built from (render.yaml's build filters, Vercel's ignored build step; the list is scripts/deploy-paths.mjs), so
+ * after a docs-only merge each part rightly runs an older commit. `image` and `web` list the commits that part may
+ * run, newest first: `sha` back to the newest commit that changed its files, which is the one its deploy was made for.
+ * `history` is dev's commits from `sha` back with their files (historyOf).
+ */
+export function wanted(sha, history) {
+  const [image, web] = ['image', 'web'].map((target) => commitsFor(target, history));
+  if (!image || !web) {
+    throw new Error(`The history from ${short(sha)} back ends before a commit that changed the ${image ? 'web app' : 'API'}'s files. The check needs the full history (actions/checkout with fetch-depth: 0).`);
+  }
+  return { sha, image, web };
+}
+
+/**
+ * Judges one look at production. Pure, so its tests need no network and no clock. `want` is what `wanted` answers;
+ * a bare commit means every part must run exactly that commit.
  * Returns `failed` when waiting cannot help (a deploy Render reported as failed), else `ok` with the problems left.
  */
-export function judge(sha, seen) {
+export function judge(want, seen) {
+  const { image, web } = typeof want === 'string' ? { image: [want], web: [want] } : want;
+  // The commit the image's deploy was made for, and the one Render's records were read for (look() picks it).
+  const made = image.at(-1);
+  const deployed = seen.deployCommit ?? made;
   const problems = [];
   let failed = false;
-  for (const [name, deploy] of [['API', seen.apiDeploy], ['worker', seen.workerDeploy]]) {
-    if (!deploy) problems.push(`Render has not reported a deploy of ${short(sha)} for the ${name} yet.`);
+  for (const [name, deploy] of [['API', seen.apiDeploy], ['worker', seen.workerDeploy], ['video worker', seen.videoDeploy]]) {
+    if (!deploy) problems.push(`Render has not reported a deploy of ${short(deployed)} for the ${name} yet.`);
     else if (deploy.state === 'failure' || deploy.state === 'error') {
       failed = true;
-      problems.push(`Render reported the ${name}'s deploy of ${short(sha)} as "${deploy.state}".`);
-    } else if (deploy.state !== 'success') problems.push(`The ${name}'s deploy of ${short(sha)} is "${deploy.state}".`);
+      problems.push(`Render reported the ${name}'s deploy of ${short(deployed)} as "${deploy.state}".`);
+    } else if (deploy.state !== 'success') problems.push(`The ${name}'s deploy of ${short(deployed)} is "${deploy.state}".`);
   }
   if (seen.workerDeploy?.state === 'success') {
     const since = seen.now - seen.workerDeploy.at;
@@ -48,12 +75,12 @@ export function judge(sha, seen) {
   if (seen.appHealth?.error) problems.push(`${APP}/api/healthz did not answer: ${seen.appHealth.error}`);
   else if (seen.appHealth) {
     if (seen.appHealth.status !== 200) problems.push(`${APP}/api/healthz answered ${seen.appHealth.status}.`);
-    if (seen.appHealth.apiCommit !== sha) problems.push(`The API (through the web app) runs ${show(seen.appHealth.apiCommit)}, not ${short(sha)}.`);
-    if (seen.appHealth.webCommit !== sha) problems.push(`The web app runs ${show(seen.appHealth.webCommit)}, not ${short(sha)}.`);
+    if (!image.includes(seen.appHealth.apiCommit)) problems.push(`The API (through the web app) runs ${show(seen.appHealth.apiCommit)}, not ${short(made)}.`);
+    if (!web.includes(seen.appHealth.webCommit)) problems.push(`The web app runs ${show(seen.appHealth.webCommit)}, not ${short(web.at(-1))}.`);
   } else problems.push(`${APP}/api/healthz was not read.`);
   if (seen.apiHealth?.error) problems.push(`The API's /api/healthz did not answer: ${seen.apiHealth.error}`);
   else if (seen.apiHealth) {
-    if (seen.apiHealth.commit !== sha) problems.push(`The API (directly) runs ${show(seen.apiHealth.commit)}, not ${short(sha)}.`);
+    if (!image.includes(seen.apiHealth.commit)) problems.push(`The API (directly) runs ${show(seen.apiHealth.commit)}, not ${short(made)}.`);
   } else problems.push("The API's own address is not known yet (Render's deploy record holds it), so it was not read.");
   if (seen.apiStatus?.error) problems.push(`The API's /api/status did not answer: ${seen.apiStatus.error}`);
   else if (seen.apiStatus) {
@@ -115,20 +142,21 @@ async function deployOf(repo, token, sha, environment) {
     : { state: 'pending', url: null, at: Number.NaN };
 }
 
-async function look(repo, token, sha) {
-  const [apiDeploy, workerDeploy, app, appPage, sitePage] = await Promise.all([
-    deployOf(repo, token, sha, API_ENV),
-    deployOf(repo, token, sha, WORKER_ENV),
-    get(`${APP}/api/healthz`),
-    get(`${APP}/sign-in`),
-    get(`${SITE}/`),
-  ]);
+async function look(repo, token, want) {
+  const [app, appPage, sitePage] = await Promise.all([get(`${APP}/api/healthz`), get(`${APP}/sign-in`), get(`${SITE}/`)]);
+  // Render's records are read for the commit the API says it runs, when that is one it may run (a deploy made
+  // anyway from a later commit that changed none of its files); else for the commit its deploy was made for.
+  const running = app.error ? null : (json(app.text)?.commit ?? null);
+  const deployCommit = want.image.includes(running) ? running : want.image.at(-1);
+  const [apiDeploy, workerDeploy, videoDeploy] = await Promise.all([API_ENV, WORKER_ENV, VIDEO_ENV].map((environment) => deployOf(repo, token, deployCommit, environment)));
   const page = (read) =>
     read.error ? { error: read.error } : { status: read.response.status, host: new URL(read.response.url).host, deployment: deploymentOf(read.text) };
   const seen = {
     now: Date.now(),
+    deployCommit,
     apiDeploy,
     workerDeploy,
+    videoDeploy,
     appHealth: app.error
       ? { error: app.error }
       : { status: app.response.status, apiCommit: json(app.text)?.commit ?? null, webCommit: app.response.headers.get('x-builtiz-web-commit') },
@@ -169,16 +197,25 @@ async function main() {
     console.error('error    DEADLINE_MINUTES must be a number of minutes, 0 or more.');
     process.exit(2);
   }
+  let want;
+  try {
+    want = wanted(sha, historyOf(sha));
+  } catch (error) {
+    console.error(`error    ${error.message}`);
+    process.exit(2);
+  }
+  const part = (commits) => (commits.length === 1 ? short(commits[0]) : `${short(commits.at(-1))} (the newest commit that changed its files)`);
+  console.log(`want     the API, the worker and the video worker on ${part(want.image)}; the web app on ${part(want.web)}.`);
   const deadline = Date.now() + minutes * 60_000;
   let verdict = { problems: ['Nothing was read.'] };
   for (let round = 1; ; round += 1) {
     try {
-      verdict = judge(sha, await look(repo, token, sha));
+      verdict = judge(want, await look(repo, token, want));
     } catch (error) {
       verdict = { ok: false, failed: false, problems: [error.message] };
     }
     if (verdict.ok) {
-      console.log(`ok       production runs ${short(sha)} and is healthy: API and worker deployed, API, web app and builtiz.com on this commit, /api/status ok.`);
+      console.log(`ok       production runs what ${short(sha)} needs and is healthy: the API, the worker and the video worker deployed from ${short(want.image.at(-1))} or later, the web app and builtiz.com from ${short(want.web.at(-1))} or later, /api/status ok.`);
       return;
     }
     if (verdict.failed || Date.now() >= deadline) break;

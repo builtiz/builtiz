@@ -1,7 +1,7 @@
 // The after-deploy check's judge (scripts/check-deploy.mjs). Pure: no network, no clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deploymentOf, judge, WORKER_SETTLE_MS } from './check-deploy.mjs';
+import { deploymentOf, judge, wanted, WORKER_SETTLE_MS } from './check-deploy.mjs';
 
 const SHA = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -12,6 +12,7 @@ function healthy() {
     now: 1_000_000_000,
     apiDeploy: { state: 'success', url: 'https://api.example', at: 1_000_000_000 - 200_000 },
     workerDeploy: { state: 'success', url: null, at: 1_000_000_000 - WORKER_SETTLE_MS },
+    videoDeploy: { state: 'success', url: null, at: 1_000_000_000 - 200_000 },
     appHealth: { status: 200, apiCommit: SHA, webCommit: SHA },
     apiHealth: { commit: SHA },
     apiStatus: { status: 200, body: { status: 'ok', problems: [] } },
@@ -108,4 +109,76 @@ test('reads the deployment id from a page, and none from a page without one', ()
   assert.equal(deploymentOf('<html data-dpl-id="dpl_EW1mQ5" lang="en">'), 'dpl_EW1mQ5');
   assert.equal(deploymentOf('<html lang="en">'), null);
   assert.equal(deploymentOf(undefined), null);
+});
+
+// A merge that changes nothing a service is built from deploys nothing (render.yaml's build filters, Vercel's
+// ignored build step). Then each part rightly runs an older commit: the newest one that changed its files.
+const DOCS = 'd'.repeat(40);
+const MIDDLE = 'e'.repeat(40);
+
+test('after a docs-only merge, the commit each part was last built from is a pass', () => {
+  // DOCS and MIDDLE changed no file of the image or the web app; SHA was the last commit that did.
+  const want = { sha: DOCS, image: [DOCS, MIDDLE, SHA], web: [DOCS, MIDDLE, SHA] };
+  assert.deepEqual(judge(want, healthy()), { ok: true, failed: false, problems: [] });
+});
+
+test('each part has its own commit: an API-only merge leaves the web app where it was', () => {
+  const want = { sha: DOCS, image: [DOCS], web: [DOCS, SHA] };
+  const seen = healthy();
+  seen.appHealth.apiCommit = DOCS;
+  seen.apiHealth.commit = DOCS;
+  assert.equal(judge(want, seen).ok, true);
+  // The API still on the older commit is not a pass: its files changed in DOCS.
+  const stale = judge(want, healthy());
+  assert.equal(stale.ok, false);
+  assert.match(stale.problems.join(' '), /The API \(through the web app\) runs aaaaaaa, not ddddddd/);
+});
+
+test('a part built anyway from a later commit that changed none of its files is a pass', () => {
+  // Vercel builds when in doubt (scripts/vercel-ignore.mjs), so the web app may run MIDDLE or DOCS.
+  const want = { sha: DOCS, image: [DOCS, MIDDLE, SHA], web: [DOCS, MIDDLE, SHA] };
+  const seen = healthy();
+  seen.appHealth.webCommit = MIDDLE;
+  assert.equal(judge(want, seen).ok, true);
+});
+
+test('a commit older than the last one that changed its files is never a pass', () => {
+  const want = { sha: DOCS, image: [DOCS, SHA], web: [DOCS, SHA] };
+  const seen = healthy();
+  seen.appHealth = { status: 200, apiCommit: OLD, webCommit: OLD };
+  seen.apiHealth.commit = OLD;
+  const verdict = judge(want, seen);
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.problems.length, 3);
+  assert.match(verdict.problems.join(' '), /not aaaaaaa/);
+});
+
+test('the video worker is one of the deploys: missing, running or failed is not a pass', () => {
+  const none = healthy();
+  delete none.videoDeploy;
+  assert.match(judge(SHA, none).problems.join(' '), /has not reported a deploy of aaaaaaa for the video worker/);
+  const failed = healthy();
+  failed.videoDeploy.state = 'failure';
+  assert.equal(judge(SHA, failed).failed, true);
+});
+
+test('the deploy records are judged for the commit they were read for', () => {
+  const want = { sha: DOCS, image: [DOCS, SHA], web: [DOCS, SHA] };
+  const seen = healthy();
+  seen.deployCommit = SHA;
+  delete seen.workerDeploy;
+  assert.match(judge(want, seen).problems.join(' '), /has not reported a deploy of aaaaaaa for the worker/);
+});
+
+test('the commits each part may run come from the files each commit changed', () => {
+  const log = [
+    { commit: DOCS, files: ['docs/PROGRESS.md', 'README.md'] },
+    { commit: MIDDLE, files: ['apps/web/app/page.tsx', 'docs/site-guide.md'] },
+    { commit: SHA, files: ['apps/api/src/main.ts'] },
+    { commit: OLD, files: ['packages/contracts/src/index.ts'] },
+  ];
+  assert.deepEqual(wanted(DOCS, log), { sha: DOCS, image: [DOCS, MIDDLE, SHA], web: [DOCS, MIDDLE] });
+  assert.deepEqual(wanted(SHA, log.slice(2)), { sha: SHA, image: [SHA], web: [SHA, OLD] });
+  // History that ends before a commit that changed its files: unknown, never a guess.
+  assert.throws(() => wanted(DOCS, log.slice(0, 1)), /full history/);
 });

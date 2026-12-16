@@ -188,11 +188,100 @@ export async function migrationsApplied(db: Database): Promise<boolean> {
   return last != null && Number(last) >= newestMigration();
 }
 
-export async function runMigrations(connectionString: string): Promise<void> {
-  // A migration may rightly take long, so it has no statement limit.
-  const { db, pool } = createDb(connectionString, 1, 'builtiz-migrate', { queryTimeoutMs: 0 });
+/** How a migration run is limited, and where its migrations are. The defaults are the hosted copy's. */
+export interface MigrationOptions {
+  /** Waiting for a lock on a table, per statement. A migration that waits makes every later query on that table wait too. */
+  lockTimeoutMs?: number;
+  /** Running one statement. A migration that rightly needs longer sets its own: `SET LOCAL statement_timeout = 0;`. */
+  statementTimeoutMs?: number;
+  /** How many times the whole run is tried when a lock was not given in time. */
+  attempts?: number;
+  /** The pause between two tries. */
+  retryDelayMs?: number;
+  folder?: string;
+  migrationsSchema?: string;
+  migrationsTable?: string;
+  log?: (line: string) => void;
+}
+
+export const MIGRATION_LIMITS = {
+  lockTimeoutMs: 5_000,
+  statementTimeoutMs: 10 * 60_000,
+  attempts: 5,
+  retryDelayMs: 10_000,
+} as const;
+
+/** Postgres' own code for an error, also when Drizzle's query error wraps it. */
+function postgresCode(error: unknown): string | undefined {
+  for (let e = error, depth = 0; e instanceof Error && depth < 5; e = e.cause, depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return undefined;
+}
+
+const LOCK_NOT_AVAILABLE = '55P03';
+const QUERY_CANCELED = '57014';
+
+/**
+ * Applies the migrations not yet applied, all in one transaction: a run that fails changes nothing, so it can
+ * be run again. A migration that needs a lock an open transaction holds would wait for it, and every later query
+ * on that table would wait behind the migration: the app hangs while it looks healthy. So the wait is limited
+ * (`lock_timeout`), the run is tried a few times, and then it fails, which fails the deploy and leaves the
+ * version that is running in place. The limits are set on the session, so the address must be a session
+ * connection, never a transaction pooler.
+ */
+export async function runMigrations(connectionString: string, options: MigrationOptions = {}): Promise<void> {
+  const { lockTimeoutMs, statementTimeoutMs, attempts, retryDelayMs } = { ...MIGRATION_LIMITS, ...options };
+  const log = options.log ?? ((line: string) => console.log(line));
+  let port = '';
   try {
-    await migrate(db, { migrationsFolder });
+    port = new URL(connectionString).port;
+  } catch {
+    // Not a URL: the database client reports that itself, without the value.
+  }
+  if (port === '6543') {
+    throw new Error(
+      'Migrations were given the transaction pooler (port 6543). Give them the direct connection (port 5432), in DIRECT_DATABASE_URL: their time limits are set on the session, and the pooler keeps none.',
+    );
+  }
+  // Our own wait for a reply is off (queryTimeoutMs: 0): the database's limits below end a statement with a clear answer.
+  const { pool } = createDb(connectionString, 1, 'builtiz-migrate', { queryTimeoutMs: 0 });
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      const client = await pool.connect();
+      let failure: unknown;
+      try {
+        await client.query(`SET lock_timeout = ${Math.trunc(lockTimeoutMs)}; SET statement_timeout = ${Math.trunc(statementTimeoutMs)}`);
+        await migrate(drizzle(client, { schema }), {
+          migrationsFolder: options.folder ?? migrationsFolder,
+          ...(options.migrationsSchema ? { migrationsSchema: options.migrationsSchema } : {}),
+          ...(options.migrationsTable ? { migrationsTable: options.migrationsTable } : {}),
+        });
+        return;
+      } catch (error) {
+        failure = error;
+      } finally {
+        // Never reused: the next try sets its limits on a new session.
+        client.release(true);
+      }
+      const code = postgresCode(failure);
+      if (code === QUERY_CANCELED) {
+        throw new Error(
+          `A migration's statement ran longer than ${Math.trunc(statementTimeoutMs)} ms and was stopped. Nothing was changed. A migration that needs longer sets its own limit: SET LOCAL statement_timeout = 0;`,
+          { cause: failure },
+        );
+      }
+      if (code !== LOCK_NOT_AVAILABLE) throw failure;
+      if (attempt >= attempts) {
+        throw new Error(
+          `A migration waited more than ${Math.trunc(lockTimeoutMs)} ms for a lock, ${attempts} ${attempts === 1 ? 'time' : 'times'}. Nothing was changed. Another connection holds a lock on a table it changes: find it in pg_stat_activity (an open transaction), then run the migrations again.`,
+          { cause: failure },
+        );
+      }
+      log(`[migrate] waited more than ${Math.trunc(lockTimeoutMs)} ms for a lock (try ${attempt} of ${attempts}); nothing was changed, trying again in ${Math.round(retryDelayMs / 1000)} s`);
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
   } finally {
     await pool.end();
   }

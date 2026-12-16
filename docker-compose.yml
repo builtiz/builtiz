@@ -2,7 +2,7 @@
 # Coming from the old Postgres 16 volume: `docker compose down -v` first (it deletes local data).
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: builtiz

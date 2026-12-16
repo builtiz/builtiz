@@ -1,4 +1,4 @@
-import { connectionSettings, runMigrations } from '@builtiz/db';
+import { connectionSettings, logText, runMigrations } from '@builtiz/db';
 import { installQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 
@@ -16,6 +16,7 @@ runMigrations(url)
     console.log('[migrate] done');
   })
   .catch((error) => {
-    console.error('[migrate] failed', error);
+    // The sentence only: an error object can carry the whole statement, or an address with its password.
+    console.error(`[migrate] failed: ${logText(error)}`);
     process.exit(1);
   });

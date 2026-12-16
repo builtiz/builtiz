@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { isSiteFile, problems, readable, section } from './check-pr-body.mjs';
+import { withoutNames } from './check-names.mjs';
 
 const template = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
 const SITE = ['apps/web/components/site/site-bar.tsx'];
@@ -129,4 +130,29 @@ test('a section ends at the next heading of level 1 or 2, not at a level 3 one',
   assert.equal(section(text, 'Preview'), 'first\n### Phone\nsecond');
   assert.equal(section(text, 'Missing'), null);
   assert.equal(readable('a\r\n<!-- b -->c\n```\nd\n```\ne'), 'a\nc\ne');
+});
+
+test("Dependabot's pull request needs no scope line; a person's still does", () => {
+  const body = 'Bumps the minor-and-patch group with 3 updates.';
+  assert.deepEqual(problems({ body, title: 'Bump the minor-and-patch group with 3 updates', author: 'dependabot[bot]' }), []);
+  assert.equal(problems({ body, title: 'Bump x', author: 'someone' }).length, 1);
+  assert.equal(problems({ body, title: 'Bump x' }).length, 1);
+  // A name close to it is a person.
+  assert.equal(problems({ body, title: 'Bump x', author: 'dependabot' }).length, 1);
+});
+
+test("Dependabot's pull request is still read for private links and names, and for public-page files", () => {
+  const author = 'dependabot[bot]';
+  assert.equal(problems({ body: 'See https://claude.ai/artifact/abc', author }).length, 1);
+  assert.equal(problems({ body: 'By Blocked Person', names: ['blocked person'], author }).length, 1);
+  assert.equal(problems({ body: 'Bumps x.', files: ['apps/web/app/(site)/page.tsx'], author }).length, 2);
+});
+
+test('with no blocked names: skipped locally, a warning for a fork or Dependabot, a failure anywhere else in CI', () => {
+  assert.equal(withoutNames({ inCi: false, env: {} }), 'skip');
+  assert.equal(withoutNames({ inCi: true, env: {} }), 'fail');
+  assert.equal(withoutNames({ inCi: true, env: { PR_FROM_FORK: 'true' } }), 'warn');
+  assert.equal(withoutNames({ inCi: true, env: { PR_AUTHOR: 'dependabot[bot]' } }), 'warn');
+  assert.equal(withoutNames({ inCi: true, env: { PR_FROM_FORK: 'false', PR_AUTHOR: 'someone' } }), 'fail');
+  assert.equal(withoutNames({ inCi: true, env: { PR_AUTHOR: 'dependabot' } }), 'fail');
 });
