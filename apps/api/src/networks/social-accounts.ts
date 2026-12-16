@@ -976,7 +976,7 @@ export async function unloadedKeyNames(db: Database, keys: TokenKeys): Promise<s
  * cannot ask everyone. Answers how many accounts were asked.
  */
 export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, lostId: string, onMarked?: (socialAccountId: string) => void): Promise<number> {
-  if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. Nothing was changed.`);
+  if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. If it reads none of them, take it out of TOKEN_KEYS first. Nothing was changed.`);
   const lost = await db
     .select({ id: socialAccounts.id })
     .from(socialAccountSecrets)

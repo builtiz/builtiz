@@ -855,13 +855,26 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     expect(await statusOf(lost)).toBe('connected');
     expect(await countUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(1);
     // The person names the lost key. One that is still in TOKEN_KEYS is refused: its sign-ins are not lost.
-    await expect(askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'test')).rejects.toThrow(/is in TOKEN_KEYS/);
+    await expect(askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'test')).rejects.toThrow(/is in TOKEN_KEYS.*take it out of TOKEN_KEYS first/s);
     expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'another')).toBe(0);
     expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'gone')).toBe(1);
     expect(await statusOf(lost)).toBe('needs_reconnecting');
     expect(await statusOf(sound)).toBe('connected');
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 0 });
     expect(await countUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(0);
+  });
+
+  it('rekey never brings in a key name of its own: a newest key no service has started with is refused, and nothing is stored again', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
+    const before = (await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id)))[0]!.secrets;
+    // A machine with a new key first that the API and the worker do not hold yet.
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:ahead:%'`);
+    const ahead = readTokenKeys(`ahead:${Buffer.alloc(32, 4).toString('base64')},${TEST_TOKEN_KEYS}`)!;
+    await expect(runRekey(handle.db, ahead, undefined, () => undefined)).rejects.toThrow(/Start the API and the worker with this TOKEN_KEYS first/);
+    expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id)))[0]!.secrets).toBe(before);
+    expect((await handle.db.execute(sql`select 1 from job_runs where name like 'token-key:ahead:%'`)).rows).toHaveLength(0);
   });
 
   it('a start that is refused puts no key on record', async () => {
@@ -892,7 +905,6 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
     // A script or service that never made the start check, holding its own key under a new first name that
     // another key is on record for.
-    const theirs = readTokenKeys(`first:${Buffer.alloc(32, 8).toString('base64')}`)!;
     await refuseUnreadableKeys(handle.db, readTokenKeys(`first:${Buffer.alloc(32, 8).toString('base64')},${TEST_TOKEN_KEYS}`));
     const mine = readTokenKeys(`first:${Buffer.alloc(32, 9).toString('base64')},${TEST_TOKEN_KEYS}`)!;
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
@@ -909,7 +921,6 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
       said.mockRestore();
     }
     expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, sound)))[0]!.secrets).toBe(before);
-    expect(theirs.ids()).toEqual(['first']);
     await handle.db.execute(sql`delete from job_runs where name like 'token-key:first:%'`);
   });
 
@@ -968,14 +979,16 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const keys = readTokenKeys(`${id}:${Buffer.alloc(32, 1).toString('base64')},${TEST_TOKEN_KEYS}`)!;
     // Another connection holds the lock a start records under, so the start has looked once and now waits.
     const holder = await handle.pool.connect();
+    // A start of this database waiting for this very lock, and no other waiter.
+    const waiting = `select 1 from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database()) and objid = (hashtext($1)::bigint & 4294967295)::oid`;
     try {
       await holder.query('select pg_advisory_lock(hashtext($1))', [`token-key:${id}:`]);
       const start = refuseUnreadableKeys(handle.db, keys).then(() => 'started', (error: Error) => error.message);
       for (let tries = 0; tries < 200; tries += 1) {
-        if ((await handle.pool.query(`select 1 from pg_locks where locktype = 'advisory' and not granted`)).rowCount) break;
+        if ((await handle.pool.query(waiting, [`token-key:${id}:`])).rowCount) break;
         await new Promise((done) => setTimeout(done, 10));
       }
-      expect((await handle.pool.query(`select 1 from pg_locks where locktype = 'advisory' and not granted`)).rowCount).toBe(1);
+      expect((await handle.pool.query(waiting, [`token-key:${id}:`])).rowCount).toBe(1);
       // Meanwhile something stores under that name with another key (a script with a setting of its own).
       await handle.db.update(socialAccountSecrets).set({ secrets: `${id}.aaaa.bbbb.cccc` }).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
       await holder.query('select pg_advisory_unlock(hashtext($1))', [`token-key:${id}:`]);

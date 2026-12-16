@@ -60,6 +60,8 @@ export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undef
   for (const id of keys?.ids() ?? []) {
     if ((await recordedKey(db, id)) !== undefined) continue;
     if ((await storedUnder(db, id)) !== 'unread') shown.push(id);
+    // An older key that reads none of what is stored under its name: said, since its rows will read as a wrong key.
+    else if (id !== newest) console.error(`[keys] the key "${id}" in TOKEN_KEYS reads none of the sign-ins stored under its name, so it is not put on record.`);
     else if (id === newest) throw unreadNewest(id);
   }
   await refuseNothingReads(db, keys, reads);
