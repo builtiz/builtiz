@@ -95,7 +95,8 @@ describe('the live checks, against the stand-ins', () => {
       for (const close of closing.splice(0)) await close();
     });
 
-    it('--cut-publish: the publish is left with no answer, Meta publishes it afterwards, and the check sees it land, having published once', async () => {
+    /** A connected account, the image Meta fetches for the container, and the settings the check reads. */
+    async function ready() {
       stand = await startInstagramStandIn();
       stand.addAccount('17841400000000001', 'maya.builds', 'Maya Chen');
       // The image Meta fetches for the container: a JPEG at an address on this machine.
@@ -112,18 +113,26 @@ describe('the live checks, against the stand-ins', () => {
       const saved = await saveConnection(handle.db, queue, networks, account!.id, 'instagram', await connector.finishConnect!({ code: new URL(page.headers.get('location')!).searchParams.get('code')!, returnTo, codeVerifier: 'v' }, base));
       if (saved.kind !== 'connected') throw new Error(saved.kind);
 
+      return {
+        handle: saved.row.handle,
+        env: {
+          INSTAGRAM_DEV_URL: stand.url,
+          INSTAGRAM_APP_ID: stand.appId,
+          INSTAGRAM_APP_SECRET: stand.appSecret,
+          INSTAGRAM_CONFIG_ID: stand.configId,
+          SOCIAL_ACCOUNT_ID: saved.row.id,
+          INSTAGRAM_IMAGE_URL: `http://127.0.0.1:${(images.address() as AddressInfo).port}/check.jpg`,
+          CUT_MS: '100',
+          READ_EVERY_MS: '150',
+        },
+      };
+    }
+
+    it('--cut-publish: the publish is left with no answer, Meta publishes it afterwards, and the check sees it land, having published once', async () => {
+      const { handle: name, env } = await ready();
       // Meta takes 600 ms to publish; the check stops listening after 100.
       stand.publishHoldMs = 600;
-      const { lines, code } = await run('instagram-live-check', () => import('../src/instagram-live-check.js'), ['--post', '--cut-publish'], {
-        INSTAGRAM_DEV_URL: stand.url,
-        INSTAGRAM_APP_ID: stand.appId,
-        INSTAGRAM_APP_SECRET: stand.appSecret,
-        INSTAGRAM_CONFIG_ID: stand.configId,
-        SOCIAL_ACCOUNT_ID: saved.row.id,
-        INSTAGRAM_IMAGE_URL: `http://127.0.0.1:${(images.address() as AddressInfo).port}/check.jpg`,
-        CUT_MS: '100',
-        READ_EVERY_MS: '150',
-      });
+      const { lines, code } = await run('instagram-live-check', () => import('../src/instagram-live-check.js'), ['--post', '--cut-publish'], env);
       const said = lines.join('\n');
       expect(code, said).toBe(0);
       // The branch the check exists for: no answer came, and the outcome was "unknown", not "posted".
@@ -131,7 +140,22 @@ describe('the live checks, against the stand-ins', () => {
       expect(resultOf(lines)).toMatch(/^RESULT {2}Instagram, \d{4}-\d\d-\d\d, against the stand-in: the publish was left after 100 ms with no answer; Meta said FINISHED at the first read and PUBLISHED \d+\.\d s after the publish left\.$/);
       // One publish call, one post; and the line to keep names no account.
       expect([stand.creates, stand.posts.length]).toEqual([1, 1]);
-      expect(resultOf(lines)).not.toContain(saved.row.handle);
+      expect(resultOf(lines)).not.toContain(name);
+    });
+
+    it('--cut-publish, where Meta refuses the publish before the cut: the check fails, times nothing, and its line says nothing was measured', async () => {
+      const { env } = await ready();
+      stand.next('refused');
+      const started = Date.now();
+      const { lines, code } = await run('instagram-live-check', () => import('../src/instagram-live-check.js'), ['--post', '--cut-publish'], env);
+      const said = lines.join('\n');
+      expect(code, said).toBe(1);
+      expect(said).toContain('FAIL  the publish was left with no answer, or had already answered');
+      // No ten minutes of reading a container nobody published, and no "Meta never said PUBLISHED" to paste as a measurement.
+      expect(said).not.toContain('after the publish left');
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(resultOf(lines)).toMatch(/^RESULT {2}Instagram, \d{4}-\d\d-\d\d, against the stand-in: nothing was measured: the publish was not left unanswered, it ended as \w+ \(not sent, or refused\)\.$/);
+      expect(stand.posts).toHaveLength(0);
     });
   });
 
