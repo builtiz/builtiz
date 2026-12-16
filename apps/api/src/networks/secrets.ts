@@ -111,7 +111,10 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
   };
 }
 
-/** A new key in the form `TOKEN_KEYS` takes. */
+/**
+ * A new key in the form `TOKEN_KEYS` takes. Its name is the day and four characters of its own: a name stands for one
+ * key (key-records.ts), so two keys made on one day must not share one.
+ */
 export function newTokenKey(now = new Date()): string {
-  return `k${now.toISOString().slice(0, 10).replaceAll('-', '')}:${randomBytes(32).toString('base64')}`;
+  return `k${now.toISOString().slice(0, 10).replaceAll('-', '')}${randomBytes(2).toString('hex')}:${randomBytes(32).toString('base64')}`;
 }

@@ -18,7 +18,10 @@ const STEPS_LATE_SECONDS = 1200;
  * worker converts again) then stops failing the check by itself, and one that died is still said the moment it matters.
  */
 const VIDEO_RETIRED_SECONDS = 86_400;
-/** Two of the sweeper's periods and a little: how long the record of unreadable sign-ins counts after it was last written. */
+/**
+ * Two of the sweeper's periods and a little: how long the record of unreadable sign-ins counts after it was last
+ * written. The worker writes it at every sweep while a connected account's sign-in is under a key that is not loaded.
+ */
 const UNREAD_FRESH_SECONDS = 660;
 
 export interface Snapshot {
@@ -123,13 +126,13 @@ export function judge(s: Snapshot): Status {
   // worker's first sweep on, since the worker writes this record once at its start (`startRun`). A copy whose worker
   // is older than that has no record and is not failing for it.
   const stepsAge = s.stepsAge ?? null;
-  if (stepsAge !== null && stepsAge > STEPS_LATE_SECONDS) problems.push(`A step of the regular clean-up is failing: every step last finished ${whole(stepsAge)} seconds ago.`);
+  if (stepsAge !== null && stepsAge > STEPS_LATE_SECONDS) problems.push(`A step of the regular clean-up is failing or too slow: every step last finished ${whole(stepsAge)} seconds ago.`);
   // A video worker that has reported and went silent. One that never ran here has no row and is not looked for.
   const videoAge = s.videoAge ?? null;
   if (videoAge !== null && videoAge > WORKER_SILENT_SECONDS && (videoAge <= VIDEO_RETIRED_SECONDS || (s.videosWaiting ?? 0) > 0)) problems.push(`The video service last reported ${whole(videoAge)} seconds ago. Uploaded videos are not being converted.`);
   const unreadAge = s.unreadAge ?? null;
   if (unreadAge !== null && unreadAge <= UNREAD_FRESH_SECONDS) {
-    problems.push('Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect, which asks those accounts to reconnect.');
+    problems.push('Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect and the lost key\'s name, which asks those accounts to reconnect.');
   }
   const billing = billingDisagreement(modesFrom(s.billingModes ?? []));
   if (billing) problems.push(billing);

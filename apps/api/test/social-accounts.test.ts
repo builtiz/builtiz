@@ -12,7 +12,7 @@ import { emailNeedsReconnecting, needsReconnectingEmail } from '../src/networks/
 import { verifierBinding } from '../src/networks/connect-start-keys.js';
 import { refuseUnreadableKeys } from '../src/networks/keys-check.js';
 import { KeysCannotRead, readTokenKeys } from '../src/networks/secrets.js';
-import { askUnreadableToReconnect, freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { askUnreadableToReconnect, countUnreadableByKey, freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { reencryptUploadSessions, sessionContext } from '../src/networks/upload-session.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
@@ -633,6 +633,19 @@ describe('replacing a key while a video upload is open (posts.upload_session_url
     expect(readTokenKeys(newKey)!.decrypt((await stored(id))!, sessionContext(id))).toBe(SESSION);
   });
 
+  it('forgets the record of a key that has no sign-in left under its name, so the name is free again', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
+    const recorded = async () => (await handle.db.execute<{ name: string }>(sql`select name from job_runs where name like 'token-key:test:%' or name like 'token-key:newer:%' order by name`)).rows.map((row) => row.name.split(':')[1]);
+    expect(await recorded()).toContain('test');
+    const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
+    await refuseUnreadableKeys(handle.db, both);
+    await reencryptAll(handle.db, both);
+    expect(await recorded()).toEqual(['newer']);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:newer:%'`);
+  });
+
   it('stores a connect a person is in the middle of again too (connect_starts.code_verifier), so removing the old key does not send them back to start', async () => {
     const person = await api.person();
     const { body } = await connect(person).expect(200);
@@ -785,11 +798,9 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     // Only the damaged one is connected, and another account's sign-in reads: the keys are right, the start goes on,
     // and the damaged one's account is asked to reconnect when its post comes due.
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
-    // Nothing reads at all, under a key recorded as the one that stored them: both rows are damaged and the key is
-    // right, so the start still goes on. Without that record, nothing tells it from a wrong key: the start stops.
+    // Nothing reads at all, though the key is the one on record: every row at once is no row's own damage (a
+    // changed format, a bad restore), so the start stops and nobody is asked to reconnect.
     await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
-    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
-    await handle.db.execute(sql`delete from job_runs where name like 'token-key:%'`);
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).rejects.toThrow(/TOKEN_KEYS/);
     // No account is connected: nothing to go by.
     await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, damaged));
@@ -799,6 +810,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
   it('one connected account with one damaged sign-in: the key is known to be the one that stored it, so the account is asked to reconnect', async () => {
     const person = await api.person();
     const { body } = await connect(person).expect(200);
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
     await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'` });
     // A start goes on: the key is right and the one row is damaged.
     await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
@@ -810,6 +822,7 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
 
   it('a key id whose bytes changed marks nobody, even after a reconnect stored a sign-in under the new bytes', async () => {
     const { person, damaged: reconnected, sound } = await oneDamaged();
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
     const changed = readTokenKeys(WRONG['the same key id with other bytes'])!;
     // One account reconnected through a service that holds the changed key: its sign-in reads with it, the other's does not.
     await handle.db.update(socialAccountSecrets).set({ secrets: changed.encrypt('{}', `social_account_secrets:${reconnected}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, reconnected));
@@ -839,11 +852,60 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await handle.db.update(socialAccountSecrets).set({ secrets: gone.encrypt('{}', `social_account_secrets:${lost}:secrets`), renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, lost));
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 1 });
     expect(await statusOf(lost)).toBe('connected');
-    expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(1);
+    expect(await countUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(1);
+    // The person names the lost key. One that is still in TOKEN_KEYS is refused: its sign-ins are not lost.
+    await expect(askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'test')).rejects.toThrow(/is in TOKEN_KEYS/);
+    expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'another')).toBe(0);
+    expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!, 'gone')).toBe(1);
     expect(await statusOf(lost)).toBe('needs_reconnecting');
     expect(await statusOf(sound)).toBe('connected');
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 0 });
-    expect(await askUnreadableToReconnect(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(0);
+    expect(await countUnreadableByKey(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toBe(0);
+  });
+
+  it('a name stands for one key: a service that holds other bytes under a name on record does not start, with nothing stored under it too', async () => {
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
+    const changed = readTokenKeys(WRONG['the same key id with other bytes'])!;
+    await expect(refuseUnreadableKeys(handle.db, changed)).rejects.toThrow(/another key as "test"/);
+    // So it never stores a sign-in under that name, and the right service never meets one it would call damaged.
+    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS))).resolves.toBeUndefined();
+  });
+
+  it('two services that start at once with different keys under one new name: one is on record, the other does not start', async () => {
+    const id = `raced${Date.now()}`;
+    const one = readTokenKeys(`${id}:${Buffer.alloc(32, 1).toString('base64')}`)!;
+    const other = readTokenKeys(`${id}:${Buffer.alloc(32, 2).toString('base64')}`)!;
+    for (let round = 0; round < 5; round += 1) {
+      await handle.db.execute(sql`delete from job_runs where name like ${`token-key:${id}:%`}`);
+      const outcomes = await Promise.allSettled([refuseUnreadableKeys(handle.db, one), refuseUnreadableKeys(handle.db, other)]);
+      expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect((await handle.db.execute(sql`select 1 from job_runs where name like ${`token-key:${id}:%`}`)).rows).toHaveLength(1);
+    }
+    await handle.db.execute(sql`delete from job_runs where name like ${`token-key:${id}:%`}`);
+  });
+
+  it('every sign-in unreadable at once under the key on record is not damage: posts wait and nobody is asked to reconnect', async () => {
+    const { person, damaged, sound } = await oneDamaged();
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
+    await handle.db.update(socialAccountSecrets).set({ secrets: sql`${socialAccountSecrets.secrets} || 'x'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
+    const scheduled = expectStatus(await schedule(person, 'due while every row is unreadable', { socialAccountIds: [sound] }), 201);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, scheduled.body.id)).toBe('not_sent');
+    } finally {
+      said.mockRestore();
+    }
+    expect([await statusOf(damaged), await statusOf(sound)]).toEqual(['connected', 'connected']);
+  });
+
+  it('with no record of the key yet (sign-ins stored before records were kept), another sign-in that reads still shows one row is damaged', async () => {
+    const { person, damaged, sound } = await oneDamaged();
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:%'`);
+    const scheduled = expectStatus(await schedule(person, 'due on the damaged one, no record', { socialAccountIds: [damaged] }), 201);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
+    expect(await publishPost(deps, scheduled.body.id)).toBe('on_hold');
+    expect([await statusOf(damaged), await statusOf(sound)]).toEqual(['needs_reconnecting', 'connected']);
   });
 
   it('sign-ins under a key that is not loaded are tried last, so they never fill the run in front of the others', async () => {

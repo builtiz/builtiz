@@ -39,15 +39,16 @@ const FREE_CALLS_PER_MINUTE = 600;
 
 /**
  * Calls from one address in a minute whose token Builtiz refused (made up, ended, or of a disconnected assistant).
- * Past it, a refused token from that address is turned away in words and nothing more is written for it, until the
- * minute ends (15 Dec: such calls were never counted). A token is still read first: that costs no database query,
- * and a good token must never be turned away for what others sent from an address it shares (a host's signed-in
- * users share its addresses). Only refused tokens are counted, never good ones: each assistant has its own count.
+ * Past it nothing more is written for that address's refused tokens until the minute ends, so they cost the
+ * database nothing (15 Dec: such calls were never counted). The count changes no answer: a token is always read,
+ * which costs no database query, and gets its own answer, since a good token must never be turned away for what
+ * others sent from an address it shares, and a 401 is what tells a host to renew a token that ended. Only refused
+ * tokens are counted, never good ones: each assistant has its own count.
  */
 const REFUSED_TOKENS_PER_ADDRESS_PER_MINUTE = 600;
 /**
  * Times a minute Builtiz looks up the assistant of a token whose signature holds and whose assistant is no longer
- * connected, for one sign-in (the app, the person, when it was given). Past it that token is refused without a read: the lookup is the one database query a
+ * connected, for one person with one app. Past it their tokens from that app are refused without a read: the lookup is the one database query a
  * refused token can cause, and the count by address no longer stops a token from being read.
  */
 const GONE_ASSISTANT_LOOKUPS_PER_MINUTE = 60;
@@ -155,11 +156,12 @@ export function createMcpRoutes(deps: {
       const mark = () => void (callId && accepted.add(callId));
       const named = typeof claims.sub === 'string' && typeof claims.azp === 'string';
       // A token whose signature holds and whose assistant is gone would be looked up at every call, from any address:
-      // its own count ends that. It is this one sign-in's alone: the app, the person and the moment it was given, all
-      // signed, so nobody can name another's. Never the app alone: a host registers once for everyone who uses it,
-      // and one person's ended sign-in must not get another's refused. Past the count the token is refused from this
-      // process's memory, with no read.
-      const goneKey = `mcp-gone:${String(claims.azp)}:${String(claims.sub)}:${String(claims.iat)}`;
+      // its own count ends that. It is one person's with one app, both signed, so nobody can name another's. Never
+      // the app alone: a host registers once for everyone who uses it, and one person's ended sign-in must not get
+      // another's refused. Never by token either, or each old token would bring a count of its own. Past the count
+      // that person's tokens from that app are refused from this process's memory, with no read, until the minute
+      // ends: their own new sign-in waits that long too, and nobody else's does.
+      const goneKey = `mcp-gone:${String(claims.azp)}:${String(claims.sub)}`;
       if (named && limits.refused(goneKey)) return connectAgain(config);
       const assistant = named
         ? await liveAssistant(db, claims.sub as string, claims.azp as string, claims.iat).catch((error: unknown) => {
@@ -209,26 +211,22 @@ export function createMcpRoutes(deps: {
     const caller = addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '', config.secret);
     const named = !request.headers.has(ADDRESS_UNNAMED_HEADER);
     if (request.headers.has('authorization')) {
-      // Read first, whatever its address sent before: reading a token costs no database query (measured 15 Dec; the
-      // only query a made-up token cost was its own count), so a good token is never turned away for what others
-      // sent from the address it shares. The token check marks a call once its token speaks for a live assistant
-      // (`accepted`); every other end is a refused token, whatever the answer's status, and is counted against the
-      // address. Past the count, a refused token is turned away in words, and the count is this process's memory:
+      // Read first, whatever its address sent before: reading a token costs no database query (measured 15 Dec, a
+      // made-up one and one naming a signing key Builtiz does not have alike; the only query was this count), so a
+      // good token is never turned away for what others sent from the address it shares. The token check marks a
+      // call once its token speaks for a live assistant (`accepted`); every other end is a refused token, whatever
+      // the answer's status, and is counted against the address, one a call. The count changes no answer: a refused
+      // token always gets its own (the 401 and its challenge are what tells a host to renew a token that ended).
+      // It bounds what refused tokens write: past it, this process's memory knows and nothing more is written, so
       // a flood of them costs the database nothing. The mark is Builtiz's own: a caller cannot set it (the id is new).
       const refusedKey = `mcp-refused:${caller}`;
       const callId = randomUUID();
       call.headers.set(CALL_ID_HEADER, callId);
-      let answer: Response | undefined;
       try {
-        answer = await withToken(call);
+        return await withToken(call);
       } finally {
-        if (!accepted.delete(callId) && named) {
-          // A count that cannot be made changes nothing here: the call is refused already.
-          const counted = limits.refused(refusedKey) ?? (await take(refusedKey, refusedTokensPerMinute, messageCount(body)));
-          if (answer && counted !== 'unknown' && !counted.allowed) answer = tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, counted.retryAfterSeconds);
-        }
+        if (!accepted.delete(callId) && named && !limits.refused(refusedKey)) await take(refusedKey, refusedTokensPerMinute, 1);
       }
-      return answer;
     }
     // No token: counted by the address, then only the free tools.
     const counted = named ? await take(`mcp:${caller}`, freePerMinute, messageCount(body)) : ({ allowed: true } as const);

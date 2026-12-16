@@ -1,48 +1,66 @@
-import { jobRuns, type Database, type TxDatabase } from '@builtiz/db';
-import { asc, sql } from 'drizzle-orm';
+import { inTransaction, jobRuns, type Database, type TxDatabase } from '@builtiz/db';
+import { sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
 
-type Reader = Database | TxDatabase;
-
 /**
- * Which key each id in `TOKEN_KEYS` stood for when Builtiz first stored or read a sign-in with it, kept as a row in
- * `job_runs` named `token-key:<id>:<mark>`. The mark is one only that key can make (`TokenKeys.checks`); it is not
- * the key and does not lead back to it. With it, a stored sign-in that does not read can be told apart: the loaded
- * key is the recorded one, so the row itself was damaged; or it is another key under the same id, so the setting is
- * wrong and no row is touched. The first record of an id stays: a service that holds other bytes never replaces it.
+ * Which key each name (id) in `TOKEN_KEYS` stands for in this database, kept as one row in `job_runs` named
+ * `token-key:<id>:<mark>`. The mark is one only that key can make (`TokenKeys.checks`); it is not the key and does
+ * not lead back to it. A name stands for one key: every service checks its keys against these records before it
+ * does anything (`refuseUnreadableKeys`), so two services can never store sign-ins under one name with different
+ * keys, and a sign-in that does not read under the key on record was damaged, not stored with another key.
  */
 const prefix = (id: string) => `token-key:${id}:`;
 
-/** The mark recorded for a key id, or undefined when none was yet. */
-export async function recordedKey(db: Reader, id: string): Promise<string | undefined> {
-  const [row] = await db
-    .select({ name: jobRuns.name })
-    .from(jobRuns)
-    .where(sql`starts_with(${jobRuns.name}, ${prefix(id)})`)
-    .orderBy(asc(jobRuns.firstRunAt), asc(jobRuns.name))
-    .limit(1);
-  return row?.name.slice(prefix(id).length);
-}
-
-/** Records the key now held for `id`, unless one is recorded already. Called where a sign-in was just stored or read with it. */
-export async function recordKey(db: Reader, keys: TokenKeys, id: string): Promise<void> {
-  const mine = keys.checks().find((one) => one.id === id);
-  if (!mine) return;
-  await db.execute(sql`
-    insert into job_runs (name, period_seconds)
-    select ${prefix(id) + mine.mark}, 0
-    where not exists (select 1 from job_runs where starts_with(name, ${prefix(id)}))
-    on conflict (name) do nothing`);
+/** The mark on record for a key's name, or undefined when there is none. */
+export async function recordedKey(db: Database | TxDatabase, id: string): Promise<string | undefined> {
+  const { rows } = await db.execute<{ name: string }>(sql`select name from job_runs where starts_with(name, ${prefix(id)}) order by name limit 1`);
+  return rows[0]?.name.slice(prefix(id).length);
 }
 
 /**
- * What is known of the key a stored value names: `recorded` (the loaded key is the one first used under this id),
- * `changed` (another key was), or `unknown` (the key is not loaded, or nothing was recorded for it yet).
+ * Checks the key held under `id` against its record, and writes the record when there is none and the key has shown
+ * itself: `stored` answers whether sign-ins are stored under that name and whether the key reads one. Nothing stored
+ * is enough to record (the name is new here). One name at a time across every service, under a lock the database
+ * holds for it, so two services starting at once with different keys cannot both be recorded.
+ * `recorded`: this key is the one on record. `changed`: another key is. `unknown`: sign-ins are stored under the
+ * name, this key reads none of the ones tried, and nothing is on record.
  */
-export async function keyStanding(db: Reader, keys: TokenKeys, stored: string): Promise<'recorded' | 'changed' | 'unknown'> {
+export async function settleKey(
+  db: Database,
+  keys: TokenKeys,
+  id: string,
+  stored: (tx: TxDatabase) => Promise<'none' | 'reads' | 'unread'>,
+): Promise<'recorded' | 'changed' | 'unknown'> {
+  const mine = keys.checks().find((one) => one.id === id);
+  if (!mine) return 'unknown';
+  return inTransaction(db, async ({ db: tx }) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${prefix(id)}))`);
+    const recorded = await recordedKey(tx, id);
+    if (recorded !== undefined) return recorded === mine.mark ? 'recorded' : 'changed';
+    if ((await stored(tx)) === 'unread') return 'unknown';
+    await tx.insert(jobRuns).values({ name: prefix(id) + mine.mark, periodSeconds: 0 });
+    return 'recorded';
+  });
+}
+
+/** What the record says of the key a stored value names, without writing anything. `unknown`: not loaded, or no record. */
+export async function keyStanding(db: Database | TxDatabase, keys: TokenKeys, stored: string): Promise<'recorded' | 'changed' | 'unknown'> {
   const id = stored.split('.')[0] ?? '';
   const mine = keys.checks().find((one) => one.id === id);
   if (!mine) return 'unknown';
   const recorded = await recordedKey(db, id);
   return recorded === undefined ? 'unknown' : recorded === mine.mark ? 'recorded' : 'changed';
+}
+
+/**
+ * Forgets the record of every name that has no sign-in left stored under it, except `keep` (the newest key, which
+ * stores from now on). For `rekey`: once everything is stored again under the newest key, an older name is free.
+ */
+export async function forgetUnusedKeyRecords(db: Database, keep: string): Promise<number> {
+  const { rows } = await db.execute(sql`
+    delete from job_runs r
+    where starts_with(r.name, 'token-key:') and not starts_with(r.name, ${prefix(keep)})
+      and not exists (select 1 from social_account_secrets s where starts_with(s.secrets, split_part(r.name, ':', 2) || '.'))
+    returning r.name`);
+  return rows.length;
 }

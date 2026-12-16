@@ -130,7 +130,7 @@ describe('recording runs', () => {
     await status().expect(200);
     await handle.pool.query(`update job_runs set last_run_at = now() - interval '1300 seconds' where name = 'sweep-steps'`);
     const response = await status().expect(503);
-    expect(response.body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing: every step last finished 130\d seconds ago\.$/)]);
+    expect(response.body.problems).toEqual([expect.stringMatching(/^A step of the regular clean-up is failing or too slow: every step last finished 130\d seconds ago\.$/)]);
     expect(response.body.cleanUp.everyStepLastFinishedSecondsAgo).toBeGreaterThanOrEqual(1300);
   });
 
@@ -183,7 +183,7 @@ describe('recording runs', () => {
     await ran('sweep', 100);
     await ran('sign-ins-unread', 100);
     expect((await status().expect(503)).body.problems).toEqual([
-      'Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect, which asks those accounts to reconnect.',
+      "Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect and the lost key's name, which asks those accounts to reconnect.",
     ]);
     await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'sign-ins-unread'`);
     await status().expect(200);

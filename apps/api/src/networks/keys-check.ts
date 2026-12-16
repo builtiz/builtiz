@@ -1,21 +1,23 @@
 import { socialAccountSecrets, socialAccounts, type Database } from '@builtiz/db';
 import { desc, eq, ne, sql } from 'drizzle-orm';
-import { keyStanding, recordKey } from './key-records.js';
+import { settleKey } from './key-records.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
-import { boundTo } from './social-accounts.js';
+import { boundTo, unreadableBecause } from './social-accounts.js';
 
 /** How many of the newest stored sign-ins a start reads. */
 const SAMPLE = 5;
 
 /**
- * Asked by the API and the worker before they take a call or a post: can the keys in `TOKEN_KEYS` read the sign-ins
- * already stored? A wrong or missing value would otherwise show only when a post comes due. It goes by the accounts
- * that are connected: with none, there is nothing to check. It throws a sentence when sign-ins are stored for them and
- * no key is set, or when a key now holds other bytes than the one first used under its id while sign-ins are stored
- * under it, or when nothing reads: none of their newest few, and none of the newest few of any other account. One
- * that reads is enough, the same rule posting goes by (`unreadableAs` in social-accounts.ts): the keys are then
- * right, and a row that still does not read is that row's own fault, handled when its post comes due. So is a row
- * under a key recorded as the one that stored it (key-records.ts): a damaged row never stops a start.
+ * Asked by the API, the worker and `rekey` before they do anything: are the keys in `TOKEN_KEYS` the ones this
+ * database's sign-ins go with? A wrong or missing value would otherwise show only when a post comes due. It throws
+ * a sentence, and nothing is changed, when:
+ * - a key holds other bytes than the one on record under its name (key-records.ts), whether or not anything is
+ *   stored under it: a name stands for one key, so no service ever stores under a name with a key of its own;
+ * - the newest key, the one that stores, reads none of the sign-ins already stored under its name;
+ * - social accounts are connected and no key is set, or nothing reads: none of their newest few, none of the newest
+ *   few of any other account, and none of them is a row damaged by itself (`unreadableBecause`, the rule posting
+ *   goes by, so a start and a post never disagree).
+ * A key with nothing stored under its name, or that reads a sign-in stored under it, is put on record here.
  */
 export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undefined): Promise<void> {
   const reads = (row: { socialAccountId: string; secrets: string }) => {
@@ -27,20 +29,21 @@ export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undef
       return false;
     }
   };
-  // Each loaded key: checked against its record, or recorded now if a sign-in stored under it reads.
+  const [newest] = keys?.ids() ?? [];
   for (const id of keys?.ids() ?? []) {
-    const under = await db
-      .select({ socialAccountId: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
-      .from(socialAccountSecrets)
-      .where(sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`)
-      .orderBy(desc(socialAccountSecrets.renewedAt))
-      .limit(SAMPLE);
-    if (under.length === 0) continue;
-    const standing = await keyStanding(db, keys!, under[0]!.secrets);
-    if (standing === 'changed') throw new Error(`TOKEN_KEYS holds another key as "${id}" than the one sign-ins were stored with. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). Nothing was changed.`);
-    if (standing === 'unknown' && under.some(reads)) await recordKey(db, keys!, id);
+    const standing = await settleKey(db, keys!, id, async (tx) => {
+      const under = await tx
+        .select({ socialAccountId: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
+        .from(socialAccountSecrets)
+        .where(sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`)
+        .orderBy(desc(socialAccountSecrets.renewedAt))
+        .limit(SAMPLE);
+      return under.length === 0 ? 'none' : under.some(reads) ? 'reads' : 'unread';
+    });
+    if (standing === 'changed') throw new Error(`TOKEN_KEYS holds another key as "${id}" than the one this database knows by that name. Set the same TOKEN_KEYS on the API and the worker; a new key needs a name of its own. Nothing was changed.`);
+    if (standing === 'unknown' && id === newest) throw new Error(`TOKEN_KEYS cannot read the stored sign-ins: the key "${id}" reads none of those stored under its name. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). Nothing was changed.`);
   }
-  const newest = (connected: boolean) =>
+  const newestOf = (connected: boolean) =>
     db
       .select({ socialAccountId: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
       .from(socialAccountSecrets)
@@ -48,10 +51,10 @@ export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undef
       .where(connected ? eq(socialAccounts.status, 'connected') : ne(socialAccounts.status, 'connected'))
       .orderBy(desc(socialAccountSecrets.renewedAt))
       .limit(SAMPLE);
-  const connected = await newest(true);
+  const connected = await newestOf(true);
   if (connected.length === 0) return;
   if (!keys) throw new Error('TOKEN_KEYS is not set, and social accounts are connected whose sign-ins need it. Set TOKEN_KEYS to the keys they were stored with. Nothing was changed.');
-  if ([...connected, ...(await newest(false))].some(reads)) return;
-  for (const row of connected) if ((await keyStanding(db, keys, row.secrets)) === 'recorded') return;
+  if ([...connected, ...(await newestOf(false))].some(reads)) return;
+  for (const row of connected) if ((await unreadableBecause(db, keys, row.socialAccountId, row.secrets)) === 'damaged') return;
   throw new Error(`TOKEN_KEYS cannot read the stored sign-ins: none of the newest ${connected.length} of connected accounts could be read. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). Nothing was changed.`);
 }

@@ -25,7 +25,7 @@ import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import { reencryptConnectStarts } from './connect-start-keys.js';
-import { keyStanding, recordKey } from './key-records.js';
+import { forgetUnusedKeyRecords, keyStanding } from './key-records.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
@@ -189,7 +189,6 @@ async function keepOtherSignIn(db: Database, networks: Networks, accountId: stri
       .update(socialAccountSecrets)
       .set({ secrets: keys.encrypt(JSON.stringify(connection.secrets), boundTo(other.id)), renewedAt: sql`now()` })
       .where(eq(socialAccountSecrets.socialAccountId, other.id));
-    await recordKey(tx, keys, keys.ids()[0]!);
     return true;
   });
   // Kept nowhere: ended at the network, so Builtiz holds no sign-in nobody chose.
@@ -315,7 +314,6 @@ export async function saveConnection(
       ? await tx.select({ secrets: socialAccountSecrets.secrets }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update')
       : [];
     const encrypted = keys.encrypt(JSON.stringify(secrets), boundTo(row.id));
-    await recordKey(tx, keys, keys.ids()[0]!);
     await tx
       .insert(socialAccountSecrets)
       .values({ socialAccountId: row.id, secrets: encrypted })
@@ -687,25 +685,34 @@ const SAME_KEY_SAMPLE = 5;
  * - Another sign-in stored under the same key reads: the key is right and this one row was changed or damaged. It
  *   will never read again, and only the person can mend it: `SignInEnded`, as when the network ends a sign-in.
  */
-async function unreadableAs(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<KeysCannotRead | SignInEnded> {
-  const damaged = () => new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read');
-  if (!keys.holds(stored)) return new KeysCannotRead(UNREAD_BY_KEYS);
-  // The record of which key this id stood for (key-records.ts) settles it where there is one: the same key, so the
-  // row was damaged; another key under the same id, so the setting is wrong, whatever else reads with it.
+async function unreadableAs(tx: Database | TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<KeysCannotRead | SignInEnded> {
+  return (await unreadableBecause(tx, keys, socialAccountId, stored)) === 'damaged'
+    ? new SignInEnded('needs_reconnecting', 'the stored sign-in was changed and cannot be read')
+    : new KeysCannotRead(UNREAD_BY_KEYS);
+}
+
+/**
+ * Why a stored sign-in does not read: `damaged` (this one row; only its person can mend it) or `keys` (the setting;
+ * no row is touched). The start check asks the same question (keys-check.ts), so a start and a post never disagree.
+ * - The key it names is not loaded, or another key is on record under that name (key-records.ts): `keys`.
+ * - Other sign-ins are stored under the same name: one of them reads, so the key is right and this row is `damaged`;
+ *   none of the ones tried reads, so it is `keys`, even with the key on record: every row at once is never one row's
+ *   own damage (a changed format, a bad restore).
+ * - It is the only one under that name: `damaged` when the key is the one on record, since every service checked its
+ *   keys against that record before it stored anything; `keys` with no record, when nothing can tell.
+ */
+export async function unreadableBecause(tx: Database | TxDatabase, keys: TokenKeys, socialAccountId: string, stored: string): Promise<'damaged' | 'keys'> {
+  if (!keys.holds(stored)) return 'keys';
   const standing = await keyStanding(tx, keys, stored);
-  if (standing === 'recorded') return damaged();
-  if (standing === 'changed') return new KeysCannotRead(UNREAD_BY_KEYS);
-  // No record yet (sign-ins stored before records were kept): another sign-in under the same key that reads shows it.
-  const id = stored.split('.')[0]!;
+  if (standing === 'changed') return 'keys';
   const sameKey = await tx
     .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
     .from(socialAccountSecrets)
-    .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`))
+    .where(and(ne(socialAccountSecrets.socialAccountId, socialAccountId), sql`starts_with(${socialAccountSecrets.secrets}, ${`${stored.split('.')[0]!}.`})`))
     .orderBy(desc(socialAccountSecrets.renewedAt))
     .limit(SAME_KEY_SAMPLE);
-  if (!sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined)) return new KeysCannotRead(UNREAD_BY_KEYS);
-  await recordKey(tx, keys, id);
-  return damaged();
+  if (sameKey.length > 0) return sameKey.some((other) => readStored(keys, other.id, other.secrets) !== undefined) ? 'damaged' : 'keys';
+  return standing === 'recorded' ? 'damaged' : 'keys';
 }
 
 /** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
@@ -889,7 +896,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     } catch (error) {
       // The keys cannot read this stored sign-in: a setting to put right, so its row is left exactly as it was (putting
       // it off a day would be a change made for a wrong setting). The others are still tried, and the count is
-      // answered: the worker reports it and the status check says what to do (`UNREAD_JOB`).
+      // answered for the log.
       if (error instanceof KeysCannotRead) {
         unread += 1;
         continue;
@@ -910,18 +917,30 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
   return { renewed, ended, unread };
 }
 
+/** How many connected accounts have a sign-in stored under a key that is not in `TOKEN_KEYS`. The status check says so (status.ts). */
+export async function countUnreadableByKey(db: Database, keys: TokenKeys): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(and(eq(socialAccounts.status, 'connected'), not(heldKey(keys))));
+  return row?.count ?? 0;
+}
+
 /**
  * The way out when a key was removed from `TOKEN_KEYS` before `rekey` ran and cannot be put back: every connected
- * account whose stored sign-in names a key that is not loaded is asked to reconnect, and its posts wait for that.
- * Only a person runs it (`rekey --ask-to-reconnect`), never the worker: with the key back, nothing here was needed.
- * A sign-in under a loaded key is never touched. Answers how many accounts were asked.
+ * account whose stored sign-in is under that key's name is asked to reconnect, and its posts wait for that. Only a
+ * person runs it (`rekey --ask-to-reconnect <name>`), and names the lost key: a name that is in `TOKEN_KEYS` is
+ * refused, since its sign-ins are not lost, and no other name is touched, so a wrong `TOKEN_KEYS` where it is run
+ * cannot ask everyone. Answers how many accounts were asked.
  */
-export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, onMarked?: (socialAccountId: string) => void): Promise<number> {
+export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, lostId: string, onMarked?: (socialAccountId: string) => void): Promise<number> {
+  if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. Nothing was changed.`);
   const lost = await db
     .select({ id: socialAccounts.id })
     .from(socialAccountSecrets)
     .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
-    .where(and(eq(socialAccounts.status, 'connected'), not(heldKey(keys))));
+    .where(and(eq(socialAccounts.status, 'connected'), sql`starts_with(${socialAccountSecrets.secrets}, ${`${lostId}.`})`));
   let asked = 0;
   for (const { id } of lost) if (await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, onMarked)) asked += 1;
   return asked;
@@ -1207,5 +1226,8 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
   // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
   // And each open video upload (`posts.upload_session_url`): under the old key it could not be read once that key goes.
   // And each connect a person is in the middle of (`connect_starts.code_verifier`, 10 minutes): they come back to one that still finishes.
-  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys), connectStarts: await reencryptConnectStarts(db, keys) };
+  const counts = { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys), connectStarts: await reencryptConnectStarts(db, keys) };
+  // A name with no sign-in left under it is free again: its record goes (key-records.ts). The newest key's stays.
+  await forgetUnusedKeyRecords(db, keys.ids()[0]!);
+  return counts;
 }

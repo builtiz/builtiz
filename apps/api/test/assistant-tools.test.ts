@@ -117,7 +117,9 @@ async function queriesDuring(run: () => Promise<unknown>): Promise<number> {
   const original = client.query;
   let queries = 0;
   client.query = function counted(this: unknown, ...args: unknown[]) {
-    queries += 1;
+    // Not the queue's own housekeeping, which runs when it likes.
+    const text = typeof args[0] === 'string' ? args[0] : ((args[0] as { text?: string } | undefined)?.text ?? '');
+    if (!text.includes('pgboss')) queries += 1;
     return (original as (...a: unknown[]) => unknown).apply(this, args);
   } as never;
   try {
@@ -284,24 +286,24 @@ describe('without sign-in', () => {
     expect(JSON.parse(metaOnly.text)).toMatchObject({ id: 8, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] } });
   });
 
-  it('counts refused tokens by address: past the count, a refused token is turned away in words and costs the database nothing', async () => {
+  it('counts refused tokens by address: past the count nothing more is written for them, and each still gets its own answer', async () => {
     await api.close();
     api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, freePerMinute: 40 } });
-    // A made-up token is refused as itself while the address is under its count.
-    for (let call = 0; call < 2; call += 1) expect((await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
-    // Then a refused token from that address is turned away. In words, as every refusal for volume here: a tool call
-    // is answered as a tool's own error, never a bare status.
-    const next = await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
-    expect(next.status).not.toBe(401);
-    expect(next.message.result).toMatchObject({ isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] });
-    // A caller cannot name its own call as accepted: the mark is Builtiz's own, set after the token is read.
+    // A made-up token is refused as itself, under the count and past it: the 401 and its challenge are what tells a
+    // host to renew a token that ended, so nothing ever stands in for them.
+    for (let call = 0; call < 5; call += 1) {
+      const refused = await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
+      expect(refused.status).toBe(401);
+      expect(refused.headers['www-authenticate']).toContain('Bearer');
+    }
+    // The count stops at the call that passed it: after that a refused token costs no query, neither a read nor the count.
+    expect((await handle.db.execute(sql`select calls from call_limits where key like 'mcp-refused:%'`)).rows).toEqual([{ calls: 3 }]);
+    expect(await queriesDuring(() => rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} }))).toBe(0);
+    // A caller cannot name its own call as accepted: the mark is Builtiz's own.
     const own = await server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json').set('authorization', 'Bearer made-up').set('x-builtiz-call-id', 'mine').send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } });
-    expect(own.status).not.toBe(401);
-    expect(own.text).toContain(TOO_MANY_FREE_CALLS);
+    expect(own.status).toBe(401);
     // A count of its own: calls without a token keep theirs.
     expect((await tool(undefined, 'preview_post', { text: 'still counted apart' })).isError).toBe(false);
-    // Past the count a refused token costs no query at all: neither a read nor the count.
-    expect(await queriesDuring(() => rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} }))).toBe(0);
   });
 
   it('never turns a good token away for what others sent from its address: people who share a host are not locked out by made-up tokens', async () => {
@@ -309,8 +311,7 @@ describe('without sign-in', () => {
     api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, assistantPerMinute: 40 } });
     const ada = await api.person();
     const token = await connect(ada);
-    for (let call = 0; call < 4; call += 1) await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
-    expect((await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} })).status).not.toBe(401);
+    for (let call = 0; call < 5; call += 1) await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
     expect((await tool(token, 'list_drafts')).isError).toBe(false);
   });
 
@@ -322,10 +323,8 @@ describe('without sign-in', () => {
     const first = await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} });
     expect(first.status).toBe(403);
     expect((await handle.db.execute(sql`select calls from call_limits where key like 'mcp-refused:%'`)).rows).toEqual([{ calls: 1 }]);
-    await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} });
-    await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} });
-    const turned = await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} });
-    expect(turned.message.result).toMatchObject({ isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] });
+    for (let call = 0; call < 4; call += 1) expect((await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(403);
+    expect((await handle.db.execute(sql`select calls from call_limits where key like 'mcp-refused:%'`)).rows).toEqual([{ calls: 3 }]);
   });
 
   it('does not count a call against its address when Builtiz\'s own lookup of the assistant fails: the caller is told it failed, and nothing is held against them', async () => {
@@ -365,7 +364,7 @@ describe('without sign-in', () => {
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     for (let call = 0; call < 2; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
     expect((await handle.db.execute(sql`select 1 from call_limits where key like 'mcp-refused:%'`)).rows.length).toBeGreaterThan(0);
-    expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).not.toBe(401);
+    expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
   });
 
   it('looks a disconnected assistant up only so often: past its own count its token is refused without a read, whatever address it comes from', async () => {
@@ -377,10 +376,10 @@ describe('without sign-in', () => {
     const [row] = await handle.db.select().from(assistants);
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     for (let call = 0; call < 3; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
-    // Its count is this one sign-in's alone (the app, the person, when it was given): an app's id is shared by everyone
-    // who uses that host, and one person's ended sign-in must never get another's refused.
+    // Its count is this one person's with this one app: an app's id is shared by everyone who uses that host, and one
+    // person's ended sign-in must never get another's refused.
     const kept = await handle.db.execute<{ key: string }>(sql`select key from call_limits where key like 'mcp-gone:%'`);
-    expect(kept.rows.map((one) => one.key)).toEqual([expect.stringMatching(new RegExp(`^mcp-gone:[^:]+:${ada.userId}:\\d+$`))]);
+    expect(kept.rows.map((one) => one.key)).toEqual([expect.stringMatching(new RegExp(`^mcp-gone:[^:]+:${ada.userId}$`))]);
     let status = 0;
     // Only the count against its address is written: the assistant is not read again.
     expect(await queriesDuring(async () => void (status = (await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status))).toBe(1);
@@ -420,17 +419,28 @@ describe('without sign-in', () => {
     try {
       await measure('made-up token (signature refused), counted', 'made-up');
       await measure('token shaped like a real one, signature refused, counted', `${good.split('.').slice(0, 2).join('.')}.${'A'.repeat(86)}`);
+      const header = JSON.parse(Buffer.from(good.split('.')[0]!, 'base64url').toString()) as Record<string, unknown>;
+      const otherKid = Buffer.from(JSON.stringify({ ...header, kid: 'no-such-key' })).toString('base64url');
+      await measure('token naming a signing key Builtiz does not have', `${otherKid}.${good.split('.').slice(1).join('.')}`);
+      let n = 0;
+      const each = async () => {
+        const kid = Buffer.from(JSON.stringify({ ...header, kid: `no-such-key-${n++}` })).toString('base64url');
+        return rpc(`${kid}.${good.split('.').slice(1).join('.')}`, 'tools/call', { name: 'list_drafts', arguments: {} });
+      };
+      queries = 0;
+      for (let call = 0; call < 50; call += 1) await each();
+      process.stderr.write(`[measure] a new unknown signing key each call: ${(queries / 50).toFixed(2)} queries a call\n`);
       await measure('disconnected assistant (signature holds), counted', gone);
       await measure('good token, list_drafts', good);
       await api.close();
       api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 1 } });
-      await measure('refused token past its address\'s count (read, then turned away)', 'made-up');
+      await measure('refused token past its address\'s count (read, answered, nothing written)', 'made-up');
     } finally {
       client.query = original;
     }
   }, 120_000);
 
-  // A run under load, not a check of numbers that can vary: run with MEASURE_MCP=1 to print what was counted and turned away.
+  // A run under load: run with MEASURE_MCP=1 to print what was answered and what was counted.
   it.skipIf(!process.env.MEASURE_MCP)('under load: made-up tokens from one address, good tokens from that address and from another, all at once', async () => {
     const shared = await connect(await api.person());
     const apart = await connect(await api.person());
@@ -474,7 +484,9 @@ describe('without sign-in', () => {
     process.stderr.write(`[load] counts kept: ${JSON.stringify(counts.rows)}\n`);
     expect(results.sharedGood!.every((one) => one === 'answered')).toBe(true);
     expect(results.apartGood!.every((one) => one === 'answered')).toBe(true);
-    expect(results.bad!.filter((one) => one === '401').length).toBeLessThanOrEqual(600 + 40);
+    // Every made-up token gets its own 401; the count stops near 600 (calls in flight when it is passed still write).
+    expect(results.bad!.every((one) => one === '401')).toBe(true);
+    expect((counts.rows[0] as { calls: number }).calls).toBeLessThanOrEqual(600 + 40);
   }, 300_000);
 
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {

@@ -13,7 +13,7 @@ import { loadNetworks } from './networks/networks.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
-import { endLapsedSignIns, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
+import { countUnreadableByKey, endLapsedSignIns, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
 import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
@@ -177,12 +177,20 @@ async function main(): Promise<void> {
       run: async () => {
         const quiet = await renewQuietSignIns(db, networks);
         if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
-        // Not a failure of this step: the others it renewed are done. Said on its own, with the way out (status.ts).
-        if (quiet.unread > 0) {
-          console.error(`[worker] stored sign-ins the keys in TOKEN_KEYS cannot read: ${quiet.unread}. Their rows are left as they are.`);
-          reportError(new KeysCannotRead(`${quiet.unread} stored sign-ins could not be read with the keys in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
-          await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
-        }
+        if (quiet.unread > 0) console.error(`[worker] sign-ins due for renewal that the keys in TOKEN_KEYS cannot read: ${quiet.unread}. Their rows are left as they are.`);
+      },
+    },
+    {
+      // Counted at every sweep, whatever is due: connected accounts whose sign-in is stored under a key that is not
+      // in TOKEN_KEYS. Not a failure of a step: said on its own by the status check, with the way out (status.ts),
+      // for as long as it is so.
+      name: 'sign-ins under a key that is not loaded',
+      run: async () => {
+        const unread = networks.keys ? await countUnreadableByKey(db, networks.keys) : 0;
+        if (unread === 0) return;
+        console.error(`[worker] connected accounts whose sign-in is stored under a key that is not in TOKEN_KEYS: ${unread}`);
+        reportError(new KeysCannotRead(`${unread} stored sign-ins are under a key that is not in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
+        await recordRun(db, UNREAD_JOB, SWEEP_SECONDS);
       },
     },
     {
@@ -303,20 +311,25 @@ async function main(): Promise<void> {
       if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     },
   });
+  let resumeAt = 0;
   const sweepOnce = async () => {
     // The sweep for stuck posts, and its record, which the status check reads as "the clean-up check ran": first, and
     // recorded before anything else, so a slow or failing step after it never reads as posts left stuck.
     const began = Date.now();
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
-    await runSweepSteps(
+    // A sweep that ran out of time goes on, next time, from the first step it did not start: the same last steps
+    // are never the ones left out every time.
+    const order = [...steps.slice(resumeAt), ...steps.slice(0, resumeAt)];
+    const outcome = await runSweepSteps(
       db,
-      steps,
+      order,
       (step, error) => {
         if (!endedByStop(error)) reportError(error, { where: 'worker', route: step.route ?? `sweep: ${step.name}` });
       },
       { until: began + SWEEP_STEPS_SECONDS * 1000, now: Date.now },
     );
+    resumeAt = outcome.notStarted.length > 0 ? steps.findIndex((step) => step.name === outcome.notStarted[0]) : 0;
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   };
   // Written once, at the first start: a step that fails from the very first sweep then ages like any other (status.ts).

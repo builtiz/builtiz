@@ -8,9 +8,9 @@ export const SWEEP_SECONDS = 300;
 export const VIDEO_WORKER_JOB = 'video-worker';
 
 /**
- * The record that some stored sign-ins could not be read with the keys in `TOKEN_KEYS`, written each time the worker
- * meets one (a post that came due, the quiet renewal). The status check says so while it is fresh, and stops by
- * itself once the key is back or the accounts were asked to reconnect.
+ * The record that some stored sign-ins cannot be read with the keys in `TOKEN_KEYS`, written at every sweep while a
+ * connected account's sign-in is under a key that is not loaded, and when a post that came due met one. The status
+ * check says so while it is fresh, and stops by itself once the key is back or the accounts were asked to reconnect.
  */
 export const UNREAD_JOB = 'sign-ins-unread';
 
