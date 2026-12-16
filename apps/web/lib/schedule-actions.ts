@@ -446,20 +446,45 @@ function buttonWhere(accounts: readonly TargetAccount[]): string {
  * API has network keys). With none connected the button then opens the connect form; without, a local or test
  * build posts to the test network as before.
  */
-export function mainButton(input: { chosen: readonly TargetAccount[]; connected: number; draft: FitDraft; now: boolean; posts?: readonly Pick<Post, 'state' | 'socialAccount'>[]; canConnect?: boolean }): MainButton {
+export function mainButton(input: {
+  chosen: readonly TargetAccount[];
+  connected: number;
+  draft: FitDraft;
+  now: boolean;
+  posts?: readonly Pick<Post, 'state' | 'socialAccount'>[];
+  canConnect?: boolean;
+  /** How many files are still uploading or being checked (`filesNotReady`, lib/image-uploads.ts). */
+  uploading?: number;
+}): MainButton {
   const plain = input.now ? 'Post now' : 'Schedule';
   const base = { description: null, quiet: false, testNetwork: false, connect: false };
+  const uploading = input.uploading ?? 0;
   if (input.chosen.length === 0) {
     if (input.connected > 0) return { ...base, label: CHOOSE_WHERE, disabled: true, targets: [] };
     if (input.canConnect) return { ...base, label: CONNECT_ACCOUNT, disabled: false, targets: [], connect: true };
+    if (uploading > 0) return { ...base, label: plain, disabled: true, description: waitForFiles(uploading), targets: [] };
     return { ...base, label: plain, disabled: false, targets: [], testNetwork: true };
   }
   const { targets, left } = whatFits(input.chosen, input.draft, input.posts);
+  // A file not on the post yet: a press now would post without it, so the button waits and says why. It names the
+  // networks the words fit today; which of them take the file is known once it is ready.
+  if (uploading > 0) return { ...base, label: targets.length > 0 ? `${plain} on ${buttonWhere(targets)}` : plain, disabled: true, description: waitForFiles(uploading), targets: [] };
   if (targets.length === 0 && left.length > 0 && left.every((row) => row.reason === WRITE_FIRST)) {
     return { ...base, label: `${plain} on ${buttonWhere(left.map((row) => row.account))}`, disabled: true, description: WRITE_FIRST, quiet: true, targets };
   }
   if (targets.length === 0) return { ...base, label: plain, disabled: true, description: left[0]?.reason ?? null, targets };
   return { ...base, label: `${plain} on ${buttonWhere(targets)}`, disabled: false, targets };
+}
+
+/** Why the main button waits while a file is uploading or being checked. */
+export const waitForFiles = (count: number): string => (count === 1 ? 'Wait for 1 file to finish uploading.' : `Wait for ${count} files to finish uploading.`);
+
+/**
+ * What a press answers while a file is still uploading or being checked: the post would be made without it. Said by
+ * every way to press (the button, the keyboard, the check before Schedule, "Add to this post", Update post).
+ */
+export function stillUploading(count: number, nothing: string): string {
+  return count === 1 ? `1 file is still uploading. ${nothing} Wait for it to finish, then try again.` : `${count} files are still uploading. ${nothing} Wait for them to finish, then try again.`;
 }
 
 /** The main button while no social account is connected and one can be. */
@@ -513,10 +538,19 @@ export async function scheduleWhatFits(
      * day the checks found full is asked again at Post now, and the API leaves a late one out in words.
      */
     shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
+    /** How many files are still uploading or being checked, asked at the press and again once the draft is saved. */
+    uploading?: () => number;
   },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
   const nothing = now ? NOTHING_POSTED : NOTHING_SCHEDULED;
+  // A file not on the draft yet would be left out of the post without a word: nothing is saved or sent.
+  const waited = (): string | null => {
+    const count = input.uploading?.() ?? 0;
+    return count > 0 ? stillUploading(count, nothing) : null;
+  };
+  const uploadingNow = waited();
+  if (uploadingNow) return { ok: false, message: uploadingNow };
   if (input.chosen.length === 0 && input.connected > 0) return { ok: false, message: now ? CHOOSE_NOTHING_POSTED : CHOOSE_NOTHING_SCHEDULED };
   const onTest = input.chosen.length === 0;
   // Why nothing can be sent, in the API's words: the first chosen account's reason.
@@ -546,6 +580,8 @@ export async function scheduleWhatFits(
     return { ok: false, message: now ? `Builtiz couldn't save this draft, so nothing was posted. Try again.` : `Builtiz couldn't save this draft, so nothing was scheduled. Try again.` };
   }
   // Asked again: the saved words are what is approved, and the clock moved while it saved.
+  const uploadingLate = waited();
+  if (uploadingLate) return { ok: false, message: uploadingLate };
   const late = refusal(saved, saved.posts);
   if (late) return { ok: false, message: late };
   if (!now) {

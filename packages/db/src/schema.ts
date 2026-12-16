@@ -717,6 +717,11 @@ export const media = pgTable(
     etag: text('etag'),
     /** Where the stored file is. Empty until the upload was checked. */
     storageKey: text('storage_key'),
+    /**
+     * Where the file's small copy is: a picture of at most 640 px for tiles and previews (a video's is its first
+     * frame). Empty for a file stored before small copies existed, and for a video whose first frame could not be read.
+     */
+    smallKey: text('small_key'),
     /** When the browser said the upload was in storage and its check was queued. */
     receivedAt: timestamp('received_at', { withTimezone: true, precision: 3 }),
     /** When the worker first began converting a video; empty for an image. A video still not ready 4 hours later is refused. */

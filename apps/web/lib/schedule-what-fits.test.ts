@@ -360,3 +360,46 @@ describe('the line before the drop dialog’s press', () => {
     expect(targetsLine([sky, linked])).toBe('This will post on Bluesky. LinkedIn needs reconnecting, so its post will wait on hold until you reconnect.');
   });
 });
+
+describe('a file still uploading', () => {
+  it('the main button waits and says why, for Schedule and for Post now, and on the test network of a local build', () => {
+    expect(mainButton({ chosen: [SKY, LINKED], connected: 2, draft: words('Hello'), now: false, uploading: 1 })).toMatchObject({ label: 'Schedule on 2 networks', disabled: true, description: 'Wait for 1 file to finish uploading.', quiet: false, targets: [] });
+    expect(mainButton({ chosen: [SKY], connected: 1, draft: words('Hello'), now: true, uploading: 3 })).toMatchObject({ label: 'Post now on Bluesky', disabled: true, description: 'Wait for 3 files to finish uploading.', targets: [] });
+    expect(mainButton({ chosen: [], connected: 0, draft: words('Hello'), now: false, uploading: 1 })).toMatchObject({ label: 'Schedule', disabled: true, description: 'Wait for 1 file to finish uploading.', testNetwork: false });
+  });
+
+  it('does not hide what comes first: choosing where it posts, or connecting an account', () => {
+    expect(mainButton({ chosen: [], connected: 1, draft: words('Hello'), now: false, uploading: 1 })).toMatchObject({ label: 'Choose where this posts', disabled: true });
+    expect(mainButton({ chosen: [], connected: 0, draft: words('Hello'), now: false, canConnect: true, uploading: 1 })).toMatchObject({ connect: true, disabled: false });
+  });
+
+  it('with none uploading the button is as before', () => {
+    expect(mainButton({ chosen: [SKY], connected: 1, draft: words('Hello'), now: false, uploading: 0 })).toMatchObject({ label: 'Schedule on Bluesky', disabled: false, description: null });
+  });
+
+  it('a press is refused in words before anything is saved or sent, whatever pressed it', async () => {
+    const { deps, calls } = setUp();
+    const open = saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 4 });
+    expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY], connected: 1, uploading: () => 1 })).toEqual({ ok: false, message: '1 file is still uploading. Nothing was scheduled. Wait for it to finish, then try again.' });
+    expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY], connected: 1, uploading: () => 2 })).toEqual({ ok: false, message: '2 files are still uploading. Nothing was posted. Wait for them to finish, then try again.' });
+    expect(open.flush).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it('a file added while the draft saved stops the press too', async () => {
+    const { deps, calls } = setUp();
+    let uploading = 0;
+    const open = saver({});
+    open.flush.mockImplementationOnce(async () => {
+      uploading = 1;
+    });
+    expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY], connected: 1, uploading: () => uploading })).toEqual({ ok: false, message: '1 file is still uploading. Nothing was scheduled. Wait for it to finish, then try again.' });
+    expect(calls).toEqual([]);
+  });
+
+  it('with none uploading the press goes on', async () => {
+    const { deps, calls } = setUp();
+    expect((await scheduleWhatFits(deps, saver({}), LATER, { chosen: [SKY], connected: 1, uploading: () => 0 })).ok).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+});

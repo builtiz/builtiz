@@ -1278,3 +1278,14 @@ describe('words the person used Bold or Italic in (Register 13 Dec, 51)', () => 
     expect(formattedChange({ formattedWords: ['telegram'], versions: {} }, { formattedWords: ['telegram'], versions: { telegram: 'x' } })).toEqual({ formattedVersions: ['telegram'] });
   });
 });
+
+describe('a deleted draft says so', () => {
+  it('answers deleted only once the API deleted it, so a file still uploading is not put on it', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    expect(saver.deleted()).toBe(false);
+    expect(await saver.delete()).toBe(true);
+    expect(saver.deleted()).toBe(true);
+  });
+});
