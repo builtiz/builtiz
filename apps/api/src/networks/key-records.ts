@@ -6,8 +6,10 @@ import type { TokenKeys } from './secrets.js';
  * Which key each name (id) in `TOKEN_KEYS` stands for in this database, kept as one row in `job_runs` named
  * `token-key:<id>:<mark>`. The mark is one only that key can make (`TokenKeys.checks`); it is not the key and does
  * not lead back to it. A name stands for one key: every service checks its keys against these records before it
- * does anything (`refuseUnreadableKeys`), so two services can never store sign-ins under one name with different
- * keys, and a sign-in that does not read under the key on record was damaged, not stored with another key.
+ * does anything (`refuseUnreadableKeys`) and every store checks the newest key again (`storesUnderAnotherKey`), so
+ * two services can never store sign-ins under one name with different keys, and a sign-in that does not read under
+ * the key on record was damaged, not stored with another key. A record is never removed: `keygen` gives each key a
+ * name of its own, so a name is not needed twice.
  */
 const prefix = (id: string) => `token-key:${id}:`;
 
@@ -53,14 +55,13 @@ export async function keyStanding(db: Database | TxDatabase, keys: TokenKeys, st
 }
 
 /**
- * Forgets the record of every name that has no sign-in left stored under it, except `keep` (the newest key, which
- * stores from now on). For `rekey`: once everything is stored again under the newest key, an older name is free.
+ * Asked before every store of a sign-in, whoever stores (a service long after its start, a script that never made
+ * the start check): is the key that would store, the newest, another than the one on record under its name? Reads
+ * only. A record is never removed, so a name's key cannot change under a running service.
  */
-export async function forgetUnusedKeyRecords(db: Database, keep: string): Promise<number> {
-  const { rows } = await db.execute(sql`
-    delete from job_runs r
-    where starts_with(r.name, 'token-key:') and not starts_with(r.name, ${prefix(keep)})
-      and not exists (select 1 from social_account_secrets s where starts_with(s.secrets, split_part(r.name, ':', 2) || '.'))
-    returning r.name`);
-  return rows.length;
+export async function storesUnderAnotherKey(db: Database | TxDatabase, keys: TokenKeys): Promise<boolean> {
+  const [newest] = keys.checks();
+  if (!newest) return false;
+  const recorded = await recordedKey(db, newest.id);
+  return recorded !== undefined && recorded !== newest.mark;
 }

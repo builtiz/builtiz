@@ -48,7 +48,7 @@ const FREE_CALLS_PER_MINUTE = 600;
 const REFUSED_TOKENS_PER_ADDRESS_PER_MINUTE = 600;
 /**
  * Times a minute Builtiz looks up the assistant of a token whose signature holds and whose assistant is no longer
- * connected, for one person with one app. Past it their tokens from that app are refused without a read: the lookup is the one database query a
+ * connected, for one sign-in (the app, the person, when it was given). Past it that token is refused without a read: the lookup is the one database query a
  * refused token can cause, and the count by address no longer stops a token from being read.
  */
 const GONE_ASSISTANT_LOOKUPS_PER_MINUTE = 60;
@@ -156,12 +156,14 @@ export function createMcpRoutes(deps: {
       const mark = () => void (callId && accepted.add(callId));
       const named = typeof claims.sub === 'string' && typeof claims.azp === 'string';
       // A token whose signature holds and whose assistant is gone would be looked up at every call, from any address:
-      // its own count ends that. It is one person's with one app, both signed, so nobody can name another's. Never
-      // the app alone: a host registers once for everyone who uses it, and one person's ended sign-in must not get
-      // another's refused. Never by token either, or each old token would bring a count of its own. Past the count
-      // that person's tokens from that app are refused from this process's memory, with no read, until the minute
-      // ends: their own new sign-in waits that long too, and nobody else's does.
-      const goneKey = `mcp-gone:${String(claims.azp)}:${String(claims.sub)}`;
+      // its own count ends that. It is this one sign-in's alone: the app, the person and the moment it was given, all
+      // signed, so nobody can name another's. Never the app alone: a host registers once for everyone who uses it,
+      // and one person's ended sign-in must not get another's refused. Decided, 15 Dec, between two reviews that
+      // pulled opposite ways: the moment stays in the key. Without it, anyone holding an old token of a person
+      // could keep that person's new sign-in refused, a minute at a time. With it, each old token brings a count
+      // of its own (60 lookups a minute), which is bounded: such tokens end by themselves at their expiry.
+      // Past the count the token is refused from this process's memory, with no read.
+      const goneKey = `mcp-gone:${String(claims.azp)}:${String(claims.sub)}:${String(claims.iat)}`;
       if (named && limits.refused(goneKey)) return connectAgain(config);
       const assistant = named
         ? await liveAssistant(db, claims.sub as string, claims.azp as string, claims.iat).catch((error: unknown) => {
