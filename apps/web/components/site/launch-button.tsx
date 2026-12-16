@@ -7,6 +7,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
 import { buttonVariants } from '@/components/ui/button';
 import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from '@/lib/early-access';
+import { ON_CANVAS } from '@/components/site/site-pieces';
 
 /**
  * The bar's "Email me at launch": it leads to the page's form and puts the cursor in its field. One orange button in
@@ -58,8 +59,10 @@ export function LaunchButton() {
       onClick={go}
       className={cn(
         buttonVariants({ variant: quiet ? 'outline' : 'default', size: 'default' }),
-        'h-10 rounded-[10px] px-3.5 text-lead font-semibold transition-colors duration-150 max-[20rem]:px-2.5 pointer-coarse:h-11 sm:px-4',
-        quiet ? 'border-input-edge/60 bg-card text-foreground' : 'shadow-main',
+        // The bar is on the canvas: the focus ring's gap is the canvas's grey in both states, never a white halo.
+        'h-10 rounded-[10px] px-3.5 text-lead font-semibold transition-colors duration-150 focus-visible:ring-offset-background max-[20rem]:px-2.5 pointer-coarse:h-11 sm:px-4',
+        // Quiet, it hovers to the hover grey: `outline`'s own hover is the canvas's grey, which took its fill away.
+        quiet ? `${ON_CANVAS} bg-card text-foreground` : 'shadow-main',
       )}
     >
       Email me at launch

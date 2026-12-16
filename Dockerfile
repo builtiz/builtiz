@@ -1,4 +1,4 @@
-# One image runs both the API (default) and the worker (override the command).
+# One image runs the API (default), the worker and the video worker (each overrides the command: render.yaml).
 FROM node:22-slim AS build
 WORKDIR /app
 RUN corepack enable

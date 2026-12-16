@@ -2,9 +2,10 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { ClosedLine } from '@/components/site/closed-line';
+import { Question, Questions } from '@/components/site/questions';
+import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK, STEP } from '@/components/site/site-pieces';
 import { reviewLine } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -33,9 +34,8 @@ export async function generateMetadata({ params }: { params: Promise<{ network: 
 
 const siteHost = readSiteSettings(process.env).siteHost;
 
-const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
-// `break-words`: an address such as @name@mastodon.social breaks rather than push a phone sideways at a 20 px browser font.
-const LEAD = 'text-title leading-7 text-ink-secondary break-words';
+/** From 1024 px (64rem) the picture sits beside the steps, in the first screen; narrower, under all of them. */
+const PICTURE_BESIDE = '(min-width: 64rem)';
 
 export default async function NetworkPage({ params }: { params: Promise<{ network: string }> }) {
   const page = networkPage((await params).network);
@@ -74,13 +74,16 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             <h2 id="steps" className="sr-only">
               The steps
             </h2>
-            <ol className="flex flex-col">
+            {/* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */}
+            <ol role="list" className="flex flex-col">
               {page.steps.map((step, index) => (
                 <li key={step} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0 sm:grid-cols-[3.5rem_minmax(0,1fr)]">
                   <span aria-hidden="true" className="text-display font-extrabold tabular-nums sm:text-heading">
                     {index + 1}
                   </span>
-                  <p className={`max-w-[34rem] ${LEAD} text-foreground`}>
+                  <p className={`max-w-[34rem] ${STEP}`}>
+                    {/* The big number is hidden from screen readers, so they hear the step's number here. */}
+                    <span className="sr-only">{`Step ${index + 1}. `}</span>
                     {step}
                   </p>
                 </li>
@@ -88,7 +91,11 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             </ol>
           </div>
           <figure className="m-0 w-full max-w-[22.5rem] justify-self-center lg:justify-self-end">
-            <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
+            {/* Beside the steps the picture is in the first screen, so the browser is told to fetch it early there, and only
+                there (React lifts the `link` into the head). Under 1024 px it sits below every step, so it loads when the
+                reader nears it and never competes with the fonts and the words. Its size is set, so nothing moves. */}
+            <link rel="preload" as="image" href={picture.src} media={PICTURE_BESIDE} fetchPriority="high" />
+            <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized loading="lazy" className="h-auto w-full rounded-panel shadow-lift" />
             <figcaption className="mt-3 text-xs text-muted-foreground">
               {page.inReview ? `Builtiz's own screen, as a new account sees it once ${page.name} is open.` : `Builtiz's own screen, as a new account sees it.`}
               {page.captureNote ? ` ${page.captureNote}` : null}
@@ -106,14 +113,13 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             <h2 id="questions" className={H2}>
               Questions
             </h2>
-            <dl className="flex flex-col divide-y divide-input-edge/30">
+            <Questions flush>
               {page.faq.map((item) => (
-                <div key={item.q} className="py-5 first:pt-0">
-                  <dt className="text-title font-semibold">{item.q}</dt>
-                  <dd className={`mt-2 max-w-[38rem] ${LEAD}`}>{item.a}</dd>
-                </div>
+                <Question key={item.q} q={item.q}>
+                  {item.a}
+                </Question>
               ))}
-            </dl>
+            </Questions>
           </div>
         </section>
 
@@ -129,7 +135,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             </ul>
           ) : null}
           <p className="mt-5 text-lead">
-            <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+            <Link href={NETWORKS_HREF} className={STANDALONE_LINK}>
               All networks
             </Link>
           </p>
@@ -148,10 +154,10 @@ function Block({ id, title, lines, link }: { id: string; title: string; lines: r
           {title}
         </h2>
         <div>
-          <List lines={lines} />
+          <Bullets lines={lines} className="max-w-[40rem]" />
           {link ? (
             <p className="mt-4 text-lead">
-              <Link href={link.href} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+              <Link href={link.href} className={STANDALONE_LINK}>
                 {link.label}
               </Link>
             </p>
@@ -162,24 +168,12 @@ function Block({ id, title, lines, link }: { id: string; title: string; lines: r
   );
 }
 
-function List({ lines }: { lines: readonly string[] }): ReactNode {
-  return (
-    <ul className="flex max-w-[40rem] flex-col gap-3">
-      {lines.map((line) => (
-        <li key={line} className={`relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`}>
-          {line}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function OtherNetwork({ page }: { page: ShownNetworkPage }) {
   return (
     <li>
       <Link
         href={page.href}
-        className="inline-flex min-h-11 items-center gap-2.5 rounded-lg border border-input-edge/50 bg-card px-4 text-lead font-semibold hover:border-input-edge sm:min-h-12"
+        className="inline-flex min-h-11 items-center gap-2.5 rounded-lg border border-input-edge/50 bg-card px-4 text-lead font-semibold transition-colors hover:border-input-edge hover:bg-accent active:bg-accent sm:min-h-12"
       >
         <NetworkIcon network={page.slug} className="size-4" />
         {page.name}

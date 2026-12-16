@@ -12,11 +12,12 @@ const DAY = 86_400_000;
 
 /**
  * TikTok through the API, against a stand-in TikTok (`packages/connectors/src/testing/tiktok-stand-in.ts`): Connect is
- * offered by its gate per account (TIKTOK_OFFERED: on, accounts with TIKTOK_ACCOUNTS, or off; unset is off while
- * TikTok's app review is pending), the person allows Builtiz on TikTok's page, and
+ * offered by its gate per account (TIKTOK_OFFERED: on, accounts with TIKTOK_ACCOUNTS, or off; unset is off), the
+ * person allows Builtiz on TikTok's page, and
  * a renewal saves TikTok's new refresh token once even when two run at once (TikTok refuses a replaced one).
  * Posting through the engine is proven on the fake connector (`processing.test.ts`) and the connector against the
- * stand-in (`packages/connectors/test/tiktok.test.ts`); a whole post from Schedule waits for media by address (#172).
+ * stand-in (`packages/connectors/test/tiktok.test.ts`); a whole photo post, from the Schedule dialog to Posted, is in
+ * `tiktok-posting.test.ts`, and the address TikTok fetches its files from in `media-host.test.ts`.
  */
 
 let handle: DbHandle;

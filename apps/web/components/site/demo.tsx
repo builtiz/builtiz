@@ -22,6 +22,16 @@ const DOT: Record<NoteTone, string> = {
 
 const BOX_ID = 'demo-post';
 
+/**
+ * What a pressable thing in the demo does under the pointer and while pressed (15 Dec audits: none answered, so a
+ * pill that shows a card looked like the note that hangs on one). Colour only, 150 ms (docs/design-system.md, "Motion
+ * is small"): white at rest, the canvas's grey under the pointer, the hover grey while pressed. The chosen chip keeps
+ * the hover grey and its tick, so a pointer over another chip never looks like a choice.
+ */
+const PRESSABLE = 'transition-colors duration-150 hover:bg-secondary active:bg-accent';
+/** A pressable pill: its edge darkens too, which the note on a card never does. */
+const PILL = `${PRESSABLE} hover:ring-input-edge active:ring-input-edge`;
+
 /** The box's text as the browser holds it, read during the first render: before React puts the server's text back. */
 function liveBoxText(): string | null {
   if (typeof document === 'undefined') return null;
@@ -183,7 +193,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
   };
   const link = demoBoxLink(boxState);
 
-  const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 pointer-coarse:min-h-11';
+  // Ink under the pointer and while pressed, as a link in a sentence (`TEXT_LINK`).
+  const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 transition-colors duration-150 hover:text-foreground active:text-foreground pointer-coarse:min-h-11';
 
   return (
     <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] gap-x-24 gap-y-10 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-x-32">
@@ -199,7 +210,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
               type="button"
               aria-current={text === moment.text ? 'true' : undefined}
               onClick={() => act({ type: 'moment', moment })}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent pointer-coarse:min-h-11"
+              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent aria-[current=true]:hover:bg-accent pointer-coarse:min-h-11', PILL)}
             >
               {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
               {moment.label}
@@ -220,6 +231,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             maxLength={DEMO_TEXT_MAX}
             rows={8}
             spellCheck
+            autoComplete="off"
             placeholder="Write a post…"
             aria-describedby="demo-count demo-kept"
             onInput={(event) => act({ type: 'typed', text: event.currentTarget.value })}
@@ -261,7 +273,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   type="button"
                   onClick={openList}
                   aria-controls="demo-all"
-                  className="inline-flex min-h-8 items-center rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11"
+                  className={cn('inline-flex min-h-8 items-center rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11', PILL)}
                 >
                   {/* The spoken name starts with the words shown (WCAG 2.5.3): "3 more networks it is too long for". */}
                   {`${overview.over.length - DEMO_PILLS} more`}
@@ -277,7 +289,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             aria-expanded={open}
             aria-controls="demo-all"
             onClick={() => setOpen((was) => !was)}
-            className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-body"
+            className={cn('flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-body aria-expanded:rounded-b-none', PRESSABLE)}
           >
             <span className="font-semibold text-foreground">{`See all ${overview.all.length} networks`}</span>
             <span className="flex-1 text-muted-foreground" data-numbers="">
@@ -295,6 +307,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 onChange={(event) => setQuery(event.currentTarget.value)}
                 placeholder="Find a network"
                 aria-label="Find a network"
+                autoComplete="off"
                 className="mt-3 h-11 text-base md:text-base"
               />
             ) : null}
@@ -306,7 +319,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
                     type="button"
                     aria-current={one.network === shownFirst ? 'true' : undefined}
                     onClick={() => choose(one.network)}
-                    className="flex min-h-11 w-full items-center gap-3 py-2 text-left text-body aria-[current=true]:font-semibold"
+                    // The fill runs 8 px past the words on each side, to the card's own inset, with rounded ends.
+                    className={cn('-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left text-body aria-[current=true]:font-semibold', PRESSABLE)}
                   >
                     <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[one.note.tone])} />
                     <span className="font-semibold text-foreground">{one.name}</span>
@@ -387,7 +401,7 @@ function NotePill({ state, current, onPress }: { state: DemoState; current: bool
       type="button"
       aria-current={current ? 'true' : undefined}
       onClick={onPress}
-      className="inline-flex min-h-8 items-center gap-2 rounded-full bg-card py-1 pr-3 pl-2.5 text-left text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11"
+      className={cn('inline-flex min-h-8 items-center gap-2 rounded-full bg-card py-1 pr-3 pl-2.5 text-left text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11', PILL)}
     >
       <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[state.note.tone])} />
       {state.note.words}
