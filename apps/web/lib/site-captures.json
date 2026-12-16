@@ -709,7 +709,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {
@@ -739,7 +742,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {
@@ -769,7 +775,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {
@@ -799,7 +808,10 @@
         "apps/api/src/sign-in/assistant-sign-in.ts",
         "apps/e2e/tests/captures.capture.ts",
         "scripts/site-demo-seed.sql",
-        "packages/connectors/src/instagram/rules.ts"
+        "packages/connectors/src/instagram/rules.ts",
+        "apps/web/lib/browser-keys.ts",
+        "apps/web/lib/next-place.ts",
+        "apps/web/lib/sign-up-place.ts"
       ]
     },
     {

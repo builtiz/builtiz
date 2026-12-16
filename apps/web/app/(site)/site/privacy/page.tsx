@@ -279,6 +279,12 @@ export default function PrivacyPage() {
             public pages at builtiz.com set no cookies. Builtiz uses no tracking or advertising cookies, and counts visits without any.
           </P>
           <P>The app keeps text it has not saved yet in your browser, so you do not lose it. It also keeps a few choices there, such as the social accounts you chose. These stay on your device, and unsaved text is removed after 30 days.</P>
+          <P>
+            When you create an account, your browser keeps your email and the Builtiz page you were going to. The sign-in after the email link
+            then fills in your email and takes you back there. They are kept for 1 day. Asking for the email again within 3 days keeps them 1 more
+            day, so 4 days at most. They are removed when you sign in or sign out. This copy stays in your browser and is never sent
+            to Builtiz.
+          </P>
         </>
       ),
     },
@@ -519,7 +525,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-15"
+      effective="2026-12-16"
       summary={{
         title: 'In short',
         body: (
