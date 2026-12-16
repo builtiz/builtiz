@@ -40,26 +40,26 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@better-auth/cimd": "1.7.27",
-    "@better-auth/drizzle-adapter": "1.7.27",
-    "@better-auth/mcp": "1.7.27",
-    "@better-auth/oauth-provider": "1.7.27",
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/drizzle-adapter": "1.7.30",
+    "@better-auth/mcp": "1.7.30",
+    "@better-auth/oauth-provider": "1.7.30",
     "@builtiz/analytics": "workspace:*",
     "@builtiz/connectors": "workspace:*",
     "@builtiz/contracts": "workspace:*",
     "@builtiz/db": "workspace:*",
     "@builtiz/queue": "workspace:*",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "@nestjs/common": "^11.2.11",
     "@nestjs/core": "^11.2.11",
     "@nestjs/platform-express": "^11.2.11",
-    "@sentry/nestjs": "11.23.0",
+    "@sentry/nestjs": "11.25.0",
     "aws4fetch": "1.0.20",
-    "better-auth": "1.7.27",
+    "better-auth": "1.7.30",
     "drizzle-orm": "^0.45.4",
-    "express": "^5.2.1",
+    "express": "^5.3.0",
     "heic-decode": "2.1.0",
-    "nodemailer": "10.6.1",
+    "nodemailer": "10.6.5",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "sharp": "0.35.6",
@@ -72,6 +72,6 @@
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
     "typescript": "~5.9.3",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
