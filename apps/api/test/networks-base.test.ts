@@ -15,7 +15,7 @@ import { freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, s
 import { changeSocialAccount } from '../src/posts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, startedWith, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The shared base for X, Mastodon and Threads: what every one of them leans on, proven against a made-up network
@@ -23,6 +23,11 @@ import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN
  */
 
 let handle: DbHandle;
+/** `rekey` after both services restarted with these keys: only then is anything stored again (keys-held.ts). */
+const storedAgain = async (keys: NonNullable<ReturnType<typeof readTokenKeys>>) => {
+  await startedWith(handle.db, keys);
+  return reencryptAll(handle.db, keys);
+};
 let queue: Queue;
 let api: TestApp;
 let stand: AddressNetworkStandIn;
@@ -224,13 +229,13 @@ describe('connect by address', () => {
     expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 1, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 1, unreadable: 0 } });
+    expect(await storedAgain(both)).toEqual({ stored: 0, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 1, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 1, unreadable: 0 } });
     const [row] = await handle.db.select().from(serverApps);
     expect(row!.clientSecret.startsWith('newer.')).toBe(true);
     const onlyNew: Networks = { ...networks, keys: readTokenKeys(newKey)! };
     expect(await readServerApp(handle.db, onlyNew, 'mastodon', row!.serverUrl)).toMatchObject({ clientId: row!.clientId });
     // With only the old key the app is counted as unreadable and left as it is.
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 0, unreadable: 1 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 1 } });
+    expect(await storedAgain(readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 0, unreadable: 1 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 1 } });
   });
 
   it('connects through the server\'s own page with a PKCE verifier kept encrypted, and keeps the server\'s own limit', async () => {
@@ -695,7 +700,7 @@ describe('the engine, for what the three networks need', () => {
       const row = await connected(new FakeConnector('exact'));
       fake.renewalEndsAt = ends;
       await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
-      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0, unread: 0 });
       expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: null });
       // The renewed pass is the one stored.
       expect(await renewNow(row)).toEqual({ pass: 'fake-pass-3' });
@@ -735,13 +740,13 @@ describe('the engine, for what the three networks need', () => {
       try {
         await busy.query('begin');
         await busy.query('select id from social_accounts where id = $1 for update', [row.id]);
-        expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0 });
+        expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0, unread: 0 });
         expect(fake.refreshes).toBe(0);
       } finally {
         await busy.query('rollback');
         busy.release();
       }
-      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     });
 
     it('the quiet renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
@@ -762,7 +767,7 @@ describe('the engine, for what the three networks need', () => {
       await calling;
       const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
       release();
-      expect(await sweep).toEqual({ renewed: 1, ended: 0 });
+      expect(await sweep).toEqual({ renewed: 1, ended: 0, unread: 0 });
       expect(await refusal).toBe(false);
       expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
     });

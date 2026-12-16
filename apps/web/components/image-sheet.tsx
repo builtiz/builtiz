@@ -38,6 +38,7 @@ export function ImageSheet({
 }) {
   const fieldId = useId();
   const countId = useId();
+  const enterId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const index = media.findIndex((image) => image.id === openId);
   const image = index >= 0 ? media[index]! : null;
@@ -93,10 +94,10 @@ export function ImageSheet({
         {shown ? (
           <div className="flex flex-col gap-3 px-1.5 pb-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="icon" aria-label="Earlier image" aria-disabled={first} className="pointer-coarse:size-11 aria-disabled:opacity-40" onClick={() => go(shown.index - 1)}>
+              <Button variant="secondary" size="icon" aria-label="Earlier image" title="Earlier image" aria-disabled={first} className="pointer-coarse:size-11 aria-disabled:opacity-40" onClick={() => go(shown.index - 1)}>
                 <ChevronLeft aria-hidden="true" />
               </Button>
-              <Button variant="secondary" size="icon" aria-label="Later image" aria-disabled={lastOne} className="pointer-coarse:size-11 aria-disabled:opacity-40" onClick={() => go(shown.index + 1)}>
+              <Button variant="secondary" size="icon" aria-label="Later image" title="Later image" aria-disabled={lastOne} className="pointer-coarse:size-11 aria-disabled:opacity-40" onClick={() => go(shown.index + 1)}>
                 <ChevronRight aria-hidden="true" />
               </Button>
               {editable && shown.total > 1 ? (
@@ -110,11 +111,11 @@ export function ImageSheet({
                 </span>
               ) : null}
             </div>
-            <div className="flex max-h-[45dvh] min-h-32 items-center justify-center overflow-hidden rounded-[10px] border bg-muted">
+            <div className="flex max-h-[45dvh] min-h-32 items-center justify-center overflow-hidden rounded-lg border bg-muted">
               {shown.image.kind === 'video' ? (
                 <video key={shown.image.id} src={shown.image.url} controls playsInline preload="metadata" aria-label={sheetTitle(shown.index + 1, shown.total, 'video')} className="max-h-[45dvh] max-w-full object-contain" />
               ) : (
-                <img src={shown.image.url} alt={shown.image.description} className="max-h-[45dvh] max-w-full object-contain" />
+                <img src={shown.image.url} alt={shown.image.description.trim() === '' ? `Image ${shown.index + 1}, no description` : shown.image.description} className="max-h-[45dvh] max-w-full object-contain" />
               )}
             </div>
             <div className="flex flex-col gap-1.5">
@@ -136,7 +137,7 @@ export function ImageSheet({
                     rows={4}
                     maxLength={MEDIA_DESCRIPTION_MAX}
                     value={shown.image.description}
-                    aria-describedby={countId}
+                    aria-describedby={`${countId} ${enterId}`}
                     placeholder={`Say what the ${shown.image.kind === 'video' ? 'video' : 'image'} shows, for people who can't see it.`}
                     onChange={(event) => onDescribe(shown.image.id, event.target.value)}
                     onKeyDown={(event) => {
@@ -145,9 +146,9 @@ export function ImageSheet({
                       if (lastOne) onClose();
                       else go(shown.index + 1);
                     }}
-                    className="min-h-24 resize-y rounded-lg border border-input-edge bg-card px-3 py-2 text-body outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className="min-h-24 resize-y rounded-lg border border-input-edge bg-card px-3 py-2 text-body placeholder:text-muted-foreground"
                   />
-                  <p className="text-xs text-muted-foreground">{lastOne ? 'Enter closes this. Shift with Enter makes a new line.' : `Enter goes to the next ${media[shown.index + 1]?.kind === 'video' ? 'video' : 'image'}. Shift with Enter makes a new line.`}</p>
+                  <p id={enterId} className="text-xs text-muted-foreground">{lastOne ? 'Enter closes this. Shift with Enter makes a new line.' : `Enter goes to the next ${media[shown.index + 1]?.kind === 'video' ? 'video' : 'image'}. Shift with Enter makes a new line.`}</p>
                 </>
               ) : (
                 <p className="whitespace-pre-wrap text-body [overflow-wrap:anywhere]">{shown.image.description.trim() === '' ? <span className="text-muted-foreground">No description.</span> : shown.image.description}</p>

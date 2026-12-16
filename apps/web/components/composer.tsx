@@ -16,6 +16,7 @@ import { Sheet, SheetClose, SheetContent } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { offerUndo } from '../lib/delete-draft';
+import { keptUploadsFor } from '../lib/kept-uploads';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
@@ -257,6 +258,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   // The words in the editor: the shared words, or one network's own (a version) in its tab.
   const [tab, setTab] = useState<WordsTab>('shared');
+  /** A request that YouTube's or TikTok's tab put the keyboard on the field that stops Schedule: taken once, by the tab. */
+  const [detailsAsk, setDetailsAsk] = useState<{ network: 'youtube' | 'tiktok'; n: number } | null>(null);
+  // Every request gets a new number, so a tab that took one request takes the next too (the tab stays open between them).
+  const asks = useRef(0);
+  // Where the keyboard was when Schedule was refused. A request that waits (TikTok's choices loading) moves the keyboard
+  // only if it is still there: a person who went on typing or pressing elsewhere keeps their place.
+  const askedFrom = useRef<Element | null>(null);
+  const stillAsked = useCallback(() => {
+    const now = document.activeElement;
+    return !now || now === document.body || now === askedFrom.current || !!now.closest('[data-main-action]');
+  }, []);
+  const askDetails = useCallback((network: 'youtube' | 'tiktok') => {
+    askedFrom.current = document.activeElement;
+    setTab(network);
+    asks.current += 1;
+    setDetailsAsk({ network, n: asks.current });
+  }, []);
   /** Set by "Write a … version", "Use the shared words again" and its Undo: the words that show next take the keyboard. Not by a tab press. */
   const focusWords = useRef(false);
   /** What the status under the words said last: a limit passed, or the words fitting again. */
@@ -267,19 +285,26 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // A tab per network with its own words, and per network that needs something about its images.
   const tabs = tabsWithImages(wordsTabs(networks, words), networks, words) as WordsTab[];
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
-  const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
-  // The tab line scrolls sideways on a phone: the chosen tab is brought into view, never left cut at the edge.
-  const tabLineRef = useRef<HTMLDivElement>(null);
+  // A request not taken while its tab was open (TikTok's choices still loading) is dropped when the person leaves the tab,
+  // so opening it later never moves the keyboard unasked.
   useEffect(() => {
+    if (detailsAsk && activeTab !== detailsAsk.network) setDetailsAsk(null);
+  }, [activeTab, detailsAsk]);
+  const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
+  // The tab line scrolls sideways on a phone: the chosen tab, and the tab the arrow keys move to, are brought into view,
+  // never left cut at the edge (a tab the arrows reach is focused only, not chosen, and the browser does not scroll back).
+  const tabLineRef = useRef<HTMLDivElement>(null);
+  const revealTab = useCallback((tab: Element | null) => {
     const line = tabLineRef.current;
-    const chosen = line?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (!line || !chosen) return;
-    // Only the line moves, never the page: the tab's edges are kept inside the line's own width.
+    if (!line || !(tab instanceof HTMLElement) || tab.getAttribute('role') !== 'tab') return;
+    // Only the line moves, never the page: the tab's edges are kept inside the line's own width, 4 px in, so its focus
+    // outline is not cut either.
     const box = line.getBoundingClientRect();
-    const edges = chosen.getBoundingClientRect();
-    if (edges.left < box.left) line.scrollLeft -= box.left - edges.left;
-    else if (edges.right > box.right) line.scrollLeft += edges.right - box.right;
-  }, [activeTab]);
+    const edges = tab.getBoundingClientRect();
+    if (edges.left < box.left + 4) line.scrollLeft -= box.left + 4 - edges.left;
+    else if (edges.right > box.right - 4) line.scrollLeft += edges.right - (box.right - 4);
+  }, []);
+  useEffect(() => revealTab(tabLineRef.current?.querySelector('[role="tab"][aria-selected="true"]') ?? null), [activeTab, revealTab]);
   /** The open tab is a network's that posts the shared words: they are shown there, and changed in "Shared words". */
   const sharedInTab = activeTab !== 'shared' && typeof versions[activeTab] !== 'string';
   // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
@@ -968,11 +993,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         if (long) setOpenImage(long.id);
         return;
       }
-      if (fix === 'choose') return setTab(network);
+      if (fix === 'choose') {
+        // Its own choices stop it: the keyboard goes to the field in its tab, else the tab opens on its images.
+        if ((network === 'youtube' || network === 'tiktok') && detailsMissing(network, saver.snapshot().networkDetails, tiktokIds)) return askDetails(network);
+        return setTab(network);
+      }
       focusWords.current = true;
       setTab(network);
     },
-    [images, onUseShared, onWriteVersion, saver],
+    [askDetails, images, onUseShared, onWriteVersion, saver, tiktokIds],
   );
 
   const railActions: RailActions = {
@@ -1079,9 +1108,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (!id) return;
     setDeleting(true);
     setDeleteFailed(false);
+    // Files still uploading end with the delete: Undo brings the draft back without them, and says so.
+    const lost = keptUploadsFor(id);
     if (await saver.delete()) {
       draftDeleted(id);
-      offerUndo(id);
+      offerUndo(id, undefined, lost);
       if (panel) panel.onClose();
       else router.push('/');
       return;
@@ -1168,7 +1199,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       aria-describedby={countId}
       placeholder="Write what you want to say."
       rows={6}
-      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 outline-none placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 focus:outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
     />
   );
 
@@ -1204,7 +1235,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <Link
       href={connectLinkOf(social.offered).href}
       data-slot="quiet-link"
-      className="rounded-sm text-xs text-link underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className="rounded-sm text-xs text-link underline-offset-2 underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
       {connectLinkOf(social.offered).words}
     </Link>
@@ -1454,7 +1485,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
     <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
-      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="h-auto min-w-0 shrink overflow-x-auto pb-1.5 pointer-coarse:h-11">
+      {/* It scrolls, so it clips: 4 px of room round each tab (its margin gives it back, so the words stay 3 px in as
+          before) keeps the focus outline whole. From the start, not centred: a centred line that overflows puts its first tab past
+          the left edge, where scrolling never reaches. On touch the line grows by that room, so a tab stays as tall as it was. */}
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" onFocus={(event) => revealTab(event.target)} className="-mx-1 h-auto min-w-0 shrink justify-start overflow-x-auto pt-1 pr-1 pb-1.5 pl-[7px] pointer-coarse:h-12">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
@@ -1556,10 +1590,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             <TabsTrigger value="choose">{railHead}</TabsTrigger>
             <TabsTrigger value="preview">Preview</TabsTrigger>
           </TabsList>
-          <TabsContent value="preview" className="mt-2.5 border-t">
+          <TabsContent value="preview" tabIndex={-1} className="mt-2.5 border-t">
             {previewPane}
           </TabsContent>
-          <TabsContent value="choose">{networkRail}</TabsContent>
+          <TabsContent value="choose" tabIndex={-1}>{networkRail}</TabsContent>
         </Tabs>
       </div>
     ));
@@ -1571,7 +1605,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const soloLeftOut =
     solo && rail[0]!.problem?.leftOut ? (
       // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
-      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs outline-none">
+      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs focus:outline-hidden">
         <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
         {rail[0]!.problem.accounts.length < rail[0]!.on ? (
           <div>
@@ -1665,7 +1699,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           type="button"
           aria-haspopup="dialog"
           onClick={() => openRailSheet(null)}
-          className="flex h-15 min-w-0 flex-1 items-center gap-2.5 px-4 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="flex h-15 min-w-0 flex-1 items-center gap-2.5 px-4 text-left -outline-offset-2 hover:bg-muted/60"
         >
           <span className="flex flex-none items-center gap-1.5">
             {line.marks.length > 0 ? (
@@ -1701,7 +1735,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               sheetFocus.current = null;
               setSheet('preview');
             }}
-            className="flex h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary -outline-offset-2 hover:bg-muted/60"
           >
             <Eye aria-hidden="true" className="size-4" />
             Preview
@@ -1883,7 +1917,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               aria-describedby={titleId}
               placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
               autoComplete="off"
-              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] outline-none placeholder:font-normal placeholder:text-muted-foreground"
+              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground"
               onChange={(event) => saver.change({ title: event.target.value })}
             />
             <span id={titleId} className="sr-only">
@@ -1909,7 +1943,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 </p>
                 )
               ) : null}
-              <TabsContent value={activeTab} forceMount className="mt-5">
+              <TabsContent value={activeTab} forceMount tabIndex={-1} className="mt-5">
                 {wordsField}
                 {strip}
                 {stripNote}
@@ -1917,6 +1951,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   <YoutubeFields
                     details={networkDetails.youtube ?? {}}
                     video={imagesOn('youtube', { media, mediaChoices }).find((one) => one.kind === 'video')}
+                    ask={detailsAsk?.network === 'youtube' ? detailsAsk.n : 0}
+                    onAsked={() => setDetailsAsk(null)}
+                    onNothingToFix={focusMain}
+                    stillAsked={stillAsked}
                     onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
                   />
                 ) : null}
@@ -1927,6 +1965,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     owner={owner}
                     privateOnly={social.privateOnly.includes('tiktok')}
                     waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}
+                    ask={detailsAsk?.network === 'tiktok' ? detailsAsk.n : 0}
+                    onAsked={() => setDetailsAsk(null)}
+                    onNothingToFix={focusMain}
+                    stillAsked={stillAsked}
                     onChange={changeTikTok}
                   />
                 ) : null}
@@ -2054,7 +2096,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           connect={ready && plan.connect}
           retiming={retiming}
           onBlocked={() => {
-            // A press that cannot send answers by taking the keyboard to what is missing: a network's mark, or the words.
+            // A press that cannot send answers by taking the keyboard to what is missing: the field in YouTube's or
+            // TikTok's tab, a network's mark, or the words.
+            if (plan.fixIn === 'youtube' || plan.fixIn === 'tiktok') return askDetails(plan.fixIn);
             const marks = '[data-network-mark][tabindex="0"], [data-account-chip]';
             // In the phone layout the marks are in the sheet: it opens with the keyboard on them.
             if (phone && pressed.length === 0 && connected > 0) return openRailSheet(marks);

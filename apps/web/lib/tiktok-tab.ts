@@ -5,6 +5,7 @@
  * the press).
  */
 import type { AccountChoices, NetworkDetails, SocialNetwork } from '@builtiz/contracts';
+import { fieldOf, type DetailsField } from './details-fields';
 import { TIKTOK_BRANDED_POLICY_URL, TIKTOK_MUSIC_USAGE_URL, TIKTOK_VISIBILITIES, tiktokConsentLine, tiktokDetailsProblem, youtubeDetailsProblem, type TikTokVisibility } from '@builtiz/connectors/rules';
 
 type TikTokDraft = NonNullable<NetworkDetails['tiktok']>;
@@ -54,6 +55,16 @@ export function withChoices(details: TikTokDraft, joined: JoinedChoices, account
   if (joined.duetOff && next.allowDuet) next.allowDuet = false;
   if (joined.stitchOff && next.allowStitch) next.allowStitch = false;
   return next;
+}
+
+/**
+ * The field the keyboard goes to when Schedule is refused for TikTok: the problem as it will be once the tab has kept
+ * the choices true to the accounts (`withChoices`, which also takes away "other account"), never one about to vanish.
+ * Null when nothing is left to fix. `waiting`: a post of it is live, so the choices are not rewritten.
+ */
+export function fieldToFix(details: TikTokDraft, joined: JoinedChoices, accountIds: readonly string[], waiting: boolean): DetailsField | null {
+  const problem = waiting ? tiktokDetailsProblem(details, []) : tiktokDetailsProblem(withChoices(details, joined, accountIds), accountIds);
+  return problem ? fieldOf({ network: 'tiktok', problem }) : null;
 }
 
 /** The same choices, field by field (a field left out is the same as one not set). */

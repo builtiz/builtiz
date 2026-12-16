@@ -173,7 +173,7 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
       <SectionBody className="gap-0 py-2">
         {devices === undefined ? <Skeleton className="my-2 h-10 w-full" /> : null}
         {devices === null ? <p className="py-3 text-body text-ink-secondary">{UNREACHABLE}</p> : null}
-        <ul ref={list} tabIndex={-1} aria-label="Signed-in devices" className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ul ref={list} tabIndex={-1} aria-label="Signed-in devices" className="rounded-lg">
           {devices?.map((device) => (
             <li key={device.id} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
               <span className="text-body">
