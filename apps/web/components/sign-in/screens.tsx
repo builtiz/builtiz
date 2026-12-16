@@ -185,7 +185,6 @@ export function CreateAccountScreen() {
     const created = await createAccount(email, password);
     if (created.kind !== 'ok') {
       setWaiting(false);
-      if (created.kind === 'refused' && created.needsSetupCode) return setProblem(SETUP_CODE_GONE);
       return setProblem(problemOf(created, CANNOT_CREATE));
     }
     // A copy with no email signs in straight away.

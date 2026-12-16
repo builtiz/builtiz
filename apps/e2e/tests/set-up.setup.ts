@@ -25,9 +25,8 @@ test('only a missing set-up code sends the installer back for another code', asy
   await expect(retry).toHaveAttribute('href', '/set-up?next=%2Fdrafts');
 });
 
+// The real API of this copy, which has no email: Create account without the code makes nobody, and the screen says so.
 test('a copy without email also offers a fresh set-up code when required', async ({ page }) => {
-  await page.route('**/api/sign-in-options', (route) => route.fulfill({ json: { signUps: 'set_up', networks: [], email: false } }));
-  await page.route('**/api/auth/sign-up/email', (route) => route.fulfill({ status: 403, json: { code: 'needs_setup_code' } }));
   await page.goto('/create-account?next=%2Fdrafts');
   await page.getByLabel('Email').fill(PERSON.email);
   await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
