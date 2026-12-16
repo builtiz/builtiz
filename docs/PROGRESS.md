@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 15 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. The newest merged pull request is #200. On 15 Dec this file, `README.md`, `docs/architecture.md`, `docs/connectors.md` and `apps/web/PRODUCT.md` were read against the code and `git log`, after five days of parallel sessions had each updated only their own lines.
+As of 16 Dec 2026 for Approvals (#208); the rest as of 15 Dec. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. The newest merged pull request is #200. On 15 Dec this file, `README.md`, `docs/architecture.md`, `docs/connectors.md` and `apps/web/PRODUCT.md` were read against the code and `git log`, after five days of parallel sessions had each updated only their own lines.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.

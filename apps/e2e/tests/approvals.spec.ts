@@ -199,6 +199,10 @@ test.describe('Approvals', () => {
       const box = await row(page, NO_PICTURE).getByRole(name === 'Edit' ? 'link' : 'button', { name: `${name}: ${NO_PICTURE}` }).boundingBox();
       expect(box && box.x >= 0 && box.x + box.width <= 375).toBe(true);
     }
+    // The two lines of buttons sit as close as two buttons do: one gap, not two.
+    const edit = await row(page, NO_PICTURE).getByRole('link', { name: `Edit: ${NO_PICTURE}` }).boundingBox();
+    const skip = await row(page, NO_PICTURE).getByRole('button', { name: `Skip: ${NO_PICTURE}` }).boundingBox();
+    expect(Math.round(skip!.y - (edit!.y + edit!.height))).toBe(8);
     await page.screenshot({ path: info.outputPath('approvals-narrow.png'), fullPage: true });
   });
 

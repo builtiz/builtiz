@@ -530,27 +530,30 @@ function ApprovalRow({
         </p>
       ) : null}
       {skipped ? <p className="text-body text-ink-secondary">Skipped. It stays here for later.</p> : null}
-      <div className="flex flex-wrap gap-2 pt-1">
-        {/* Quiet beside the list's one main button. With something still needed it stays pressable, and the press says why. */}
-        <Button variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve: ${heading}`}>
-          Approve
-        </Button>
-        <Button variant="secondary" className="pointer-coarse:h-11" onClick={onChooseTime} aria-label={`${at !== null ? 'Change time' : 'Choose time'}: ${heading}`}>
-          {at !== null ? 'Change time' : 'Choose time'}
-        </Button>
-        <Button variant="secondary" className="pointer-coarse:h-11" asChild>
-          <Link href={`/drafts/${draft.id}`} aria-label={`Edit: ${heading}`}>
-            Edit
-          </Link>
-        </Button>
-        {/* On a phone the five do not fit one line: the two quiet ones take a line of their own, never one left alone. */}
-        <span aria-hidden="true" className="-mt-2 basis-full sm:hidden" />
-        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
-          {skipped ? 'Include' : 'Skip'}
-        </Button>
-        <Button variant="ghost" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onDelete} aria-label={`Delete: ${heading}`}>
-          Delete
-        </Button>
+      {/* On a phone the five do not fit one line: the two quiet ones take a line of their own, never one left alone. From 640 px all five share a line. */}
+      <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap">
+        <div className="flex flex-wrap gap-2">
+          {/* Quiet beside the list's one main button. With something still needed it stays pressable, and the press says why. */}
+          <Button variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve: ${heading}`}>
+            Approve
+          </Button>
+          <Button variant="secondary" className="pointer-coarse:h-11" onClick={onChooseTime} aria-label={`${at !== null ? 'Change time' : 'Choose time'}: ${heading}`}>
+            {at !== null ? 'Change time' : 'Choose time'}
+          </Button>
+          <Button variant="secondary" className="pointer-coarse:h-11" asChild>
+            <Link href={`/drafts/${draft.id}`} aria-label={`Edit: ${heading}`}>
+              Edit
+            </Link>
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
+            {skipped ? 'Include' : 'Skip'}
+          </Button>
+          <Button variant="ghost" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onDelete} aria-label={`Delete: ${heading}`}>
+            Delete
+          </Button>
+        </div>
       </div>
     </li>
   );

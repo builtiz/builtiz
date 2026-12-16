@@ -922,6 +922,28 @@ describe('YouTube from an assistant', () => {
     expect((await tool(token, 'get_draft', { id })).data.draft.youtube).toEqual({ videoTitle: null, visibility: null, madeForKids: false, madeWithAi: false });
   });
 
+  it('Approve all refuses, with nothing written, a draft a network still needs something for: the screen may not have judged the row', async () => {
+    // The Approvals screen leaves such a row out by its own check; with an older API or accounts that did not load it
+    // sends the row, and the API's refusal is then the only guard.
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const [gram] = await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'instagram', networkAccountId: `ig${ada.accountId.slice(0, 12)}`, handle: 'ada.builds' }).returning();
+    const token = await connect(ada, { socialAccountIds: [channel, gram!.id] });
+    // YouTube with no video and no made for kids answer.
+    const forYoutube = (await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } })).data.draft.id as string;
+    // Instagram with no image or video.
+    const forInstagram = (await tool(token, 'create_draft', { text: 'Words alone', socialAccountIds: [gram!.id] })).data.draft.id as string;
+    const answer = await ada.agent
+      .post('/api/drafts/schedule-many')
+      .send({ items: [{ id: forYoutube, revision: 1, publishAt: inHours(5), socialAccountIds: [channel] }, { id: forInstagram, revision: 1, publishAt: inHours(5), socialAccountIds: [gram!.id] }] })
+      .expect(200);
+    expect(answer.body.results.map((one: { outcome: string }) => one.outcome)).toEqual(['refused', 'refused']);
+    for (const one of answer.body.results) expect(one.reason).toMatch(/Nothing was scheduled|needs|YouTube|Instagram/);
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+    // Both still wait in Approvals.
+    expect((await ada.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 2 });
+  });
+
   it('never lets an assistant answer made for kids: refused in words, and nothing saved', async () => {
     const ada = await api.person();
     const channel = await youtubeChannel(ada);
