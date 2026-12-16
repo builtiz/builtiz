@@ -111,7 +111,7 @@ describe('stored sign-ins', () => {
     const newKey = newTokenKey(new Date('2026-06-01'));
     const stored = readTokenKeys(oldKey)!.encrypt('pass', 'row');
     expect(readTokenKeys(`${newKey},${oldKey}`)!.decrypt(stored, 'row')).toBe('pass');
-    expect(readTokenKeys(`${newKey},${oldKey}`)!.encrypt('pass', 'row').startsWith('k20260601.')).toBe(true);
+    expect(readTokenKeys(`${newKey},${oldKey}`)!.encrypt('pass', 'row')).toMatch(/^k20260601[0-9a-f]{4}\./);
     expect(() => readTokenKeys(newKey)!.decrypt(stored, 'row')).toThrow();
   });
 

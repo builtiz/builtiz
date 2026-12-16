@@ -3,7 +3,7 @@ import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { billingDisagreement, MODE_HOURS, modesFrom } from './billing/billing-agree.js';
 import { SWEEP_STEPS_JOB } from './sweep-steps.js';
-import { VIDEO_WORKER_JOB } from './job-runs.js';
+import { KEY_NOT_IN_USE_JOB, UNREAD_JOB, VIDEO_WORKER_JOB } from './job-runs.js';
 
 /** Seconds of silence from the worker before posting counts as stopped. */
 const WORKER_SILENT_SECONDS = 120;
@@ -18,6 +18,11 @@ const STEPS_LATE_SECONDS = 1200;
  * worker converts again) then stops failing the check by itself, and one that died is still said the moment it matters.
  */
 const VIDEO_RETIRED_SECONDS = 86_400;
+/**
+ * Two of the sweeper's periods and a little: how long the record of unreadable sign-ins counts after it was last
+ * written. The worker writes it at every sweep while a connected account's sign-in is under a key that is not loaded.
+ */
+const UNREAD_FRESH_SECONDS = 660;
 
 export interface Snapshot {
   workerAge: number | null;
@@ -29,6 +34,10 @@ export interface Snapshot {
   videoAge?: number | null;
   /** Videos uploaded and not yet converted or refused. */
   videosWaiting?: number;
+  /** Seconds since the worker last met a stored sign-in the keys cannot read. Null: never. */
+  unreadAge?: number | null;
+  /** Seconds since a service last refused to store a sign-in with its newest key; null when it never did. */
+  keyNotInUseAge?: number | null;
   /** What the API and the worker each last said BILLING is, as `billing-mode:<service>:<mode>`, oldest first. */
   billingModes?: string[];
   oldestDueLate: number | null;
@@ -63,6 +72,8 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${SWEEP_STEPS_JOB}) as steps_age,
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${VIDEO_WORKER_JOB}) as video_age,
       (select count(*)::int from media where kind = 'video' and received_at is not null and uploaded_at is null and problem is null and deleted_at is null) as videos_waiting,
+      (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${UNREAD_JOB}) as unread_age,
+      (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${KEY_NOT_IN_USE_JOB}) as key_not_in_use_age,
       (select coalesce(json_agg(name order by last_run_at), '[]'::json) from job_runs
          where name like 'billing-mode:%' and last_run_at > now() - make_interval(hours => ${MODE_HOURS})) as billing_modes,
       (select extract(epoch from now() - min(greatest(publish_at, coalesce(not_before, publish_at))))::float8
@@ -82,6 +93,8 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
     stepsAge: row.steps_age ?? null,
     videoAge: row.video_age ?? null,
     videosWaiting: row.videos_waiting ?? 0,
+    unreadAge: row.unread_age ?? null,
+    keyNotInUseAge: row.key_not_in_use_age ?? null,
     billingModes: typeof row.billing_modes === 'string' ? (JSON.parse(row.billing_modes) as string[]) : (row.billing_modes ?? []),
     oldestDueLate: row.oldest_due_late ?? null,
     waitingLate: row.waiting_late ?? 0,
@@ -121,6 +134,14 @@ export function judge(s: Snapshot): Status {
   // A video worker that has reported and went silent. One that never ran here has no row and is not looked for.
   const videoAge = s.videoAge ?? null;
   if (videoAge !== null && videoAge > WORKER_SILENT_SECONDS && (videoAge <= VIDEO_RETIRED_SECONDS || (s.videosWaiting ?? 0) > 0)) problems.push(`The video service last reported ${whole(videoAge)} seconds ago. Uploaded videos are not being converted.`);
+  const unreadAge = s.unreadAge ?? null;
+  if (unreadAge !== null && unreadAge <= UNREAD_FRESH_SECONDS) {
+    problems.push('Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Set TOKEN_KEYS on the API and the worker to the keys they were stored with. A key that is lost for good: take its name out of TOKEN_KEYS, then run rekey with --ask-to-reconnect and that name, which asks those accounts to reconnect.');
+  }
+  const keyNotInUseAge = s.keyNotInUseAge ?? null;
+  if (keyNotInUseAge !== null && keyNotInUseAge <= UNREAD_FRESH_SECONDS) {
+    problems.push('A running service may not store with its newest key in TOKEN_KEYS (this database has no record of that key, as after a restore), so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.');
+  }
   const billing = billingDisagreement(modesFrom(s.billingModes ?? []));
   if (billing) problems.push(billing);
   // Builtiz's own account at a network cannot post (X out of credit): its posts wait until someone fixes it.

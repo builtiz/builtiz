@@ -6,7 +6,10 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { verifierBinding } from './connect-start-keys.js';
-import { offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
+import { reportError } from '../error-reports.js';
+import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from '../job-runs.js';
+import { KeyNotInUse } from './secrets.js';
+import { mayStore, offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
  * The sign-in round trip, for a network that signs people in on its own page
@@ -69,6 +72,17 @@ export type StartResult =
    */
   | { kind: 'refused'; problem: ConnectRefused['problem'] };
 
+/** A connect met a key this API may not store with: logged, reported, and said to the status check, within 2 seconds. */
+export async function noteKeyNotInUse(db: Database, error: KeyNotInUse): Promise<void> {
+  console.error(`[social-accounts] ${error.message}`);
+  reportError(error, { where: 'api', route: 'token-keys' });
+  const told = await Promise.race([
+    recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).then(() => true),
+    new Promise<boolean>((done) => setTimeout(() => done(false), 2_000).unref()),
+  ]).catch(() => false);
+  if (!told) console.error('[social-accounts] the status check was not told of this key refusal: its record could not be written in 2 seconds.');
+}
+
 export async function startConnect(
   db: Database,
   networks: Networks,
@@ -95,6 +109,8 @@ export async function startConnect(
     const refused = await inTransaction(db, ({ db: tx }) => planRefusesConnect(tx, networks, accountId, network));
     if (refused) return { kind: 'refused', problem: refused };
   }
+  // Before the person is sent to the network's page: a sign-in made there could not be saved now.
+  if (!(await mayStore(db, keys))) throw new KeyNotInUse(keys.ids()[0] ?? '');
   let serverUrl: string | null = null;
   let typed = typeof input.address === 'string' ? input.address : undefined;
   if (input.socialAccountId) {
@@ -203,6 +219,12 @@ export async function finishConnect(
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);
   const connector = networks.connectors[network];
   if (!connector.finishConnect) return refused('network_unreachable', back);
+  // Before the network is asked for the sign-in: one made there and then kept nowhere helps nobody. The person goes
+  // back to the page they came from with the words for a connect that could not be finished; the status check is told.
+  if (!(await mayStore(db, networks.keys))) {
+    await noteKeyNotInUse(db, new KeyNotInUse(networks.keys.ids()[0] ?? ''));
+    return refused('network_unreachable', back);
+  }
   let codeVerifier = '';
   try {
     codeVerifier = start.codeVerifier ? networks.keys.decrypt(start.codeVerifier, verifierBinding(start.stateHash)) : '';
@@ -243,6 +265,13 @@ export async function finishConnect(
     // Not saved: a sign-in made for this connect alone (a Discord webhook) is ended, so none is left that nobody can use.
     if (connector.rules.newSignInEachConnect) {
       await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
+    }
+    // The key's record went in the moment since the check above: the same answer as there. The network gave a
+    // sign-in meanwhile, and Builtiz keeps none nobody can use: it is ended there, on every network.
+    if (error instanceof KeyNotInUse) {
+      if (!connector.rules.newSignInEachConnect) await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
+      await noteKeyNotInUse(db, error);
+      return refused('network_unreachable', back);
     }
     throw error;
   }
