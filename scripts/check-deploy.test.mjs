@@ -1,7 +1,7 @@
 // The after-deploy check's judge (scripts/check-deploy.mjs). Pure: no network, no clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deploymentOf, judge, newestDeploy, wanted, WORKER_SETTLE_MS } from './check-deploy.mjs';
+import { deploymentOf, judge, newestDeploy, partsOf, supersededBy, wanted, WORKER_SETTLE_MS } from './check-deploy.mjs';
 import { historyOf } from './deploy-paths.mjs';
 
 const SHA = 'a'.repeat(40);
@@ -206,4 +206,52 @@ test('the commits each part may run come from the files each commit changed', ()
   assert.deepEqual(wanted(SHA, log.slice(2)), { sha: SHA, image: [SHA], web: [SHA, OLD] });
   // History that ends before a commit that changed its files: unknown, never a guess.
   assert.throws(() => wanted(DOCS, log.slice(0, 1)), /full history/);
+});
+
+// With deploys waiting for CI, the check runs in two parts, so no check waits for a deploy that waits for it:
+// the web app right after the push (Vercel does not wait), the image when Render reports a deploy.
+test('the web part alone: judged without Render, so it never waits for a deploy that waits for checks', () => {
+  const seen = { now: 1, appHealth: { status: 200, apiCommit: OLD, webCommit: SHA }, appPage: healthy().appPage, sitePage: healthy().sitePage };
+  assert.deepEqual(judge(SHA, seen, ['web']), { ok: true, failed: false, problems: [] });
+  seen.appHealth.webCommit = OLD;
+  assert.match(judge(SHA, seen, ['web']).problems.join(' '), /The web app runs bbbbbbb/);
+  // The API not answering through the web app still leaves the header: only the web commit is judged.
+  const down = { now: 1, appHealth: { status: 502, apiCommit: null, webCommit: SHA }, appPage: healthy().appPage, sitePage: healthy().sitePage };
+  assert.equal(judge(SHA, down, ['web']).ok, true);
+  assert.equal(judge(SHA, { now: 1 }, ['web']).ok, false);
+});
+
+test('the image part alone: the web app on an older commit is not its business', () => {
+  const seen = healthy();
+  seen.appHealth.webCommit = OLD;
+  delete seen.appPage;
+  delete seen.sitePage;
+  assert.deepEqual(judge(SHA, seen, ['image']), { ok: true, failed: false, problems: [] });
+  seen.videoDeploy.state = 'failure';
+  assert.equal(judge(SHA, seen, ['image']).failed, true);
+});
+
+test('with no part named, both are judged', () => {
+  const seen = healthy();
+  seen.appHealth.webCommit = OLD;
+  assert.equal(judge(SHA, seen).ok, false);
+});
+
+test('the parts a run is asked for', () => {
+  assert.deepEqual(partsOf(['abc']), ['image', 'web']);
+  assert.deepEqual(partsOf(['--part', 'web', 'abc']), ['web']);
+  assert.deepEqual(partsOf(['abc', '--part=image']), ['image']);
+  assert.throws(() => partsOf(['--part', 'api']), /image or web/);
+});
+
+test('a newer merge that changed the same part takes the check over; one that did not leaves it', () => {
+  const NEWER = 'f'.repeat(40);
+  const mine = { sha: SHA, image: [SHA], web: [SHA, OLD] };
+  // dev's head changed the image again: production moves on to it, and its own run checks it.
+  assert.equal(supersededBy(mine, { sha: NEWER, image: [NEWER], web: [NEWER, SHA, OLD] }, ['image']), NEWER);
+  // dev's head is docs on top of this commit: this commit is still what the image should run.
+  assert.equal(supersededBy(mine, { sha: DOCS, image: [DOCS, SHA], web: [DOCS, SHA, OLD] }, ['image']), null);
+  assert.equal(supersededBy(mine, { sha: NEWER, image: [NEWER], web: [NEWER, SHA, OLD] }, ['web']), null);
+  assert.equal(supersededBy(mine, { sha: NEWER, image: [NEWER, SHA], web: [NEWER] }, ['image', 'web']), NEWER);
+  assert.equal(supersededBy(mine, mine, ['image', 'web']), null);
 });

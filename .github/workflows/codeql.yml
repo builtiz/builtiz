@@ -2,8 +2,9 @@ name: CodeQL
 
 # GitHub's code scanning for the TypeScript and JavaScript here, and for these workflows: on every pull request
 # into dev, and once a week on dev, so a query added since the last merge still runs. Findings go to the repo's
-# Security tab. No trigger on a push: dev changes only through pull requests, which are scanned, and a deploy
-# that waits for a commit's checks should not wait for this one. It needs no secret.
+# Security tab. No trigger on a push: dev changes only through pull requests, which are scanned, so a merge's
+# deploy, which waits for its commit's checks, never waits for a scan. The weekly run is a check on dev's head
+# for a few minutes. It needs no secret.
 on:
   pull_request:
     branches: [dev]

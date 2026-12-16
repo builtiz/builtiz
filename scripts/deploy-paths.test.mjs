@@ -203,20 +203,51 @@ test('a clone cut short is refused', () => {
   assert.throws(() => historyOf('HEAD', { shallow: true }), /full history/);
 });
 
-test('deploys wait for CI: every service deploys after the checks pass, and the After deploy check is not one of them', () => {
+/** A workflow's triggers: the keys under its top-level `on:`, written as a block. Anything else fails loudly. */
+function triggersOf(file) {
+  const lines = read(file).split('\n');
+  const at = lines.findIndex((line) => /^["']?on["']?:/.test(line));
+  assert.notEqual(at, -1, `${file}: no top-level "on:" found`);
+  assert.match(lines[at], /^on:\s*(#.*)?$/, `${file}: write "on:" as a block with one trigger per line, so this test can read it`);
+  const triggers = [];
+  for (const line of lines.slice(at + 1)) {
+    if (/^\S/.test(line)) break;
+    const key = /^  ([a-z_]+):/.exec(line);
+    if (key) triggers.push(key[1]);
+  }
+  assert.ok(triggers.length > 0, `${file}: "on:" lists no trigger`);
+  return triggers.sort();
+}
+
+test('deploys wait for CI, and no check waits for a deploy: every workflow starts only on the triggers listed here', () => {
   const yaml = read('render.yaml');
   assert.equal([...yaml.matchAll(/^    autoDeployTrigger: checksPass\s*(#.*)?$/gm)].length, TARGETS.image.services.length, 'each service in render.yaml waits for the checks');
   assert.equal(/^\s+autoDeploy:/m.test(yaml), false, 'the older autoDeploy field is not used beside it');
-  // Render waits for every check on the merged commit. A check that itself waits for the deploy would never end,
-  // so the After deploy workflow must not start on the push: it starts when CI has finished.
+  // Render waits for every check on a merged commit, and deploys nothing when one fails. Every run of a workflow
+  // on dev is such a check, so each workflow's triggers are listed here with the reason they are safe. A new
+  // workflow, or a new trigger, fails this test until it is listed: decide first whether Render may wait for it.
+  const allowed = {
+    // CI's own checks are the ones Render waits for. Without the push trigger a merged commit has no checks, and
+    // Render deploys nothing.
+    '.github/workflows/ci.yml': ['pull_request', 'push'],
+    // On the push: the web part only, which waits for Vercel and never for Render. On Render's report of a deploy:
+    // a check on a commit whose deploy has already begun. By hand: someone is watching.
+    '.github/workflows/after-deploy.yml': ['deployment_status', 'push', 'workflow_dispatch'],
+    // The weekly run is a check on dev's head for a few minutes: a merge in that window deploys when it ends.
+    '.github/workflows/codeql.yml': ['pull_request', 'schedule', 'workflow_dispatch'],
+    '.github/workflows/pr-body.yml': ['pull_request'],
+  };
+  const workflows = tracked.filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path));
+  assert.deepEqual(workflows.sort(), Object.keys(allowed).sort());
+  for (const file of workflows) assert.deepEqual(triggersOf(file), allowed[file], file);
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /^  push:\n    branches: \[main, dev\]$/m, 'CI runs on a push to dev: its checks are what Render waits for');
+  // The push-started job checks the web part only; the part that waits for Render starts on Render's own report.
   const after = read('.github/workflows/after-deploy.yml');
-  const on = after.slice(after.indexOf('\non:'), after.indexOf('\npermissions:'));
-  assert.equal(/^\s+push:/m.test(on), false, 'after-deploy.yml does not start on a push');
-  assert.match(on, /workflow_run:\s*\n\s+workflows: \[CI\]\s*\n\s+types: \[completed\]/);
-  // And no other workflow starts on a push to dev but CI: its checks are the ones Render waits for.
-  for (const file of tracked.filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && !path.endsWith('/ci.yml'))) {
-    const text = read(file);
-    const triggers = text.slice(text.indexOf('\non:'), text.search(/\n(permissions|concurrency|jobs|env):/));
-    assert.equal(/^\s+push:/m.test(triggers), false, `${file} starts on a push, so Render would wait for it too`);
-  }
+  const job = (name) => after.slice(after.indexOf(`\n  ${name}:\n`), after.indexOf('\n\n  ', after.indexOf(`\n  ${name}:\n`) + 1));
+  assert.match(job('web'), /github\.event_name == 'push'/);
+  assert.match(job('web'), /check-deploy\.mjs --part web /);
+  assert.equal(/--part image|check-deploy\.mjs "/.test(job('web')), false, 'the job a push starts never waits for Render');
+  assert.match(job('image'), /github\.event_name == 'deployment_status'/);
+  assert.match(job('image'), /check-deploy\.mjs --part image /);
 });

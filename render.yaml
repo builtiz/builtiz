@@ -9,7 +9,8 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/readyz
     # A merge deploys only after every check on its commit has passed (CI); a red or missing check deploys nothing.
-    # The After deploy workflow starts when CI ends, so it is never a check this waits for (docs/testing.md, rule 2).
+    # No workflow may wait for this deploy in a check on the same commit: scripts/deploy-paths.test.mjs lists every
+    # workflow's triggers (docs/testing.md, rule 2).
     autoDeployTrigger: checksPass
     # A merge deploys this service only when it changes a file the image is built from: the API, the workspace
     # packages it depends on, and the root files its build reads. Docs alone restart nothing. The list is derived

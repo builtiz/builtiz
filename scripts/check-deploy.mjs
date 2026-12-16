@@ -48,57 +48,92 @@ export function wanted(sha, history) {
 }
 
 /**
+ * The two parts of production, each checked alone when asked (`--part image`, `--part web`): the image is what
+ * Render runs (the API, the worker, the video worker), the web app is what Vercel serves. They deploy apart: Vercel
+ * at once, Render after CI's checks pass. So in CI the web part runs on the push and the image part when Render
+ * reports a deploy; a check that waited on the push for Render would be a check Render waits for.
+ */
+export const PARTS = ['image', 'web'];
+
+/**
+ * The newer commit that takes this check over, or null. `mine` is what this commit wants, `head` what the branch's
+ * head wants: when the head wants a different commit for a part being checked, a later merge changed that part,
+ * production moves on to it, and that merge's own run checks it. Waiting here would only end in a false alarm.
+ */
+export function supersededBy(mine, head, parts) {
+  return parts.some((part) => head[part].at(-1) !== mine[part].at(-1)) ? head.sha : null;
+}
+
+/** The parts a run is asked for: `--part image`, `--part=web`, or both when none is named. */
+export function partsOf(args) {
+  const at = args.findIndex((arg) => arg === '--part' || arg.startsWith('--part='));
+  if (at === -1) return PARTS;
+  const value = args[at].includes('=') ? args[at].split('=')[1] : args[at + 1];
+  if (!PARTS.includes(value)) throw new Error('--part takes image or web.');
+  return [value];
+}
+
+/**
  * Judges one look at production. Pure, so its tests need no network and no clock. `want` is what `wanted` answers;
  * a bare commit means every part must run exactly that commit.
  * Returns `failed` when waiting cannot help (a deploy Render reported as failed), else `ok` with the problems left.
  */
-export function judge(want, seen) {
+export function judge(want, seen, parts = PARTS) {
   const { image, web } = typeof want === 'string' ? { image: [want], web: [want] } : want;
   // The commit the image's deploy was made for. Each service's record is its newest among the commits it may run
   // (look() reads them so), and says which commit it is of.
   const made = image.at(-1);
   const problems = [];
   let failed = false;
-  for (const [name, deploy] of [['API', seen.apiDeploy], ['worker', seen.workerDeploy], ['video worker', seen.videoDeploy]]) {
-    const deployed = deploy?.commit ?? made;
-    if (!deploy) problems.push(`Render has not reported a deploy of ${short(made)} for the ${name} yet.`);
-    else if (deploy.state === 'failure' || deploy.state === 'error') {
-      failed = true;
-      problems.push(`Render reported the ${name}'s deploy of ${short(deployed)} as "${deploy.state}".`);
-    } else if (deploy.state !== 'success') problems.push(`The ${name}'s deploy of ${short(deployed)} is "${deploy.state}".`);
-  }
-  if (seen.workerDeploy?.state === 'success') {
-    const since = seen.now - seen.workerDeploy.at;
-    if (!(since >= WORKER_SETTLE_MS)) {
-      problems.push(`The new worker went live ${Number.isFinite(since) ? `${Math.round(since / 1000)} s` : 'an unknown time'} ago; /api/status is trusted from ${WORKER_SETTLE_MS / 1000} s.`);
+  if (parts.includes('image')) {
+    for (const [name, deploy] of [['API', seen.apiDeploy], ['worker', seen.workerDeploy], ['video worker', seen.videoDeploy]]) {
+      const deployed = deploy?.commit ?? made;
+      if (!deploy) problems.push(`Render has not reported a deploy of ${short(made)} for the ${name} yet.`);
+      else if (deploy.state === 'failure' || deploy.state === 'error') {
+        failed = true;
+        problems.push(`Render reported the ${name}'s deploy of ${short(deployed)} as "${deploy.state}".`);
+      } else if (deploy.state !== 'success') problems.push(`The ${name}'s deploy of ${short(deployed)} is "${deploy.state}".`);
+    }
+    if (seen.workerDeploy?.state === 'success') {
+      const since = seen.now - seen.workerDeploy.at;
+      if (!(since >= WORKER_SETTLE_MS)) {
+        problems.push(`The new worker went live ${Number.isFinite(since) ? `${Math.round(since / 1000)} s` : 'an unknown time'} ago; /api/status is trusted from ${WORKER_SETTLE_MS / 1000} s.`);
+      }
     }
   }
   if (seen.appHealth?.error) problems.push(`${APP}/api/healthz did not answer: ${seen.appHealth.error}`);
   else if (seen.appHealth) {
-    if (seen.appHealth.status !== 200) problems.push(`${APP}/api/healthz answered ${seen.appHealth.status}.`);
-    if (!image.includes(seen.appHealth.apiCommit)) problems.push(`The API (through the web app) runs ${show(seen.appHealth.apiCommit)}, not ${short(made)}.`);
-    if (!web.includes(seen.appHealth.webCommit)) problems.push(`The web app runs ${show(seen.appHealth.webCommit)}, not ${short(web.at(-1))}.`);
-  } else problems.push(`${APP}/api/healthz was not read.`);
-  if (seen.apiHealth?.error) problems.push(`The API's /api/healthz did not answer: ${seen.apiHealth.error}`);
-  else if (seen.apiHealth) {
-    if (!image.includes(seen.apiHealth.commit)) problems.push(`The API (directly) runs ${show(seen.apiHealth.commit)}, not ${short(made)}.`);
-  } else problems.push("The API's own address is not known yet (Render's deploy record holds it), so it was not read.");
-  if (seen.apiStatus?.error) problems.push(`The API's /api/status did not answer: ${seen.apiStatus.error}`);
-  else if (seen.apiStatus) {
-    if (seen.apiStatus.status !== 200 || seen.apiStatus.body?.status !== 'ok') {
-      const said = Array.isArray(seen.apiStatus.body?.problems) ? seen.apiStatus.body.problems.join(' ') : '';
-      problems.push(`/api/status answered ${seen.apiStatus.status}${said ? `: ${said}` : '.'}`);
+    if (parts.includes('image')) {
+      if (seen.appHealth.status !== 200) problems.push(`${APP}/api/healthz answered ${seen.appHealth.status}.`);
+      if (!image.includes(seen.appHealth.apiCommit)) problems.push(`The API (through the web app) runs ${show(seen.appHealth.apiCommit)}, not ${short(made)}.`);
     }
-  } else problems.push('/api/status was not read.');
-  for (const [name, page, host] of [['app.builtiz.com/sign-in', seen.appPage, new URL(APP).host], ['builtiz.com', seen.sitePage, new URL(SITE).host]]) {
-    if (!page) problems.push(`${name} was not read.`);
-    else if (page.error) problems.push(`${name} did not answer: ${page.error}`);
-    else if (page.status !== 200) problems.push(`${name} answered ${page.status}.`);
-    else if (page.host !== host) problems.push(`${name} ended on ${page.host ?? 'no host'}, not ${host}.`);
-    else if (!page.deployment) problems.push(`${name} shows no Vercel deployment id.`);
+    // The web app's header comes also when the API behind it did not answer, so the web part reads it alone.
+    if (parts.includes('web') && !web.includes(seen.appHealth.webCommit)) problems.push(`The web app runs ${show(seen.appHealth.webCommit)}, not ${short(web.at(-1))}.`);
+  } else problems.push(`${APP}/api/healthz was not read.`);
+  if (parts.includes('image')) {
+    if (seen.apiHealth?.error) problems.push(`The API's /api/healthz did not answer: ${seen.apiHealth.error}`);
+    else if (seen.apiHealth) {
+      if (!image.includes(seen.apiHealth.commit)) problems.push(`The API (directly) runs ${show(seen.apiHealth.commit)}, not ${short(made)}.`);
+    } else problems.push("The API's own address is not known yet (Render's deploy record holds it), so it was not read.");
+    if (seen.apiStatus?.error) problems.push(`The API's /api/status did not answer: ${seen.apiStatus.error}`);
+    else if (seen.apiStatus) {
+      if (seen.apiStatus.status !== 200 || seen.apiStatus.body?.status !== 'ok') {
+        const said = Array.isArray(seen.apiStatus.body?.problems) ? seen.apiStatus.body.problems.join(' ') : '';
+        problems.push(`/api/status answered ${seen.apiStatus.status}${said ? `: ${said}` : '.'}`);
+      }
+    } else problems.push('/api/status was not read.');
   }
-  if (seen.appPage?.deployment && seen.sitePage?.deployment && seen.appPage.deployment !== seen.sitePage.deployment) {
-    problems.push(`builtiz.com is served by ${seen.sitePage.deployment}, app.builtiz.com by ${seen.appPage.deployment}.`);
+  if (parts.includes('web')) {
+    for (const [name, page, host] of [['app.builtiz.com/sign-in', seen.appPage, new URL(APP).host], ['builtiz.com', seen.sitePage, new URL(SITE).host]]) {
+      if (!page) problems.push(`${name} was not read.`);
+      else if (page.error) problems.push(`${name} did not answer: ${page.error}`);
+      else if (page.status !== 200) problems.push(`${name} answered ${page.status}.`);
+      else if (page.host !== host) problems.push(`${name} ended on ${page.host ?? 'no host'}, not ${host}.`);
+      else if (!page.deployment) problems.push(`${name} shows no Vercel deployment id.`);
+    }
+    if (seen.appPage?.deployment && seen.sitePage?.deployment && seen.appPage.deployment !== seen.sitePage.deployment) {
+      problems.push(`builtiz.com is served by ${seen.sitePage.deployment}, app.builtiz.com by ${seen.appPage.deployment}.`);
+    }
   }
   return { ok: problems.length === 0, failed, problems };
 }
@@ -156,12 +191,13 @@ export async function newestDeploy(commits, read) {
   return null;
 }
 
-async function look(repo, token, want) {
+async function look(repo, token, want, parts) {
+  const records = parts.includes('image') ? [API_ENV, WORKER_ENV, VIDEO_ENV] : [];
   const [app, appPage, sitePage, apiDeploy, workerDeploy, videoDeploy] = await Promise.all([
     get(`${APP}/api/healthz`),
     get(`${APP}/sign-in`),
     get(`${SITE}/`),
-    ...[API_ENV, WORKER_ENV, VIDEO_ENV].map((environment) => newestDeploy(want.image, (commit) => deployOf(repo, token, commit, environment))),
+    ...records.map((environment) => newestDeploy(want.image, (commit) => deployOf(repo, token, commit, environment))),
   ]);
   const page = (read) =>
     read.error ? { error: read.error } : { status: read.response.status, host: new URL(read.response.url).host, deployment: deploymentOf(read.text) };
@@ -194,7 +230,15 @@ function repoOf() {
 }
 
 async function main() {
-  const sha = process.argv[2] ?? process.env.GITHUB_SHA;
+  const args = process.argv.slice(2);
+  let parts;
+  try {
+    parts = partsOf(args);
+  } catch (error) {
+    console.error(`error    ${error.message}`);
+    process.exit(2);
+  }
+  const sha = args.find((arg, index) => !arg.startsWith('--') && args[index - 1] !== '--part' && args[index - 1] !== '--branch') ?? process.env.GITHUB_SHA;
   if (!sha || !/^[0-9a-f]{40}$/.test(sha)) {
     console.error('error    Give the full 40-character commit to check: node scripts/check-deploy.mjs <commit>');
     process.exit(2);
@@ -217,18 +261,39 @@ async function main() {
     console.error(`error    ${error.message}`);
     process.exit(2);
   }
+  // --branch <ref> (CI passes origin/dev): when a later merge on it changed a part this run checks, that merge's
+  // own run checks production, and this one ends here.
+  const branchAt = args.findIndex((arg) => arg === '--branch');
+  if (branchAt !== -1) {
+    try {
+      const head = execFileSync('git', ['rev-parse', '--verify', `${args[branchAt + 1]}^{commit}`], { encoding: 'utf8' }).trim();
+      const newer = head === sha ? null : supersededBy(want, wanted(head, historyOf(head)), parts);
+      if (newer) {
+        console.log(`ok       a newer merge on ${args[branchAt + 1]} (now at ${short(newer)}) changed the same files: its own check covers production. Nothing checked for ${short(sha)}.`);
+        return;
+      }
+    } catch (error) {
+      console.error(`error    ${error.message}`);
+      process.exit(2);
+    }
+  }
   const part = (commits) => (commits.length === 1 ? short(commits[0]) : `${short(commits.at(-1))} (the newest commit that changed its files)`);
-  console.log(`want     the API, the worker and the video worker on ${part(want.image)}; the web app on ${part(want.web)}.`);
+  const wants = { image: `the API, the worker and the video worker on ${part(want.image)}`, web: `the web app on ${part(want.web)}` };
+  console.log(`want     ${parts.map((name) => wants[name]).join('; ')}.`);
   const deadline = Date.now() + minutes * 60_000;
   let verdict = { problems: ['Nothing was read.'] };
   for (let round = 1; ; round += 1) {
     try {
-      verdict = judge(want, await look(repo, token, want));
+      verdict = judge(want, await look(repo, token, want, parts), parts);
     } catch (error) {
       verdict = { ok: false, failed: false, problems: [error.message] };
     }
     if (verdict.ok) {
-      console.log(`ok       production runs what ${short(sha)} needs and is healthy: the API, the worker and the video worker deployed from ${short(want.image.at(-1))} or later, the web app and builtiz.com from ${short(want.web.at(-1))} or later, /api/status ok.`);
+      const good = {
+        image: `the API, the worker and the video worker deployed from ${short(want.image.at(-1))} or later, /api/status ok`,
+        web: `the web app and builtiz.com from ${short(want.web.at(-1))} or later`,
+      };
+      console.log(`ok       production runs what ${short(sha)} needs and is healthy: ${parts.map((name) => good[name]).join('; ')}.`);
       return;
     }
     if (verdict.failed || Date.now() >= deadline) break;
