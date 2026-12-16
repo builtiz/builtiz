@@ -231,13 +231,15 @@ describe('moment chips', () => {
     for (const moment of DEMO_MOMENTS) expect(moment.text.length).toBeLessThan(DEMO_TEXT_MAX);
   });
 
-  it('says only what is true of Builtiz today: the live networks, in the site\'s order, and Threads next', () => {
+  it('says only what is true of Builtiz today: the live networks, in the site\'s order, and no network that is not open', () => {
     // The samples are about Builtiz itself (Register 10 Dec, 11). When a network opens, this fails: rewrite them.
     const live = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => RULES[network].name);
     const listed = `${live.slice(0, -1).join(', ')} and ${live.at(-1)}`;
     expect(DEMO_MOMENTS.find((moment) => moment.id === 'milestone')!.text).toContain(`posts to ${live.length} networks: ${listed}.`);
-    expect(HOSTED_NETWORKS.threads).not.toBe('live');
-    expect(SAMPLE_POST).toContain('Threads is next.');
+    // No sample promises a network: none names one that is not open (15 Dec: two said Threads was next).
+    const notOpen = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] !== 'live').map((network) => RULES[network].name);
+    expect(notOpen).toContain('Threads');
+    for (const moment of DEMO_MOMENTS) for (const name of notOpen) expect(moment.text, `${moment.id} names ${name}`).not.toMatch(new RegExp(`\\b${name}\\b`));
   });
 });
 

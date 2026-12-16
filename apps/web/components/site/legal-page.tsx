@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { H2_REFERENCE } from '@/components/site/site-pieces';
 import { TEXT_LINK } from '@/components/site/text-link';
 
 /**
@@ -66,7 +67,7 @@ export function LegalPage({
       <div className="lg:col-start-2">
         {sections.map((section, index) => (
           <section key={section.id} id={section.id} className="mt-12 sm:mt-14">
-            <h2 className="text-display font-extrabold tracking-[-0.01em] sm:text-heading">
+            <h2 className={H2_REFERENCE}>
               {index + 1}. {section.title}
             </h2>
             <div className="mt-4 text-title leading-7">{section.body}</div>
@@ -74,7 +75,7 @@ export function LegalPage({
         ))}
         {/* The contents are in view only from 1024 px; narrower, a way back to them from the end. */}
         <p className="mt-12 lg:hidden">
-          <a href="#contents" className="inline-flex min-h-11 items-center rounded-sm text-body font-medium underline underline-offset-4">
+          <a href="#contents" className="inline-flex min-h-11 items-center rounded-sm text-body font-medium underline underline-offset-4 hover:decoration-2 active:decoration-2">
             Back to the contents
           </a>
         </p>
