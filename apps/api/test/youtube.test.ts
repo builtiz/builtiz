@@ -479,7 +479,8 @@ describe('YouTube posting, exactly once', () => {
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
     await publishPost(deps, id);
     expect(await row(id)).toMatchObject({ status: 'scheduled', uploadSessionUrl: null });
-    expect([yt.starts, yt.bytePuts, yt.videos.length]).toEqual([1, 1, 0]);
+    // Asked to end first, so it could not finish beside the new upload had the refusal been of the ask alone.
+    expect([yt.starts, yt.bytePuts, yt.videos.length, yt.deletes]).toEqual([1, 1, 0, 1]);
     // The next try opens a new upload and the video is made: one video, never two.
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
     expect(await publishPost(deps, id)).toBe('posted');

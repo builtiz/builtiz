@@ -300,7 +300,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * Uploads in parts that earlier posts of this draft on this account opened and still hold (YouTube), newest first:
    * a post that failed or was set aside, whatever the person answered about it, since its upload may finish later.
    */
-  async function replacedUploads(post: Post): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'formatted'> & { uploadSession: string; videoBytes: number }>> {
+  async function replacedUploads(post: Post): Promise<Array<Pick<Post, 'id' | 'postKey' | 'text' | 'formatted' | 'networkDetails'> & { uploadSession: string; videoBytes: number }>> {
     if (!post.socialAccountId || !networks.keys) return [];
     const siblings = await db
       .select()
@@ -311,7 +311,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     for (const sibling of siblings) {
       const uploadSession = savedSession(sibling);
       const video = await readPostVideo(db, sibling.id);
-      if (uploadSession && video?.bytes != null) open.push({ id: sibling.id, postKey: sibling.postKey, text: sibling.text, formatted: sibling.formatted, uploadSession, videoBytes: video.bytes });
+      if (uploadSession && video?.bytes != null) open.push({ id: sibling.id, postKey: sibling.postKey, text: sibling.text, formatted: sibling.formatted, networkDetails: sibling.networkDetails, uploadSession, videoBytes: video.bytes });
     }
     return open;
   }
@@ -321,14 +321,16 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
    * in one transaction, only while it is still being sent with the key it had (a second run finds the earlier key
    * already there). The earlier post is left as it was. Answers false when the post changed meanwhile.
    */
-  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text' | 'formatted'>): Promise<boolean> {
+  async function takeEarlier(postId: string, ownKey: string, earlier: Pick<Post, 'id' | 'postKey' | 'text' | 'formatted'>, upload?: Pick<Post, 'uploadSessionUrl' | 'networkDetails'>): Promise<boolean> {
     return inTransaction(db, async ({ db: tx }) => {
       const [taken] = await tx
         .update(posts)
-        .set({ postKey: earlier.postKey, text: earlier.text, formatted: earlier.formatted })
+        .set({ postKey: earlier.postKey, text: earlier.text, formatted: earlier.formatted, ...(upload ?? {}) })
         .where(and(eq(posts.id, postId), eq(posts.postKey, ownKey), eq(posts.status, 'publishing')))
         .returning({ id: posts.id });
       if (!taken) return false;
+      // The earlier post's upload is this post's now (YouTube): one upload, held by one post.
+      if (upload) await tx.update(posts).set({ uploadSessionUrl: null }).where(eq(posts.id, earlier.id));
       await tx.delete(postMedia).where(eq(postMedia.postId, postId));
       await tx.execute(sql`
         insert into post_media (post_id, media_id, position, description)
@@ -456,9 +458,15 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           }
           if (typeof became === 'object' && (await heldElsewhere(post, became.externalId))) became = 'may_finish';
           if (became === 'may_finish') throw new SendError('unknown', 'the upload of the post this one replaces may still become a video', undefined, { problem: 'unclear' });
-          await db.update(posts).set({ uploadSessionUrl: null }).where(eq(posts.id, earlier.id));
-          if (typeof became !== 'object') continue;
-          if (!(await takeEarlier(post.id, postKey, { ...earlier, postKey: earlier.postKey ?? postKey }))) throw new SendError('not_sent', 'the post changed while it was being prepared');
+          if (typeof became !== 'object') {
+            await db.update(posts).set({ uploadSessionUrl: null }).where(eq(posts.id, earlier.id));
+            continue;
+          }
+          // The video is this post. In one step the post takes the earlier post's words, file and details (what the
+          // video was uploaded with) and its upload, which the earlier post lets go of: if this run stops before the
+          // post is marked posted, the next try asks that same upload, now its own, and finds the video again.
+          const moved = { uploadSessionUrl: networks.keys!.encrypt(earlier.uploadSession, sessionContext(post.id)), networkDetails: earlier.networkDetails };
+          if (!(await takeEarlier(post.id, postKey, { ...earlier, postKey: earlier.postKey ?? postKey }, moved))) throw new SendError('not_sent', 'the post changed while it was being prepared');
           return { ...unprepared, postKey: earlier.postKey ?? postKey, already: became } satisfies Ready;
         }
       }
@@ -478,12 +486,18 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           // sent and the person is asked to look, as for a lost reply.
           if (typeof found === 'object' && (await heldElsewhere(post, found.externalId))) found = 'cannot_check';
           if (found === 'cannot_check') throw new SendError('unknown', 'the post this one replaces may have posted, and the network cannot say', undefined, { problem: 'unclear' });
-          // Absent, once nothing of it can still land: it never will, so no later post reads for it again.
-          if (found === 'absent') await db.update(posts).set({ foundAbsentAt: sql`now()` }).where(and(eq(posts.id, earlier.id), nothingCanStillPost));
           // Not there now, but the earlier send may still land (a publish whose answer was lost). Where the network
           // holds what that send made ready under its key, this post goes out under the newest such key: the
           // connector then sends that same thing, or makes a new one if it is used up or was made for other words.
-          if (found === 'absent' && connector.rules.sendsUnderEarlierKey) earlierKey ??= earlier.postKey!;
+          // Saved at once, before anything is made or armed, only while this post still has its own key, and before
+          // the earlier post is marked below: a run that stops in between reads that post again and takes its key.
+          if (found === 'absent' && connector.sendsUnderEarlierKey && !earlierKey) {
+            earlierKey = earlier.postKey!;
+            const [taken] = await db.update(posts).set({ postKey: earlierKey }).where(and(eq(posts.id, post.id), eq(posts.postKey, ownKey), eq(posts.status, 'publishing'))).returning({ id: posts.id });
+            if (!taken) throw new SendError('not_sent', 'the post changed while it was being prepared');
+          }
+          // Absent, once nothing of it can still land: it never will, so no later post reads for it again.
+          if (found === 'absent') await db.update(posts).set({ foundAbsentAt: sql`now()` }).where(and(eq(posts.id, earlier.id), nothingCanStillPost));
           // The post on the network is the earlier one: this post takes its key, words and images, so it shows what
           // went out, never words or images the person changed since and that were not sent. Saved before anything
           // is armed, in one step and only while this post still has its own key: if this run stops after arming, the
@@ -494,9 +508,6 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           }
         }
         if (earlierKey) {
-          // Saved before anything is made or armed, and only while this post still has its own key.
-          const [taken] = await db.update(posts).set({ postKey: earlierKey }).where(and(eq(posts.id, post.id), eq(posts.postKey, ownKey), eq(posts.status, 'publishing'))).returning({ id: posts.id });
-          if (!taken) throw new SendError('not_sent', 'the post changed while it was being prepared');
           postKey = earlierKey;
           unprepared.postKey = earlierKey;
         }

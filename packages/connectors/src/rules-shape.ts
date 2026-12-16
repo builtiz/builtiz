@@ -168,12 +168,6 @@ export interface NetworkRules {
    */
   refusesBeforeWriting?: boolean;
   /**
-   * A post that replaces one whose send may still land goes out under that earlier post's key, where the network
-   * still holds what was made under it ready and unsent (Instagram's container, which its publish names): the new
-   * send and a late one of the earlier post are then one publish of one container, never two posts.
-   */
-  sendsUnderEarlierKey?: boolean;
-  /**
    * The network can show a post some time after it stored it (a Mastodon server that is behind): a read a minute
    * after a lost answer may say "not there" of a post that is. Before a post failed as not found is replaced by a new
    * one, with a new key, the network is read once more (Register 13 Dec 2026, 27). `'with_images'`: only a post that

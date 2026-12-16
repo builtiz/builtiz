@@ -91,6 +91,8 @@ export interface YoutubeStandIn {
   cancels: 'works' | 'ignored';
   /** DELETE calls received. */
   deletes: number;
+  /** The next asks of an upload's state are refused with these, whatever the upload holds: a refusal of the ask itself (a limit), not the upload's own answer. */
+  nextAsks(...refusals: Array<{ status: number; reason: string }>): void;
   /** Renewals Google answered with a new access. */
   refreshes: number;
   addChannel(title: string): YoutubeChannel;
@@ -150,6 +152,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
   let current: string | undefined;
   let denyRead = false;
   const channelsScript: Array<'quota' | { as: string }> = [];
+  const askScript: Array<{ status: number; reason: string }> = [];
   const revokeScript: number[] = [];
   let counter = 0;
   const token = (prefix: string) => `${prefix}-${randomBytes(12).toString('hex')}`;
@@ -164,6 +167,7 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
     asks: 0,
     cancels: 'works',
     deletes: 0,
+    nextAsks: (...refusals) => void askScript.push(...refusals),
     refreshes: 0,
     listDelayMs: 0,
     addChannel(title) {
@@ -369,6 +373,8 @@ export async function startYoutubeStandIn(options: { port?: number } = {}): Prom
         if (/^bytes \*\/\d+$/.test(range)) {
           stand.asks += 1;
           await readBody(req);
+          const refusedAsk = askScript.shift();
+          if (refusedAsk) return error(res, refusedAsk.status, refusedAsk.reason);
           if (!session || session.ended) return error(res, 404, 'notFound');
           if (Number(range.split('/')[1]) !== session.total) return error(res, 400, 'badRequest');
           if (session.refused) return error(res, 403, session.refused);

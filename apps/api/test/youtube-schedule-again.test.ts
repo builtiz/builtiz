@@ -131,6 +131,35 @@ describe('YouTube, Schedule again after an upload that held every byte', () => {
     expect([yt.starts, videosOf(text).length]).toEqual([2, 1]);
   });
 
+  it('the worker stops right after the new post took the finished video: the next try finds it by the same upload, now its own, and uploads nothing', async () => {
+    const { id, text, again } = await answeredNotThere();
+    yt.finishHeld();
+    const next = await again();
+    // The try's first half, as the publisher runs it, and then nothing more: the worker is gone.
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, next));
+    await deps.network.prepare!(await read(next));
+    expect((await read(id)).uploadSessionUrl).toBeNull();
+    expect((await read(next)).uploadSessionUrl).toBeTruthy();
+    await handle.db.update(posts).set({ status: 'scheduled' }).where(eq(posts.id, next));
+    expect(await publishPost(deps, next)).toBe('posted');
+    expect([yt.starts, videosOf(text).length]).toEqual([1, 1]);
+    expect(await read(next)).toMatchObject({ status: 'posted', externalId: videosOf(text)[0]!.id, uploadSessionUrl: null });
+  });
+
+  it('YouTube refuses the ask about the earlier upload (a limit): nothing is uploaded on that try, and the next try asks again', async () => {
+    const { text, again } = await answeredNotThere();
+    const next = await again();
+    // A refusal of the ask says nothing of the upload, which still holds every byte.
+    yt.nextAsks({ status: 429, reason: 'rateLimitExceeded' });
+    expect(await publishPost(deps, next)).not.toBe('posted');
+    expect([yt.starts, yt.deletes]).toEqual([1, 0]);
+    expect((await read(next)).status).toBe('scheduled');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000), notBefore: null }).where(eq(posts.id, next));
+    expect(await publishPost(deps, next)).toBe('posted');
+    yt.finishHeld();
+    expect([yt.starts, yt.deletes, videosOf(text).length]).toEqual([2, 1, 1]);
+  });
+
   it('the upload still holds every byte, and YouTube will not end it: nothing is uploaded, and the person is asked again', async () => {
     const { text, again } = await answeredNotThere();
     yt.cancels = 'ignored';

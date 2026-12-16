@@ -748,6 +748,13 @@ export interface Connector {
    */
   findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check' | 'resume'>;
   /**
+   * A post that replaces one whose send may still land goes out under that earlier post's key, where the network
+   * still holds what was made under it ready and unsent (Instagram's container, which its publish names): the new
+   * send and a late one of the earlier post are then one publish of one container, never two posts. The engine gives
+   * the new post that key before anything is made, and `prepare` uses what the key names or makes it anew.
+   */
+  sendsUnderEarlierKey?: true;
+  /**
    * What became of an upload in parts that an earlier post opened, asked before the post that replaces it sends
    * anything (YouTube; "It's not there", then Schedule again). The post it made; `none` when it made none and no
    * longer can (it ended, ended refused, waits for bytes nobody will send, or was ended by this call); `may_finish`
