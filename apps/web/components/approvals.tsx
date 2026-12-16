@@ -679,7 +679,7 @@ function ApprovalRow({
         </ul>
       ) : null}
       {chips.length > 0 ? (
-        <ul id={said ? undefined : whyId(draft.id)} tabIndex={-1} className="flex flex-wrap gap-1.5 focus:outline-hidden" aria-label={`What it needs: ${name}`} data-row-chips>
+        <ul id={said ? undefined : whyId(draft.id)} tabIndex={-1} className="flex flex-wrap gap-1.5" aria-label={`What it needs: ${name}`} data-row-chips>
           {chips.map((chip) => (
             <li key={chip.network ?? chip.tag}>
               <Badge variant="needs-you" className="h-auto min-h-[22px] gap-1.5 whitespace-normal">

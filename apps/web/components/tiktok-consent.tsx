@@ -1,4 +1,5 @@
 import { consentParts } from '../lib/tiktok-tab';
+import { OutLink } from './out-link';
 
 /**
  * TikTok's declaration, as its Content Sharing Guidelines write it: the policy names link to TikTok's own pages, which
@@ -10,9 +11,9 @@ export function TikTokConsent({ branded }: { branded: boolean }) {
     <>
       {consentParts(branded).map((part) =>
         part.href ? (
-          <a key={part.text} href={part.href} target="_blank" rel="noopener noreferrer" className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <OutLink key={part.text} href={part.href}>
             {part.text}
-          </a>
+          </OutLink>
         ) : (
           <span key={part.text}>{part.text}</span>
         ),

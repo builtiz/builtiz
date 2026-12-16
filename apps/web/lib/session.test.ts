@@ -29,7 +29,7 @@ function browser() {
   let apiDown = false;
   /** When set, an answer to "who is signed in" waits until it is let go. */
   let hold: Promise<void> | null = null;
-  function tab() {
+  function tab(uploading: () => number = () => 0) {
     const self = {};
     let forgotten = 0;
     const deps: SessionDeps = {
@@ -53,6 +53,7 @@ function browser() {
       forgetDrafts: () => {
         forgotten += 1;
       },
+      uploading,
     };
     return { session: createSession(deps), forgotten: () => forgotten };
   }
@@ -181,10 +182,10 @@ describe('a sign-in that ended while working', () => {
 });
 
 describe('signing out', () => {
-  async function signedInTab() {
+  async function signedInTab(uploading?: () => number) {
     const b = browser();
     b.signIn(sam);
-    const tab = b.tab();
+    const tab = b.tab(uploading);
     await tab.session.check();
     b.storage.setItem('builtiz:draft:acct-sam:d1', kept('mine'));
     b.storage.setItem('builtiz:draft:acct-sam:new', kept('mine too'));
@@ -254,6 +255,36 @@ describe('signing out', () => {
     expect(await tab.session.signOut()).toBe('unsaved');
     expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe('mine');
     expect(tab.session.state().status).toBe('signed_in');
+  });
+
+  it('stops while a file is still uploading, and signs out once the person says to stop it', async () => {
+    // Closing the tab asks first while a file uploads; signing out stops it too, so it asks the same (#207).
+    let under = 1;
+    const { b, tab } = await signedInTab(() => under);
+    b.storage.removeItem('builtiz:draft:acct-sam:d1');
+    b.storage.removeItem('builtiz:draft:acct-sam:new');
+    tab.session.watchUnsaved(work(false));
+    expect(await tab.session.signOut()).toBe('uploading');
+    expect(tab.session.state().status).toBe('signed_in');
+    expect(tab.forgotten()).toBe(0);
+    expect(await tab.session.signOut({ stopUploads: true })).toBe('signed_out');
+    under = 0;
+  });
+
+  it('asks about unsaved text first, and that answer stops the uploads too', async () => {
+    const { tab } = await signedInTab(() => 2);
+    tab.session.watchUnsaved(work(true));
+    expect(await tab.session.signOut()).toBe('unsaved');
+    expect(tab.session.uploading()).toBe(2);
+    expect(await tab.session.signOut({ deleteUnsaved: true })).toBe('signed_out');
+  });
+
+  it('signs out at once when nothing is uploading', async () => {
+    const { b, tab } = await signedInTab(() => 0);
+    b.storage.removeItem('builtiz:draft:acct-sam:d1');
+    b.storage.removeItem('builtiz:draft:acct-sam:new');
+    tab.session.watchUnsaved(work(false));
+    expect(await tab.session.signOut()).toBe('signed_out');
   });
 
   it('when Builtiz does not answer, stays signed in and empties nothing', async () => {
