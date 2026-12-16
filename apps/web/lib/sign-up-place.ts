@@ -31,9 +31,9 @@ export function withNext(path: string, next: string | null | undefined): string 
 
 /** Kept when an account is made and its email must be confirmed first: the email, and the place when there is one. */
 export function keepSignUpPlace(storage: Store | null, email: string, next: string | null | undefined, now: number): void {
-  let place = nextPlace(next);
-  // A second try for the same email with no place (Sign in typed afresh before the link was opened) keeps the first's.
-  if (place === '/') place = signUpPlaceFor(storage, email, now) ?? '/';
+  // Each keep replaces the record whole: a place is never carried over from an earlier one, which may have been left
+  // on a shared browser by someone else.
+  const place = nextPlace(next);
   try {
     storage?.setItem(SIGN_UP_PLACE_KEY, JSON.stringify({ email: email.trim().toLowerCase(), ...(place === '/' ? {} : { next: place }), at: now }));
   } catch {

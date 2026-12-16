@@ -114,11 +114,12 @@ describe('where Sign in sends a person (review of #218)', () => {
     expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
   });
 
-  it('a second keep with no place does not erase the place kept for the same email', () => {
+  it('a new keep always replaces the record, so a place planted on a shared browser never outlives the person\'s own try', () => {
     const storage = memory();
     keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
     keepSignUpPlace(storage, 'Maya@builtiz.test', '/', NOW + HOUR);
-    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 2 * HOUR)).toBe(ALLOW);
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 2 * HOUR)).toBeNull();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
     // Another email's keep replaces it, place and all.
     keepSignUpPlace(storage, 'sam@builtiz.test', null, NOW + HOUR);
     expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 2 * HOUR)).toBeNull();
