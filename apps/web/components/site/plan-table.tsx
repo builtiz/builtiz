@@ -39,7 +39,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
                 className={`px-3.5 pt-4 pb-3.5 align-bottom font-normal not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-l-0 md:px-0 md:pt-7 md:pb-6 md:not-first-of-type:border-l-0 ${RULE}`}
               >
                 <span className="block text-lead font-semibold md:text-title md:text-ink-secondary">{column.label}</span>
-                <span className="mt-0.5 block text-heading font-bold tracking-[-0.03em] tabular-nums lining-nums min-[375px]:text-hero-phone md:text-hero">
+                <span className="mt-0.5 block text-heading font-bold tracking-[-0.03em] tabular-nums lining-nums min-[23.4375rem]:text-hero-phone md:text-hero">
                   <Either first={column.month.price} second={column.year.price} />
                 </span>
                 <span className="block text-body text-muted-foreground md:text-lead">
@@ -70,7 +70,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
                   role="cell"
                   className={`px-3.5 py-3.5 align-top not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-t md:px-0 md:py-5 md:not-first-of-type:border-l-0 ${RULE}`}
                 >
-                  <span className={`block text-title tabular-nums lining-nums min-[375px]:text-step md:text-display ${cell.none ? 'text-muted-foreground' : 'font-semibold'}`}>{cell.value}</span>
+                  <span className={`block text-title tabular-nums lining-nums min-[23.4375rem]:text-step md:text-display ${cell.none ? 'text-muted-foreground' : 'font-semibold'}`}>{cell.value}</span>
                   <span className={`mt-0.5 block text-body text-balance ${cell.none ? 'text-muted-foreground' : 'text-ink-secondary'}`}>{cell.unit}</span>
                 </td>
               ))}
