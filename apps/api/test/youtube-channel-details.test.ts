@@ -82,7 +82,7 @@ describe("a YouTube channel's name and picture", () => {
     // Not renewed for 26 days: the worker renews it quietly (under 30, so the details never reach 30 days unread).
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
     const renewed = await row();
     expect(renewed).toMatchObject({ name: 'Builder ships daily', handle: 'shipsdaily' });
     expect(Date.now() - renewed.profileReadAt.getTime()).toBeLessThan(60_000);
@@ -93,14 +93,14 @@ describe("a YouTube channel's name and picture", () => {
     const other = yt.addChannel('Someone else');
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
     yt.nextChannels({ as: other.id });
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
     expect(await row()).toMatchObject({ name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id });
 
     channel.title = 'Builder ships daily';
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
     yt.nextChannels('quota');
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
     const kept = await row();
     expect(kept.name).toBe('Builder ships');
     expect(Date.now() - kept.profileReadAt.getTime()).toBeGreaterThan(25 * 86_400_000);
@@ -180,11 +180,11 @@ describe("a YouTube channel's name and picture", () => {
     // The channel read failed at the last renewals: the sign-in is fresh (2 days), the details are 26 days old.
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '2 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
     expect(Date.now() - (await row()).profileReadAt.getTime()).toBeLessThan(60_000);
     // Renewed under a day ago: not tried again on every sweep, even while the details stay old.
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0, unread: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0 });
   });
 
   it('are deleted by the worker once 30 days old, as after a removal at Google; never sooner, and never on another network', async () => {

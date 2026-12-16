@@ -18,11 +18,6 @@ export interface TokenKeys {
   /** The ids of these keys, newest first. Never a key. */
   ids(): string[];
   /**
-   * For each key, a mark only that key can make, from a key of its own (HKDF) so it never reveals the key. Kept beside
-   * the stored sign-ins (key-records.ts) to tell, later, whether the key loaded under an id is still the same one.
-   */
-  checks(): Array<{ id: string; mark: string }>;
-  /**
    * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
    * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
    * key, from a key of its own for each purpose (HKDF), so it never reveals or reuses the key that encrypts sign-ins.
@@ -82,9 +77,6 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       if (given.length !== 32 || given.toString('base64url') !== mark) return false;
       return [...keys.values()].some((key) => timingSafeEqual(markWith(key, purpose, value), given));
     },
-    checks() {
-      return [...keys.entries()].map(([id, key]) => ({ id, mark: markWith(key, 'key check', id).toString('base64url') }));
-    },
     ids() {
       return [...keys.keys()];
     },
@@ -111,10 +103,7 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
   };
 }
 
-/**
- * A new key in the form `TOKEN_KEYS` takes. Its name is the day and four characters of its own: a name stands for one
- * key (key-records.ts), so two keys made on one day must not share one.
- */
+/** A new key in the form `TOKEN_KEYS` takes. */
 export function newTokenKey(now = new Date()): string {
-  return `k${now.toISOString().slice(0, 10).replaceAll('-', '')}${randomBytes(2).toString('hex')}:${randomBytes(32).toString('base64')}`;
+  return `k${now.toISOString().slice(0, 10).replaceAll('-', '')}:${randomBytes(32).toString('base64')}`;
 }

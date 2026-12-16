@@ -8,13 +8,6 @@ export const SWEEP_SECONDS = 300;
 export const VIDEO_WORKER_JOB = 'video-worker';
 
 /**
- * The record that some stored sign-ins cannot be read with the keys in `TOKEN_KEYS`, written at every sweep while a
- * connected account's sign-in is under a key that is not loaded, and when a post that came due met one. The status
- * check says so while it is fresh, and stops by itself once the key is back or the accounts were asked to reconnect.
- */
-export const UNREAD_JOB = 'sign-ins-unread';
-
-/**
  * Writes a job's record at a worker's start, only if it has none: the status check can then tell how long a job has
  * gone without finishing even when it never finished once. A restart never moves it, or a job that always fails
  * would look fresh after every deploy.

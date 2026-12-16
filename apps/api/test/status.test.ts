@@ -178,17 +178,6 @@ describe('recording runs', () => {
     await handle.pool.query(`delete from accounts where id = $1`, [account.rows[0].id]);
   });
 
-  it('says so while stored sign-ins cannot be read with the keys, with the way out, and stops once that is mended', async () => {
-    await ran('worker', 10, 3_600);
-    await ran('sweep', 100);
-    await ran('sign-ins-unread', 100);
-    expect((await status().expect(503)).body.problems).toEqual([
-      "Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect and the lost key's name, which asks those accounts to reconnect.",
-    ]);
-    await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'sign-ins-unread'`);
-    await status().expect(200);
-  });
-
   it('fails when BILLING is set differently on the API and the worker, and not while only one has said', async () => {
     await ran('worker', 10, 3_600);
     await ran('sweep', 100);
