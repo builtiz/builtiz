@@ -35,6 +35,7 @@ export function TikTokFields({
   ask = 0,
   onAsked,
   onNothingToFix,
+  stillAsked,
   onChange,
 }: {
   /** Changes when the keyboard is to go to the field that stops Schedule. */
@@ -43,6 +44,8 @@ export function TikTokFields({
   onAsked?: () => void;
   /** The request found nothing left to fix (fixed meanwhile): the keyboard goes back to Schedule. */
   onNothingToFix?: () => void;
+  /** False once the person has moved the keyboard elsewhere since the request: it is then dropped, never acted on. */
+  stillAsked?: () => boolean;
   /** A TikTok post of this draft is scheduled: opening the tab changes nothing (TikTok's choices were agreed with it). */
   waiting: boolean;
   details: Details;
@@ -104,9 +107,10 @@ export function TikTokFields({
     handled.current = ask;
     setAsked(true);
     onAsked?.();
+    if (stillAsked && !stillAsked()) return;
     // The problem as it is once the tab has kept the choices true to the accounts: another account's choices are
     // rewritten in this same draw, and a line about to go cannot hold the keyboard.
-    const field = joined ? fieldToFix(details, joined, accountIds, waiting) : null;
+    const field = fieldToFix(details, joined!, accountIds, waiting);
     if (field) focusField(fields.current[field]);
     else onNothingToFix?.();
     // Once per request, when the fields are there; the choices are read as they are at that moment.

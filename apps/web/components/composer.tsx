@@ -262,7 +262,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [detailsAsk, setDetailsAsk] = useState<{ network: 'youtube' | 'tiktok'; n: number } | null>(null);
   // Every request gets a new number, so a tab that took one request takes the next too (the tab stays open between them).
   const asks = useRef(0);
+  // Where the keyboard was when Schedule was refused. A request that waits (TikTok's choices loading) moves the keyboard
+  // only if it is still there: a person who went on typing or pressing elsewhere keeps their place.
+  const askedFrom = useRef<Element | null>(null);
+  const stillAsked = useCallback(() => {
+    const now = document.activeElement;
+    return !now || now === document.body || now === askedFrom.current || !!now.closest('[data-main-action]');
+  }, []);
   const askDetails = useCallback((network: 'youtube' | 'tiktok') => {
+    askedFrom.current = document.activeElement;
     setTab(network);
     asks.current += 1;
     setDetailsAsk({ network, n: asks.current });
@@ -283,18 +291,20 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (detailsAsk && activeTab !== detailsAsk.network) setDetailsAsk(null);
   }, [activeTab, detailsAsk]);
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
-  // The tab line scrolls sideways on a phone: the chosen tab is brought into view, never left cut at the edge.
+  // The tab line scrolls sideways on a phone: the chosen tab, and the tab the arrow keys move to, are brought into view,
+  // never left cut at the edge (a tab the arrows reach is focused only, not chosen, and the browser does not scroll back).
   const tabLineRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const revealTab = useCallback((tab: Element | null) => {
     const line = tabLineRef.current;
-    const chosen = line?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-    if (!line || !chosen) return;
-    // Only the line moves, never the page: the tab's edges are kept inside the line's own width.
+    if (!line || !(tab instanceof HTMLElement) || tab.getAttribute('role') !== 'tab') return;
+    // Only the line moves, never the page: the tab's edges are kept inside the line's own width, 4 px in, so its focus
+    // outline is not cut either.
     const box = line.getBoundingClientRect();
-    const edges = chosen.getBoundingClientRect();
-    if (edges.left < box.left) line.scrollLeft -= box.left - edges.left;
-    else if (edges.right > box.right) line.scrollLeft += edges.right - box.right;
-  }, [activeTab]);
+    const edges = tab.getBoundingClientRect();
+    if (edges.left < box.left + 4) line.scrollLeft -= box.left + 4 - edges.left;
+    else if (edges.right > box.right - 4) line.scrollLeft += edges.right - (box.right - 4);
+  }, []);
+  useEffect(() => revealTab(tabLineRef.current?.querySelector('[role="tab"][aria-selected="true"]') ?? null), [activeTab, revealTab]);
   /** The open tab is a network's that posts the shared words: they are shown there, and changed in "Shared words". */
   const sharedInTab = activeTab !== 'shared' && typeof versions[activeTab] !== 'string';
   // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
@@ -1475,8 +1485,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
     <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
-      {/* It scrolls, so it clips: 4 px of room round each tab (its margin gives it back) keeps the focus outline whole. */}
-      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" className="-mx-1 h-auto min-w-0 shrink overflow-x-auto px-1 pt-1 pb-1.5 pointer-coarse:h-11">
+      {/* It scrolls, so it clips: 4 px of room round each tab (its margin gives it back, so the words stay 3 px in as
+          before) keeps the focus outline whole. From the start, not centred: a centred line that overflows puts its first tab past
+          the left edge, where scrolling never reaches. On touch the line grows by that room, so a tab stays as tall as it was. */}
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" onFocus={(event) => revealTab(event.target)} className="-mx-1 h-auto min-w-0 shrink justify-start overflow-x-auto pt-1 pr-1 pb-1.5 pl-[7px] pointer-coarse:h-12">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
@@ -1942,6 +1954,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     ask={detailsAsk?.network === 'youtube' ? detailsAsk.n : 0}
                     onAsked={() => setDetailsAsk(null)}
                     onNothingToFix={focusMain}
+                    stillAsked={stillAsked}
                     onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
                   />
                 ) : null}
@@ -1955,6 +1968,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     ask={detailsAsk?.network === 'tiktok' ? detailsAsk.n : 0}
                     onAsked={() => setDetailsAsk(null)}
                     onNothingToFix={focusMain}
+                    stillAsked={stillAsked}
                     onChange={changeTikTok}
                   />
                 ) : null}

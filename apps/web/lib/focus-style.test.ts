@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
  * from `app/globals.css`, 2 px of ink with a 2 px gap. An outline survives Windows' high-contrast mode, where a ring
  * drawn as a shadow vanishes. So a component never draws a focus ring of its own and never takes the outline away,
  * except in the places listed here, each with its reason. A new one fails this test: use the outline, or add it here
- * with a reason the design system holds. The public pages (`components/site`, `app/(site)`) keep their own rules.
+ * with a reason the design system holds. The public pages use the same outline (apps/web/DESIGN.md) and are read too.
  */
 const web = join(__dirname, '..');
 
@@ -21,8 +21,7 @@ function files(folder: string): string[] {
 
 const scanned = ['app', 'components', 'lib']
   .flatMap((folder) => files(join(web, folder)))
-  .map((path) => relative(web, path))
-  .filter((path) => !path.startsWith('components/site/') && !path.startsWith('app/(site)/'));
+  .map((path) => relative(web, path));
 
 /**
  * A focus look of its own, read class by class: a ring, inset ring, border, shadow, underline or outline style under any
@@ -35,7 +34,14 @@ const scanned = ['app', 'components', 'lib']
 const LOOK = /^-?(?:ring|inset-ring|border|shadow|inset-shadow|underline|decoration|outline(?!-offset))(?:\b|$)|^\[(?:outline|box-shadow|border|text-decoration)/;
 // A zero may carry a unit (`0px`, `0rem`); a colour at 0 opacity (`outline-ring/0`) hides it as well as `none` does.
 const ZERO = String.raw`0(?:[a-z]+)?`;
-const GONE = new RegExp(String.raw`^outline-(?:none|hidden|0|transparent|\[(?:none|${ZERO}|transparent)\])$|^outline-[\w-]+\/(?:0|\[0\])$|^\[outline(?:-style|-width|-color)?:(?:none|${ZERO}|transparent)(?:_[^\]]*)?\]$`);
+// Transparent may be written as a colour (`#0000`); `[all:unset]` takes the outline with everything else.
+const CLEAR = String.raw`transparent|#0{3,4}|#0{6}(?:00)?`;
+const GONE = new RegExp(
+  String.raw`^outline-(?:none|hidden|0|transparent|\[(?:none|(?:length:)?${ZERO}|${CLEAR})\])$` +
+    String.raw`|^outline-[\w-]+\/(?:0|\[0%?\])$` +
+    String.raw`|^\[outline(?:-style|-width|-color)?:(?:none|${ZERO}|unset|inherit|initial|revert|${CLEAR})(?:_[^\]]*)?\]$` +
+    String.raw`|^\[outline:[^\]]*_(?:none|${CLEAR})(?:_[^\]]*)?\]$|^\[all:(?:unset|initial|revert)\]$`,
+);
 
 /** A class split into its variants and its utility, at the last `:` outside brackets. */
 function parts(token: string): { variants: string; utility: string } {
@@ -52,12 +58,12 @@ function parts(token: string): { variants: string; utility: string } {
 
 function ownFocus(text: string, css = false): string[] {
   if (css) {
-    const gone = /outline(?:-style|-width)?\s*:\s*(?:none|unset|initial|revert(?:-layer)?|0(?:[a-z]+)?(?![.\w]))|outline(?:-color)?\s*:[^;]*\btransparent\b|@apply[^;]*\boutline-(?:none|hidden)\b/;
+    const gone = /outline(?:-style|-width)?\s*:\s*(?:none|unset|initial|inherit|revert(?:-layer)?|0(?:[a-z]+)?(?![.\w]))|outline(?:-color)?\s*:[^;]*(?:\b(?:transparent|none)\b|#0{3,4}\b|#0{6}(?:00)?\b)|\ball\s*:\s*(?:unset|initial|revert)|@apply[^;]*\boutline-(?:none|hidden|0)\b/;
     return [...text.matchAll(/([^{};]*)\{([^{}]*)\}/g)]
-      .filter((rule) => gone.test(rule[2]!) || (/:focus/.test(rule[1]!) && /box-shadow\s*:(?!\s*none\s*(?:;|$))/.test(rule[2]!)))
+      .filter((rule) => gone.test(rule[2]!) || (/:focus/.test(rule[1]!) && /(?:box-shadow|border(?:-[a-z]+)*)\s*:(?!\s*none\s*(?:;|$))/.test(rule[2]!)))
       .map((rule) => `${rule[1]!.trim()} { … }`);
   }
-  const styles = [...text.matchAll(/\boutline(?:Style|Width)?\s*:\s*(?:['"](?:none|0(?:[a-z]+)?)['"]|0(?![.\w]))/g)].map((match) => match[0]);
+  const styles = [...text.matchAll(/\boutline(?:Style|Width|Color)?\s*:\s*(?:['"`](?:none|unset|inherit|0(?:[a-z]+)?|[^'"`]*\btransparent)['"`]|0(?![.\w]))/g)].map((match) => match[0]);
   // Split at spaces, quotes and braces only: brackets may hold `(`, `)` and `,` (`[&:not(:disabled)]:ring-2`).
   const classes = text.split(/[\s"'`{};]+/).map((token) => token.replace(/^[(,]+|[),]+$/g, '')).filter((token) => {
     const { variants, utility } = parts(token);
@@ -99,6 +105,8 @@ const ALLOWED: Record<string, { token: string; count: number; why: string }[]> =
     { token: 'focus:ring-inset', count: 4, why: 'the menu item inset ring' },
   ],
   'components/calendar/day-columns.tsx': [{ token: 'focus-visible:border-input-edge', count: 1, why: 'a suggested time shows its dashed edge on focus as on hover, beside the outline (`DayColumns`)' }],
+  'components/site/demo.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the demo\'s words: its box draws the outline (`outline-within`)' }],
+  'components/site/choice-of-two.tsx': [{ token: 'has-focus-visible:outline-2', count: 1, why: 'the page outline drawn on the label round its hidden radio, as the radio itself cannot show it' }],
   'components/saved-choices.tsx': [{ token: 'focus-visible:outline-card', count: 1, why: 'the × on an ink chip: the same outline in white, as ink on ink would not show' }],
 };
 
@@ -110,7 +118,9 @@ describe('focus style', () => {
   it('keeps the page outline itself, which every control relies on', () => {
     // Without this, deleting the outline from globals.css left every check here green (review of #219).
     const css = readFileSync(join(web, 'app/globals.css'), 'utf8');
-    expect(css).toMatch(/(?:^|[\s}])\s*:focus-visible\s*\{\s*outline:\s*2px solid var\(--ring\);\s*outline-offset:\s*2px;\s*\}/);
+    // The rule for every element (`:focus-visible` alone, not under another selector), in a colour that shows.
+    expect(css).toMatch(/(?:^|[{}])\s*:focus-visible\s*\{\s*outline:\s*2px solid var\(--ring\);\s*outline-offset:\s*2px;\s*\}/);
+    expect(css).toMatch(/--ring:\s*#1b1d22;/);
     expect(css).toMatch(/@utility outline-within\s*\{\s*&:has\(:is\(input, textarea\):focus-visible\)\s*\{\s*outline:\s*2px solid var\(--ring\);\s*outline-offset:\s*2px;/);
   });
 
@@ -179,6 +189,21 @@ describe('focus style', () => {
       'outline: "0px"',
     ]);
     expect(ownFocus('.x:focus-visible { outline: 0px } .z { outline: unset; }', true)).toEqual(['.x:focus-visible { … }', '.z { … }']);
+    // Fourth review: transparent as a colour, a percent, a length type, unset, a transparent shorthand, all: unset.
+    expect(ownFocus('className="outline-[#0000] outline-ring/[0%] outline-[length:0px] [outline:unset] [outline:2px_solid_transparent] [all:unset] outline-[3px] outline-ring/50" style={{ outline: \'unset\', outlineColor: \'transparent\', outline: \'2px solid transparent\' }}')).toEqual([
+      'outline-[#0000]',
+      'outline-ring/[0%]',
+      'outline-[length:0px]',
+      '[outline:unset]',
+      '[outline:2px_solid_transparent]',
+      '[all:unset]',
+      "outline: 'unset'",
+      "outlineColor: 'transparent'",
+      "outline: '2px solid transparent'",
+    ]);
+    expect(
+      ownFocus('.a { all: unset; } .b { outline: 2px none; } .c { outline: inherit; } .d { @apply outline-0; } .e { outline-color: #0000; } .f:focus-visible { border-color: red; } .g { outline: 2px solid red; }', true),
+    ).toEqual(['.a { … }', '.b { … }', '.c { … }', '.d { … }', '.e { … }', '.f:focus-visible { … }']);
   });
 
   it('draws keyboard focus with the page outline only', () => {

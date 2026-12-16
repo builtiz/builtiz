@@ -32,6 +32,7 @@ export function YoutubeFields({
   ask = 0,
   onAsked,
   onNothingToFix,
+  stillAsked,
   onChange,
 }: {
   details: Details;
@@ -42,6 +43,8 @@ export function YoutubeFields({
   onAsked?: () => void;
   /** The request found nothing left to fix (fixed meanwhile): the keyboard goes back to Schedule. */
   onNothingToFix?: () => void;
+  /** False once the person has moved the keyboard elsewhere since the request: it is then dropped, never acted on. */
+  stillAsked?: () => boolean;
   onChange: (next: Details) => void;
 }) {
   const ids = useId();
@@ -59,6 +62,7 @@ export function YoutubeFields({
     handled.current = ask;
     setAsked(true);
     onAsked?.();
+    if (stillAsked && !stillAsked()) return;
     const now = youtubeDetailsProblem(details);
     if (now) focusField(fields.current[fieldOf({ network: 'youtube', problem: now })]);
     else onNothingToFix?.();

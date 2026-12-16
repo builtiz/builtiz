@@ -350,8 +350,9 @@ html:has([data-site-bar]) {
   scroll-padding-top: 5rem;
 }
 
-/* A message takes the keyboard (sonner's list): the page's outline, not sonner's faint grey ring. Outside any layer,
+/* A message, or sonner's list when its key brings the keyboard there: the page's outline, not sonner's faint grey ring. Outside any layer,
    as sonner's own rule is, and one attribute stronger. */
+[data-sonner-toaster]:focus-visible,
 [data-sonner-toaster] [data-sonner-toast]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
