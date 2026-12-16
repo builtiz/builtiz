@@ -35,8 +35,8 @@ describe("where a draft starts: the accounts it is set to post on", () => {
     expect(startingChoice({ saved: null, last: [], accounts: [SKY, GONE] })).toEqual(['sky']);
     // A kept set whose accounts are all gone says nothing: the one account is chosen.
     expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual(['sky']);
-    // A saved draft with an empty set starts like a new one; opened again after another tab unticked it, it stays empty.
-    expect(startingChoice({ saved: [], last: [], accounts: [SKY] })).toEqual(['sky']);
+    // Only a new draft: a saved draft the person left on no account stays on none when it opens again (review of #218).
+    expect(startingChoice({ saved: [], last: [], accounts: [SKY] })).toEqual([]);
     expect(startingChoice({ saved: [], last: [], accounts: [SKY], again: true })).toEqual([]);
   });
 

@@ -208,6 +208,11 @@ describe('connecting LinkedIn', () => {
     // Every character a browser leaves as it is in a path or a query comes back too (a space reads as +), never Social accounts.
     expect(safeReturnPath('/?q=launch+notes,v2:beta')).toBe('/?q=launch+notes,v2:beta');
     expect(safeReturnPath("/drafts/x?a=(1)*!$';@")).toBe("/drafts/x?a=(1)*!$';@");
+    // Judged as the browser will resolve it: a machine address is never a page to come back to, however it is spelled.
+    for (const machine of ['/x/%2e%2e/api/y', '/api/drafts', '/API/drafts', '/%61pi/drafts', '/mcp', '/.well-known/x', '/x/%2E%2E/mcp', '/%2e%2e/api']) {
+      expect(safeReturnPath(machine), machine).toBe('/social-accounts');
+    }
+    expect(safeReturnPath('/apis-and-more')).toBe('/apis-and-more');
     for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a'), '/.//evil.test', '/calendar//evil.test', '/../calendar', '/calendar/./x']) {
       expect(safeReturnPath(bad)).toBe('/social-accounts');
     }

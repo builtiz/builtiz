@@ -58,10 +58,16 @@ export const CONFIRM_LINK_DEAD = 'This link no longer works. Sign in to get a ne
 export const CANNOT_CREATE = "Builtiz couldn't create the account. Use an email address and a password of 10 to 128 characters.";
 
 /** A sign-in at a network that came back unfinished. The address carries a code; the person sees a sentence. */
-export function returnProblem(code: string | null): string | null {
+export function returnProblem(code: string | null, offered: { mail: boolean } = { mail: true }): string | null {
   if (!code) return null;
   if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
   if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
-  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password. Then, in Settings, add this account as a way to sign in.';
+  // An account whose email is not confirmed, or a network that did not confirm it. The account may be someone else's
+  // try with this email, whose password its owner never chose: "Forgot password?" sets one, where this copy sends email.
+  if (code === 'account_not_linked') {
+    return offered.mail
+      ? 'This email already has an account. Sign in with its password, or set one with "Forgot password?". Then add this way to sign in, in Settings.'
+      : 'This email already has an account. Sign in with its password, then add this way to sign in, in Settings.';
+  }
   return 'Sign-in was not finished. Try again.';
 }

@@ -258,6 +258,10 @@ export const authSignInMethods = pgTable(
     accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true }),
     refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true }),
     scope: text('scope'),
+    // When this password was last proved to be the person's own: a sign-in with it, a reset from the email, or a
+    // change while signed in. Never set, it may be a stranger's who signed up with the email first, and a network
+    // sign-in to the account takes it away (apps/api/src/sign-in/accounts.ts, `dropUnusedPassword`). Not the library's.
+    passwordUsedAt: timestamp('password_used_at', { withTimezone: true, precision: 3 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

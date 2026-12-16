@@ -114,6 +114,13 @@ describe('where Sign in sends a person (review of #218)', () => {
     expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
   });
 
+  it('gives no place to a sign-in with no email, even against a record planted with none', () => {
+    const storage = memory();
+    storage.setItem(SIGN_UP_PLACE_KEY, JSON.stringify({ email: '', next: ALLOW, at: NOW }));
+    expect(placeAfterSignIn(storage, '', '/', back, NOW + HOUR)).toBe('/');
+    expect(storage.data.has(SIGN_UP_PLACE_KEY)).toBe(false);
+  });
+
   it('a new keep always replaces the record, so a place planted on a shared browser never outlives the person\'s own try', () => {
     const storage = memory();
     keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
@@ -162,5 +169,16 @@ describe('an email sent again', () => {
     const empty = memory();
     renewSignUpPlace(empty, 'maya@builtiz.test', NOW);
     expect(empty.data.size).toBe(0);
+  });
+
+  it('renews for at most 3 days from the first keep, as a Resend answers the same whether or not an email went', () => {
+    const storage = memory();
+    keepSignUpPlace(storage, 'maya@builtiz.test', ALLOW, NOW);
+    for (let hour = 20; hour <= 60; hour += 20) renewSignUpPlace(storage, 'maya@builtiz.test', NOW + hour * HOUR);
+    // Renewed at hour 60, so it still holds at hour 70.
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 70 * HOUR)).toBe(ALLOW);
+    // A Resend past the third day gives no new day: the record ends a day after the last renewal before it.
+    renewSignUpPlace(storage, 'maya@builtiz.test', NOW + 73 * HOUR);
+    expect(signUpPlaceFor(storage, 'maya@builtiz.test', NOW + 85 * HOUR)).toBeNull();
   });
 });

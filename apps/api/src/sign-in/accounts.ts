@@ -1,6 +1,6 @@
 import { analyticsOn, sendEvent, setPerson, SIGN_IN_METHODS, type SignInMethod } from '@builtiz/analytics';
 import { accounts, authSignInMethods, authUsers, inTransaction, memberships, type Database } from '@builtiz/db';
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
 /** The account a person works in, or nothing if they have none yet. */
 export async function accountOf(db: Database, userId: string): Promise<string | undefined> {
@@ -74,4 +74,26 @@ export async function reportAccountCreated(db: Database, userId: string, method:
   } catch (error) {
     console.log(`[analytics] account_created not sent: ${error instanceof Error ? error.name : 'unknown'}`);
   }
+}
+
+/**
+ * A network just signed this person in. A password never proved to be theirs is taken away: anyone may sign up with
+ * someone else's email, and once the owner confirms it (the link reaches them) and signs in with a network, the
+ * stranger's password would still open their account. A password is proved by a sign-in with it, a reset from the
+ * email or a change while signed in (`markPasswordUsed`); one proved stays, signed out or not. One statement, so it
+ * is safe to run on every network sign-in, and one that failed is done by the next. Someone who set that password
+ * themselves and never used it sets it again with "Forgot password?".
+ */
+export async function dropUnusedPassword(db: Database, userId: string): Promise<void> {
+  await db
+    .delete(authSignInMethods)
+    .where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'), isNull(authSignInMethods.passwordUsedAt)));
+}
+
+/** The person proved this password is theirs: it stays when a network signs them in (`dropUnusedPassword`). */
+export async function markPasswordUsed(db: Database, userId: string): Promise<void> {
+  await db
+    .update(authSignInMethods)
+    .set({ passwordUsedAt: sql`now()` })
+    .where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')));
 }

@@ -233,8 +233,9 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const cursor = after ? decodeDraftCursor(after) : undefined;
       if (after && !cursor) return refuse("Builtiz couldn't read where the last page ended. Nothing was changed. Send `after` as the `next` value from the page before.");
       const [page, total] = await Promise.all([listDrafts(db, assistant.accountId, { search: search ?? '', ...(cursor ? { after: cursor } : {}) }), countDrafts(db, assistant.accountId)]);
-      const drafts = page.drafts.map((draft) => ({ ...draft, link: draftLink(draft.id) }));
-      return answer(`${count(total, 'draft is', 'drafts are')} not scheduled. This page has ${drafts.length}. Nothing was changed.`, { drafts, total, next: page.next });
+      const timeZone = await zoneOf(db, assistant.accountId);
+      const drafts = page.drafts.map((draft) => ({ ...draft, ...(timeZone ? { updatedAtLocal: localTime(new Date(draft.updatedAt).toISOString(), timeZone) } : {}), link: draftLink(draft.id) }));
+      return answer(`${count(total, 'draft is', 'drafts are')} not scheduled. This page has ${drafts.length}. Nothing was changed.`, { drafts, total, next: page.next, timeZone });
     }),
   );
 
@@ -268,7 +269,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       .string()
       .max(40)
       .optional()
-      .describe("The time you propose, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2026-12-08T09:05:00-08:00`. If they have none set, ask them. The person can change it when approving."),
+      .describe("The time you propose, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2027-01-12T09:05:00-08:00`. If they have none set, ask them. The person can change it when approving."),
     youtube: z
       .looseObject({
         videoTitle: z.string().optional().describe('The video\'s title on YouTube: at most 100 characters, without < or >.'),
@@ -322,7 +323,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const timeZone = await zoneOf(db, assistant.accountId);
       const posts = page.posts.map((post) => postData(post, `${appUrl}/drafts/${post.draftId}?view=${view}`, timeZone));
       const what = view === 'scheduled' ? count(page.total, 'post is scheduled', 'posts are scheduled') : view === 'posted' ? count(page.total, 'post was posted', 'posts were posted') : count(page.total, 'post failed', 'posts failed');
-      return answer(`${what}. This page has ${posts.length}. ${earlierLine(page.posts)}Nothing was changed.`, { posts, total: page.total, next: page.next, timeZone });
+      return answer(`${what}. This page has ${posts.length}. ${earlierLine(page.posts, { named: true })}Nothing was changed.`, { posts, total: page.total, next: page.next, timeZone });
     }),
   );
 
@@ -361,7 +362,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs the video and the made for kids answer, which only the person adds in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
       inputSchema: z.object({
         ...postingArgs,
-        publishAt: z.string().max(40).describe("When it posts, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2026-12-08T09:05:00-08:00`. If they have none set, ask them."),
+        publishAt: z.string().max(40).describe("When it posts, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2027-01-12T09:05:00-08:00`. If they have none set, ask them."),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
@@ -463,7 +464,7 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
 /** The proposed time, or a refusal. */
 function readProposedTime(value: string | undefined): Date | undefined | { refusal: string } {
   if (value === undefined) return undefined;
-  if (!ISO_TIME.test(value) || Number.isNaN(Date.parse(value))) return { refusal: "Builtiz couldn't read the time. Nothing was saved. Send `publishAt` as a date and time with its offset, like `2026-12-08T09:05:00-08:00`." };
+  if (!ISO_TIME.test(value) || Number.isNaN(Date.parse(value))) return { refusal: "Builtiz couldn't read the time. Nothing was saved. Send `publishAt` as a date and time with its offset, like `2027-01-12T09:05:00-08:00`." };
   const at = new Date(value);
   const reason = refuseTime(at);
   if (reason) return { refusal: reason.startsWith('That time has passed') ? 'That time has passed. Nothing was saved. Send a later `publishAt`.' : `That time is more than a year away. Nothing was saved. Send a time within a year.` };
@@ -518,6 +519,7 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
   if (at && 'refusal' in at) return refuse(at.refusal);
   const hash = requestHash('create_draft', sameCall(args));
   try {
+    const timeZone = await zoneOf(db, assistant.accountId);
     return await inTransaction(db, async ({ db: tx }) => {
       // One new draft at a time per account, so the count of waiting drafts below cannot be passed by drafts made at
       // the same moment; the same call twice meets the same lock and finds the first one's answer.
@@ -552,8 +554,9 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
       const noChannel = youtube && Object.keys(youtube).length > 0 && !chosen.includes('youtube') ? ` ${NO_YOUTUBE_ACCOUNT}` : '';
       const tiktok = chosen.includes('tiktok') ? ` ${TIKTOK_PERSON_ONLY}` : '';
       const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals${noChannel}${tiktok}`, {
-        draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, proposedPublishAt: at?.toISOString() ?? null, link: `${appUrl}/drafts/${draft.id}` },
+        draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, proposedPublishAt: at?.toISOString() ?? null, ...(at && timeZone ? { proposedPublishAtLocal: localTime(at.toISOString(), timeZone) } : {}), link: `${appUrl}/drafts/${draft.id}` },
         approveLink: `${appUrl}/approvals`,
+        timeZone,
       });
       await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'create_draft', requestHash: hash, draftId: draft.id, outcome: 'drafted', answer: result });
       return result;
@@ -699,11 +702,14 @@ function imagesLine(draft: Draft): string {
  * Said once when a post is asked about again because an earlier upload may still become it: the screen's words,
  * without its button, and where the person answers.
  */
-function earlierLine(posts: ReadonlyArray<Pick<Post, 'earlierMayPost' | 'network'>>): string {
-  const asked = posts.find((post) => post.earlierMayPost && post.network !== 'test');
-  if (!asked || asked.network === 'test') return '';
-  const name = RULES[asked.network].name;
-  return `${earlierUploadWords(name, 'assistant')} The person checks their videos on ${name} and answers in Builtiz. `;
+function earlierLine(posts: ReadonlyArray<Pick<Post, 'earlierMayPost' | 'network' | 'id'>>, { named = false } = {}): string {
+  for (const post of posts) {
+    if (!post.earlierMayPost || post.network === 'test') continue;
+    const name = RULES[post.network].name;
+    // In a list, "this" names nothing: the post is named by its id.
+    return `${named ? `About post ${post.id}: ` : ''}${earlierUploadWords(name, 'assistant')} The person checks their videos on ${name} and answers in Builtiz. `;
+  }
+  return '';
 }
 
 function postData(post: Post | PostSummary, link: string, timeZone: string | null): Record<string, unknown> {

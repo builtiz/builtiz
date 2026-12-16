@@ -37,8 +37,9 @@ function useLeaveWhenSignedIn(to: string, active = true, confirmed = false): voi
     signUpEmail(browserStorage(), Date.now());
   }, []);
   useEffect(() => {
-    if (!active || status !== 'signed_in' || !email) return;
-    chosen.current ??= placeAfterSignIn(browserStorage(), email, to, { confirmed }, Date.now());
+    if (!active || status !== 'signed_in') return;
+    // With no email (a network that gave none), no kept place can be this person's: the address's place, record forgotten.
+    chosen.current ??= placeAfterSignIn(browserStorage(), email ?? '', to, { confirmed: confirmed && Boolean(email) }, Date.now());
     router.replace(chosen.current);
   }, [status, email, router, to, active, confirmed]);
 }
@@ -52,17 +53,19 @@ export function SignInScreen() {
   const [problem, setProblem] = useState<string | null>(query.get('confirmed') && query.get('error') ? CONFIRM_LINK_DEAD : returnProblem(query.get('error')));
   const [waiting, setWaiting] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  // Back from the confirmation link: the email just confirmed on this browser is filled in and the cursor waits in
-  // the password, so only the password is typed. Once the form shows, and never over what was typed already.
+  // Back from the confirmation link: the email that made an account on this browser is filled in, chosen, with the
+  // cursor in it. On a shared browser it may be someone else's: typing replaces it, and Tab goes on to the password,
+  // so nobody types a password against an email they did not see. Once the form shows, never over what was typed.
+  const [filledEmail, setFilledEmail] = useState<string | null>(null);
   useEffect(() => {
     if (!options || !query.get('confirmed') || query.get('error')) return;
-    const fields = form.current?.elements;
-    const box = fields?.namedItem('email');
-    const password = fields?.namedItem('password');
+    const box = form.current?.elements.namedItem('email');
     const email = signUpEmail(browserStorage(), Date.now());
     if (!email || !(box instanceof HTMLInputElement) || box.value !== '') return;
     box.value = email;
-    if (password instanceof HTMLInputElement) password.focus();
+    box.focus();
+    box.select();
+    setFilledEmail(email);
   }, [options, query]);
   const confirmed = Boolean(query.get('confirmed')) && !query.get('error');
   useLeaveWhenSignedIn(next, !waiting, confirmed);
@@ -75,7 +78,9 @@ export function SignInScreen() {
     problem || query.get('error')
       ? null
       : query.get('confirmed')
-        ? 'Your email is confirmed. Sign in to start.'
+        ? filledEmail
+          ? `Your email is confirmed. Sign in as ${filledEmail} to start, or type your own email.`
+          : 'Your email is confirmed. Sign in to start.'
         : query.get('reset')
           ? 'Your new password is saved. Sign in with it.'
           : null;
@@ -137,7 +142,8 @@ export function SignInScreen() {
         >
           {(field) => <PasswordInput {...field} name="password" autoComplete="current-password" required />}
         </Field>
-        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
+        {/* Whether "Forgot password?" is offered is known once this copy's options are read. */}
+        {problem ? <CardMessage tone="problem">{problem === returnProblem('account_not_linked') ? returnProblem('account_not_linked', { mail: Boolean(options?.email) }) : problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Signing in…">
           Sign in
         </MainButton>

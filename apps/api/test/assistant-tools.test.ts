@@ -1330,11 +1330,11 @@ describe("what an assistant is told about the person's time and what only the pe
     await zone(ada, 'Asia/Kolkata');
     const set = await tool(token, 'list_social_accounts');
     expect(set.data).toMatchObject({ timeZone: 'Asia/Kolkata', utcOffsetNow: '+05:30' });
-    expect(set.text).toContain("The person's time zone is Asia/Kolkata (UTC+05:30 now). Send each time with the offset Asia/Kolkata has on that date, like 2026-12-08T09:05:00+05:30. It can differ after a clock change.");
+    expect(set.text).toContain("The person's time zone is Asia/Kolkata (UTC+05:30 now). Send each time with the offset Asia/Kolkata has on that date, like 2027-01-12T09:05:00+05:30. It can differ after a clock change.");
     // A zone with clock changes: the example's offset is its own date's (winter), whatever the date the test runs.
     await zone(ada, 'America/Los_Angeles');
     const changing = await tool(token, 'list_social_accounts');
-    expect(changing.text).toContain('Send each time with the offset America/Los_Angeles has on that date, like 2026-12-08T09:05:00-08:00. It can differ after a clock change.');
+    expect(changing.text).toContain('Send each time with the offset America/Los_Angeles has on that date, like 2027-01-12T09:05:00-08:00. It can differ after a clock change.');
     await zone(ada, 'Asia/Kolkata');
     const listed = (await rpc(token, 'tools/list')).message.result.tools as Array<{ name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } }>;
     for (const name of ['schedule_post', 'create_draft', 'update_draft']) {
@@ -1359,8 +1359,20 @@ describe("what an assistant is told about the person's time and what only the pe
     expect(post.data).toMatchObject({ timeZone: 'Asia/Kolkata', post: { publishAtLocal: '2026-12-20T09:00:00+05:30' } });
     const draft = await tool(token, 'get_draft', { id: own.body.id });
     expect(draft.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { posts: [expect.objectContaining({ publishAtLocal: '2026-12-20T09:00:00+05:30' })] } });
+    // The answers that make a time say it too: a proposed time, a scheduled one, a draft's last edit.
+    const proposed = await tool(token, 'create_draft', { text: 'Proposed', socialAccountIds: [bluesky], publishAt: '2026-12-21T09:00:00+05:30' });
+    expect(proposed.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { proposedPublishAt: '2026-12-21T03:30:00.000Z', proposedPublishAtLocal: '2026-12-21T09:00:00+05:30' } });
+    const fresh = await tool(token, 'get_draft', { id: proposed.data.draft.id });
+    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, publishAt: '2026-12-22T09:00:00+05:30' });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    expect(scheduled.data).toMatchObject({ timeZone: 'Asia/Kolkata', posts: [expect.objectContaining({ publishAtLocal: '2026-12-22T09:00:00+05:30' })] });
+    await ada.agent.post('/api/drafts').send({ text: 'Not scheduled' }).expect(201);
+    const list = await tool(token, 'list_drafts');
+    expect(list.data.timeZone).toBe('Asia/Kolkata');
+    expect(list.data.drafts[0].updatedAtLocal).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+05:30$/);
     // No zone set: no local time is made up.
     await zone(ada, null);
+    expect((await tool(token, 'list_drafts')).data.drafts[0]).not.toHaveProperty('updatedAtLocal');
     const bare = await tool(token, 'get_post', { id: listed.data.posts[0].id });
     expect(bare.data.timeZone).toBeNull();
     expect(bare.data.post).not.toHaveProperty('publishAtLocal');
@@ -1409,7 +1421,8 @@ describe("what an assistant is told about the person's time and what only the pe
     expect(post.text).toContain(SAID);
     const listed = await tool(token, 'list_posts', { view: 'scheduled' });
     expect(listed.data.posts.find((one: { id: string }) => one.id === asked!.id)).toMatchObject({ earlierMayPost: true });
-    expect(listed.text).toContain(SAID);
+    // In a list, the post it is about is named.
+    expect(listed.text).toContain(`About post ${asked!.id}: ${SAID}`);
     const draft = await tool(token, 'get_draft', { id: own.body.id });
     expect(draft.text).toContain(SAID);
   });

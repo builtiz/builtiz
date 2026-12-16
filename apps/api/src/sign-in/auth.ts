@@ -26,7 +26,7 @@ import { jwt } from 'better-auth/plugins';
 import { addressOf, allPlacesAllowed, disconnectEveryAssistant, ensureCommandLineClient, markConnected, samePlaceAsAllowed, hasLiveAssistant } from '../assistants.js';
 import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, DEVICE_CODE_MINUTES, DEVICE_CODE_POLL_SECONDS } from './assistant-sign-in.js';
-import { ensureAccountFor, reportAccountCreated } from './accounts.js';
+import { dropUnusedPassword, markPasswordUsed, ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
@@ -177,6 +177,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }) => {
+        // A reset from the email proves the password is the person's: a network sign-in leaves it (`dropUnusedPassword`).
+        await markPasswordUsed(db, user.id).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/reset-password' }));
         // As the person's other devices are signed out, so are their AI assistants.
         const disconnected = await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email, disconnected));
@@ -205,10 +207,12 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     account: {
       // A network that confirms the email signs the person in to the account that email already has.
       // No network is trusted beyond that, so an unconfirmed address never joins someone's account.
-      // Never into an account whose email is not confirmed yet (the library's default, written here so an update
-      // cannot drop it): else a stranger's unconfirmed sign-up with this email would keep its password after the
-      // person's own network sign-in.
-      accountLinking: { enabled: true, requireLocalEmailVerified: true },
+      // Never into an account whose email is not confirmed yet: the library's own rule (its switch is deprecated in
+      // 1.7.27 and the rule becomes unconditional next), held by test/network-sign-in-linking.test.ts across upgrades.
+      // A confirmed email can still carry a stranger's password: a network sign-in takes away one never used
+      // (dropUnusedPassword, accounts.ts). One the stranger signed in with after the owner confirmed stays: see
+      // docs/security.md.
+      accountLinking: { enabled: true },
       encryptOAuthTokens: true,
     },
     // Reset links are stored hashed, so a copy of the database cannot be used to reset a password.
@@ -339,9 +343,19 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           }
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }
+        // Whose password it is (`dropUnusedPassword`): a sign-in with it proves it the person's, and a sign-in with a
+        // network takes away one never proved, a stranger's who signed up with the email first. Neither may fail the
+        // sign-in: a drop that failed is done at the next network sign-in, and a mark that failed only costs a person
+        // who then signs in with a network first their password, which "Forgot password?" sets again.
+        const signedIn = context.context.newSession?.user.id;
+        if (signedIn && context.path === '/sign-in/email') await markPasswordUsed(db, signedIn).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/sign-in/email' }));
+        if (signedIn && (context.path.startsWith('/callback/') || context.path === '/sign-in/social')) {
+          await dropUnusedPassword(db, signedIn).catch((error: unknown) => reportError(error, { where: 'api', route: `GET /api/auth${context.path}` }));
+        }
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
           const user = context.context.session?.user;
+          if (user) await markPasswordUsed(db, user.id).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/change-password' }));
           // As the person's other devices are signed out, so are their AI assistants.
           const disconnected = user ? await disconnectEveryAssistant(db, user.id) : 0;
           if (withMail && user?.email) send(emails.passwordChanged(user.email, disconnected));

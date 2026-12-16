@@ -30,12 +30,12 @@ export function withNext(path: string, next: string | null | undefined): string 
 }
 
 /** Kept when an account is made and its email must be confirmed first: the email, and the place when there is one. */
-export function keepSignUpPlace(storage: Store | null, email: string, next: string | null | undefined, now: number): void {
+export function keepSignUpPlace(storage: Store | null, email: string, next: string | null | undefined, now: number, first = now): void {
   // Each keep replaces the record whole: a place is never carried over from an earlier one, which may have been left
   // on a shared browser by someone else.
   const place = nextPlace(next);
   try {
-    storage?.setItem(SIGN_UP_PLACE_KEY, JSON.stringify({ email: email.trim().toLowerCase(), ...(place === '/' ? {} : { next: place }), at: now }));
+    storage?.setItem(SIGN_UP_PLACE_KEY, JSON.stringify({ email: email.trim().toLowerCase(), ...(place === '/' ? {} : { next: place }), at: now, first }));
   } catch {
     // A browser that keeps nothing: the person signs in and starts at Write.
   }
@@ -44,13 +44,17 @@ export function keepSignUpPlace(storage: Store | null, email: string, next: stri
 /**
  * The confirmation email was sent again: the record kept for that email gets a new day, as the new link has. Only a
  * record this browser already holds for that email, with its own place: a resend never brings a place of its own.
+ * The email stays in this browser at most 4 days in all: renewed for up to 3 days, each renewal good for 1.
  */
 export function renewSignUpPlace(storage: Store | null, email: string, now: number): void {
   const kept = read(storage, now);
-  if (kept && sameEmail(kept.email, email)) keepSignUpPlace(storage, kept.email, kept.next, now);
+  // At most 3 days from the first keep: Resend answers the same whether or not an email went, so it is no proof.
+  if (kept && sameEmail(kept.email, email) && now - kept.first <= RENEW_DAYS * DAY) keepSignUpPlace(storage, kept.email, kept.next, now, kept.first);
 }
 
-function read(storage: Store | null, now: number): { email: string; next: string | null } | null {
+const RENEW_DAYS = 3;
+
+function read(storage: Store | null, now: number): { email: string; next: string | null; first: number } | null {
   if (!storage) return null;
   let value: unknown;
   let raw: string | null;
@@ -71,12 +75,13 @@ function read(storage: Store | null, now: number): { email: string; next: string
     return untrusted();
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return untrusted();
-  const { email, next, at } = value as { email?: unknown; next?: unknown; at?: unknown };
+  const { email, next, at, first: firstAt } = value as { email?: unknown; next?: unknown; at?: unknown; first?: unknown };
   if (typeof email !== 'string' || typeof at !== 'number' || !Number.isFinite(at)) return untrusted();
+  const first = typeof firstAt === 'number' && Number.isFinite(firstAt) && firstAt <= at ? firstAt : at;
   // Older than the link, or from a clock that has since moved back: not trusted.
   if (at > now || now - at > DAY) return untrusted();
   const place = typeof next === 'string' ? nextPlace(next) : '/';
-  return { email, next: place === '/' ? null : place };
+  return { email, next: place === '/' ? null : place, first };
 }
 
 /** The place kept for this email, or null. The caller forgets it once the sign-in is done. */
@@ -96,7 +101,7 @@ export function signUpEmail(storage: Store | null, now: number): string | null {
  * no error), so a record left on a shared browser never redirects a Sign in typed afresh.
  */
 export function placeAfterSignIn(storage: Store | null, email: string, next: string, from: { confirmed: boolean }, now: number): string {
-  const kept = next === '/' && from.confirmed ? signUpPlaceFor(storage, email, now) : null;
+  const kept = next === '/' && from.confirmed && email.trim() !== '' ? signUpPlaceFor(storage, email, now) : null;
   forgetSignUpPlace(storage);
   return kept ?? next;
 }
