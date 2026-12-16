@@ -2,9 +2,9 @@
 
 Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
 
-**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and waits for its check on real Threads; YouTube is built and in Google's review; Instagram is built and in Meta's App Review. See `docs/PROGRESS.md`.
+**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and not open yet: Builtiz's own account is connected in Meta's tester mode, and it opens to others after Meta's review. YouTube and Instagram are built and not open yet: Builtiz is getting ready to ask Google and Meta to check how it uses them, and has asked for neither review yet; until they approve, only Builtiz's test accounts can connect them. See `docs/PROGRESS.md`.
 
-Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
+Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and built to be self-hosted. The hosted version runs the same code; nothing is held back. There is no self-host guide yet: the `Dockerfile` builds the API and its workers only, the web app (`apps/web`) is built and run apart, and "Run it locally" below is the nearest thing to steps until the guide is written.
 
 Most of this code is written with AI assistance (Claude) and reviewed by the maintainer.
 
@@ -20,8 +20,9 @@ pnpm build
 pnpm db:migrate
 pnpm --filter @builtiz/api start    # API on :3000
 pnpm --filter @builtiz/api worker   # worker
-pnpm test
 ```
+
+**Tests empty the tables they use.** `pnpm test` reads `DATABASE_URL` and empties tables (posts, queued jobs and more) in the database it names, and `.env.example` names the one the app above runs on. Give tests a database of their own, never the one you are trying the app on: make a second one in the same Postgres (`docker compose exec postgres createdb -U postgres builtiz_test`) and run `DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz_test pnpm test`. The tests migrate it themselves. The API's tests also run FFmpeg for real, so they need `ffmpeg` (with libx264) and `ffprobe` on the PATH. The web app's tests, which `pnpm test` also runs, need no database.
 
 The web app (`pnpm --filter @builtiz/web dev`, on :3001) calls the API at `API_URL`.
 
@@ -37,15 +38,17 @@ A new copy lets one person create an account, and then closes sign-ups by itself
 
 Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. Email (`SMTP_URL`, `MAIL_FROM`) and each sign-in network are optional and are set the same way.
 
-### Images
+### Images and video
 
-A post can carry images on Bluesky, Mastodon, LinkedIn, X, Threads, Telegram and Discord, each within its network's own limits, with a description where the network takes one. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker, and a CORS rule on the bucket that lets the web app's address `PUT` a file. Without them a copy runs as before, and the composer shows no image control. Set `STORAGE_BACKUP_BUCKET` as well to keep a second copy of every file, made each night and kept 7 days after its image is deleted. The emoji list the composer shows is served by the web app itself; nothing is fetched from another site.
+A post can carry images on Bluesky, Mastodon, LinkedIn, X, Threads, Telegram, Discord and Instagram, each within its network's own limits, with a description where the network takes one. It needs an S3-compatible bucket (Cloudflare R2, MinIO, AWS S3) in the four `STORAGE_` values (`.env.example`), the same on the API and the worker, and a CORS rule on the bucket that lets the web app's address `PUT` a file. Without them a copy runs as before, and the composer shows no image control. Set `STORAGE_BACKUP_BUCKET` as well to keep a second copy of every file, made each night and kept 7 days after its image is deleted. The emoji list the composer shows is served by the web app itself; nothing is fetched from another site.
+
+A post can carry one video on YouTube and, as a Reel, on Instagram; no other network posts a video yet. Videos are off until `VIDEO_OFFERED` is `on` and something converts them with FFmpeg: the worker, or a video worker of its own (`.env.example` says how).
 
 ### Social accounts
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
 
-Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and checked against a stand-in; it is offered once its Meta app values are set, to every account or, with `THREADS_OFFERED=accounts`, only to the account ids in `THREADS_ACCOUNTS`. Telegram is built and checked on a real bot, and offered once `TELEGRAM_OFFERED` is `on`, with no other values of yours: each person brings their own bot. Discord is built and checked on a real server; it is offered once its two values are set and `DISCORD_OFFERED` is `on`. YouTube is built and checked against a stand-in; once its Google values are set, `YOUTUBE_OFFERED=accounts` offers it only to the account ids in `YOUTUBE_ACCOUNTS`, and `on` to everyone (unset is off). Instagram is built and checked against a stand-in; once `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` and `INSTAGRAM_CONFIG_ID` (a Facebook Login for Business configuration) are set, `INSTAGRAM_OFFERED` gates it the same way, with `INSTAGRAM_ACCOUNTS`.
+Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and tested against a stand-in, and its live check ran on real Threads on 29 Nov 2026 (`docs/connectors.md` has what it answered); it is offered once its Meta app values are set, to every account or, with `THREADS_OFFERED=accounts`, only to the account ids in `THREADS_ACCOUNTS`. Telegram is built and checked on a real bot, and offered once `TELEGRAM_OFFERED` is `on`, with no other values of yours: each person brings their own bot. Discord is built and checked on a real server; it is offered once its two values are set and `DISCORD_OFFERED` is `on`. YouTube is built and checked against a stand-in; once its Google values are set, `YOUTUBE_OFFERED=accounts` offers it only to the account ids in `YOUTUBE_ACCOUNTS`, and `on` to everyone (unset is off). Instagram is built and tested against a stand-in, and a first post from the hosted copy reached real Instagram on 15 Dec 2026; once `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` and `INSTAGRAM_CONFIG_ID` (a Facebook Login for Business configuration) are set, `INSTAGRAM_OFFERED` gates it the same way, with `INSTAGRAM_ACCOUNTS`.
 
 - **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app. A self-hosted copy has no X allowance or daily cap (`X_POST_CAPS` unset); the hosted copy sets it to `on`, since Builtiz pays X there. A self-hosted copy also leaves `BILLING` unset (`off`): no plans and no limits beyond these.
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
@@ -59,7 +62,7 @@ An AI assistant that supports MCP connects to your copy at `APP_URL` plus `/mcp`
 - **What it can do:** with no sign-in, preview a post on every network and read a Mastodon server's character limit. Once connected, it reads your social accounts, drafts and posts, and writes and changes drafts. Its drafts wait in Approvals, where you approve them all with one press. If you allowed it to post, it also schedules, posts now or unschedules, after your yes in the chat. It posts only to the social accounts you chose, and at most 10 times a day for all your assistants together.
 - **Post now from an assistant waits 5 minutes.** Any assistant post due within 1 hour, Post now included, emails you an Undo link that works without signing in, unless you turn these emails off in Settings, under AI assistants. The email needs your copy's mail settings (`SMTP_URL` and `MAIL_FROM`); without them the post still waits for its time, and you can unschedule it in the app.
 - **Let the assistant's own server through.** It calls `/mcp`, `/.well-known/…` and `/api/auth/oauth2/…` from its maker's servers, not from a browser. A firewall or bot check in front of the web app must not block these paths.
-- **Limits:** 120 calls a minute per connected assistant, and 600 a minute per caller address without sign-in. The API counts them in its memory, so run one API process. A second process would keep its own count.
+- **Limits:** 120 calls a minute per connected assistant, and 600 a minute per caller address without sign-in. The API counts them in Postgres, so a restart or a second API process shares the count.
 - **Outbound HTTPS:** to read a Mastodon limit, the API calls that Mastodon server, as it does to post there.
 
 ### Analytics and error reports
@@ -79,12 +82,13 @@ The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_H
 ## Layout
 
 - `apps/web`: web app (Next.js)
-- `apps/api`: API and worker (NestJS)
+- `apps/api`: API, worker and video worker (NestJS)
 - `apps/e2e`: browser tests (Playwright)
 - `packages/db`: schema and migrations (Drizzle, Postgres)
 - `packages/queue`: job queue in Postgres (pg-boss)
 - `packages/connectors`: one connector per social network, with each network's rules and test stand-ins
 - `packages/contracts`: the shapes of the API's answers, shared by the API and the web app
+- `packages/analytics`: what the API and the worker count, off without a key
 
 How it fits together: `docs/architecture.md`.
 
