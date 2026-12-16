@@ -22,6 +22,8 @@ export interface TokenKeys {
    * the stored sign-ins (key-records.ts) to tell, later, whether the key loaded under an id is still the same one.
    */
   checks(): Array<{ id: string; mark: string }>;
+  /** For each key, the mark it would make under another name: tells a key on record under `name` that is held under a name of its own. */
+  checksAs(name: string): Array<{ id: string; mark: string }>;
   /**
    * A mark that only these keys can make, the same each time for one value: an address that must stay the same across
    * a post's tries and that nobody can guess (the address Threads fetches a post's image from). Made with the newest
@@ -84,6 +86,9 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
     },
     checks() {
       return [...keys.entries()].map(([id, key]) => ({ id, mark: markWith(key, 'key check', id).toString('base64url') }));
+    },
+    checksAs(name) {
+      return [...keys.entries()].map(([id, key]) => ({ id, mark: markWith(key, 'key check', name).toString('base64url') }));
     },
     ids() {
       return [...keys.keys()];

@@ -177,7 +177,10 @@ async function main(): Promise<void> {
       run: async () => {
         const quiet = await renewQuietSignIns(db, networks);
         if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
-        if (quiet.unread > 0) console.error(`[worker] sign-ins due for renewal that the keys in TOKEN_KEYS cannot read: ${quiet.unread}. Their rows are left as they are.`);
+        if (quiet.unread > 0) {
+          console.error(`[worker] sign-ins due for renewal that the keys in TOKEN_KEYS cannot read: ${quiet.unread}. Their rows are left as they are.`);
+          reportError(new KeysCannotRead(`${quiet.unread} sign-ins due for renewal cannot be read with the keys in TOKEN_KEYS`), { where: 'worker', route: 'token-keys' });
+        }
       },
     },
     {

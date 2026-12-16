@@ -26,7 +26,7 @@ import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import { reencryptConnectStarts } from './connect-start-keys.js';
 import { recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
-import { keyStanding, mayStoreUnderNewest } from './key-records.js';
+import { keyStanding, mayStoreUnderNewest, recordedKey } from './key-records.js';
 import { KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
@@ -634,6 +634,8 @@ export async function markNeedsReconnecting(
    * choose (a Discord webhook moved to another channel). Kept on the account for its email; its posts wait as `problem`.
    */
   why?: typeof PLACE_MOVED,
+  /** Only while the stored sign-in is still under this key's name: a reconnect that stored a new one meanwhile is left alone. */
+  onlyStoredUnder?: string,
 ): Promise<boolean> {
   const result = await inTransaction(db, async ({ db: tx }) => {
     // The social account's row first, then its sign-in: the same order as connect and disconnect, so the
@@ -642,6 +644,10 @@ export async function markNeedsReconnecting(
     if (refused) {
       const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
       if (stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets)) return 'replaced' as const;
+    }
+    if (onlyStoredUnder !== undefined) {
+      const [stored] = await tx.select({ secrets: socialAccountSecrets.secrets }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
+      if (!stored?.secrets.startsWith(`${onlyStoredUnder}.`)) return 'replaced' as const;
     }
     const [row] = await tx
       .update(socialAccounts)
@@ -746,21 +752,12 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
  */
 /**
  * Refuses, with nothing written and before any network is asked, when the key that would store a sign-in is not the
- * one on record under its name (key-records.ts). The services check that at their start; this holds it for a script
+ * one on record under its name, or has no record (key-records.ts). The services check that at their start; this holds it for a script
  * that never made that check too, so no sign-in is ever stored that the right key would call damaged, and no
  * renewal is asked of a network only to be thrown away.
  */
 async function refuseStoringUnderAnotherKey(tx: TxDatabase, keys: TokenKeys): Promise<void> {
-  const allowed = await mayStoreUnderNewest(tx, keys, async (inner, id) => {
-    const under = await inner
-      .select({ id: socialAccountSecrets.socialAccountId, secrets: socialAccountSecrets.secrets })
-      .from(socialAccountSecrets)
-      .where(sql`starts_with(${socialAccountSecrets.secrets}, ${`${id}.`})`)
-      .orderBy(desc(socialAccountSecrets.renewedAt))
-      .limit(SAME_KEY_SAMPLE);
-    return under.length === 0 ? 'none' : under.some((one) => readStored(keys, one.id, one.secrets) !== undefined) ? 'reads' : 'unread';
-  });
-  if (!allowed) throw new KeysCannotRead(UNREAD_BY_KEYS);
+  if (!(await mayStoreUnderNewest(tx, keys))) throw new KeysCannotRead(UNREAD_BY_KEYS);
 }
 
 /** A sign-in encrypted for storing, once `refuseStoringUnderAnotherKey` lets it. */
@@ -985,19 +982,24 @@ export async function unloadedKeyNames(db: Database, keys: TokenKeys): Promise<s
 /**
  * The way out when a key was removed from `TOKEN_KEYS` before `rekey` ran and cannot be put back: every connected
  * account whose stored sign-in is under that key's name is asked to reconnect, and its posts wait for that. Only a
- * person runs it (`rekey --ask-to-reconnect <name>`), and names the lost key: a name that is in `TOKEN_KEYS` is
- * refused, since its sign-ins are not lost, and no other name is touched, so a wrong `TOKEN_KEYS` where it is run
- * cannot ask everyone. Answers how many accounts were asked.
+ * person runs it (`rekey --ask-to-reconnect <name>`), and names the lost key. Refused, with nothing changed: a name
+ * that is in `TOKEN_KEYS`, since its sign-ins are not lost; and a name whose key on record is in `TOKEN_KEYS` under
+ * another name (a mistyped name), since that key is at hand. No other name is touched. It cannot tell whether a
+ * service elsewhere still holds the key: that is the person's to know. An account that reconnected while this ran
+ * is left alone. Answers how many accounts were asked.
  */
 export async function askUnreadableToReconnect(db: Database, keys: TokenKeys, lostId: string, onMarked?: (socialAccountId: string) => void): Promise<number> {
   if (keys.ids().includes(lostId)) throw new Error(`The key "${lostId}" is in TOKEN_KEYS, so the sign-ins stored under it are not lost. If it reads none of them, take it out of TOKEN_KEYS first. Nothing was changed.`);
+  const recorded = await recordedKey(db, lostId);
+  const held = recorded === undefined ? undefined : keys.checksAs(lostId).find((one) => one.mark === recorded);
+  if (held) throw new Error(`The key this database knows as "${lostId}" is not lost: it is in TOKEN_KEYS under the name "${held.id}". Give it the name "${lostId}" again, on the API and the worker. Nothing was changed.`);
   const lost = await db
     .select({ id: socialAccounts.id })
     .from(socialAccountSecrets)
     .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
     .where(and(eq(socialAccounts.status, 'connected'), sql`starts_with(${socialAccountSecrets.secrets}, ${`${lostId}.`})`));
   let asked = 0;
-  for (const { id } of lost) if (await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, onMarked)) asked += 1;
+  for (const { id } of lost) if (await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, onMarked, false, undefined, lostId)) asked += 1;
   return asked;
 }
 
@@ -1261,10 +1263,11 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
  * it ends by itself: the Undo of a move of test posts (sealed into the page that offers it). The codes of forgotten accounts are marks, checked against every key still held. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
  * and left as it is. Never prints a value.
  */
-export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number }; connectStarts: { stored: number; unreadable: number } }> {
+export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; unreadableNotConnected: number; serverApps: { stored: number; unreadable: number }; uploads: { stored: number; unreadable: number }; connectStarts: { stored: number; unreadable: number } }> {
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;
+  let unreadableNotConnected = 0;
   for (const { id } of rows) {
     await inTransaction(db, async ({ db: tx }) => {
       const [row] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).for('update');
@@ -1272,6 +1275,9 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
       const readable = readStored(keys, id, row.secrets);
       if (readable === undefined) {
         unreadable += 1;
+        // An account already waiting for its person to reconnect loses nothing when the old key goes.
+        const [account] = await tx.select({ status: socialAccounts.status }).from(socialAccounts).where(eq(socialAccounts.id, id));
+        if (account?.status !== 'connected') unreadableNotConnected += 1;
         return;
       }
       await tx.update(socialAccountSecrets).set({ secrets: keys.encrypt(readable, boundTo(id)) }).where(eq(socialAccountSecrets.socialAccountId, id));
@@ -1281,5 +1287,5 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
   // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
   // And each open video upload (`posts.upload_session_url`): under the old key it could not be read once that key goes.
   // And each connect a person is in the middle of (`connect_starts.code_verifier`, 10 minutes): they come back to one that still finishes.
-  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys), connectStarts: await reencryptConnectStarts(db, keys) };
+  return { stored, unreadable, unreadableNotConnected, serverApps: await reencryptServerApps(db, keys), uploads: await reencryptUploadSessions(db, keys), connectStarts: await reencryptConnectStarts(db, keys) };
 }

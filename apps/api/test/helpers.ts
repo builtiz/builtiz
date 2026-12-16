@@ -7,6 +7,8 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createApp } from '../src/app.module.js';
 import { forgetRemembered } from '../src/call-limit.js';
+import { settleKey } from '../src/networks/key-records.js';
+import { readTokenKeys, type TokenKeys } from '../src/networks/secrets.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { createSignIn } from '../src/sign-in/auth.js';
@@ -32,6 +34,7 @@ export async function freshDb(): Promise<DbHandle> {
   const handle = createDb(url, 12);
   await handle.db.execute(sql`truncate table ${posts} cascade`);
   await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
+  await startedWith(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
   return handle;
 }
 
@@ -113,6 +116,15 @@ export interface TestApp {
 /** A key for tests only, in the form TOKEN_KEYS takes. */
 export const TEST_TOKEN_KEYS = `test:${Buffer.alloc(32, 7).toString('base64')}`;
 
+/**
+ * Stands in for a service's start with these keys, which is the only thing that puts a key on record, and nothing is
+ * stored under a key without one (key-records.ts). The start's own check is `refuseUnreadableKeys`, tested where it
+ * is the subject; here each name is recorded whatever the tables hold, since tests leave rows of every kind behind.
+ */
+export async function startedWith(db: DbHandle['db'], keys: TokenKeys | undefined): Promise<void> {
+  for (const id of keys?.ids() ?? []) await settleKey(db, keys!, id, async () => 'none');
+}
+
 /** Empties every sign-in table, and with them every account's drafts. */
 export async function forgetEveryone(handle: DbHandle): Promise<void> {
   await handle.db.execute(sql`truncate table ${authUsers}, ${accounts}, ${authOneTimeCodes}, ${authRateLimits} cascade`);
@@ -139,7 +151,9 @@ export async function testApp(
   forgetRemembered(handle.db);
   if (!options.keepCounts) await handle.db.execute(sql`truncate table call_limits`);
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}), ...(options.storage ? { storage: options.storage } : {}), ...(options.videoPartBytes ? { videoPartBytes: options.videoPartBytes } : {}), ...(options.mediaHost ? { mediaHost: options.mediaHost } : {}) });
+  const testNetworks = options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+  await startedWith(handle.db, testNetworks.keys);
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: testNetworks, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}), ...(options.storage ? { storage: options.storage } : {}), ...(options.videoPartBytes ? { videoPartBytes: options.videoPartBytes } : {}), ...(options.mediaHost ? { mediaHost: options.mediaHost } : {}) });
   await app.init();
   let people = 0;
 

@@ -183,7 +183,7 @@ describe('recording runs', () => {
     await ran('sweep', 100);
     await ran('sign-ins-unread', 100);
     expect((await status().expect(503)).body.problems).toEqual([
-      "Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect and the lost key's name, which asks those accounts to reconnect.",
+      "Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Set TOKEN_KEYS on the API and the worker to the keys they were stored with. A key that is lost for good: take its name out of TOKEN_KEYS, then run rekey with --ask-to-reconnect and that name, which asks those accounts to reconnect.",
     ]);
     await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'sign-ins-unread'`);
     await status().expect(200);

@@ -16,7 +16,7 @@ export async function refuseChangedKeys(db: Database, keys: TokenKeys | undefine
 }
 
 const unreadNewest = (id: string) =>
-  new Error(`TOKEN_KEYS cannot read the stored sign-ins: the key "${id}" reads none of those stored under its name. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). Nothing was changed.`);
+  new Error(`TOKEN_KEYS cannot read the stored sign-ins: the key "${id}" reads none of those stored under its name. Set TOKEN_KEYS to the keys they were stored with (the same value on the API and the worker). If the key is right and those sign-ins are damaged, put a new key in front of it (keygen) and start again. Nothing was changed.`);
 
 const changedKey = (id: string) =>
   new Error(`TOKEN_KEYS holds another key as "${id}" than the one this database knows by that name. Set the same TOKEN_KEYS on the API and the worker; a new key needs a name of its own. Nothing was changed.`);
@@ -32,10 +32,11 @@ const changedKey = (id: string) =>
  *   few of any other account, and none of them is a row damaged by itself (`unreadableBecause`, the rule posting
  *   goes by, so a start and a post never disagree). When those sign-ins are under keys that are not in `TOKEN_KEYS`,
  *   the sentence names them and the way out for a key that is lost.
- * Only once all of that holds are keys put on record: each with nothing stored under its name, or that reads a
- * sign-in stored under it. A refused start records nothing.
+ * Only once all of that holds are keys put on record, and only by a service's start (`record`): each with nothing
+ * stored under its name, or that reads a sign-in stored under it. This is the one place a record is written; `rekey`
+ * makes the same check with `record` false and writes none. A start refused by what it read records nothing.
  */
-export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undefined): Promise<void> {
+export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undefined, record = true): Promise<void> {
   const reads = (row: { socialAccountId: string; secrets: string }) => {
     try {
       keys!.decrypt(row.secrets, boundTo(row.socialAccountId));
@@ -65,6 +66,7 @@ export async function refuseUnreadableKeys(db: Database, keys: TokenKeys | undef
     else if (id === newest) throw unreadNewest(id);
   }
   await refuseNothingReads(db, keys, reads);
+  if (!record) return;
   // All of it holds: now, and only now, the keys that showed themselves go on record, one name at a time under a
   // lock, so two services starting at once with different keys under one name cannot both be recorded.
   for (const id of shown) {

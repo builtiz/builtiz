@@ -132,7 +132,7 @@ export function judge(s: Snapshot): Status {
   if (videoAge !== null && videoAge > WORKER_SILENT_SECONDS && (videoAge <= VIDEO_RETIRED_SECONDS || (s.videosWaiting ?? 0) > 0)) problems.push(`The video service last reported ${whole(videoAge)} seconds ago. Uploaded videos are not being converted.`);
   const unreadAge = s.unreadAge ?? null;
   if (unreadAge !== null && unreadAge <= UNREAD_FRESH_SECONDS) {
-    problems.push('Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Put the missing key back in TOKEN_KEYS on the API and the worker. If it is lost, run rekey with --ask-to-reconnect and the lost key\'s name, which asks those accounts to reconnect.');
+    problems.push('Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Set TOKEN_KEYS on the API and the worker to the keys they were stored with. A key that is lost for good: take its name out of TOKEN_KEYS, then run rekey with --ask-to-reconnect and that name, which asks those accounts to reconnect.');
   }
   const billing = billingDisagreement(modesFrom(s.billingModes ?? []));
   if (billing) problems.push(billing);

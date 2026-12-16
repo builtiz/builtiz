@@ -7,7 +7,9 @@ import { runRekey } from './rekey-run.js';
  * Stores every social account's sign-in, Builtiz's app secret on each server (Mastodon), each open video upload and
  * each connect in progress again under the newest key in TOKEN_KEYS.
  * To replace a key: put the new key first in TOKEN_KEYS and keep the old one after it, on the API and the
- * worker; run this; when it reports nothing unreadable, remove the old key. It prints counts only.
+ * worker; once both have started with it, run this with the same value; when it ends without an error, remove the
+ * old key. It names the newest key and prints counts only, and it never puts a key on record: a newest key no
+ * service has started with is refused.
  *
  * A key that was removed before this ran, and is lost: `rekey --ask-to-reconnect <name>` asks every connected account
  * whose sign-in is stored under that key's name to reconnect (its posts wait until the person does; they see it in

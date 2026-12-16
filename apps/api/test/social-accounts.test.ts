@@ -17,7 +17,7 @@ import { askUnreadableToReconnect, countUnreadableByKey, freshSecrets, recordUnr
 import { reencryptUploadSessions, sessionContext } from '../src/networks/upload-session.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, startedWith, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /** A check by the post's key alone: Bluesky reads a post back by its key. */
 const byKey = (postKey: string) => ({ postKey, text: '', sentAfter: new Date(0) });
@@ -51,6 +51,8 @@ beforeEach(async () => {
   stand.creates = 0;
   stand.refreshes = 0;
   await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${serverApps} cascade`);
+  // The services here started with the test key; a test that takes its record away gets it back for the next.
+  await startedWith(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
 });
 afterAll(async () => {
   await extra?.close();
@@ -602,7 +604,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const { body } = await connect(person).expect(200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0, serverApps: { stored: 0, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 0 } });
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0, unreadableNotConnected: 0, serverApps: { stored: 0, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 0 } });
     const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
     expect(stored!.secrets.startsWith('newer.')).toBe(true);
     // With only the new key, posting still works; with only the old one the row is counted as unreadable and left alone.
@@ -610,7 +612,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const scheduled = expectStatus(await schedule(person, 'after the key was replaced'), 201);
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
     expect(await publishPost({ ...deps, network: networkRouter(handle.db, onlyNew, new FakeNetwork()) }, scheduled.body.id)).toBe('posted');
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1, serverApps: { stored: 0, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 0 } });
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1, unreadableNotConnected: 0, serverApps: { stored: 0, unreadable: 0 }, uploads: { stored: 0, unreadable: 0 }, connectStarts: { stored: 0, unreadable: 0 } });
     expect((await handle.db.select().from(socialAccountSecrets))[0]!.secrets.startsWith('newer.')).toBe(true);
   });
 });
@@ -892,6 +894,23 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     expect((await handle.db.execute(sql`select 1 from job_runs where name like 'token-key:ahead:%'`)).rows).toHaveLength(0);
   });
 
+  it('rekey puts no key on record: a new key listed last, then moved first, is still one no service has started with', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    await refuseUnreadableKeys(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
+    const stored = async () => (await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id)))[0]!.secrets;
+    const before = await stored();
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:later:%'`);
+    const later = `later:${Buffer.alloc(32, 4).toString('base64')}`;
+    // By mistake the new key goes last: rekey runs, under the key the services hold, and records nothing.
+    await runRekey(handle.db, readTokenKeys(`${TEST_TOKEN_KEYS},${later}`)!, undefined, () => undefined);
+    expect((await handle.db.execute(sql`select 1 from job_runs where name like 'token-key:later:%'`)).rows).toHaveLength(0);
+    // The order put right, on that machine only: no service holds "later", so nothing moves under it.
+    await expect(runRekey(handle.db, readTokenKeys(`${later},${TEST_TOKEN_KEYS}`)!, undefined, () => undefined)).rejects.toThrow(/No service has started with the key "later" yet/);
+    expect((await stored()).startsWith('test.')).toBe(true);
+    expect(before.startsWith('test.')).toBe(true);
+  });
+
   it('a start that is refused puts no key on record', async () => {
     const person = await api.person();
     await connect(person).expect(200);
@@ -909,10 +928,71 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     const now = readTokenKeys(TEST_TOKEN_KEYS)!;
     await expect(refuseUnreadableKeys(handle.db, now)).rejects.toThrow(/"lost".*--ask-to-reconnect lost/s);
     const said: string[] = [];
-    await runRekey(handle.db, now, 'lost', (line) => said.push(line));
+    // Their rows stay unreadable until each person reconnects: that is no reason to keep an old key, so it ends well.
+    expect(await runRekey(handle.db, now, 'lost', (line) => said.push(line))).toBe(false);
     expect(said.join('\n')).toContain('stored under the lost key "lost": 2');
+    expect(said.join('\n')).toContain('of which 2 belong to accounts that already wait for a reconnect');
     expect([await statusOf(damaged), await statusOf(sound)]).toEqual(['needs_reconnecting', 'needs_reconnecting']);
     await expect(refuseUnreadableKeys(handle.db, now)).resolves.toBeUndefined();
+  });
+
+  it('the lost-key command refuses a key that is at hand under another name, and asks nobody', async () => {
+    const { damaged, sound } = await oneDamaged();
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:lost:%'`);
+    const bytes = Buffer.alloc(32, 3).toString('base64');
+    const lostKey = readTokenKeys(`lost:${bytes}`)!;
+    await startedWith(handle.db, lostKey);
+    for (const id of [damaged, sound]) await handle.db.update(socialAccountSecrets).set({ secrets: lostKey.encrypt('{}', `social_account_secrets:${id}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, id));
+    // The same key, set under a mistyped name: the start's sentence names "lost", and the person pastes its command.
+    const mistyped = readTokenKeys(`lots:${bytes}`)!;
+    await expect(runRekey(handle.db, mistyped, 'lost', () => undefined)).rejects.toThrow(/is not lost: it is in TOKEN_KEYS under the name "lots".*Nothing was changed/s);
+    expect([await statusOf(damaged), await statusOf(sound)]).toEqual(['connected', 'connected']);
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:lost:%'`);
+  });
+
+  it('the lost-key command leaves alone an account that reconnected while it ran', async () => {
+    const { sound } = await oneDamaged();
+    const lostKey = readTokenKeys(`lost:${Buffer.alloc(32, 3).toString('base64')}`)!;
+    const now = readTokenKeys(TEST_TOKEN_KEYS)!;
+    await handle.db.update(socialAccountSecrets).set({ secrets: lostKey.encrypt('{}', `social_account_secrets:${sound}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, sound));
+    const holder = await handle.pool.connect();
+    try {
+      // A reconnect in progress holds the account's row; the command has picked the account and waits for it.
+      await holder.query('begin');
+      await holder.query('update social_accounts set handle = handle where id = $1', [sound]);
+      const asking = askUnreadableToReconnect(handle.db, now, 'lost');
+      for (let tries = 0; tries < 80; tries += 1) {
+        const { rows } = await handle.pool.query("select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%social_accounts%'");
+        if (rows.length > 0) break;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      await holder.query('update social_account_secrets set secrets = $1 where social_account_id = $2', [now.encrypt('{}', `social_account_secrets:${sound}:secrets`), sound]);
+      await holder.query('commit');
+      expect(await asking).toBe(0);
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      holder.release(true);
+    }
+    expect(await statusOf(sound)).toBe('connected');
+  });
+
+  it('a first start whose newest key has only damaged sign-ins under its name is refused with a way out that works', async () => {
+    const { damaged, sound } = await oneDamaged();
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:%'`);
+    const newer = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
+    const stored = readTokenKeys(newer)!.encrypt('{}', `social_account_secrets:${damaged}:secrets`);
+    await handle.db.update(socialAccountSecrets).set({ secrets: `${stored}x` }).where(eq(socialAccountSecrets.socialAccountId, damaged));
+    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(`${newer},${TEST_TOKEN_KEYS}`))).rejects.toThrow(/put a new key in front of it \(keygen\) and start again/);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(refuseUnreadableKeys(handle.db, readTokenKeys(`front:${Buffer.alloc(32, 2).toString('base64')},${newer},${TEST_TOKEN_KEYS}`))).resolves.toBeUndefined();
+    } finally {
+      said.mockRestore();
+    }
+    const names = (await handle.db.execute<{ name: string }>(sql`select split_part(name, ':', 2) as name from job_runs where name like 'token-key:%' order by 1`)).rows.map((row) => row.name);
+    expect(names).toEqual(['front', 'test']);
+    expect(await statusOf(sound)).toBe('connected');
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:front:%'`);
   });
 
   it('never stores a sign-in under a name whose key on record is another: a renewal with such a key writes nothing', async () => {
@@ -939,16 +1019,22 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
     await handle.db.execute(sql`delete from job_runs where name like 'token-key:first:%'`);
   });
 
-  it('a store under a name with no record yet puts its key on record first, so no other key can come to stand for that name', async () => {
+  it('only a start puts a key on record: a script with a new first name stores nothing under it and records nothing', async () => {
     const { sound } = await oneDamaged();
-    // A script that never made the start check, with a new first name nobody has on record.
+    await handle.db.execute(sql`delete from job_runs where name like 'token-key:solo:%'`);
+    // A script that never made the start check, with a new first name no service has started with.
     const script = readTokenKeys(`solo:${Buffer.alloc(32, 6).toString('base64')},${TEST_TOKEN_KEYS}`)!;
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '32 days'` }).where(eq(socialAccountSecrets.socialAccountId, sound));
-    expect(await renewQuietSignIns(handle.db, { ...networks, keys: script })).toMatchObject({ renewed: 1, unread: 0 });
-    // A service that then starts with another key as "solo" is refused: the row the script stored is never called damaged.
-    await expect(refuseUnreadableKeys(handle.db, readTokenKeys(`solo:${Buffer.alloc(32, 5).toString('base64')},${TEST_TOKEN_KEYS}`))).rejects.toThrow(/another key as "solo"/);
+    const before = (await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, sound)))[0]!.secrets;
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await renewQuietSignIns(handle.db, { ...networks, keys: script })).toMatchObject({ renewed: 0, unread: 1 });
+    } finally {
+      said.mockRestore();
+    }
+    expect((await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, sound)))[0]!.secrets).toBe(before);
+    expect((await handle.db.execute(sql`select 1 from job_runs where name like 'token-key:solo:%'`)).rows).toHaveLength(0);
     expect(await statusOf(sound)).toBe('connected');
-    await handle.db.execute(sql`delete from job_runs where name like 'token-key:solo:%'`);
   });
 
   it('a renewal that cannot read a sign-in leaves the record the status check reads, under a key that is loaded too', async () => {

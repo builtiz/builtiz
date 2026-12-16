@@ -11,9 +11,11 @@ import { askUnreadableToReconnect, reencryptAll, unloadedKeyNames } from './netw
  * With `lostId` (`--ask-to-reconnect <name>`) it first asks the connected accounts stored under that lost key to
  * reconnect. Before that only one thing is checked, that no key held is another than the one on record under its
  * name: the whole start check would refuse exactly the case this is for, every sign-in under the lost key.
- * Then, always, the check a service makes at its start: with keys that are not this database's, nothing is stored
- * again. On both paths the newest key must already be on record, which only a service's start does: with `lostId`
- * the asking still happens first, since that is what lets the services start, and nothing is stored again.
+ * Then, always, the check a service makes at its start, reading only: with keys that are not this database's,
+ * nothing is stored again. This never puts a key on record, and on both paths the newest key must already be on
+ * record, which only a service's start does: with `lostId` the asking still happens first, since that is what lets
+ * the services start, and nothing is stored again. A record says a service once started with that key, not that
+ * every service holds it now: that both the API and the worker run with this TOKEN_KEYS is the person's to check.
  */
 export async function runRekey(db: Database, keys: TokenKeys, lostId: string | undefined, say: (line: string) => void): Promise<boolean> {
   let asked = 0;
@@ -22,9 +24,9 @@ export async function runRekey(db: Database, keys: TokenKeys, lostId: string | u
     asked = await askUnreadableToReconnect(db, keys, lostId);
     say(`[rekey] accounts asked to reconnect, because their sign-in is stored under the lost key "${lostId}": ${asked}.`);
   }
-  // Only a service's start brings a new key name in, on either path. Run from a machine that holds a newest key the
-  // API and the worker have not started with, this would move every sign-in under a key they cannot read, and that
-  // may exist nowhere else.
+  // Only a service's start brings a new key name in, on either path. Run from a machine that holds a newest key
+  // neither service has started with, this would move every sign-in under a key they cannot read, and that may
+  // exist nowhere else.
   const [newest] = keys.ids();
   if ((await recordedKey(db, newest!)) === undefined) {
     const first = `No service has started with the key "${newest}" yet. Start the API and the worker with this TOKEN_KEYS first, then run this again`;
@@ -34,7 +36,7 @@ export async function runRekey(db: Database, keys: TokenKeys, lostId: string | u
     return false;
   }
   try {
-    await refuseUnreadableKeys(db, keys);
+    await refuseUnreadableKeys(db, keys, false);
   } catch (error) {
     // The check's sentences end with "Nothing was changed.", which is not so once accounts were asked. Any other
     // error (the database, a lock) goes on as it is.
@@ -43,8 +45,9 @@ export async function runRekey(db: Database, keys: TokenKeys, lostId: string | u
     }
     throw error;
   }
-  const { stored, unreadable, serverApps, uploads, connectStarts } = await reencryptAll(db, keys);
-  say(`[rekey] sign-ins stored again under the newest key: ${stored}. Could not be read with any key in TOKEN_KEYS: ${unreadable}.`);
+  const { stored, unreadable, unreadableNotConnected, serverApps, uploads, connectStarts } = await reencryptAll(db, keys);
+  say(`[rekey] the newest key, which everything is stored under again: "${newest}".`);
+  say(`[rekey] sign-ins stored again under the newest key: ${stored}. Could not be read with any key in TOKEN_KEYS: ${unreadable}, of which ${unreadableNotConnected} belong to accounts that already wait for a reconnect.`);
   say(`[rekey] apps on servers stored again under the newest key: ${serverApps.stored}. Could not be read with any key in TOKEN_KEYS: ${serverApps.unreadable}.`);
   say(`[rekey] open video uploads stored again under the newest key: ${uploads.stored}. Could not be read with any key in TOKEN_KEYS: ${uploads.unreadable}.`);
   say(`[rekey] connects in progress stored again under the newest key: ${connectStarts.stored}. Could not be read with any key in TOKEN_KEYS: ${connectStarts.unreadable} (each ends by itself within the hour).`);
@@ -52,5 +55,6 @@ export async function runRekey(db: Database, keys: TokenKeys, lostId: string | u
   if (missing.length > 0) {
     say(`[rekey] connected accounts have sign-ins under keys that are not in TOKEN_KEYS: ${missing.join(', ')}. Put each back in TOKEN_KEYS and run this again. A key that is lost for good: run this with --ask-to-reconnect <name>, and the accounts stored under it are asked to reconnect.`);
   }
-  return unreadable > 0 || serverApps.unreadable > 0 || uploads.unreadable > 0;
+  // A sign-in of an account that already waits for a reconnect is not a reason to keep an old key.
+  return unreadable - unreadableNotConnected > 0 || serverApps.unreadable > 0 || uploads.unreadable > 0;
 }

@@ -6,7 +6,8 @@ import type { TokenKeys } from './secrets.js';
  * Which key each name (id) in `TOKEN_KEYS` stands for in this database, kept as one row in `job_runs` named
  * `token-key:<id>:<mark>`. The mark is one only that key can make (`TokenKeys.checks`); it is not the key and does
  * not lead back to it. A name stands for one key: every service checks its keys against these records before it
- * does anything (`refuseUnreadableKeys`) and every store checks the newest key again (`mayStoreUnderNewest`), so
+ * does anything (`refuseUnreadableKeys`), which is the one place a record is written, and every store checks the
+ * newest key against its record again (`mayStoreUnderNewest`), so
  * two services can never store sign-ins under one name with different keys, and a sign-in that does not read under
  * the key on record was damaged, not stored with another key. A record is never removed: `keygen` gives each key a
  * name of its own, so a name is not needed twice.
@@ -65,14 +66,12 @@ export async function keyStanding(db: Database | TxDatabase, keys: TokenKeys, st
 /**
  * Asked before every store of a sign-in, and before a network is asked to renew one, whoever stores (a service long
  * after its start, a script that never made the start check): is the key that would store, the newest, the one on
- * record under its name? A name with no record yet is settled here, under the same lock as a start, so the store
- * and the record go in together and no other key can come to stand for that name. A record is never removed, so a
- * name's key cannot change under a running service. False: nothing may be stored with this key.
+ * record under its name? Reads only. A name with no record answers false: only a service's start puts a key on
+ * record (`refuseUnreadableKeys`), so a script or `rekey` run with a key no service has started with stores nothing
+ * under it. A record is never removed, so a name's key cannot change under a running service.
  */
-export async function mayStoreUnderNewest(tx: TxDatabase, keys: TokenKeys, stored: (tx: TxDatabase, id: string) => Promise<'none' | 'reads' | 'unread'>): Promise<boolean> {
+export async function mayStoreUnderNewest(tx: Database | TxDatabase, keys: TokenKeys): Promise<boolean> {
   const [newest] = keys.checks();
   if (!newest) return false;
-  const recorded = await recordedKey(tx, newest.id);
-  if (recorded !== undefined) return recorded === newest.mark;
-  return (await settleKeyIn(tx, keys, newest.id, (inner) => stored(inner, newest.id))) === 'recorded';
+  return (await recordedKey(tx, newest.id)) === newest.mark;
 }

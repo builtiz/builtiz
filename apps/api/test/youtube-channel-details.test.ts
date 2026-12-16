@@ -9,7 +9,7 @@ import type { Billing, PlanInForce } from '../src/billing/plans.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { newTokenKey, readTokenKeys } from '../src/networks/secrets.js';
 import { disconnect, forgetOldProfiles, forgottenId, renewQuietSignIns, saveConnection, signOutAtNetwork, type Networks } from '../src/networks/social-accounts.js';
-import { freshDb, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
+import { freshDb, startedWith, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
 /**
  * What Builtiz keeps of a YouTube channel, held to YouTube's Developer Policies (read 14 Dec 2026): other Authorized
@@ -171,6 +171,7 @@ describe("a YouTube channel's name and picture", () => {
     expect(kept).not.toContain(createHash('sha256').update(`${social.accountId}:${channel.id}`).digest('hex'));
     // A new key comes first (TOKEN_KEYS rotated, the old one still held): the channel connected again is still found.
     networks = { ...networks, keys: readTokenKeys(`${newTokenKey()},${TEST_TOKEN_KEYS}`) };
+    await startedWith(handle.db, networks.keys);
     const again = await connect(social.accountId, await row());
     expect(again.id).toBe(social.id);
     expect(await row()).toMatchObject({ status: 'connected', networkAccountId: channel.id });
