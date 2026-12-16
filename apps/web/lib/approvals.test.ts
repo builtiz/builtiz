@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -60,9 +60,9 @@ describe('Approve all', () => {
     expect(approveLabel(2, 5)).toBe('Approve 2');
     expect(approveLabel(0, 5)).toBe('Approve all');
     expect(moreWords(1)).toBe('1 more waits. They appear here after you approve these.');
-    expect(nothingReady(2, 2)).toBe('You skipped every draft. Nothing was scheduled.');
-    expect(nothingReady(2, 0)).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
-    expect(nothingReady(2, 1, 1)).toBe('Each draft left needs a change first. Its reason is under it. Nothing was scheduled.');
+    expect(nothingReady({ ready: 2, skipped: 2, needing: 0, out: 0 })).toBe('You skipped every draft. Nothing was scheduled.');
+    expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 0 })).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
+    expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 2 })).toBe('Each draft left needs a change first. Its reason is under it. Nothing was scheduled.');
   });
 
   it('says how many were scheduled and how many need the person', () => {
@@ -258,5 +258,121 @@ describe('a video tile', () => {
     expect(videoLength(30_000)).toBe('0:30');
     expect(videoLength(7_400)).toBe('0:07');
     expect(videoLength(600_000)).toBe('10:00');
+  });
+});
+
+describe('the short marks of a row (the redesign: one chip per network, the fix as its button)', () => {
+  const at = NOW + 3_600_000;
+
+  it('says nothing for a row that can go', () => {
+    const row = full('a', { socialAccountIds: ['b1'] });
+    expect(rowChips(row, ACCOUNTS, rowProblem(row, at, NOW))).toEqual([]);
+    expect(rowFix(rowChips(row, ACCOUNTS, null), null)).toBeNull();
+  });
+
+  it("gives each network that needs something one chip, in the rail's own words, with the whole sentence beside it", () => {
+    expect(rowChips(full('a', { socialAccountIds: ['b1', 'i1'] }), ACCOUNTS, null)).toEqual([{ network: 'instagram', tag: 'No video or images', sentence: 'Instagram needs a video or images.' }]);
+    expect(rowChips(full('a', { socialAccountIds: ['b1', 'x1'], text: 'a'.repeat(300) }), ACCOUNTS, null)).toEqual([{ network: 'x', tag: '20 over', sentence: 'X is 20 characters over, so this will not post there.' }]);
+    expect(rowChips(full('a', { socialAccountIds: ['y1'] }), ACCOUNTS, null)).toEqual([{ network: 'youtube', tag: 'No video', sentence: 'YouTube needs a video.' }]);
+    // A network's own choices still to make: said as such, not the rail's one word under its mark.
+    expect(rowChips(full('a', { socialAccountIds: ['y1'], media: [file('v1', 'video')] }), ACCOUNTS, null)).toEqual([{ network: 'youtube', tag: 'Choices to make', sentence: 'YouTube needs a title for the video.' }]);
+    // Two accounts on one network: one chip.
+    expect(rowChips(full('a', { socialAccountIds: ['i1', 'i2'] }), [...ACCOUNTS, account('i2', 'instagram')], null)).toHaveLength(1);
+  });
+
+  it('gives a TikTok row one TikTok chip that sends it to the post, whatever else TikTok needs', () => {
+    const chips = rowChips(full('a', { socialAccountIds: ['t1', 'i1'] }), ACCOUNTS, null);
+    expect(chips).toEqual([
+      { network: 'tiktok', tag: 'Schedule in the post', sentence: TIKTOK_FROM_THE_POST },
+      { network: 'instagram', tag: 'No video or images', sentence: 'Instagram needs a video or images.' },
+    ]);
+    expect(rowFix(chips, null)).toBe('edit');
+  });
+
+  it("marks a row with no time, a time that cannot be used or no social account, and its button is that row's fix", () => {
+    const row = full('a', { socialAccountIds: ['b1'] });
+    expect(rowChips(row, ACCOUNTS, NO_TIME)).toEqual([{ network: null, tag: 'No time yet', sentence: NO_TIME }]);
+    expect(rowFix(rowChips(row, ACCOUNTS, NO_TIME), NO_TIME)).toBe('choose_time');
+    const passed = rowProblem(row, NOW - 1, NOW)!;
+    expect(rowChips(row, ACCOUNTS, passed)).toEqual([{ network: null, tag: 'Time has passed', sentence: passed }]);
+    expect(rowFix(rowChips(row, ACCOUNTS, passed), passed)).toBe('change_time');
+    const none = full('b', { socialAccountIds: [] });
+    expect(rowChips(none, ACCOUNTS, NO_ACCOUNT)).toEqual([{ network: null, tag: 'No social account', sentence: NO_ACCOUNT }]);
+    expect(rowFix(rowChips(none, ACCOUNTS, NO_ACCOUNT), NO_ACCOUNT)).toBe('edit');
+    // A network's need comes first: Edit fixes it, and a time is chosen there too.
+    const both = full('c', { socialAccountIds: ['i1'] });
+    expect(rowFix(rowChips(both, ACCOUNTS, NO_TIME), NO_TIME)).toBe('edit');
+  });
+
+  it("keeps Builtiz's own refusal at the last press as its sentence, with Edit, and no chip", () => {
+    const refusal = 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.';
+    expect(rowChips(full('a', { socialAccountIds: ['b1'] }), ACCOUNTS, refusal)).toEqual([]);
+    expect(rowFix([], refusal)).toBe('edit');
+  });
+
+  it('does not judge a row it cannot read', () => {
+    expect(rowChips(full('a', { socialAccountIds: ['i1'] }), null, null)).toEqual([]);
+    expect(rowChips(draft('a', { socialAccountIds: ['i1'] }), ACCOUNTS, null)).toEqual([]);
+  });
+});
+
+describe('what "Show all" holds that two lines do not', () => {
+  it("names the networks with their own words, only those the draft posts to", () => {
+    expect(ownWordsHint(full('a', { socialAccountIds: ['b1'] }), ACCOUNTS)).toBeNull();
+    expect(ownWordsHint(full('a', { socialAccountIds: ['b1', 'x1'], versions: { x: 'Short.' } }), ACCOUNTS)).toBe('X has its own words');
+    expect(ownWordsHint(full('a', { socialAccountIds: ['b1', 'x1', 'i1'], versions: { x: 'Short.', instagram: 'Long.' } }), ACCOUNTS)).toBe('Own words for 2 networks');
+    // Words for a network the draft no longer posts to are not posted, so not named.
+    expect(ownWordsHint(full('a', { socialAccountIds: ['b1'], versions: { x: 'Short.' } }), ACCOUNTS)).toBeNull();
+    // Social accounts not loaded: every version is named, since any may post.
+    expect(ownWordsHint(full('a', { socialAccountIds: ['b1'], versions: { x: 'Short.' } }), null)).toBe('X has its own words');
+  });
+});
+
+describe('the empty screen', () => {
+  it('offers to connect an AI assistant only when none is connected', () => {
+    expect(emptyWords([])).toEqual({ title: 'Nothing waits for your approval', line: 'When an AI assistant writes drafts for you, they appear here. You approve them all with one press.', action: { label: 'Connect an AI assistant', href: '/settings' } });
+    // Not known (the read failed): the same as before, never a wrong promise.
+    expect(emptyWords(null).action?.label).toBe('Connect an AI assistant');
+    expect(emptyWords(['Claude Code'])).toEqual({ title: 'Nothing waits for your approval', line: 'Ask Claude Code to draft a post. It waits here until you approve it.', action: { label: 'New post', href: '/' } });
+    expect(emptyWords(['Claude Code', 'ChatGPT']).line).toBe('Ask one of your AI assistants to draft a post. It waits here until you approve it.');
+  });
+
+  it('says only its title until the assistants are read, so a connected one is never told to connect', () => {
+    expect(emptyWords(undefined)).toEqual({ title: 'Nothing waits for your approval', line: null, action: null });
+  });
+
+  it('says why Ready is empty while drafts wait below', () => {
+    expect(NOTHING_READY_YET).toBe('Nothing is ready yet. Each draft below needs a change first.');
+  });
+});
+
+describe('what Approve all sends is the Ready card, less the rows skipped', () => {
+  it('says the person skipped every draft when every Ready row is skipped, whatever waits under Needs a change', () => {
+    // Counted over the Ready card: 2 ready, both skipped, while 3 more wait with a change to make.
+    expect(nothingReady({ ready: 2, skipped: 2, needing: 3, out: 1 })).toBe('You skipped every draft. Nothing was scheduled.');
+  });
+
+  it('puts a row in Ready exactly when a press would send it (every shape of a row)', () => {
+    const at = { none: null, passed: NOW - 60_000, soon: NOW + 60_000, later: NOW + 3_600_000 };
+    let shapes = 0;
+    for (const accounts of [[], ['s1']] as string[][])
+      for (const [timeName, time] of Object.entries(at))
+        for (const refused of [false, true])
+          for (const needy of [false, true])
+            for (const skip of [false, true]) {
+              const one = draft(`${accounts.length}-${timeName}-${refused}-${needy}-${skip}`, { socialAccountIds: accounts });
+              const times = new Map([[one.id, time]]);
+              const problems = new Map(refused ? [[one.id, 'This draft changed after this page loaded.']] : []);
+              const needs = new Map([[one.id, needy ? ['Instagram needs a video or images.'] : []]]);
+              const skipped = new Set(skip ? [one.id] : []);
+              const out = rowsOut(problems, needs);
+              const state = rowState(one, { at: time, now: NOW, problems, out, accounts: null });
+              const sent = approveItems([one], times, skipped, NOW, out).map((item) => item.id);
+              expect(sent, one.id).toEqual(state.ready && !skip ? [one.id] : []);
+              // A row that cannot go always has a press that fixes it; one that can, none.
+              expect(state.fix === null, one.id).toBe(state.ready);
+              shapes += 1;
+            }
+    expect(shapes).toBe(64);
   });
 });

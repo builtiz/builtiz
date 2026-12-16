@@ -221,10 +221,15 @@ export function createStorage(config: StorageConfig) {
       return listedParts(said).map((part) => ({ number: part.number, bytes: part.bytes }));
     },
 
-    /** Stops an upload in parts and drops what arrived. Stopping one already gone is fine. */
+    /**
+     * Stops an upload in parts and drops what arrived. Stopping one already gone is fine: only a 404 that says so
+     * (`NoSuchUpload`), never another, such as a bucket that is not there, which would leave the parts in place.
+     */
     async stopParts(key: string, uploadId: string): Promise<void> {
       const answer = await call(`${address(key)}?uploadId=${encodeURIComponent(uploadId)}`, { method: 'DELETE' });
-      if (!answer.ok && answer.status !== 404) throw new StorageFailure(answer.status, 'stop parts');
+      if (answer.ok) return;
+      if (answer.status === 404 && /NoSuchUpload/.test(await answer.text().catch(() => ''))) return;
+      throw new StorageFailure(answer.status, 'stop parts');
     },
 
     /**

@@ -88,7 +88,7 @@ const ALLOWED: Record<string, { token: string; count: number; why: string }[]> =
   'components/network-rail.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the search field: its box draws the outline (`outline-within`)' }],
   'components/rail-divider.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the divider draws its 3 px ink line on focus, as on hover and drag (`RailDivider`)' }],
   'components/emoji-picker.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the emoji list: the emoji under the keyboard is filled' }],
-  'components/approvals.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/approvals.tsx': [{ token: 'focus:outline-hidden', count: 2, why: 'the Ready card heading and the empty screen: the page sends the keyboard there, never reached with Tab' }],
   'components/assistant-allow.tsx': [{ token: '[&_h1]:focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
   'components/assistant-code.tsx': [{ token: '[&_h1]:focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
   'components/settings-assistants.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],

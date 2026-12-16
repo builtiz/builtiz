@@ -3,11 +3,13 @@
  * (docs/architecture.md, "AI assistants"). Plain code with tests; the screen only shows what this says.
  */
 
-import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledOne, type SocialAccount } from '@builtiz/contracts';
+import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledOne, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { send } from './assistants';
 import { formattedOf } from './draft-saver';
-import { whatFits } from './schedule-actions';
-import { EARLIEST_AHEAD_MS, refuseTime, whenWords } from './schedule-times';
+import { whatFits, WRITE_FIRST } from './schedule-actions';
+import { EARLIEST_AHEAD_MS, refuseTime, TIME_PASSED, TIME_TOO_SOON, TOO_FAR, whenWords } from './schedule-times';
+import { problemOf, problemTag } from './network-rail';
+import { RULES } from '@builtiz/connectors/rules';
 
 export const listApprovals = () => send('GET', 'approvals', isApprovals);
 export const scheduleMany = (items: ApproveItem[]) => send('POST', 'drafts/schedule-many', isScheduledMany, { items });
@@ -43,6 +45,19 @@ export function rowProblem(draft: Pick<ApprovalDraft, 'socialAccountIds'>, at: n
  */
 export const TIKTOK_FROM_THE_POST = "Builtiz schedules a TikTok post only from the post itself, where TikTok's choices and its declaration are shown.";
 
+/** A draft as the composer's check reads it. */
+function fitOf(draft: ApprovalDraft) {
+  return {
+    text: draft.text,
+    versions: draft.versions,
+    media: draft.media ?? [],
+    mediaChoices: draft.mediaChoices ?? {},
+    // Always an object: without one the composer's check does not ask a network's own choices.
+    networkDetails: draft.networkDetails ?? {},
+    formattedWords: formattedOf({ formatted: draft.formatted ?? false, formattedVersions: draft.formattedVersions ?? [], versions: draft.versions }),
+  };
+}
+
 /**
  * What each chosen network still needs before this draft can post, one sentence each, or none when it can go. The
  * check is the composer's own (`whatFits` in lib/schedule-actions.ts, the rules the API reads), never a second set of
@@ -54,18 +69,103 @@ export const TIKTOK_FROM_THE_POST = "Builtiz schedules a TikTok post only from t
 export function rowNeeds(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null): string[] {
   if (accounts === null || draft.media === undefined) return [];
   const chosen = draft.socialAccountIds.flatMap((id) => accounts.filter((account) => account.id === id));
-  const fit = {
-    text: draft.text,
-    versions: draft.versions,
-    media: draft.media,
-    mediaChoices: draft.mediaChoices ?? {},
-    // Always an object: without one the composer's check does not ask a network's own choices.
-    networkDetails: draft.networkDetails ?? {},
-    formattedWords: formattedOf({ formatted: draft.formatted ?? false, formattedVersions: draft.formattedVersions ?? [], versions: draft.versions }),
-  };
-  const needs = whatFits(chosen, fit).left.map((left) => left.reason);
+  const needs = whatFits(chosen, fitOf(draft)).left.map((left) => left.reason);
   if (chosen.some((account) => account.network === 'tiktok')) needs.push(TIKTOK_FROM_THE_POST);
   return [...new Set(needs)];
+}
+
+/**
+ * One short mark on a row: a network's chip in the rail's own words ("No video or images", "20 over") with its whole
+ * sentence beside it for "Show all" and screen readers, or the row's own (`network` null: no time, no social account).
+ */
+export interface RowChip {
+  network: SocialNetwork | null;
+  tag: string;
+  sentence: string;
+}
+
+/** Said on a TikTok chip: Builtiz schedules a TikTok post only from the post itself. */
+export const TIKTOK_TAG = 'Schedule in the post';
+/** Said on a chip when a network's own choices are still to make (YouTube's title, its made-for-kids answer). */
+export const CHOICES_TAG = 'Choices to make';
+
+const PROBLEM_TAGS: Record<string, string> = {
+  [NO_TIME]: 'No time yet',
+  [NO_ACCOUNT]: 'No social account',
+  [TIME_PASSED]: 'Time has passed',
+  [TIME_TOO_SOON]: 'Too soon',
+  [TOO_FAR]: 'Too far ahead',
+};
+
+/**
+ * A row's chips: one per chosen network that still needs something (the same check as `rowNeeds`, tagged as the
+ * composer's rail tags it), TikTok's always, then the row's own problem when it has a short name. Builtiz's refusal at
+ * the last press has none: its sentence stands under the row. A row that cannot be read is not judged here.
+ */
+export function rowChips(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null, problem: string | null): RowChip[] {
+  const chips: RowChip[] = [];
+  if (accounts !== null && draft.media !== undefined) {
+    const chosen = draft.socialAccountIds.flatMap((id) => accounts.filter((account) => account.id === id));
+    const fit = fitOf(draft);
+    const networks = [...new Set(chosen.map((account) => account.network))];
+    for (const network of networks) {
+      if (network === 'tiktok') {
+        chips.push({ network, tag: TIKTOK_TAG, sentence: TIKTOK_FROM_THE_POST });
+        continue;
+      }
+      const pressed = chosen.filter((account) => account.network === network).map((account) => ({ account, pressed: true, locked: false, postState: null }));
+      const found = problemOf(network, pressed, fit, []);
+      // The rail's one word "Choose" sits under its network's mark; alone on a chip it says too little.
+      if (found?.leftOut) chips.push({ network, tag: found.kind === 'details' ? CHOICES_TAG : problemTag(found), sentence: found.sentence });
+      else {
+        // Words missing on every network: the rail leaves that to the editor, so it is said here.
+        const empty = whatFits(pressed.map((one) => one.account), fit).left.find((left) => left.reason === WRITE_FIRST);
+        if (empty) chips.push({ network, tag: 'No words', sentence: WRITE_FIRST });
+      }
+    }
+  }
+  const tag = problem ? PROBLEM_TAGS[problem] : undefined;
+  if (problem && tag) chips.push({ network: null, tag, sentence: problem });
+  return chips;
+}
+
+/**
+ * The one button of a row that cannot go: the press that fixes it. A network's need, or no social account, is fixed
+ * in the post (Edit); no time is a time to choose; a time that cannot be used, another time. Null: the row can go,
+ * and its button is Approve.
+ */
+export function rowFix(chips: readonly RowChip[], problem: string | null): 'edit' | 'choose_time' | 'change_time' | null {
+  if (chips.some((chip) => chip.network !== null) || problem === NO_ACCOUNT) return 'edit';
+  if (problem === NO_TIME) return 'choose_time';
+  if (problem === TIME_PASSED || problem === TIME_TOO_SOON || problem === TOO_FAR) return 'change_time';
+  return problem ? 'edit' : null;
+}
+
+/** What "Show all" holds beyond two lines of words: the networks that post their own words. */
+export function ownWordsHint(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null): string | null {
+  const posts = accounts === null ? null : new Set(draft.socialAccountIds.flatMap((id) => accounts.filter((account) => account.id === id).map((account) => account.network)));
+  const own = (Object.keys(draft.versions) as SocialNetwork[]).filter((network) => posts === null || posts.has(network));
+  if (own.length === 0) return null;
+  return own.length === 1 ? `${RULES[own[0]!].name} has its own words` : `Own words for ${own.length} networks`;
+}
+
+/** Delete pressed while a press is scheduling: nothing is deleted until that ends. */
+export const DELETE_WAITS = 'Builtiz is scheduling your drafts. Delete it once that ends.';
+
+export const READY_HEADING = 'Ready';
+export const NEEDS_HEADING = 'Needs a change';
+export const NOTHING_READY_YET = 'Nothing is ready yet. Each draft below needs a change first.';
+
+/** The empty screen: connecting an AI assistant is offered only when none is connected (null: that could not be read; undefined: not read yet). */
+export function emptyWords(assistants: readonly string[] | null | undefined): { title: string; line: string | null; action: { label: string; href: string } | null } {
+  const title = 'Nothing waits for your approval';
+  // Not read yet: the title alone, so a person with an assistant connected is never first told to connect one.
+  if (assistants === undefined) return { title, line: null, action: null };
+  if (!assistants || assistants.length === 0) {
+    return { title, line: 'When an AI assistant writes drafts for you, they appear here. You approve them all with one press.', action: { label: 'Connect an AI assistant', href: '/settings' } };
+  }
+  const who = assistants.length === 1 ? assistants[0]! : 'one of your AI assistants';
+  return { title, line: `Ask ${who} to draft a post. It waits here until you approve it.`, action: { label: 'New post', href: '/' } };
 }
 
 /** What to do about a row's needs: Edit opens the post, where each is fixed, and where a TikTok post is scheduled. */
@@ -116,11 +216,34 @@ export function approveItems(
   refused: ReadonlySet<string> = new Set(),
 ): ApproveItem[] {
   return drafts.flatMap((draft) => {
-    if (skipped.has(draft.id) || refused.has(draft.id)) return [];
+    if (skipped.has(draft.id)) return [];
     const at = times.get(draft.id) ?? null;
-    if (rowProblem(draft, at, now) !== null || at === null) return [];
+    if (!canGo(draft, at, now, refused) || at === null) return [];
     return [{ id: draft.id, revision: draft.revision, publishAt: new Date(at).toISOString(), socialAccountIds: draft.socialAccountIds }];
   });
+}
+
+/**
+ * The one rule of whether a row can go as it is: a social account, a time Builtiz takes, and nothing keeping it out
+ * (`out`: refused at the last press, or a network still needs something). Ready on the screen and what a press sends
+ * both come from here, so the card never shows a row the press leaves behind, or the reverse.
+ */
+export function canGo(draft: Pick<ApprovalDraft, 'id' | 'socialAccountIds'>, at: number | null, now: number, out: ReadonlySet<string>): boolean {
+  return !out.has(draft.id) && at !== null && rowProblem(draft, at, now) === null;
+}
+
+/**
+ * A row as the screen draws it: its problem, its marks, the press that fixes it and whether it waits under Ready.
+ * Ready is `canGo`; a row that cannot go always has a fix (Edit when only a network's need keeps it out).
+ */
+export function rowState(
+  draft: ApprovalDraft,
+  { at, now, problems, out, accounts }: { at: number | null; now: number; problems: ReadonlyMap<string, string>; out: ReadonlySet<string>; accounts: readonly SocialAccount[] | null },
+): { problem: string | null; chips: RowChip[]; fix: NonNullable<ReturnType<typeof rowFix>> | null; ready: boolean } {
+  const problem = problems.get(draft.id) ?? rowProblem(draft, at, now);
+  const chips = rowChips(draft, accounts, problem);
+  const ready = canGo(draft, at, now, out);
+  return { problem, chips, fix: ready ? null : (rowFix(chips, problem) ?? 'edit'), ready };
 }
 
 /**
@@ -134,9 +257,10 @@ export function approveLabel(ready: number, rows: number): string {
 }
 
 /** Said when the button is pressed with nothing ready. */
-export function nothingReady(waiting: number, skipped: number, refused = 0): string {
-  if (waiting > 0 && waiting === skipped) return 'You skipped every draft. Nothing was scheduled.';
-  if (refused > 0 && waiting === skipped + refused) return 'Each draft left needs a change first. Its reason is under it. Nothing was scheduled.';
+export function nothingReady(card: { ready: number; skipped: number; needing: number; out: number }): string {
+  // Counted over the Ready card: rows under Needs a change are not the person's skips.
+  if (card.ready > 0 && card.skipped === card.ready) return 'You skipped every draft. Nothing was scheduled.';
+  if (card.out > 0 && card.out === card.needing) return 'Each draft left needs a change first. Its reason is under it. Nothing was scheduled.';
   return 'Choose a time and where each post goes first. Nothing was scheduled.';
 }
 

@@ -16,10 +16,13 @@ type Reader = Database | TxDatabase;
 
 /** How long the browser has to send the file to the address it was given. */
 export const UPLOAD_SECONDS = 15 * 60;
-/** A video is larger, and a phone's connection slower: its parts' addresses last 6 hours, inside the day the sweep allows. */
+/** A video is larger, and a phone's connection slower: its parts' addresses last 6 hours, inside the 23 hours the sweep allows. */
 export const VIDEO_UPLOAD_SECONDS = 6 * 3600;
-/** An upload never finished, or never checked, is removed after this long. */
-export const UNFINISHED_HOURS = 24;
+/**
+ * An upload never finished, or never checked, is written down to go after this long. 23, not 24: its file then goes
+ * at the first sweep (every 5 minutes) after `DELETION_WAIT_MINUTES`, so it is gone within the day the privacy page promises.
+ */
+export const UNFINISHED_HOURS = 23;
 /** A ready file nothing has used for this long is removed (Register 13 Dec 2026, 14). */
 export const UNUSED_DAYS = 30;
 /**
@@ -122,7 +125,7 @@ export const STORED_BYTES_MAX = 5_000_000_000;
 /**
  * Starts an upload: a row for the file, and an address the browser can PUT exactly this type and size to.
  * `too_many`: the account already has `OPEN_UPLOADS_MAX` uploads open, so nobody fills storage with files that
- * are never used; the sweep clears unfinished ones after a day. The account's row is locked for the count, so
+ * are never used; the sweep clears unfinished ones after 23 hours (`UNFINISHED_HOURS`). The account's row is locked for the count, so
  * requests sent at once cannot each see room.
  */
 export async function startUpload(db: Database, storage: Storage, accountId: string, contentType: UploadContentType | VideoUploadContentType, bytes: number, partBytes = VIDEO_PART_BYTES): Promise<MediaUpload | 'too_many' | 'full'> {
@@ -157,7 +160,12 @@ export async function startUpload(db: Database, storage: Storage, accountId: str
     const parts = partsOf(bytes, partBytes);
     try {
       const uploadId = await storage.startParts(uploadKey(row.id), contentType);
-      await db.update(media).set({ uploadId }).where(eq(media.id, row.id));
+      const saved = await db.update(media).set({ uploadId }).where(eq(media.id, row.id)).returning({ id: media.id });
+      // The row went meanwhile (its account was deleted): nothing would ever stop this upload, so it is stopped now.
+      if (saved.length === 0) {
+        await storage.stopParts(uploadKey(row.id), uploadId);
+        throw new Error('the file was deleted while its upload was being started');
+      }
       urls = await storage.partUrls(uploadKey(row.id), uploadId, parts.map((part) => part.bytes), VIDEO_UPLOAD_SECONDS);
     } catch (error) {
       await db.update(media).set({ deletedAt: sql`now()` }).where(eq(media.id, row.id));
@@ -288,11 +296,12 @@ export async function checkUpload({ db, storage }: MediaDeps, id: string): Promi
     // The sweep already acted on it (this run took far too long): a file may be gone, so nothing points at it.
     // With a backup bucket the sweep leaves the row, marked removed: that is the same, and never taken back.
     if (taken.length !== (smallKey ? 2 : 1)) throw new Error('the stored file was swept while it was being checked');
+    // The upload goes, written down in this change: a run that dies after the commit leaves no original behind.
+    await tx.insert(storageDeletions).values(uploadToRemove(id));
     return true;
   });
   if (kept === 'full') return refuse(db, storage, id, 'account_full');
   if (!kept) return;
-  await db.insert(storageDeletions).values(uploadToRemove(id));
   await storage.remove(uploadKey(id));
 }
 
@@ -373,12 +382,12 @@ export async function lockReadyMedia(tx: TxDatabase, accountId: string, ids: str
 }
 
 /**
- * The sweep's part for files: uploads never finished or never checked after a day, and ready files nothing has
+ * The sweep's part for files: uploads never finished or never checked after 23 hours, and ready files nothing has
  * used for 30 days. Each goes by the same locked, conditional delete as a person's own.
  */
 export async function sweepMedia({ db, storage }: MediaDeps): Promise<{ unfinished: number; unused: number }> {
   // A video the worker could not get ready in all its tries (3 runs of at most an hour, with waits between), counted
-  // from its first run, is refused, so its tile says so instead of "getting it ready" until the row is deleted a day later.
+  // from its first run, is refused, so its tile says so instead of "getting it ready" until the row is deleted 23 hours after it was made.
   const stuck = await db
     .select({ id: media.id })
     .from(media)
@@ -412,7 +421,7 @@ export async function sweepMedia({ db, storage }: MediaDeps): Promise<{ unfinish
 }
 
 /**
- * Video uploads in parts whose file was deleted (by the person, or by the sweep a day after it was started) are
+ * Video uploads in parts whose file was deleted (by the person, or by the sweep 23 hours after it was started) are
  * stopped in storage, so their parts are not kept. One storage could not stop stays for the next sweep; storage
  * itself also drops unfinished uploads after a while (R2: 7 days).
  */
