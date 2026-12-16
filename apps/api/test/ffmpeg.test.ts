@@ -77,6 +77,15 @@ describe('FFmpeg on the worker', () => {
     expect(out).not.toContain('My trip');
   });
 
+  it('copies a ready video without the notes written inside its picture, like the camera or encoder that made it', async () => {
+    const input = clip('notes.mp4');
+    expect((await readFile(input)).includes('x264 - core')).toBe(true);
+    await converter.convert(input, at('notes-out.mp4'), (await converter.probe(input))!);
+    const out = await readFile(at('notes-out.mp4'));
+    expect(out.includes('x264 - core')).toBe(false);
+    expect(described(at('notes-out.mp4')).streams.map((stream) => stream.codec_name)).toEqual(['h264', 'aac']);
+  });
+
   it('makes a large video at most 1,920 px on its longest side, keeping its shape', async () => {
     const input = clip('tall.mp4', { seconds: 1, size: '1440x2560' });
     const facts = await converter.convert(input, at('tall-out.mp4'), (await converter.probe(input))!);

@@ -77,9 +77,9 @@ export default function PrivacyPage() {
             only that copy, and deletes the file you sent once it is checked. It sends an image only to the networks you post it on.
           </P>
           <P>
-            The videos you add. Builtiz keeps one copy of each with only its picture and sound. It removes where and when it was filmed, the device
-            and every other detail in the file. It deletes the file you sent once that copy is made. It keeps one picture from the video to show it to
-            you. It sends a video only to the networks you post it on.
+            The videos you add, and their descriptions. Builtiz keeps one copy of each with only its picture and sound. It removes where and when it
+            was filmed, the device and every other detail in the file. It deletes the file you sent once that copy is made, or within 4 hours if it
+            can't make one. It keeps one picture from the video to show it to you. It sends a video only to the networks you post it on.
           </P>
           {bluesky || mastodon ? (
             <P>
@@ -100,7 +100,7 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
-          <P>An assistant reads how many images and videos a draft or a post has, and each image's description. It never gets the image or the video itself.</P>
+          <P>An assistant reads how many images and videos a draft or a post has, and each one's description. It never gets the image or the video itself.</P>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
@@ -388,7 +388,7 @@ export default function PrivacyPage() {
               ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and a location near you'],
               ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
-              ['Cloudflare', 'Stores the images you add', 'Western North America'],
+              ['Cloudflare', 'Stores the images and videos you add', 'Western North America'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
               ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
@@ -402,7 +402,7 @@ export default function PrivacyPage() {
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
           <P>
-            Your account and your work are stored in the United States. Your images are stored in Western North America. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            Your account and your work are stored in the United States. Your images and videos are stored in Western North America. Builtiz uses each service under its data terms. These include the standard contractual clauses of
             the EU and the UK for data sent there.
           </P>
         </>
@@ -415,7 +415,7 @@ export default function PrivacyPage() {
         <List>
           <li>Your account and your work: until you delete your account.</li>
           <li>
-            An image you add: while a draft, a waiting post or a post that didn't post uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
+            An image or a video you add: while a draft or a post that hasn't posted uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
             finished: 1 day.
           </li>
           <li>
@@ -453,7 +453,7 @@ export default function PrivacyPage() {
             Write to {mail} from the address you sign in with. The steps, the times and what stays are on <A href="/data-deletion">Delete your Builtiz data</A>.
           </P>
           <P>
-            Deleting removes your account, your work, your images, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
+            Deleting removes your account, your work, your images and videos, your signed-in devices, your AI assistants and your network sign-ins. It does not remove posts already on a network. Delete those on
             the network.
           </P>
         </>

@@ -145,8 +145,9 @@ export function ffmpegConverter(): VideoConverter {
       if (!facts) throw new Error('the video could not be read again');
       if (facts.width * facts.height > VIDEO_MAX_PIXELS) throw new VideoRefused('too_many_pixels');
       const keep = ['-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn'];
+      // A copied picture keeps the notes written inside it (SEI: the camera's or encoder's own data): they are dropped.
       const convert = storable(facts)
-        ? ['-c', 'copy']
+        ? ['-c', 'copy', '-bsf:v', 'filter_units=remove_types=6']
         : [
             '-vf',
             `scale=w='min(${LONGEST_SIDE},iw)':h='min(${LONGEST_SIDE},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2${facts.fps > FPS_MAX || facts.fps === 0 ? ',fps=30' : ''},format=yuv420p`,
