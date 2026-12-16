@@ -52,7 +52,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@nestjs/common": "^11.2.11",
     "@nestjs/core": "^11.2.11",
-    "@nestjs/platform-express": "^11.2.11",
+    "@nestjs/platform-express": "^12.6.3",
     "@sentry/nestjs": "11.23.0",
     "aws4fetch": "1.0.20",
     "better-auth": "1.7.27",
