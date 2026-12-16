@@ -50,7 +50,6 @@ async function instagramHarness(): Promise<Harness> {
   // again at once, so here Instagram's clock runs 3 minutes ahead: every check is the one made after the wait. Both
   // sides of the 2 minutes have tests of their own below.
   const ahead = 3 * 60_000;
-  const container = (postKey: string | null) => postKey?.split(':')[0] ?? '';
   return {
     network: 'instagram',
     connector,
@@ -67,13 +66,13 @@ async function instagramHarness(): Promise<Harness> {
     endSignIn: () => stand.revokeAll(),
     creates: () => stand.creates,
     refreshes: () => 0,
-    // By the container, which is the post's key; a post with no container yet has nothing on Instagram.
-    records: ({ postKey }) => stand.posts.filter((one) => one.userId === MAYA && one.containerId !== '' && one.containerId === container(postKey)).length,
+    // By the words, which no two of the suite's posts share: a second container published for one post counts too.
+    records: ({ text }) => stand.posts.filter((one) => one.userId === MAYA && one.caption === text).length,
     // Meta fetches each image from Builtiz's address: its fetches are its uploads.
     images: {
       byAddress: true,
       uploads: () => stand.fetches.filter((one) => one.status === 200).length,
-      descriptions: ({ postKey }) => stand.posts.find((one) => one.containerId !== '' && one.containerId === container(postKey))?.images,
+      descriptions: ({ text }) => stand.posts.find((one) => one.caption === text)?.images,
     },
     close: () => stand.close(),
   };
