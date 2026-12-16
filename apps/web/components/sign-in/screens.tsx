@@ -2,13 +2,15 @@
 
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { legalLinks, type LegalLinks } from '@/lib/legal-links';
+import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
+import { forgetSignUpPlace, keepSignUpPlace, signUpEmail, signUpPlaceFor, withNext } from '@/lib/sign-up-place';
 import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
@@ -36,11 +38,24 @@ export function SignInScreen() {
   // A confirmation link that ran out also comes back here, marked as confirmed and with a reason it was not.
   const [problem, setProblem] = useState<string | null>(query.get('confirmed') && query.get('error') ? CONFIRM_LINK_DEAD : returnProblem(query.get('error')));
   const [waiting, setWaiting] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  // Back from the confirmation link: the email just confirmed on this browser is filled in and the cursor waits in
+  // the password, so only the password is typed. Once the form shows, and never over what was typed already.
+  useEffect(() => {
+    if (!options || !query.get('confirmed') || query.get('error')) return;
+    const fields = form.current?.elements;
+    const box = fields?.namedItem('email');
+    const password = fields?.namedItem('password');
+    const email = signUpEmail(browserStorage(), Date.now());
+    if (!email || !(box instanceof HTMLInputElement) || box.value !== '') return;
+    box.value = email;
+    if (password instanceof HTMLInputElement) password.focus();
+  }, [options, query]);
   useLeaveWhenSignedIn(next);
 
   useEffect(() => {
-    if (options?.signUps === 'set_up') router.replace('/set-up');
-  }, [options, router]);
+    if (options?.signUps === 'set_up') router.replace(withNext('/set-up', next));
+  }, [options, router, next]);
 
   const note =
     problem || query.get('error')
@@ -63,13 +78,21 @@ export function SignInScreen() {
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
       const learned = await theSession().signedIn();
-      if (learned === 'signed_in') return router.replace(next);
+      if (learned === 'signed_in') {
+        // Back from the email's link in a new tab, the address has no place: the one kept for this email is used once.
+        const kept = signUpPlaceFor(browserStorage(), email, Date.now());
+        forgetSignUpPlace(browserStorage());
+        return router.replace(next === '/' && kept ? kept : next);
+      }
       // Going on would bounce back here with no word, so it is said here: no answer, or a sign-in not kept.
       setWaiting(false);
       return setProblem(learned === 'nobody' ? NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
-    if (outcome.kind === 'unconfirmed') return router.push(`/check-email?email=${encodeURIComponent(email)}`);
+    if (outcome.kind === 'unconfirmed') {
+      keepSignUpPlace(browserStorage(), email, next, Date.now());
+      return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
+    }
     setProblem(signInProblem(outcome));
     // The email stays. The password is emptied and takes the cursor, ready for another try.
     const field = form.elements.namedItem('password');
@@ -88,7 +111,7 @@ export function SignInScreen() {
       {options?.signUps === 'open' && options.networks.length > 0 ? <LegalLine /> : null}
       {/* Until it is known what this copy offers, grey shapes stand where the form will be. */}
       {options === undefined ? <CardLoading /> : null}
-      <form className={options === undefined ? 'hidden' : 'flex flex-col gap-3.5'} noValidate onSubmit={(event) => void submit(event)}>
+      <form ref={form} className={options === undefined ? 'hidden' : 'flex flex-col gap-3.5'} noValidate onSubmit={(event) => void submit(event)}>
         <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
         <Field
           label="Password"
@@ -110,7 +133,7 @@ export function SignInScreen() {
       {options?.signUps === 'open' ? (
         <p className="text-center text-body text-ink-secondary">
           New to Builtiz?{' '}
-          <Link href="/create-account" className={quietLink} data-slot="quiet-link">
+          <Link href={withNext('/create-account', next)} className={quietLink} data-slot="quiet-link">
             Create account
           </Link>
         </p>
@@ -121,10 +144,12 @@ export function SignInScreen() {
 
 export function CreateAccountScreen() {
   const router = useRouter();
+  // Where the person was going (an AI assistant's Allow screen): carried to Check email and kept for the email's link.
+  const next = nextPlace(useSearchParams().get('next'));
   const options = useSignInOptions();
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
-  useLeaveWhenSignedIn('/');
+  useLeaveWhenSignedIn(next);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -142,11 +167,14 @@ export function CreateAccountScreen() {
       return setProblem(problemOf(created, CANNOT_CREATE));
     }
     // A copy that sends email asks for the email to be confirmed first. One that does not signs in straight away.
-    if (options?.email) return router.push(`/check-email?email=${encodeURIComponent(email)}`);
+    if (options?.email) {
+      keepSignUpPlace(browserStorage(), email, next, Date.now());
+      return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
+    }
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
       const learned = await theSession().signedIn();
-      if (learned === 'signed_in') return router.replace('/');
+      if (learned === 'signed_in') return router.replace(next);
       setWaiting(false);
       return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
     }
@@ -167,7 +195,7 @@ export function CreateAccountScreen() {
     return (
       <SignInCard title="Create your account">
         <CardMessage tone="problem">{options === null ? UNREACHABLE : 'This copy of Builtiz is not taking new accounts.'}</CardMessage>
-        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+        <Link href={withNext('/sign-in', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
       </SignInCard>
@@ -176,11 +204,11 @@ export function CreateAccountScreen() {
   return (
     <SignInCard title={options.signUps === 'set_up' ? 'Create the first account' : 'Create your account'}>
       {problem && options.signUps === 'set_up' ? (
-        <Link href="/set-up" className={`${quietLink} text-center`} data-slot="quiet-link">
+        <Link href={withNext('/set-up', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Enter the set-up code
         </Link>
       ) : null}
-      <NetworkButtons networks={options.networks} comeBackTo="/" onProblem={setProblem} />
+      <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} />
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
         <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" placeholder="name@company.com" data-first-field required />}</Field>
         <Field label="Password" hint="At least 10 characters.">
@@ -195,7 +223,7 @@ export function CreateAccountScreen() {
       {options.signUps === 'open' ? (
         <p className="text-center text-body text-ink-secondary">
           Have an account?{' '}
-          <Link href="/sign-in" className={quietLink} data-slot="quiet-link">
+          <Link href={withNext('/sign-in', next)} className={quietLink} data-slot="quiet-link">
             Sign in
           </Link>
         </p>
@@ -205,7 +233,9 @@ export function CreateAccountScreen() {
 }
 
 export function CheckEmailScreen() {
-  const email = useSearchParams().get('email') ?? '';
+  const query = useSearchParams();
+  const email = query.get('email') ?? '';
+  const next = nextPlace(query.get('next'));
   const options = useSignInOptions();
   const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [problem, setProblem] = useState<string | null>(null);
@@ -230,7 +260,7 @@ export function CheckEmailScreen() {
       {options?.signUps === 'set_up' ? (
         <p className="text-body text-ink-secondary">
           No email after a few minutes? The set-up code may have run out.{' '}
-          <Link href="/set-up" className={quietLink} data-slot="quiet-link">
+          <Link href={withNext('/set-up', next)} className={quietLink} data-slot="quiet-link">
             Enter the newest code
           </Link>
         </p>
@@ -241,10 +271,10 @@ export function CheckEmailScreen() {
         </Button>
       ) : null}
       <p className="flex flex-wrap justify-center gap-x-4 gap-y-1">
-        <Link href="/create-account" className={quietLink} data-slot="quiet-link">
+        <Link href={withNext('/create-account', next)} className={quietLink} data-slot="quiet-link">
           Use another email
         </Link>
-        <Link href="/sign-in" className={quietLink} data-slot="quiet-link">
+        <Link href={withNext('/sign-in', next)} className={quietLink} data-slot="quiet-link">
           Back to sign in
         </Link>
       </p>
@@ -361,14 +391,15 @@ export function NewPasswordScreen() {
 
 export function SetUpScreen() {
   const router = useRouter();
+  const next = nextPlace(useSearchParams().get('next'));
   const options = useSignInOptions();
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
 
   useEffect(() => {
     // Once somebody has an account, there is nothing to set up.
-    if (options && options.signUps !== 'set_up') router.replace('/sign-in');
-  }, [options, router]);
+    if (options && options.signUps !== 'set_up') router.replace(withNext('/sign-in', next));
+  }, [options, router, next]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -377,7 +408,7 @@ export function SetUpScreen() {
     setWaiting(true);
     setProblem(null);
     const outcome = await enterSetupCode(code);
-    if (outcome.kind === 'ok') return router.push('/create-account');
+    if (outcome.kind === 'ok') return router.push(withNext('/create-account', next));
     setWaiting(false);
     setProblem(problemOf(outcome, "That code doesn't match the one in the log."));
   };

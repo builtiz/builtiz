@@ -262,6 +262,24 @@ describe("the sign-in library's own routes", () => {
     expect(again).not.toContain('hello');
   });
 
+  it("send a confirmation link that never carries a caller's place, so a stranger cannot email a person a link to their own Allow request", async () => {
+    api = await testApp(handle, queue);
+    const browser = api.browser();
+    const stranger = `${api.config.appUrl}/sign-in?confirmed=1&next=${encodeURIComponent('/assistants/allow?client_id=stranger')}`;
+    await browser.post('/api/auth/sign-up/email').send({ email: 'unconfirmed@builtiz.test', password: TEST_PASSWORD, name: '', callbackURL: stranger }).expect(200);
+    const links = [decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'))];
+    // Asked again with each place: an address the library refuses sends nothing; any link that is sent ends on our own screen.
+    for (const callbackURL of [stranger, '/assistants/allow?client_id=stranger', '//evil.example/assistants/allow']) {
+      await browser.post('/api/auth/send-verification-email').send({ email: 'unconfirmed@builtiz.test', callbackURL });
+      links.push(decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test')));
+    }
+    for (const link of links) {
+      expect(link.endsWith(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`)).toBe(true);
+      expect(link).not.toContain('stranger');
+      expect(link).not.toContain('evil');
+    }
+  });
+
   it('send a reset link that opens our own new-password screen, whatever the caller asked for', async () => {
     api = await testApp(handle, queue);
     const person = await api.person('reset-target@builtiz.test');
