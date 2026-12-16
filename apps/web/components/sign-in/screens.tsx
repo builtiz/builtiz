@@ -485,7 +485,7 @@ export function ChoosePasswordScreen() {
         </Field>
         {askCode ? (
           <Field label="Set-up code" hint="This browser has not entered it yet. It is in the log of this copy of Builtiz.">
-            {(field) => <Input {...field} name="code" autoComplete="off" spellCheck={false} required />}
+            {(field) => <Input {...field} name="code" autoComplete="off" spellCheck={false} required autoFocus />}
           </Field>
         ) : null}
         {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
