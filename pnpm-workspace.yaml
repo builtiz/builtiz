@@ -1,3 +1,10 @@
 packages:
   - apps/*
   - packages/*
+
+# Versions forced past what a dependency asks for, each for a security alert. Remove one once its parent moves on.
+overrides:
+  # drizzle-kit (packages/db, dev only) lists @esbuild-kit/esm-loader, which pins esbuild ~0.18.20 (GHSA-67mh-4wv8-2f99:
+  # esbuild's dev server answers any website). drizzle-kit 0.31.11 never loads that loader, and nothing here runs
+  # esbuild's server, so this only clears the alert; drizzle-kit's own esbuild is already 0.25.
+  "@esbuild-kit/core-utils>esbuild": "^0.25.12"
