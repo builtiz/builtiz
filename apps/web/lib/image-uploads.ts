@@ -154,6 +154,9 @@ export function capWords(added: number): string {
   return `Added ${added}. A post holds ${DRAFT_IMAGES_MAX} images.`;
 }
 
+/** How many files are not on the post yet: waiting, uploading or being checked. A refused one is not counted. */
+export const filesNotReady = (uploads: readonly Pick<Upload, 'state'>[]): number => uploads.filter((upload) => upload.state !== 'refused').length;
+
 /** For screen readers, one line per change of a tile. */
 export const uploadingSaid = (name: string) => `${name}, uploading`;
 export const notAddedSaid = (name: string, problem: string) => `${name} was not added. ${problem}`;

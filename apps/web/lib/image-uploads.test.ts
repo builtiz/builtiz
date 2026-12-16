@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MEDIA_PROBLEMS, type AttachedMedia, type Media, type MediaProblem } from '@builtiz/contracts';
-import { capWords, createImageUploads, isImageFile, refusedWords, uploadTypeOf, type PickedFile, type Upload, type UploadDeps } from './image-uploads';
+import { capWords, createImageUploads, filesNotReady, isImageFile, refusedWords, uploadTypeOf, type PickedFile, type Upload, type UploadDeps } from './image-uploads';
 
 class Problem extends Error {
   constructor(readonly status: number) {
@@ -458,5 +458,14 @@ describe('what counts as an image', () => {
     for (const problem of MEDIA_PROBLEMS) {
       expect(refusedWords('a.jpg', problem)).toMatch(/^.*a\.jpg.*\.$/);
     }
+  });
+});
+
+describe('files not ready yet', () => {
+  it('counts a file waiting, uploading or being checked, never a refused one', () => {
+    const upload = (state: Upload['state']): Upload => ({ key: state, name: 'a.jpg', state, progress: 0, problem: null, canRetry: false, preview: null, video: false });
+    expect(filesNotReady([upload('waiting'), upload('uploading'), upload('checking'), upload('refused')])).toBe(3);
+    expect(filesNotReady([upload('refused')])).toBe(0);
+    expect(filesNotReady([])).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as contracts from '@builtiz/contracts';
-import { drafts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { draftMedia, drafts, media, postMedia, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { RULES } from '@builtiz/connectors/rules';
 import { eq, sql } from 'drizzle-orm';
@@ -265,5 +265,24 @@ describe('images and no words', () => {
     expect(updated.text).toBe('');
     const bare = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: wordless.revision, media: [] }).expect(200)).body as contracts.Draft;
     expect((await http().post(`/api/posts/${post!.id}/update`).send({ revision: bare.revision }).expect(400)).body.message).toContain('Write something first.');
+  });
+});
+
+describe('a file that is not ready never reaches a post', () => {
+  // The API puts only a checked file on a draft (media.test.ts), so a draft cannot name one still uploading. This
+  // forces that state into the tables, to hold what Schedule does if it ever appears: no post, with or without it.
+  it('Schedule and Post now refuse a draft whose file is still uploading or being checked, and make no post', async () => {
+    for (const state of [{}, { receivedAt: sql`now()` }]) {
+      const draft = await draftWith([await image()]);
+      const [unready] = await handle.db.insert(media).values({ accountId: me.accountId, ...state }).returning();
+      await handle.db.insert(draftMedia).values({ draftId: draft.id, mediaId: unready!.id, position: 1, description: '' });
+      const scheduled = await scheduleOn(draft, null);
+      expect(scheduled.status).toBe(400);
+      expect(scheduled.body.message).toBe("One of this post's files isn't ready yet. Nothing was scheduled. Wait a few seconds, then try again.");
+      const now = await http().post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true, socialAccountId: null });
+      expect(now.status).toBe(400);
+      expect(now.body.message).toBe("One of this post's files isn't ready yet. Nothing was posted. Wait a few seconds, then try again.");
+      expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual([]);
+    }
   });
 });
