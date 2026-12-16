@@ -115,6 +115,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
             ref={field}
             id={FIELD_ID}
             type="text"
+            inputMode="url"
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"
@@ -127,7 +128,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
             onFocus={(event) => event.currentTarget.select()}
             className="h-12 rounded-xl px-4 text-title md:text-title"
           />
-          <Button type="submit" size="hero" data-main="" disabled={!ready} aria-disabled={looking ? true : undefined} className="shadow-main sm:w-auto sm:min-w-36">
+          <Button type="submit" size="hero" data-main="" disabled={!ready} aria-disabled={looking ? true : undefined} className="shadow-main transition-colors sm:w-auto sm:min-w-36">
             {looking ? WORDS.looking : WORDS.button}
           </Button>
         </div>
@@ -148,12 +149,13 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
           ) : null}
         </div>
         <div aria-live="polite" aria-atomic="true" className={`transition-opacity duration-150 motion-reduce:transition-none ${looking ? 'opacity-50' : ''}`}>
-          {looking && !shown && waitingFor ? <p className="text-lead text-ink-secondary">{WORDS.lookingFor(waitingFor)}</p> : null}
+          {/* A typed server name can be 253 characters with no space: it breaks inside the card, never past it. */}
+          {looking && !shown && waitingFor ? <p className="text-lead text-ink-secondary [overflow-wrap:anywhere]">{WORDS.lookingFor(waitingFor)}</p> : null}
           {shown ? (
             <>
               <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="text-hero-phone font-extrabold sm:text-hero">{shown.limit.maxCharacters.toLocaleString('en-US')}</span>{' '}
-                <span className="text-title text-ink-secondary">{WORDS.counts(shown.limit.server)}</span>
+                <span className="min-w-0 text-title text-ink-secondary [overflow-wrap:anywhere]">{WORDS.counts(shown.limit.server)}</span>
               </p>
               <p className="mt-2 text-body text-muted-foreground">{!shown.limit.stated ? WORDS.notStated : shown.readOn ? WORDS.readOn(shown.readOn) : WORDS.readNow}</p>
             </>
@@ -173,6 +175,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
           ref={postBox}
           id="mastodon-post"
           rows={4}
+          autoComplete="off"
           maxLength={POST_CHECK_MAX}
           placeholder={WORDS.checkPlaceholder}
           aria-describedby={checked ? 'mastodon-post-hint mastodon-post-count' : 'mastodon-post-hint'}

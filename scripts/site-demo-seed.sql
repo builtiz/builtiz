@@ -35,7 +35,7 @@ insert into seed (title, body, at, status, nets) values
   ('6 networks', 'How one release post goes to 6 networks from one draft.', '2026-12-11 14:00-08', 'scheduled', 'b'),
   ('Never twice', 'Builtiz posts each post once, or marks it Failed. Here is how.', '2026-12-12 11:00-08', 'scheduled', 'b'),
   ('Week recap', 'This week in Builtiz: Telegram, Discord and a free Mastodon tool.', '2026-12-13 10:00-08', 'scheduled', 'b'),
-  ('Threads next', 'Threads is next. Write once, and it goes there too.', null, null, ''),
+  ('Which network next', 'Which network should Builtiz post to next? Reply here.', null, null, ''),
   ('Roadmap for January', 'What Builtiz gets next, in order.', null, null, '');
 
 create temp table seed_account as select :'acc'::uuid as id;

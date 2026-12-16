@@ -9,6 +9,8 @@ import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-map';
 import { assistantsStructuredData, jsonLd } from '@/lib/site-structured-data';
 import { SiteRow, SiteRows } from '@/components/site/site-row';
+import { Question, Questions } from '@/components/site/questions';
+import { LEAD } from '@/components/site/site-pieces';
 
 /**
  * The list of AI assistants (builtiz.com/assistants, docs/site-guide.md "AI assistants", picked 7 Dec 2026): one row
@@ -22,8 +24,6 @@ export function generateMetadata(): Metadata {
 }
 
 const siteHost = readSiteSettings(process.env).siteHost;
-
-const LEAD = 'text-title leading-7 text-ink-secondary';
 
 export default function AssistantsPage() {
   // Read when the page is drawn: at build, then on the first visit more than a day later (ISR, app/(site)/layout.tsx).
@@ -47,10 +47,9 @@ export default function AssistantsPage() {
           ))}
         </SiteRows>
 
-        <dl className="mt-16 max-w-[48rem] sm:mt-20">
-          <dt className="text-title font-semibold">{ASSISTANTS_WORDS.asks.q}</dt>
-          <dd className={`mt-2 ${LEAD}`}>{ASSISTANTS_WORDS.asks.a}</dd>
-        </dl>
+        <Questions flush className="mt-16 max-w-[48rem] sm:mt-20">
+          <Question q={ASSISTANTS_WORDS.asks.q}>{ASSISTANTS_WORDS.asks.a}</Question>
+        </Questions>
       </article>
     </>
   );
