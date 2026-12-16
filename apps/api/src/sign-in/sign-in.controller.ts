@@ -112,7 +112,7 @@ export class SignInController {
       throw new ForbiddenException('Sign in again, then set a password. Nothing was changed.');
     }
     // As for a changed password (auth.ts): an account never confirmed gets its password from its email's owner only.
-    if (!session.user.emailVerified) throw new ForbiddenException(NOT_YOURS_YET);
+    if (this.config.mail && !session.user.emailVerified) throw new ForbiddenException(NOT_YOURS_YET);
     await this.signIn.api.setPassword({ body: { newPassword: password }, headers });
     await this.signIn.api.revokeOtherSessions({ headers });
     // As for a changed or reset password: an assistant someone else connected does not outlive it.

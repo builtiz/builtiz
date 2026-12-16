@@ -124,6 +124,20 @@ describe('a network sign-in joining an account with the same email', () => {
     expect(methods.map((method) => method.providerId).sort()).toEqual(['credential', 'github']);
   });
 
+  it("lets no session on an account never confirmed add a network, so none can join it after its owner takes it over", async () => {
+    const before = await testApp(handle, queue, { signIn: { mail: undefined } });
+    await before.browser().post('/api/auth/sign-up/email').send({ email: VICTIM, password: STRANGERS_PASSWORD, name: '' }).expect(200);
+    const signedIn = await before.browser().post('/api/auth/sign-in/email').send({ email: VICTIM, password: STRANGERS_PASSWORD }).expect(200);
+    await before.close();
+    // The stranger's cookie, from the copy without mail, on this one.
+    const cookie = signedIn.headers['set-cookie'] as unknown as string[];
+    const refused = await api.browser().post('/api/auth/link-social').set('Cookie', cookie).send({ provider: 'github', callbackURL: '/' });
+    expect(refused.status).toBe(403);
+    // A confirmed person may: the route is there, and the refusal is about the account.
+    const owner = await api.person('someone@builtiz.test');
+    await owner.agent.post('/api/auth/link-social').send({ provider: 'github', callbackURL: '/' }).expect(200);
+  });
+
   it('keeps the password and the sign-ins of a person who made their account from the link', async () => {
     const owner = await api.person(VICTIM);
     standInGitHub(VICTIM, true);

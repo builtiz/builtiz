@@ -219,11 +219,12 @@ describe('create account with email only', () => {
  * An account made before 16 Dec on a copy without mail, never confirmed, as a stranger may have left it: a password,
  * a network sign-in method, a signed-in session and a connected AI assistant.
  */
-async function strangersOlderAccount(email: string): Promise<{ userId: string; stranger: ReturnType<TestApp['browser']> }> {
+async function strangersOlderAccount(email: string): Promise<{ userId: string; cookie: string[] }> {
   const before = await testApp(handle, queue, { signIn: { mail: undefined } });
-  const stranger = before.browser();
-  await stranger.post('/api/auth/sign-up/email').send({ email, password: 'a stranger chose this', name: '' }).expect(200);
-  await stranger.post('/api/auth/sign-in/email').send({ email, password: 'a stranger chose this' }).expect(200);
+  await before.browser().post('/api/auth/sign-up/email').send({ email, password: 'a stranger chose this', name: '' }).expect(200);
+  const signedIn = await before.browser().post('/api/auth/sign-in/email').send({ email, password: 'a stranger chose this' }).expect(200);
+  // The stranger's cookie, to send to the copy under test (a test app's browser talks to its own app only).
+  const cookie = signedIn.headers['set-cookie'] as unknown as string[];
   await before.close();
   const [user] = await handle.db.select({ id: authUsers.id }).from(authUsers).where(eq(authUsers.email, email));
   const userId = user!.id;
@@ -232,7 +233,7 @@ async function strangersOlderAccount(email: string): Promise<{ userId: string; s
   const clientId = `https://assistant-${randomUUID()}.test/client.json`;
   await handle.pool.query(`insert into auth_oauth_clients (client_id, redirect_addresses) values ($1, '{https://assistant.test/cb}')`, [clientId]);
   await handle.db.insert(assistants).values({ accountId: membership!.accountId, userId, clientId, name: 'Claude', clientAddress: 'assistant.test', canPost: true });
-  return { userId, stranger };
+  return { userId, cookie };
 }
 
 const methodsOf = async (userId: string) => (await handle.db.select({ method: authSignInMethods.providerId }).from(authSignInMethods).where(eq(authSignInMethods.userId, userId))).map((row) => row.method).sort();
@@ -293,14 +294,15 @@ describe('taking over an account an older sign-up left unconfirmed', () => {
 
   for (const signUps of ['closed', 'first-person'] as const) {
     it(`lets its owner back in on a ${signUps} copy: a reset from the email confirms it and ends the stranger's ways in`, async () => {
-      const { userId, stranger } = await strangersOlderAccount('owner@builtiz.test');
+      const { userId, cookie } = await strangersOlderAccount('owner@builtiz.test');
       api = await testApp(handle, queue, { signIn: { signUps } });
       expect((await api.browser().post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: 'a stranger chose this' })).status).toBe(403);
+      await api.browser().get('/api/me').set('Cookie', cookie).expect(200);
       expect((await resetWithEmail(api, 'owner@builtiz.test', 'the owner chose this')).status).toBe(200);
       expect(await confirmed(userId)).toBe(true);
       expect(await methodsOf(userId)).toEqual(['credential']);
       expect(await liveAssistants(userId)).toBe(0);
-      await stranger.get('/api/me').expect(401);
+      await api.browser().get('/api/me').set('Cookie', cookie).expect(401);
       await api.browser().post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: 'the owner chose this' }).expect(200);
     });
   }
@@ -308,19 +310,17 @@ describe('taking over an account an older sign-up left unconfirmed', () => {
 
 describe("a password change that straddles a takeover", () => {
   it('refuses a password change or a first password from a session on an account never confirmed', async () => {
-    const { userId, stranger } = await strangersOlderAccount('owner@builtiz.test');
+    const { userId, cookie } = await strangersOlderAccount('owner@builtiz.test');
     api = await testApp(handle, queue);
     const before = (await handle.db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'))))[0]!.hash;
-    // The stranger's cookie, from the copy without mail, on this one.
-    const cookie = (await handle.db.select({ token: authSessions.token }).from(authSessions).where(eq(authSessions.userId, userId)))[0];
-    expect(cookie).toBeDefined();
-    const changed = await stranger.post('/api/auth/change-password').send({ currentPassword: 'a stranger chose this', newPassword: 'a stranger chose again' });
+    await api.browser().get('/api/me').set('Cookie', cookie).expect(200);
+    const changed = await api.browser().post('/api/auth/change-password').set('Cookie', cookie).send({ currentPassword: 'a stranger chose this', newPassword: 'a stranger chose again' });
     expect(changed.status).toBe(403);
     const after = (await handle.db.select({ hash: authSignInMethods.password }).from(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'))))[0]!.hash;
     expect(after).toBe(before);
     // A first password, on an older account with only a network sign-in.
     await handle.db.delete(authSignInMethods).where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')));
-    expect((await stranger.post('/api/password').send({ password: 'a stranger chose again' })).status).toBe(403);
+    expect((await api.browser().post('/api/password').set('Cookie', cookie).send({ password: 'a stranger chose again' })).status).toBe(403);
     expect(await methodsOf(userId)).toEqual(['github']);
   });
 
@@ -357,5 +357,13 @@ describe('the email given to Create account', () => {
       expect((await api.browser().post('/api/auth/sign-up/start').send({ email })).status, JSON.stringify(email)).toBe(400);
     }
     expect(api.mailer.sent).toEqual([]);
+  });
+});
+
+describe('a copy without mail, where nobody confirms an email', () => {
+  it('still lets a signed-in person change their password', async () => {
+    api = await testApp(handle, queue, { signIn: { mail: undefined } });
+    const person = await api.person('nomail@builtiz.test');
+    await person.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'a new password here' }).expect(200);
   });
 });
