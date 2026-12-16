@@ -12,7 +12,7 @@ As of 16 Dec 2026. How Builtiz keeps what works working while many sessions merg
 | CI on the pull request | Every push to a pull request | The same, on a clean machine with real Postgres; browser tests on a production build; the founder's name; secrets in history; the Docker image | `.github/workflows/ci.yml`: jobs `check`, `api-tests` (the API's tests in four parts at once, each on its own machine and database, split by each file's measured time in `apps/api/test/durations.json`; when one part runs much longer than the others, run `node scripts/api-test-durations.mjs <run id>` and commit the file), `e2e`, `names`, `secrets`, `image`. A pull request that changes only `.md` files skips `api-tests`, `e2e` and `image` (`changes` decides from the pull request's file list, old names of renamed files included; a push to `dev`, or any failure in `changes`, runs everything) |
 | Independent review | Once per pull request, before the founder is asked to merge | What the author's own checks missed | A fresh Fable reviewer that has not seen the author's reasoning; findings judged, not just applied (`docs/slice-recipe.md`, step 8) |
 | One merge at a time | Each merge | Two pull requests green alone, broken together | Rule 1 below |
-| After-deploy check | Each push to `dev` | A deploy that failed, did not happen, or runs the wrong commit; posting stopped after a deploy | Rule 2 below |
+| After-deploy check | Each push to `dev`, once CI has passed | A deploy that failed, did not happen, or runs the wrong commit; posting stopped after a deploy | Rule 2 below |
 | Regression walk | Weekly, and before each launch step | A main path that no test covers, broken on the live app | Rule 4 below |
 | Gates before sign-ups | Once, before sign-ups open | Load, a long run, a restore | Rule 5 below |
 
@@ -27,7 +27,7 @@ Pull requests merge one at a time, on the founder's yes; the coordinator brings 
 
 ## Rule 2: after each merge, production runs it and is healthy
 
-`.github/workflows/after-deploy.yml` runs on every push to `dev` and calls `scripts/check-deploy.mjs` with the pushed commit. A merge deploys a part only when it changes a file that part is built from (`docs/architecture.md`, "Hosting"), so the check first works out, from `dev`'s history and the same list of files, the commit each part should run: the newest one, at or before the pushed commit, that changed its files. After a docs-only merge that is an older commit for every part, and the check passes without a new deploy. It waits up to 20 minutes, then passes only if all of these hold:
+`.github/workflows/after-deploy.yml` runs when CI has passed on a push to `dev` and calls `scripts/check-deploy.mjs` with that commit. Render deploys a merge only after every check on its commit has passed (`autoDeployTrigger: checksPass` in `render.yaml`), so CI going red on `dev` deploys nothing to Render, and the check does not run: CI's red run is the signal. Vercel builds the web app without waiting for CI. A merge deploys a part only when it changes a file that part is built from (`docs/architecture.md`, "Hosting"), so the check first works out, from `dev`'s history and the same list of files, the commit each part should run: the newest one, at or before the pushed commit, that changed its files. After a docs-only merge that is an older commit for every part, and the check passes without a new deploy. It waits up to 20 minutes, then passes only if all of these hold:
 
 - Render reported a successful deploy of the image's commit for the API, the worker and the video worker (GitHub's deployments).
 - The API answers that commit at `/api/healthz`, directly and through app.builtiz.com.
@@ -39,7 +39,7 @@ Anything it cannot see is a failure, never a pass: a missing commit, header, dep
 
 The coordinator can run the same check from a Mac: `GITHUB_TOKEN=$(gh auth token) node scripts/check-deploy.mjs <commit>`.
 
-Its limits. A new worker that crashes and restarts in a loop writes a heartbeat at each start, so `/api/status` can stay ok; Sentry's error reports are what show it. builtiz.com is tied to the commit through the deployment id it shares with app.builtiz.com, read in the same round as the web app's commit, not by a commit of its own. And if Render's "deploy after CI checks pass" is ever turned on, this workflow must not be one of the checks it waits for. At launch, when Render and Vercel move to `main`, the workflow's branch moves with them.
+Its limits. A new worker that crashes and restarts in a loop writes a heartbeat at each start, so `/api/status` can stay ok; Sentry's error reports are what show it. builtiz.com is tied to the commit through the deployment id it shares with app.builtiz.com, read in the same round as the web app's commit, not by a commit of its own. Render waits for every check on the commit, so this workflow starts only when CI has ended, and no other workflow may start on a push to `dev` (`scripts/deploy-paths.test.mjs` holds both). Not yet seen on the hosted copy: how Render treats a check that starts after the others have passed, and Vercel's own check on the commit when its build is skipped. At launch, when Render and Vercel move to `main`, the workflow's branch moves with them.
 
 ## Rule 3: each slice adds browser tests for its main paths
 

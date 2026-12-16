@@ -2,8 +2,14 @@ name: After deploy
 
 # After each merge into dev: production runs what the merged commit needs and is healthy (docs/testing.md, rule 2).
 # scripts/check-deploy.mjs waits for Render's and Vercel's deploys, up to 20 minutes, and fails if it never sees them.
+#
+# It starts when CI has finished on dev, never on the push: Render deploys a merge only after every check on its
+# commit has passed, and a check that waits for that deploy would never end. When CI fails nothing deploys and this
+# does not run: CI's red run is the signal.
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [dev]
   workflow_dispatch:
 
@@ -14,13 +20,18 @@ permissions:
 # Its own group, so CI's runs are never cancelled by this one; a newer merge supersedes an older check.
 # The group names the branch, so a run started by hand elsewhere never cancels the check of dev.
 concurrency:
-  group: after-deploy-${{ github.ref }}
+  group: after-deploy-${{ github.event.workflow_run.head_branch || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   production:
-    # Only the hosted copy's own repository and branch: a fork or another branch has no deploy to check.
-    if: github.repository == 'builtiz/builtiz' && github.ref == 'refs/heads/dev'
+    # Only the hosted copy's own repository and branch: a fork or another branch has no deploy to check. After CI:
+    # only its green run of a push to dev in this repository (a pull request's branch may be named dev too).
+    if: >-
+      github.repository == 'builtiz/builtiz' && github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'dev' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -33,6 +44,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
-      - run: node scripts/check-deploy.mjs "$GITHUB_SHA"
+      # The commit CI ran on; started by hand, the branch's head.
+      - run: node scripts/check-deploy.mjs "$COMMIT"
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}

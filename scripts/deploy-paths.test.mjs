@@ -202,3 +202,21 @@ test('the commits a target may run: back to the newest one that changed its file
 test('a clone cut short is refused', () => {
   assert.throws(() => historyOf('HEAD', { shallow: true }), /full history/);
 });
+
+test('deploys wait for CI: every service deploys after the checks pass, and the After deploy check is not one of them', () => {
+  const yaml = read('render.yaml');
+  assert.equal([...yaml.matchAll(/^    autoDeployTrigger: checksPass\s*(#.*)?$/gm)].length, TARGETS.image.services.length, 'each service in render.yaml waits for the checks');
+  assert.equal(/^\s+autoDeploy:/m.test(yaml), false, 'the older autoDeploy field is not used beside it');
+  // Render waits for every check on the merged commit. A check that itself waits for the deploy would never end,
+  // so the After deploy workflow must not start on the push: it starts when CI has finished.
+  const after = read('.github/workflows/after-deploy.yml');
+  const on = after.slice(after.indexOf('\non:'), after.indexOf('\npermissions:'));
+  assert.equal(/^\s+push:/m.test(on), false, 'after-deploy.yml does not start on a push');
+  assert.match(on, /workflow_run:\s*\n\s+workflows: \[CI\]\s*\n\s+types: \[completed\]/);
+  // And no other workflow starts on a push to dev but CI: its checks are the ones Render waits for.
+  for (const file of tracked.filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) && !path.endsWith('/ci.yml'))) {
+    const text = read(file);
+    const triggers = text.slice(text.indexOf('\non:'), text.search(/\n(permissions|concurrency|jobs|env):/));
+    assert.equal(/^\s+push:/m.test(triggers), false, `${file} starts on a push, so Render would wait for it too`);
+  }
+});
