@@ -4,7 +4,9 @@ import { AtSign, CalendarDays, CheckCheck, PenLine } from 'lucide-react';
 import Link from 'next/link';
 import { Wordmark } from '@/components/wordmark';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { useDrafts } from '../lib/drafts-store';
+import { useEffect } from 'react';
+import { readApprovalsCount, useDrafts } from '../lib/drafts-store';
+import { readOnReturn } from '../lib/read-on-return';
 import { menuAddress, placeOf, recall } from '../lib/last-place';
 import { useSession } from '../lib/session-store';
 import { tabStorage, useLastPlace } from '../lib/use-last-place';
@@ -47,7 +49,10 @@ export function SideMenu() {
     return place ? menuAddress(place, here, recall(tabStorage(), account, place)) : href;
   };
   /** How many drafts there are, shown next to Write. From the same list the Write screen shows. */
-  const draftCount = useDrafts().total;
+  const { total: draftCount, approvals } = useDrafts();
+  /** How many drafts wait in Approvals, shown next to it. Read with the drafts, and again when the person comes back: an assistant may have written some meanwhile. */
+  useEffect(() => readOnReturn({ document, window }, readApprovalsCount), []);
+  const counts: Record<string, number | null> = { '/': draftCount, '/approvals': approvals };
 
   return (
     <nav
@@ -70,9 +75,9 @@ export function SideMenu() {
               {/* One line under the icon on a narrow window; on a wide one the count sits at the row's end. */}
               <span className="md:contents">
                 {item.label}
-                {item.href === '/' && draftCount ? (
-                  <span className="text-xs font-normal text-muted-foreground max-md:ml-1 md:ml-auto">
-                    {draftCount}
+                {counts[item.href] ? (
+                  <span data-slot="menu-count" className="text-xs font-normal text-muted-foreground max-md:ml-1 md:ml-auto">
+                    {counts[item.href]}
                   </span>
                 ) : null}
               </span>

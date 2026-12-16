@@ -67,7 +67,7 @@ async function socialAccount(person: TestPerson, handleName = 'ada.test', networ
 }
 
 /** Registers an app, allows it on the permission screen and exchanges the code, as an assistant's server does. */
-async function connect(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[] } = {}) {
+async function connect(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[]; scope?: string } = {}) {
   const registered = await server()
     .post('/api/auth/oauth2/register')
     .send({ client_name: 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
@@ -75,7 +75,7 @@ async function connect(person: TestPerson, options: { canPost?: boolean; socialA
   const clientId = registered.body.client_id as string;
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: options.scope ?? 'offline_access drafts posts', resource: TEST_MCP_URL });
   const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
   const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
   const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
@@ -107,6 +107,27 @@ async function tool(token: string | undefined, name: string, args: object = {}) 
   expect(status).toBe(200);
   const result = message.result as { content: Array<{ text: string }>; structuredContent?: Record<string, any>; isError?: boolean };
   return { text: result.content[0]!.text, data: result.structuredContent ?? {}, isError: result.isError === true };
+}
+
+/** How many database queries this process makes while `run` goes on, through the one class every connection shares. */
+async function queriesDuring(run: () => Promise<unknown>): Promise<number> {
+  const one = await handle.pool.connect();
+  const client = Object.getPrototypeOf(one) as { query: unknown };
+  one.release();
+  const original = client.query;
+  let queries = 0;
+  client.query = function counted(this: unknown, ...args: unknown[]) {
+    // Not the queue's own housekeeping, which runs when it likes.
+    const text = typeof args[0] === 'string' ? args[0] : ((args[0] as { text?: string } | undefined)?.text ?? '');
+    if (!text.includes('pgboss')) queries += 1;
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  } as never;
+  try {
+    await run();
+  } finally {
+    client.query = original;
+  }
+  return queries;
 }
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -265,6 +286,213 @@ describe('without sign-in', () => {
     expect(JSON.parse(metaOnly.text)).toMatchObject({ id: 8, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] } });
   });
 
+  it('counts refused tokens by address: past the count nothing more is written for them, and each still gets its own answer', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, freePerMinute: 40 } });
+    // A made-up token is refused as itself, under the count and past it: the 401 and its challenge are what tells a
+    // host to renew a token that ended, so nothing ever stands in for them.
+    for (let call = 0; call < 5; call += 1) {
+      const refused = await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
+      expect(refused.status).toBe(401);
+      expect(refused.headers['www-authenticate']).toContain('Bearer');
+    }
+    // The count stops at the call that passed it: after that a refused token costs no query, neither a read nor the count.
+    expect((await handle.db.execute(sql`select calls from call_limits where key like 'mcp-refused:%'`)).rows).toEqual([{ calls: 3 }]);
+    expect(await queriesDuring(() => rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} }))).toBe(0);
+    // A caller cannot name its own call as accepted: the mark is Builtiz's own.
+    const own = await server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json').set('authorization', 'Bearer made-up').set('x-builtiz-call-id', 'mine').send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } });
+    expect(own.status).toBe(401);
+    // A count of its own: calls without a token keep theirs.
+    expect((await tool(undefined, 'preview_post', { text: 'still counted apart' })).isError).toBe(false);
+  });
+
+  it('never turns a good token away for what others sent from its address: people who share a host are not locked out by made-up tokens', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, assistantPerMinute: 40 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    for (let call = 0; call < 5; call += 1) await rpc('made-up', 'tools/call', { name: 'list_drafts', arguments: {} });
+    expect((await tool(token, 'list_drafts')).isError).toBe(false);
+  });
+
+  it('counts a token refused with another status than 401 (one that may not write drafts) against its address too', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2 } });
+    const ada = await api.person();
+    const narrow = await connect(ada, { scope: 'offline_access posts' });
+    const first = await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} });
+    expect(first.status).toBe(403);
+    expect((await handle.db.execute(sql`select calls from call_limits where key like 'mcp-refused:%'`)).rows).toEqual([{ calls: 1 }]);
+    for (let call = 0; call < 4; call += 1) expect((await rpc(narrow, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(403);
+    expect((await handle.db.execute(sql`select calls from call_limits where key like 'mcp-refused:%'`)).rows).toEqual([{ calls: 3 }]);
+  });
+
+  it('does not count a call against its address when Builtiz\'s own lookup of the assistant fails: the caller is told it failed, and nothing is held against them', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    // A real fault: the table the lookup reads is away for a moment.
+    await handle.db.execute(sql`alter table assistants rename to assistants_away`);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (let call = 0; call < 4; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(503);
+    } finally {
+      said.mockRestore();
+      await handle.db.execute(sql`alter table assistants_away rename to assistants`);
+    }
+    expect(await handle.db.execute(sql`select 1 from call_limits where key like 'mcp-refused:%'`)).toMatchObject({ rows: [] });
+    expect((await tool(token, 'list_drafts')).isError).toBe(false);
+  });
+
+  it('never counts a good token against its address: signed-in people who share a host\'s address do not fill one count', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, assistantPerMinute: 40 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    for (let call = 0; call < 6; call += 1) expect((await tool(token, 'list_drafts')).isError).toBe(false);
+    expect(await handle.db.execute(sql`select 1 from call_limits where key like 'mcp-refused:%'`)).toMatchObject({ rows: [] });
+  });
+
+  it('counts the token of a disconnected assistant against its address: it cannot ask the database without end', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 2, assistantPerMinute: 40 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'list_drafts');
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    for (let call = 0; call < 2; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+    expect((await handle.db.execute(sql`select 1 from call_limits where key like 'mcp-refused:%'`)).rows.length).toBeGreaterThan(0);
+    expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+  });
+
+  it('looks a disconnected assistant up only so often: past its own count its token is refused without a read, whatever address it comes from', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 1_000, goneAssistantPerMinute: 2 } });
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'list_drafts');
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    for (let call = 0; call < 3; call += 1) expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+    // Its count is this one sign-in's alone (the app, the person, when it was given): an app's id is shared by everyone
+    // who uses that host, and an old token must never get the same person's new sign-in refused.
+    const kept = await handle.db.execute<{ key: string }>(sql`select key from call_limits where key like 'mcp-gone:%'`);
+    expect(kept.rows.map((one) => one.key)).toEqual([expect.stringMatching(new RegExp(`^mcp-gone:[^:]+:${ada.userId}:\\d+$`))]);
+    let status = 0;
+    // Only the count against its address is written: the assistant is not read again.
+    expect(await queriesDuring(async () => void (status = (await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status))).toBe(1);
+    expect(status).toBe(401);
+    // The person connects again: the new sign-in is answered at once, though the old token passed its count.
+    await new Promise((done) => setTimeout(done, 1_100));
+    const again = await connect(ada);
+    expect((await tool(again, 'list_drafts')).isError).toBeFalsy();
+  });
+
+  // A measurement, not a check: run with MEASURE_MCP=1 to print what one call costs on each path (15 Dec).
+  it.skipIf(!process.env.MEASURE_MCP)('measures what one call with a token costs: time and database queries', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 1_000_000, assistantPerMinute: 1_000_000 } });
+    const ada = await api.person();
+    const good = await connect(ada);
+    const bea = await api.person();
+    const gone = await connect(bea);
+    await tool(gone, 'list_drafts');
+    const [row] = (await handle.db.select().from(assistants)).filter((one) => one.userId === bea.userId);
+    await bea.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    // Every query of every connection of this process, through the one class they share.
+    const one = await handle.pool.connect();
+    const client = Object.getPrototypeOf(one) as { query: unknown };
+    one.release();
+    const original = client.query;
+    let queries = 0;
+    client.query = function counted(this: unknown, ...args: unknown[]) {
+      queries += 1;
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as never;
+    const N = 200;
+    const measure = async (label: string, token: string) => {
+      for (let warm = 0; warm < 5; warm += 1) await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} });
+      queries = 0;
+      const began = process.hrtime.bigint();
+      for (let call = 0; call < N; call += 1) await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} });
+      const ms = Number(process.hrtime.bigint() - began) / 1e6 / N;
+      process.stderr.write(`[measure] ${label}: ${ms.toFixed(2)} ms a call, ${(queries / N).toFixed(2)} queries a call\n`);
+    };
+    try {
+      await measure('made-up token (signature refused), counted', 'made-up');
+      await measure('token shaped like a real one, signature refused, counted', `${good.split('.').slice(0, 2).join('.')}.${'A'.repeat(86)}`);
+      const header = JSON.parse(Buffer.from(good.split('.')[0]!, 'base64url').toString()) as Record<string, unknown>;
+      const otherKid = Buffer.from(JSON.stringify({ ...header, kid: 'no-such-key' })).toString('base64url');
+      await measure('token naming a signing key Builtiz does not have', `${otherKid}.${good.split('.').slice(1).join('.')}`);
+      let n = 0;
+      const each = async () => {
+        const kid = Buffer.from(JSON.stringify({ ...header, kid: `no-such-key-${n++}` })).toString('base64url');
+        return rpc(`${kid}.${good.split('.').slice(1).join('.')}`, 'tools/call', { name: 'list_drafts', arguments: {} });
+      };
+      queries = 0;
+      for (let call = 0; call < 50; call += 1) await each();
+      process.stderr.write(`[measure] a new unknown signing key each call: ${(queries / 50).toFixed(2)} queries a call\n`);
+      await measure('disconnected assistant (signature holds), counted', gone);
+      await measure('good token, list_drafts', good);
+      await api.close();
+      api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { refusedTokensPerAddressPerMinute: 1 } });
+      await measure('refused token past its address\'s count (read, answered, nothing written)', 'made-up');
+    } finally {
+      client.query = original;
+    }
+  }, 120_000);
+
+  // A run under load: run with MEASURE_MCP=1 to print what was answered and what was counted.
+  it.skipIf(!process.env.MEASURE_MCP)('under load: made-up tokens from one address, good tokens from that address and from another, all at once', async () => {
+    const shared = await connect(await api.person());
+    const apart = await connect(await api.person());
+    await api.close();
+    const secret = 'p'.repeat(40);
+    // Behind the proxy, so each call names its address. The real counts: 600 refused tokens a minute for an address.
+    api = await testApp(handle, queue, { proxySecrets: [secret], keepCounts: true, networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { assistantPerMinute: 1_000_000 } });
+    const from = async (address: string, token: string) => {
+      const answer = await server().post('/mcp').set('x-builtiz-proxy-secret', secret).set('x-builtiz-client-ip', address).set('accept', 'application/json, text/event-stream').set('content-type', 'application/json').set('authorization', `Bearer ${token}`).send({ jsonrpc: '2.0', id: nextId++, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } });
+      return answer.status === 401 ? '401' : answer.text.includes(TOO_MANY_FREE_CALLS) ? 'turned away' : answer.status === 200 && !answer.text.includes('"isError":true') ? 'answered' : `other ${answer.status}`;
+    };
+    const tally = (results: string[]) => JSON.stringify(Object.fromEntries([...new Set(results)].sort().map((kind) => [kind, results.filter((one) => one === kind).length])));
+    const BAD = 3_000;
+    const GOOD = 300;
+    const plan: Array<{ who: 'bad' | 'sharedGood' | 'apartGood'; run: () => Promise<string> }> = [];
+    for (let call = 0; call < BAD; call += 1) plan.push({ who: 'bad', run: () => from('203.0.113.5', `made-up-${call}`) });
+    for (let call = 0; call < GOOD; call += 1) plan.push({ who: 'sharedGood', run: () => from('203.0.113.5', shared) });
+    for (let call = 0; call < GOOD; call += 1) plan.push({ who: 'apartGood', run: () => from('198.51.100.7', apart) });
+    // Mixed, 40 at once.
+    plan.sort(() => Math.random() - 0.5);
+    const results: Record<string, string[]> = { bad: [], sharedGood: [], apartGood: [] };
+    const began = Date.now();
+    let next = 0;
+    let queries = 0;
+    queries = await queriesDuring(() =>
+      Promise.all(
+        Array.from({ length: 40 }, async () => {
+          while (next < plan.length) {
+            const one = plan[next++]!;
+            results[one.who]!.push(await one.run());
+          }
+        }),
+      ),
+    );
+    const seconds = (Date.now() - began) / 1000;
+    const counts = await handle.db.execute(sql`select split_part(key, ':', 1) as kind, calls from call_limits where key like 'mcp%' order by 1`);
+    process.stderr.write(`[load] ${plan.length} calls, 40 at once, ${seconds.toFixed(1)} s, ${(plan.length / seconds).toFixed(0)} calls a second, ${queries} queries\n`);
+    process.stderr.write(`[load] made-up tokens from the shared address: ${tally(results.bad!)}\n`);
+    process.stderr.write(`[load] good token from the shared address: ${tally(results.sharedGood!)}\n`);
+    process.stderr.write(`[load] good token from another address: ${tally(results.apartGood!)}\n`);
+    process.stderr.write(`[load] counts kept: ${JSON.stringify(counts.rows)}\n`);
+    expect(results.sharedGood!.every((one) => one === 'answered')).toBe(true);
+    expect(results.apartGood!.every((one) => one === 'answered')).toBe(true);
+    // Every made-up token gets its own 401; the count stops near 600 (calls in flight when it is passed still write).
+    expect(results.bad!.every((one) => one === '401')).toBe(true);
+    expect((counts.rows[0] as { calls: number }).calls).toBeLessThanOrEqual(600 + 40);
+  }, 300_000);
+
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {
     await api.close();
     api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { freePerMinute: 2 } });
@@ -355,6 +583,70 @@ describe('drafts from an assistant', () => {
     const waiting = (await ada.agent.get('/api/approvals').expect(200)).body;
     expect(waiting.drafts).toHaveLength(1);
     expect(waiting.drafts[0].images).toEqual([{ id: ids[1], url: `/api/media/${ids[1]}/file`, description: 'After' }, { id: ids[0], url: `/api/media/${ids[0]}/file`, description: '' }]);
+  });
+
+  it('Approvals carries what the check before Schedule reads: each file with its kind, each network\'s choice of files, its own details, and which words are formatted', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Shipped **dark** mode.', versions: { x: 'Dark mode is here.' }, socialAccountIds: [bluesky], youtube: { videoTitle: 'Dark mode in one minute', visibility: 'unlisted' } });
+    const [photo] = await handle.db
+      .insert(media)
+      .values({ accountId: ada.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e', storageKey: `images/p-${randomBytes(6).toString('hex')}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    const [video] = await handle.db
+      .insert(media)
+      .values({ accountId: ada.accountId, kind: 'video', contentType: 'video/mp4', bytes: 4_000_000, width: 1080, height: 1920, durationMs: 30_000, etag: 'e', storageKey: `videos/v-${randomBytes(6).toString('hex')}.mp4`, receivedAt: sql`now()`, uploadedAt: sql`now()` })
+      .returning();
+    await ada.agent
+      .patch(`/api/drafts/${made.data.draft.id}`)
+      .send({ revision: made.data.draft.revision, media: [{ id: video!.id, description: '' }, { id: photo!.id, description: 'The settings screen' }], mediaChoices: { x: { mode: 'chosen', mediaIds: [photo!.id] }, bluesky: { mode: 'none' } }, formatted: true })
+      .expect(200);
+
+    const [row] = (await ada.agent.get('/api/approvals').expect(200)).body.drafts;
+    // A video is said as a video, with its length: the screen never draws it as a picture. An image answers its small
+    // copy's address for the tile; a video with no kept first frame answers none.
+    expect(row.media).toEqual([
+      { id: video!.id, kind: 'video', url: `/api/media/${video!.id}/file`, description: '', contentType: 'video/mp4', width: 1080, height: 1920, bytes: 4_000_000, durationMs: 30_000 },
+      { id: photo!.id, kind: 'image', url: `/api/media/${photo!.id}/file`, smallUrl: `/api/media/${photo!.id}/small`, description: 'The settings screen', contentType: 'image/jpeg', width: 64, height: 48, bytes: 1000 },
+    ]);
+    expect(row.mediaChoices).toEqual({ x: { mode: 'chosen', mediaIds: [photo!.id] }, bluesky: { mode: 'none' } });
+    expect(row.networkDetails).toEqual({ youtube: { videoTitle: 'Dark mode in one minute', visibility: 'unlisted' } });
+    expect(row.formatted).toBe(true);
+    expect(row.formattedVersions).toEqual([]);
+    // The same row as the draft itself answers, so the screen's check reads what the composer's reads.
+    const draft = (await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200)).body;
+    expect({ media: row.media, mediaChoices: row.mediaChoices, networkDetails: row.networkDetails, formatted: row.formatted, formattedVersions: row.formattedVersions }).toEqual({
+      media: draft.media,
+      mediaChoices: draft.mediaChoices,
+      networkDetails: draft.networkDetails,
+      formatted: draft.formatted,
+      formattedVersions: draft.formattedVersions,
+    });
+    // A draft with none of these answers them empty, never missing.
+    const plain = await tool(token, 'create_draft', { text: 'No pictures here.' });
+    const plainRow = (await ada.agent.get('/api/approvals').expect(200)).body.drafts.find((one: { id: string }) => one.id === plain.data.draft.id);
+    expect(plainRow).toMatchObject({ media: [], mediaChoices: {}, networkDetails: {}, formatted: false, formattedVersions: [] });
+  });
+
+  it('the list of drafts says how many wait in Approvals, the number get_approve_link gives, for this account only', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const token = await connect(ada);
+    expect((await ada.agent.get('/api/drafts').expect(200)).body.approvals).toBe(0);
+    await tool(token, 'create_draft', { text: 'One.' });
+    const second = await tool(token, 'create_draft', { text: 'Two.' });
+    await ada.agent.post('/api/drafts').send({ text: 'My own draft.' }).expect(201);
+    expect((await ada.agent.get('/api/drafts').expect(200)).body).toMatchObject({ approvals: 2, total: 3 });
+    // A search changes the rows, never the count.
+    expect((await ada.agent.get('/api/drafts?q=own').expect(200)).body.approvals).toBe(2);
+    expect((await bea.agent.get('/api/drafts').expect(200)).body.approvals).toBe(0);
+    await ada.agent.delete(`/api/drafts/${second.data.draft.id}`).expect(204);
+    expect((await ada.agent.get('/api/drafts').expect(200)).body.approvals).toBe(1);
+    // The count alone, read when a draft is scheduled or deleted elsewhere and when the person comes back to the tab.
+    expect((await ada.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 1 });
+    expect((await bea.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 0 });
+    await server().get('/api/approvals/count').expect(401);
   });
 
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {
@@ -859,6 +1151,28 @@ describe('YouTube from an assistant', () => {
     expect((await tool(token, 'get_draft', { id })).data.draft.youtube).toEqual({ videoTitle: null, visibility: null, madeForKids: false, madeWithAi: false });
   });
 
+  it('Approve all refuses, with nothing written, a draft a network still needs something for: the screen may not have judged the row', async () => {
+    // The Approvals screen leaves such a row out by its own check; with an older API or accounts that did not load it
+    // sends the row, and the API's refusal is then the only guard.
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const [gram] = await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'instagram', networkAccountId: `ig${ada.accountId.slice(0, 12)}`, handle: 'ada.builds' }).returning();
+    const token = await connect(ada, { socialAccountIds: [channel, gram!.id] });
+    // YouTube with no video and no made for kids answer.
+    const forYoutube = (await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } })).data.draft.id as string;
+    // Instagram with no image or video.
+    const forInstagram = (await tool(token, 'create_draft', { text: 'Words alone', socialAccountIds: [gram!.id] })).data.draft.id as string;
+    const answer = await ada.agent
+      .post('/api/drafts/schedule-many')
+      .send({ items: [{ id: forYoutube, revision: 1, publishAt: inHours(5), socialAccountIds: [channel] }, { id: forInstagram, revision: 1, publishAt: inHours(5), socialAccountIds: [gram!.id] }] })
+      .expect(200);
+    expect(answer.body.results.map((one: { outcome: string }) => one.outcome)).toEqual(['refused', 'refused']);
+    for (const one of answer.body.results) expect(one.reason).toMatch(/Nothing was scheduled|needs|YouTube|Instagram/);
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+    // Both still wait in Approvals.
+    expect((await ada.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 2 });
+  });
+
   it('never lets an assistant answer made for kids: refused in words, and nothing saved', async () => {
     const ada = await api.person();
     const channel = await youtubeChannel(ada);
@@ -925,6 +1239,20 @@ describe('YouTube from an assistant', () => {
     const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
     await tool(token, 'update_draft', { id: plain.data.draft.id, revision: plain.data.draft.revision, youtube: {} });
     expect((await tool(token, 'get_draft', { id: plain.data.draft.id })).text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
+  });
+
+  it("says when YouTube's choices are saved on a draft that posts to no YouTube account, at create_draft and in get_draft", async () => {
+    const ada = await api.person();
+    const channel = await youtubeChannel(ada);
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [channel, bluesky] });
+    const none = "YouTube's choices are saved, but this draft posts to no YouTube account. Send one in `socialAccountIds` with update_draft, or the person chooses one in Builtiz.";
+    const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [bluesky], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
+    expect(made.text.split('\n')[0]).toBe(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: http://builtiz.test/approvals ${none}`);
+    expect((await tool(token, 'get_draft', { id: made.data.draft.id })).text.split('\n')[0]).toBe(`Here is the draft. ${none} Nothing was changed.`);
+    // With a YouTube account chosen, neither says it.
+    const withChannel = await tool(token, 'create_draft', { text: 'What shipped next week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 13', visibility: 'unlisted' } });
+    expect(withChannel.text.split('\n')[0]).toBe('Saved the draft. Nothing was scheduled. The person approves it in Builtiz: http://builtiz.test/approvals');
   });
 
   it('refuses schedule_post and post_now on YouTube without the video or the made for kids answer: nothing is written', async () => {

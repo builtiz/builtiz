@@ -1,6 +1,6 @@
-import type { ApprovalDraft, Post, ScheduledOne } from '@builtiz/contracts';
+import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -117,5 +117,146 @@ describe('Approve all', () => {
     expect(undoneWords(0, 1, 2)).toBe('Moved 2 posts back from the social accounts you approved. They stay in Scheduled on the ones they had before. 1 post was already posting or posted, so it was not moved.');
     const { keepsOthers } = postsMade([{ id: 'a', outcome: 'scheduled', posts: [{ id: 'p1', state: 'scheduled' } as Post], leftOut: [], keepsOthers: true }])[0]!;
     expect(keepsOthers).toBe(true);
+  });
+});
+
+const account = (id: string, network: SocialAccount['network'], more: Partial<SocialAccount> = {}) => ({ id, network, handle: `${network}.test`, name: '', state: 'connected', textMax: null, ...more }) as SocialAccount;
+const file = (id: string, kind: AttachedMedia['kind'] = 'image', more: Partial<AttachedMedia> = {}): AttachedMedia => ({
+  id,
+  kind,
+  url: `/api/media/${id}/file`,
+  description: '',
+  contentType: kind === 'video' ? 'video/mp4' : 'image/jpeg',
+  width: 1080,
+  height: kind === 'video' ? 1920 : 1080,
+  bytes: 1000,
+  ...(kind === 'video' ? { durationMs: 30_000 } : {}),
+  ...more,
+});
+/** A row as the API answers it since the row check: with its files, choices and details, empty when it has none. */
+const full = (id: string, more: Partial<ApprovalDraft> = {}) => draft(id, { media: [], mediaChoices: {}, networkDetails: {}, formatted: false, formattedVersions: [], ...more });
+const ACCOUNTS = [account('b1', 'bluesky'), account('i1', 'instagram'), account('t1', 'tiktok'), account('y1', 'youtube'), account('x1', 'x')];
+
+describe('what a row still needs before it can post', () => {
+  it('needs nothing when every chosen network can take it', () => {
+    expect(rowNeeds(full('a', { socialAccountIds: ['b1'] }), ACCOUNTS)).toEqual([]);
+    expect(rowNeeds(full('a', { socialAccountIds: ['b1', 'i1'], media: [file('m1')] }), ACCOUNTS)).toEqual([]);
+  });
+
+  it('says what Instagram, YouTube and a network over its length need, in the words the composer uses', () => {
+    expect(rowNeeds(full('a', { socialAccountIds: ['b1', 'i1'] }), ACCOUNTS)).toEqual(['Instagram needs a video or images.']);
+    // YouTube: a video first, then its title, who can see it and the made-for-kids answer, one at a time.
+    expect(rowNeeds(full('a', { socialAccountIds: ['y1'] }), ACCOUNTS)).toEqual(['YouTube needs a video.']);
+    const video = { media: [file('v1', 'video')] };
+    expect(rowNeeds(full('a', { socialAccountIds: ['y1'], ...video }), ACCOUNTS)).toEqual(['YouTube needs a title for the video.']);
+    expect(rowNeeds(full('a', { socialAccountIds: ['y1'], ...video, networkDetails: { youtube: { videoTitle: 'One minute', visibility: 'unlisted' } } }), ACCOUNTS)).toEqual(['YouTube asks whether the video is made for kids.']);
+    expect(rowNeeds(full('a', { socialAccountIds: ['y1'], ...video, networkDetails: { youtube: { videoTitle: 'One minute', visibility: 'unlisted', madeForKids: false } } }), ACCOUNTS)).toEqual([]);
+    const long = 'a'.repeat(300);
+    expect(rowNeeds(full('a', { socialAccountIds: ['b1', 'x1'], text: long }), ACCOUNTS)).toEqual(['X is 20 characters over, so this will not post there.']);
+    // X's own words fit: the shared words' length is then not X's.
+    expect(rowNeeds(full('a', { socialAccountIds: ['b1', 'x1'], text: long, versions: { x: 'Short.' } }), ACCOUNTS)).toEqual([]);
+    // Two accounts on one network say its sentence once.
+    expect(rowNeeds(full('a', { socialAccountIds: ['i1', 'i2'] }), [...ACCOUNTS, account('i2', 'instagram')])).toEqual(['Instagram needs a video or images.']);
+  });
+
+  it('always sends a TikTok post to the post itself, also when its files and choices are complete', () => {
+    expect(rowNeeds(full('a', { socialAccountIds: ['b1', 't1'] }), ACCOUNTS)).toEqual(['TikTok needs a video or images.', TIKTOK_FROM_THE_POST]);
+    const choices = { visibility: 'SELF_ONLY', allowComments: false, allowDuet: false, allowStitch: false, discloseYourBrand: false, discloseBranded: false, madeWithAi: false, seenFor: ['t1'] } as NonNullable<ApprovalDraft['networkDetails']>['tiktok'];
+    expect(rowNeeds(full('a', { socialAccountIds: ['t1'], media: [file('p1')], networkDetails: { tiktok: choices } }), ACCOUNTS)).toEqual([TIKTOK_FROM_THE_POST]);
+    expect(needsNext([TIKTOK_FROM_THE_POST])).toBe('Press Edit, then schedule it from there.');
+    expect(needsNext(['Instagram needs a video or images.'])).toBe('Press Edit to change it.');
+  });
+
+  it('does not judge a row it cannot read: an older API, or social accounts that did not load', () => {
+    expect(rowNeeds(draft('a', { socialAccountIds: ['i1'] }), ACCOUNTS)).toEqual([]);
+    expect(rowNeeds(full('a', { socialAccountIds: ['i1'] }), null)).toEqual([]);
+  });
+
+  it('Approve all leaves such a row out, and names it', () => {
+    const rows = [full('a', { socialAccountIds: ['b1'] }), full('b', { title: 'Launch day', socialAccountIds: ['i1'] })];
+    const at = NOW + 3_600_000;
+    const needing = new Set(rows.filter((row) => rowNeeds(row, ACCOUNTS).length > 0).map((row) => row.id));
+    expect(approveItems(rows, new Map([['a', at], ['b', at]]), new Set(), NOW, needing).map((item) => item.id)).toEqual(['a']);
+    expect(leftOutWords([rows[1]!])).toBe('Left out: "Launch day". What it needs is under it.');
+    expect(leftOutWords([rows[1]!, full('c')])).toBe('Left out: "Launch day" and "Shipped it". What each needs is under it.');
+    expect(leftOutWords([rows[1]!, full('c'), full('d', { title: 'Third' })])).toBe('Left out: "Launch day", "Shipped it" and "Third". What each needs is under it.');
+    expect(leftOutWords([full('c'), full('d'), full('e'), full('f')])).toBe('4 drafts were left out. What each needs is under it.');
+    expect(leftOutWords([])).toBe('');
+    // A long start of the words is cut; a draft with no words has a name too.
+    expect(draftName(full('g', { excerpt: 'Shipped dark mode for every screen of the app today, at last' }))).toBe('Shipped dark mode for every screen of th…');
+    expect(draftName(full('g', { excerpt: '' }))).toBe('Untitled draft');
+  });
+});
+
+describe("a network's own choices on a row", () => {
+  it("shows YouTube's only when a YouTube account is chosen on the draft", () => {
+    const youtube = { videoTitle: 'One minute', visibility: 'unlisted' } as const;
+    expect(shownChoices(full('a', { socialAccountIds: ['b1'], networkDetails: { youtube } }), ACCOUNTS)).toEqual({ youtube: null });
+    expect(shownChoices(full('a', { socialAccountIds: ['b1', 'y1'], networkDetails: { youtube } }), ACCOUNTS)).toEqual({ youtube });
+    // A chosen YouTube account with nothing chosen yet still shows the box: its lines say what is missing.
+    expect(shownChoices(full('a', { socialAccountIds: ['y1'] }), ACCOUNTS)).toEqual({ youtube: {} });
+    // An older API answers only `youtube`; with the accounts not loaded nothing can be told, so it is shown as before.
+    expect(shownChoices(draft('a', { socialAccountIds: ['y1'], youtube }), ACCOUNTS)).toEqual({ youtube });
+    expect(shownChoices(draft('a', { socialAccountIds: ['b1'], youtube }), null)).toEqual({ youtube });
+  });
+});
+
+describe('the words of one row', () => {
+  it('names its files, and says why Approve on it did nothing', () => {
+    expect(filesLabel([file('a'), file('b')])).toBe('2 images');
+    expect(filesLabel([file('v', 'video')])).toBe('1 video');
+    expect(filesLabel([file('v', 'video'), file('a'), file('b')])).toBe('1 video and 2 images');
+    // An older API says no kind: read as images, as before.
+    expect(filesLabel([{}])).toBe('1 image');
+    expect(fileName(file('v', 'video'), 1)).toBe('Video 1, no description');
+    expect(fileName(file('a', 'image', { description: ' The settings screen ' }), 2)).toBe('The settings screen');
+    expect(fileName({ description: '' }, 2)).toBe('Image 2, no description');
+    expect(oneNotReady(NO_TIME)).toBe('Choose a time for this post. Nothing was scheduled.');
+    expect(oneNotReady(null)).toBe('This draft needs a change first. Its reason is under it. Nothing was scheduled.');
+  });
+});
+
+describe('what one press sends', () => {
+  const row = (id: string): ApprovalDraft => ({ id, title: id, excerpt: '', text: id, versions: {}, revision: 1, proposedAt: null, socialAccountIds: ['s1'], writtenBy: 'Claude', images: [] }) as unknown as ApprovalDraft;
+  const now = Date.UTC(2026, 11, 15, 12);
+  const later = now + 3_600_000;
+  const drafts = [row('ready'), row('skipped'), row('needs'), row('needs-skipped'), row('refused')];
+  const times = new Map(drafts.map((draft) => [draft.id, later] as const));
+  const skipped = new Set(['skipped', 'needs-skipped']);
+  const problems = new Map([['refused', 'Builtiz refused it.']]);
+  const needs = new Map<string, string[]>([['ready', []], ['needs', ['Instagram needs a video or images.']], ['needs-skipped', ['YouTube needs a video.']]]);
+
+  it('counts as out every row refused at the last press or that a network still needs something for', () => {
+    expect([...rowsOut(problems, needs)].sort()).toEqual(['needs', 'needs-skipped', 'refused']);
+  });
+
+  it('Approve all sends the rows that can go, and names the rows a network still needs something for, never a skipped one', () => {
+    const plan = pressPlan(drafts, times, skipped, now, problems, needs);
+    expect(plan.ready.map((item) => item.id)).toEqual(['ready']);
+    expect(plan.left.map((draft) => draft.id)).toEqual(['needs']);
+  });
+
+  it("a row's own Approve sends a skipped row, and never one that is refused or still needs something", () => {
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[1]).ready.map((item) => item.id)).toEqual(['skipped']);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[2]).ready).toEqual([]);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[3]).ready).toEqual([]);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[4]).ready).toEqual([]);
+    expect(pressPlan(drafts, times, skipped, now, problems, needs, drafts[1]).left).toEqual([]);
+  });
+
+  it('says the list is behind only when both counts are known and differ', () => {
+    expect(listBehind(4, 3)).toBe(true);
+    expect(listBehind(2, 3)).toBe(true);
+    expect(listBehind(3, 3)).toBe(false);
+    expect(listBehind(null, 3)).toBe(false);
+    expect(listBehind(4, null)).toBe(false);
+  });
+});
+
+describe('a video tile', () => {
+  it('says its length as a phone shows it', () => {
+    expect(videoLength(30_000)).toBe('0:30');
+    expect(videoLength(7_400)).toBe('0:07');
+    expect(videoLength(600_000)).toBe('10:00');
   });
 });

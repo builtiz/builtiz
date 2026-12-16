@@ -1,7 +1,13 @@
 import type { AttachedMedia, MediaChoice, MediaChoices, SocialNetwork } from '@builtiz/contracts';
 import { draftMedia, draftMediaChoices, draftMediaNetworks, media, type Database, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, isNull, notInArray, sql } from 'drizzle-orm';
-import { fileUrl, lockReadyMedia } from './media.js';
+import { fileUrl, lockReadyMedia, smallUrlOf } from './media.js';
+
+/** A file's small copy address as a field of its answer, left out when it has none. */
+export function withSmall(file: { id: string; kind: string; smallKey: string | null }): { smallUrl?: string } {
+  const smallUrl = smallUrlOf(file);
+  return smallUrl ? { smallUrl } : {};
+}
 
 /**
  * The images a draft carries and how each network takes them. Part of what posts, so every change here is made
@@ -28,12 +34,12 @@ export class DraftRefused extends Error {
 /** A draft's images, in its order. A file that was deleted is not answered. */
 export async function readDraftMedia(db: Reader, draftId: string): Promise<AttachedMedia[]> {
   const rows = await db
-    .select({ id: media.id, kind: media.kind, description: draftMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs })
+    .select({ id: media.id, kind: media.kind, description: draftMedia.description, contentType: media.contentType, width: media.width, height: media.height, bytes: media.bytes, durationMs: media.durationMs, smallKey: media.smallKey })
     .from(draftMedia)
     .innerJoin(media, eq(media.id, draftMedia.mediaId))
     .where(and(eq(draftMedia.draftId, draftId), isNull(media.deletedAt)))
     .orderBy(asc(draftMedia.position), asc(draftMedia.id));
-  return rows.map((row) => ({ id: row.id, kind: row.kind, url: fileUrl(row.id), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) }));
+  return rows.map((row) => ({ id: row.id, kind: row.kind, url: fileUrl(row.id), ...withSmall(row), description: row.description, contentType: row.contentType ?? '', width: row.width ?? 0, height: row.height ?? 0, bytes: row.bytes ?? 0, ...(row.durationMs !== null ? { durationMs: row.durationMs } : {}) }));
 }
 
 /** Each network's choice, with a `chosen` one's images in the draft's order. */

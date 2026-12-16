@@ -304,6 +304,8 @@ export interface DraftSaver {
   saveAsNew(): Promise<void>;
   /** Deletes the draft. False when the API refused, and saving carries on. */
   delete(): Promise<boolean>;
+  /** True once this saver deleted its draft: nothing more is saved, so nothing more belongs on it. */
+  deleted(): boolean;
   /** One of the draft's posts was made or changed (`withPost`). */
   upsertPost(post: Post): void;
   /** Posts moved to drafts. */
@@ -365,6 +367,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
   /** Saving waits for the person: a newer save exists, the draft is gone, or it is being deleted. */
   let blocked = false;
   let deleting = false;
+  let wasDeleted = false;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retries = 0;
@@ -829,8 +832,11 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       }
       // Text the API never took stays kept in the browser: after Undo, opening the draft brings it back.
       opened.delete(id);
+      wasDeleted = true;
       return true;
     },
+
+    deleted: () => wasDeleted,
 
     upsertPost(post) {
       const next = withPost(posts, post);

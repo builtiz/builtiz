@@ -58,7 +58,7 @@ export interface AppDeps {
   /** "Share how I use Builtiz": how a turned-off account's data is deleted at PostHog. None: nothing is deleted there. */
   analytics?: SwitchDeps;
   /** Tests: smaller limits on calls to the MCP server. */
-  mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
+  mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number; refusedTokensPerAddressPerMinute?: number; goneAssistantPerMinute?: number };
   /** Calls a minute to the API's own routes (request-limit.ts). Left out: `CALLS_PER_MINUTE`. `'off'`: tests that are not about it. */
   requestLimits?: RequestLimits | 'off';
   /** How long the status check's answer is kept, in milliseconds. Left out: every call reads (tests). The real API: 10 seconds. */

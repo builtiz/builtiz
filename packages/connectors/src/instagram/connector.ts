@@ -313,6 +313,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
   return {
     network: 'instagram',
     rules: INSTAGRAM_RULES,
+    sendsUnderEarlierKey: true,
     // Instagram names each post itself (the container); this key only stands until the container is made.
     newPostKey: () => `builtiz-${randomUUID()}`,
 

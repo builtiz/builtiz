@@ -1,7 +1,8 @@
 'use client';
 
 import { RULES } from '@builtiz/connectors/rules';
-import type { ApprovalDraft, SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import type { ApprovalDraft, AttachedMedia, SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import { Play } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '@/components/empty-state';
@@ -15,7 +16,18 @@ import {
   approveItems,
   approveLabel,
   cancelMany,
+  fileName,
+  filesLabel,
+  leftOutWords,
   listApprovals,
+  listBehind,
+  videoLength,
+  needsNext,
+  oneNotReady,
+  pressPlan,
+  rowsOut,
+  rowNeeds,
+  shownChoices,
   moreWords,
   readKept,
   writeKept,
@@ -28,6 +40,8 @@ import {
   startingAt,
   undoneWords,
 } from '@/lib/approvals';
+import { deleteWithUndo } from '@/lib/delete-draft';
+import { approvalsCounted, useDrafts } from '@/lib/drafts-store';
 import { rowWords, zoneSentence } from '@/lib/schedule-times';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
@@ -52,13 +66,22 @@ function tabStorage(): Storage | null {
 /**
  * Approvals: the drafts AI assistants wrote, each with where it posts and its proposed time, and one button that
  * schedules them all. Made for a phone first: the button stays at the foot of the screen, in reach of a thumb. Each
- * draft can be skipped for this press, opened to edit, or given another time. One Undo moves the whole batch back.
- * All its rules are in lib/approvals.ts.
+ * draft can be approved alone, skipped for this press, opened to edit, given another time, or deleted. A row says
+ * what each chosen network still needs before it can post (the composer's own check), and Approve all leaves such a
+ * row out and names it. One Undo moves the whole batch back. All its rules are in lib/approvals.ts.
  */
 export function Approvals() {
   const { account, saved, shown: zone } = useTimeZone();
   const [drafts, setDrafts] = useState<ApprovalDraft[] | null | undefined>(undefined);
   const [total, setTotal] = useState(0);
+  /** The count this screen last knew, also said to the menu (lib/drafts-store.ts), so the two always agree. */
+  const counted = useRef<number | null>(null);
+  const count = useCallback((waits: number) => {
+    counted.current = waits;
+    setTotal(waits);
+    approvalsCounted(waits);
+  }, []);
+  const menuCount = useDrafts().approvals;
   const [accounts, setAccounts] = useState<SocialAccount[] | null>(null);
   const [times, setTimes] = useState<Map<string, number | null>>(new Map());
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
@@ -77,13 +100,17 @@ export function Approvals() {
   /** What was kept for this tab is read once, when the account is known: Edit and Back keep Skip and chosen times. */
   const keptRead = useRef(false);
 
+  /** Counts the reads of the list: an answer older than a later read is dropped. */
+  const loads = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++loads.current;
     const [list, social] = await Promise.all([
       listApprovals(),
       listSocialAccounts()
         .then((answer) => answer.accounts)
         .catch(() => null),
     ]);
+    if (mine !== loads.current) return;
     if (list.kind !== 'ok') {
       if (list.kind !== 'signed_out') setDrafts(null);
       return;
@@ -91,7 +118,7 @@ export function Approvals() {
     const at = Date.now();
     setNow(at);
     setDrafts(list.value.drafts);
-    setTotal(list.value.total);
+    count(list.value.total);
     setAccounts(social);
     // A time the person already chose here (in this tab, before Edit) is kept; a new draft starts at the time its
     // assistant proposed.
@@ -102,8 +129,12 @@ export function Approvals() {
       return new Map(list.value.drafts.map((draft) => [draft.id, chosen.has(draft.id) ? (chosen.get(draft.id) ?? null) : startingAt(draft, at)]));
     });
     if (kept) setSkipped(new Set(kept.skipped));
-  }, [account]);
+  }, [account, count]);
   useEffect(() => void load(), [load]);
+  // The menu's count moved without this screen (drafts an assistant wrote meanwhile, read when the person came back,
+  // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps the rows by
+  // itself: Approve all sends only rows, and revisions, the person has had in front of them.
+  const behind = drafts != null && listBehind(menuCount, total);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
   useEffect(() => {
@@ -118,17 +149,27 @@ export function Approvals() {
     writeKept(tabStorage(), account, { times: [...times].filter(([id]) => ids.has(id)), skipped: [...skipped].filter((id) => ids.has(id)) });
   }, [drafts, times, skipped, account]);
 
-  const refused = useMemo(() => new Set(problems.keys()), [problems]);
-  const items = useMemo(() => (drafts ? approveItems(drafts, times, skipped, now, refused) : []), [drafts, times, skipped, now, refused]);
+  /** What each row's networks still need before it can post (the composer's own check): such a row is left out. */
+  const needs = useMemo(() => new Map((drafts ?? []).map((draft) => [draft.id, rowNeeds(draft, accounts)])), [drafts, accounts]);
+  const out = useMemo(() => rowsOut(problems, needs), [problems, needs]);
+  const items = useMemo(() => (drafts ? approveItems(drafts, times, skipped, now, out) : []), [drafts, times, skipped, now, out]);
 
-  const approve = async () => {
+  /** Approve all, or `only` one row (its own Approve, which also goes for a skipped row: the press names it). */
+  const approve = async (only?: ApprovalDraft) => {
     if (waiting || !drafts) return;
     const at = Date.now();
     setNow(at);
-    const ready = approveItems(drafts, times, skipped, at, refused);
+    // What this press sends, and the rows it leaves out for what a network still needs, named in its message.
+    const { ready, left } = pressPlan(drafts, times, skipped, at, problems, needs, only);
     if (ready.length === 0) {
-      // The message of the last Approve all, with its Undo, stays: a press with nothing ready must not take that Undo away.
-      if (!undoShowing()) say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length, refused.size), { tone: 'first' });
+      // The message of the last press, with its Undo, stays: a press with nothing ready must not take that Undo away.
+      // A row's own press still answers: the keyboard and a screen reader go to the reason under that row.
+      if (undoShowing()) {
+        if (only) document.getElementById(whyId(only.id))?.focus();
+        return;
+      }
+      if (only) say(oneNotReady(out.has(only.id) ? null : rowProblem(only, times.get(only.id) ?? null, at)), { tone: 'first' });
+      else say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length, drafts.filter((draft) => out.has(draft.id) && !skipped.has(draft.id)).length), { tone: 'first' });
       return;
     }
     setWaiting(true);
@@ -150,14 +191,13 @@ export function Approvals() {
     const results = answer.value.results;
     // A draft scheduled before this press (another tab, an assistant after the person's yes) leaves the list too.
     const done = new Set(results.filter((one) => one.outcome !== 'refused').map((one) => one.id));
-    const left = drafts.filter((draft) => !done.has(draft.id));
-    setDrafts(left);
+    const stay = drafts.filter((draft) => !done.has(draft.id));
+    setDrafts(stay);
     // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
-    if (left.length === 0) {
-      setAllApproved(true);
-      window.setTimeout(() => heading.current?.focus(), 0);
-    }
-    setTotal((n) => Math.max(0, n - done.size));
+    if (stay.length === 0) setAllApproved(true);
+    if (stay.length === 0 || (only && done.has(only.id))) window.setTimeout(() => heading.current?.focus(), 0);
+    count(Math.max(0, (counted.current ?? total) - done.size));
+    if (only && done.has(only.id)) setSkipped((before) => new Set([...before].filter((id) => id !== only.id)));
     setProblems((before) => {
       const next = new Map(before);
       for (const one of results) {
@@ -170,7 +210,7 @@ export function Approvals() {
     // Undo only: a second button leaves no room for the words on a phone.
     const anyRefused = results.some((one) => one.outcome === 'refused');
     // A draft already scheduled before the press is no failure: with nothing new made, only a refusal reads as one.
-    say(resultWords(results, zone, Date.now()), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
+    say([resultWords(results, zone, Date.now()), leftOutWords(left)].filter(Boolean).join(' '), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
     // The rows still waiting come back with their newest revision, and any beyond the first 100 appear.
     void load();
   };
@@ -187,6 +227,25 @@ export function Approvals() {
     } else if (answer.kind !== 'signed_out') {
       say(answer.kind === 'refused' ? answer.message : "Builtiz couldn't undo this. Your posts are still scheduled. Open Scheduled to unschedule them.", { tone: 'failed' });
     }
+  };
+
+  /** Delete on a row: at once, with the Undo every deleted draft gets (lib/delete-draft.ts). Its Undo reads the list again, so the row comes back. */
+  const remove = async (draft: ApprovalDraft) => {
+    if (waiting) return;
+    const back = () => {
+      count((counted.current ?? 0) + 1);
+      void load();
+    };
+    if (!(await deleteWithUndo(draft.id, back))) return;
+    setDrafts((before) => before?.filter((one) => one.id !== draft.id) ?? before);
+    count(Math.max(0, (counted.current ?? 1) - 1));
+    setProblems((before) => {
+      const next = new Map(before);
+      next.delete(draft.id);
+      return next;
+    });
+    // The button pressed went with its row: the keyboard goes to the list's heading.
+    window.setTimeout(() => heading.current?.focus(), 0);
   };
 
   const toggleSkip = (id: string) =>
@@ -243,6 +302,14 @@ export function Approvals() {
           </EmptyState>
         ) : (
           <>
+            {behind ? (
+              <p role="status" className="flex flex-wrap items-center gap-2 px-4 pt-3 text-body sm:px-[26px]" data-list-behind>
+                The drafts that wait have changed since this list was read.
+                <Button variant="outline" size="sm" onClick={() => void load()}>
+                  Show the newest list
+                </Button>
+              </p>
+            ) : null}
             <p className="px-4 pt-3 text-body text-ink-secondary sm:px-[26px]">{zoneSentence(zone)}</p>
             <ul className="flex flex-col divide-y px-4 sm:px-[26px]" aria-label="Drafts that wait for your approval">
               {drafts.map((draft) => (
@@ -255,6 +322,10 @@ export function Approvals() {
                   now={now}
                   skipped={skipped.has(draft.id)}
                   problem={problems.get(draft.id) ?? rowProblem(draft, times.get(draft.id) ?? null, now)}
+                  needs={needs.get(draft.id) ?? []}
+                  waiting={waiting}
+                  onApprove={() => void approve(draft)}
+                  onDelete={() => void remove(draft)}
                   onSkip={() => toggleSkip(draft.id)}
                   onChooseTime={() => {
                     setProblems((before) => {
@@ -319,6 +390,27 @@ export function Approvals() {
   );
 }
 
+/** The id of the line under a row that says why it cannot go: a press that changes nothing moves the keyboard there. */
+const whyId = (id: string) => `why-${id}`;
+
+/**
+ * A video's first frame. Nothing of the file is asked for until its row is near the screen: a list of 100 rows must
+ * not start reading every video on opening.
+ */
+function VideoFrame({ url }: { url: string }) {
+  const frame = useRef<HTMLVideoElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = frame.current;
+    if (!element || near) return;
+    if (typeof IntersectionObserver === 'undefined') return setNear(true);
+    const watcher = new IntersectionObserver((seen) => seen.some((one) => one.isIntersecting) && setNear(true), { rootMargin: '300px' });
+    watcher.observe(element);
+    return () => watcher.disconnect();
+  }, [near]);
+  return <video ref={frame} src={near ? url : undefined} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className="pointer-events-none size-full object-cover" />;
+}
+
 function ApprovalRow({
   draft,
   accounts,
@@ -327,6 +419,10 @@ function ApprovalRow({
   now,
   skipped,
   problem,
+  needs,
+  waiting,
+  onApprove,
+  onDelete,
   onSkip,
   onChooseTime,
 }: {
@@ -337,12 +433,20 @@ function ApprovalRow({
   now: number;
   skipped: boolean;
   problem: string | null;
+  /** What each chosen network still needs before this can post: with any, no press sends the row. */
+  needs: readonly string[];
+  waiting: boolean;
+  onApprove: () => void;
+  onDelete: () => void;
   onSkip: () => void;
   onChooseTime: () => void;
 }) {
   // In the order the draft chose them.
   const chosen = draft.socialAccountIds.flatMap((id) => (accounts ?? []).filter((account) => account.id === id));
   const heading = draft.title || draft.excerpt || 'Untitled draft';
+  const youtube = shownChoices(draft, accounts).youtube;
+  // From an API older than this web app: its files without their kind, drawn as images, as before.
+  const files: Array<AttachedMedia | { id: string; url: string; description: string; kind?: undefined }> = draft.media ?? draft.images ?? [];
   return (
     <li className="flex flex-col gap-1.5 py-3.5">
       {/* A skipped row dims only its words: the line that says so and its buttons stay full strength. */}
@@ -357,23 +461,40 @@ function ApprovalRow({
             <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
           </div>
         ))}
-        {/* YouTube's own choices: Approve all posts them too, so no title, viewer choice or answer the person never read is approved. */}
-        {draft.youtube && Object.keys(draft.youtube).length > 0 ? (
+        {/* YouTube's own choices, only when the draft posts to a YouTube account: Approve all posts them too, so no title, viewer choice or answer the person never read is approved. */}
+        {youtube ? (
           <div className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
             <p className="text-xs font-semibold text-ink-secondary">On YouTube</p>
-            <p className="text-body [overflow-wrap:anywhere]">Title: {draft.youtube.videoTitle?.trim() || 'not chosen yet'}</p>
-            <p className="text-body">Who can watch: {WHO_CAN_WATCH.find((one) => one.value === draft.youtube?.visibility)?.label ?? 'not chosen yet'}</p>
-            <p className="text-body">Made for kids: {draft.youtube.madeForKids === undefined ? 'not answered yet' : draft.youtube.madeForKids ? 'yes' : 'no'}</p>
-            {draft.youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
+            <p className="text-body [overflow-wrap:anywhere]">Title: {youtube.videoTitle?.trim() || 'not chosen yet'}</p>
+            <p className="text-body">Who can watch: {WHO_CAN_WATCH.find((one) => one.value === youtube.visibility)?.label ?? 'not chosen yet'}</p>
+            <p className="text-body">Made for kids: {youtube.madeForKids === undefined ? 'not answered yet' : youtube.madeForKids ? 'yes' : 'no'}</p>
+            {youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
           </div>
         ) : null}
-        {/* Its images, in the order they post: Approve all posts them too, so they are shown, each with its description as its name. */}
-        {draft.images && draft.images.length > 0 ? (
-          <ul aria-label={draft.images.length === 1 ? '1 image' : `${draft.images.length} images`} className="flex flex-wrap gap-1.5">
-            {draft.images.map((image, at) => (
-              <li key={image.id}>
-                {/* eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address */}
-                <img src={image.url} alt={image.description.trim() || `Image ${at + 1}, no description`} loading="lazy" className="size-16 rounded-md border border-border object-cover" />
+        {/* Its files, in the order they post: Approve all posts them too, so they are shown, each named by its description. A video is its first frame with its length and a play mark, never a picture. */}
+        {files.length > 0 ? (
+          <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">
+            {files.map((file, at) => (
+              <li key={file.id} className="group/tile relative size-16 overflow-hidden rounded-md border border-border bg-secondary" data-kind={file.kind ?? 'image'}>
+                {file.kind === 'video' && !file.smallUrl ? (
+                  // A video with no kept first frame: the frame is read from the file itself, once its row is near.
+                  <VideoFrame url={file.url} />
+                ) : (
+                  // The small copy where there is one (a video's is its first frame), else the stored image.
+                  // eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address
+                  <img src={(file.kind !== undefined && file.smallUrl) || file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
+                )}
+                {file.kind === 'video' && typeof file.durationMs === 'number' ? (
+                  <span aria-hidden="true" className="pointer-events-none absolute top-1 left-1 rounded-md bg-foreground/80 px-1 text-xs leading-5 text-card tabular-nums">
+                    {videoLength(file.durationMs)}
+                  </span>
+                ) : null}
+                {file.kind === 'video' ? (
+                  <span aria-hidden="true" className="pointer-events-none absolute right-1 bottom-1 flex size-5 items-center justify-center rounded-full bg-foreground/80 text-card">
+                    <Play className="size-3 fill-current" />
+                  </span>
+                ) : null}
+                <span className="sr-only">{fileName(file, at + 1)}</span>
               </li>
             ))}
           </ul>
@@ -395,20 +516,46 @@ function ApprovalRow({
         ) : null}
         <p className="text-body">{at !== null ? rowWords(at, zone, now) : 'No time yet'}</p>
       </div>
-      {problem && !skipped ? <p className="text-body text-not-posted-foreground">{problem}</p> : null}
+      {/* What its networks still need comes first: until that changes, no press sends it, whatever its time. */}
+      {needs.length > 0 ? (
+        <div id={whyId(draft.id)} tabIndex={-1} className="flex flex-col gap-0.5 text-body text-not-posted-foreground outline-none focus-visible:underline" data-row-needs>
+          <ul className="flex flex-col gap-0.5">
+            {needs.map((need) => (
+              <li key={need}>{need}</li>
+            ))}
+          </ul>
+          <p>{needsNext(needs)}</p>
+        </div>
+      ) : problem ? (
+        <p id={whyId(draft.id)} tabIndex={-1} className="text-body text-not-posted-foreground outline-none focus-visible:underline">
+          {problem}
+        </p>
+      ) : null}
       {skipped ? <p className="text-body text-ink-secondary">Skipped. It stays here for later.</p> : null}
-      <div className="flex flex-wrap gap-2 pt-1">
-        <Button variant="secondary" className="pointer-coarse:h-11" onClick={onChooseTime} aria-label={`${at !== null ? 'Change time' : 'Choose time'}: ${heading}`}>
-          {at !== null ? 'Change time' : 'Choose time'}
-        </Button>
-        <Button variant="secondary" className="pointer-coarse:h-11" asChild>
-          <Link href={`/drafts/${draft.id}`} aria-label={`Edit: ${heading}`}>
-            Edit
-          </Link>
-        </Button>
-        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
-          {skipped ? 'Include' : 'Skip'}
-        </Button>
+      {/* On a phone the five do not fit one line: the two quiet ones take a line of their own, never one left alone. From 640 px all five share a line. */}
+      <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap">
+        <div className="flex flex-wrap gap-2">
+          {/* Quiet beside the list's one main button. With something still needed it stays pressable, and the press says why. */}
+          <Button variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve: ${heading}`}>
+            Approve
+          </Button>
+          <Button variant="secondary" className="pointer-coarse:h-11" onClick={onChooseTime} aria-label={`${at !== null ? 'Change time' : 'Choose time'}: ${heading}`}>
+            {at !== null ? 'Change time' : 'Choose time'}
+          </Button>
+          <Button variant="secondary" className="pointer-coarse:h-11" asChild>
+            <Link href={`/drafts/${draft.id}`} aria-label={`Edit: ${heading}`}>
+              Edit
+            </Link>
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
+            {skipped ? 'Include' : 'Skip'}
+          </Button>
+          <Button variant="ghost" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onDelete} aria-label={`Delete: ${heading}`}>
+            Delete
+          </Button>
+        </div>
       </div>
     </li>
   );

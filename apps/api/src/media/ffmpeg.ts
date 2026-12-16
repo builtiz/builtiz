@@ -22,6 +22,8 @@ export const LONGEST_SIDE = 1920;
 const FPS_MAX = 60;
 /** Reading facts takes well under a second; a file that keeps ffprobe busy longer is not one Builtiz takes. */
 const PROBE_MS = 30_000;
+/** One frame is read in well under a second; a video that takes longer is kept without its small copy. */
+const POSTER_MS = 30_000;
 /** Stays under the video queue's one-hour ceiling, so the run ends here, in words, rather than being cut. */
 const CONVERT_MS = 40 * 60_000;
 /**
@@ -158,6 +160,12 @@ export function ffmpegConverter(): VideoConverter {
       const made = await probed(output, signal);
       if (!made) throw new Error('the converted video could not be read');
       return shown(made);
+    },
+    async poster(video, output, signal) {
+      // One frame, the first, as a JPEG no larger than the small copy needs. The stored MP4 is Builtiz's own file,
+      // read under the same limits as a person's.
+      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease", '-q:v', '3', '-f', 'image2', '-c:v', 'mjpeg', output], POSTER_MS, signal).catch(() => null);
+      return result !== null && !result.timedOut && result.code === 0;
     },
   };
 }

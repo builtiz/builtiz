@@ -139,6 +139,7 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
   // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
   if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
+  if (area === 'approvals' && rest.length === 1 && rest[0] === 'count') return method === 'GET' ? { kind: 'forward', path: '/api/approvals/count', hasBody: false, search: 'none' } : NOT_FOUND;
   // The editor's lists: people found for the letters after @, and the person's own tags (docs/architecture.md, "Names and tags").
   if (area === 'name-suggestions' && rest.length === 0) return method === 'POST' ? { kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' } : NOT_FOUND;
   if (area === 'tags' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/tags', hasBody: false, search: 'none' } : NOT_FOUND;
@@ -180,6 +181,10 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (action === undefined) return method === 'GET' || method === 'DELETE' ? { kind: 'forward', path: `/api/media/${id}`, hasBody: false, search: 'none' } : MEDIA_NOT_FOUND;
     if (action === 'done' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/done`, hasBody: true, search: 'none' };
     if (action === 'file' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/file`, hasBody: false, search: 'none', answers: 'image' };
+    // The file's small copy, for a tile or a preview.
+    if (action === 'small' && method === 'GET') return { kind: 'forward', path: `/api/media/${id}/small`, hasBody: false, search: 'none', answers: 'image' };
+    // A video upload that stopped: which of its parts are still to send.
+    if (action === 'parts' && method === 'POST') return { kind: 'forward', path: `/api/media/${id}/parts`, hasBody: true, search: 'none' };
     return MEDIA_NOT_FOUND;
   }
   // A post's image, for the network that fetches it while the post is sent (Threads): no sign-in, the mark in the
@@ -510,6 +515,16 @@ export const RANGE_MAX_BYTES = 4 * 1024 * 1024;
  * `RANGE_MAX_BYTES`, and the player asks for the next part itself (a 206 says where this one ends). A range from
  * the end (`bytes=-500`) and anything else that is not one plain range is not passed on.
  */
+/** How long a browser keeps a stored file or its small copy: an hour, and only that browser (`private`), whatever the API said. */
+export function keptFor(_upstream: string | null): string {
+  return 'private, max-age=3600';
+}
+
+/** A file's mark (`ETag`, `If-None-Match`) as passed on: one plain mark, or nothing. */
+export function plainMark(mark: string | null): string | null {
+  return mark !== null && /^(W\/)?"[\x21\x23-\x7e]{1,200}"$/.test(mark) ? mark : null;
+}
+
 export function cappedRange(range: string | null): string | null {
   const asked = /^bytes=(\d+)-(\d*)$/.exec(range ?? '');
   if (!asked) return null;

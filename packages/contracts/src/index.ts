@@ -111,6 +111,12 @@ export interface AttachedMedia {
   id: string;
   kind: MediaKind;
   url: string;
+  /**
+   * The API's address for the file's small copy, a picture of at most 640 px for a tile or a preview, answered only
+   * to its signed-in owner. An image always has one. A video has one when its first frame was kept: without it, show
+   * the video itself.
+   */
+  smallUrl?: string;
   /** What the image shows, for people who cannot see it (a network's "alt text"). Empty when none was written. */
   description: string;
   contentType: string;
@@ -172,6 +178,8 @@ export interface Media {
   state: MediaState;
   problem: MediaProblem | null;
   url: string | null;
+  /** The address of the file's small copy (`AttachedMedia.smallUrl`), once it is ready; null or absent when it has none. */
+  smallUrl?: string | null;
   contentType: string | null;
   width: number | null;
   height: number | null;
@@ -194,7 +202,7 @@ export interface MediaUpload {
 }
 
 export function isAttachedMedia(value: unknown): value is AttachedMedia {
-  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number' && (value.durationMs === undefined || typeof value.durationMs === 'number');
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isText(value.url) && (value.smallUrl === undefined || isText(value.smallUrl)) && isText(value.description) && isText(value.contentType) && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'number' && (value.durationMs === undefined || typeof value.durationMs === 'number');
 }
 
 export function isMediaChoices(value: unknown): value is MediaChoices {
@@ -208,10 +216,22 @@ export function isMediaChoices(value: unknown): value is MediaChoices {
 
 export function isMedia(value: unknown): value is Media {
   const optional = (field: unknown, type: 'string' | 'number') => field === null || typeof field === type;
-  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number') && (value.durationMs === undefined || optional(value.durationMs, 'number'));
+  return isRecord(value) && isText(value.id) && isOneOf(MEDIA_KINDS, value.kind) && isOneOf(MEDIA_STATES, value.state) && (value.problem === null || isOneOf(MEDIA_PROBLEMS, value.problem)) && optional(value.url, 'string') && (value.smallUrl === undefined || optional(value.smallUrl, 'string')) && optional(value.contentType, 'string') && optional(value.width, 'number') && optional(value.height, 'number') && optional(value.bytes, 'number') && (value.durationMs === undefined || optional(value.durationMs, 'number'));
 }
 
 const isUploadPart = (value: unknown): value is UploadPart => isRecord(value) && typeof value.number === 'number' && typeof value.start === 'number' && typeof value.bytes === 'number' && isText(value.url);
+
+/**
+ * The parts of a video upload that stopped which are still to send (`POST /api/media/:id/parts`), each with a new
+ * address. Empty when every part arrived: the browser then says the upload is done.
+ */
+export interface PartsToSend {
+  parts: UploadPart[];
+}
+
+export function isPartsToSend(value: unknown): value is PartsToSend {
+  return isRecord(value) && Array.isArray(value.parts) && value.parts.every(isUploadPart);
+}
 
 export function isMediaUpload(value: unknown): value is MediaUpload {
   return (
@@ -303,6 +323,8 @@ export interface DraftPage {
   total: number;
   /** Send this as `after` to read the next page. Null on the last page. */
   next: string | null;
+  /** How many drafts wait in Approvals: the count beside Approvals in the menu. Missing from an API older than the web app: no count is shown. */
+  approvals?: number;
 }
 
 /**
@@ -363,6 +385,13 @@ export interface Post {
    * 2026). Absent otherwise, and from an API older than the web app.
    */
   planUntil?: string;
+  /**
+   * Only on a post the person is asked about (`checking` with `unclear`) while a failed or set-aside post of the same
+   * draft on the same account still keeps an upload (YouTube), which may yet become the post: nothing new is sent
+   * beside it. Read from the rows, not a recorded cause. The screen says so beside the question. Absent otherwise,
+   * and from an API older than the web app.
+   */
+  earlierMayPost?: true;
   /**
    * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
    * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
@@ -834,7 +863,8 @@ export function isDraftPage(value: unknown): value is DraftPage {
     Array.isArray(value.drafts) &&
     value.drafts.every(isDraftSummary) &&
     typeof value.total === 'number' &&
-    (value.next === null || isText(value.next))
+    (value.next === null || isText(value.next)) &&
+    (value.approvals === undefined || typeof value.approvals === 'number')
   );
 }
 
@@ -1221,8 +1251,19 @@ export interface ApprovalDraft {
   revision: number;
   /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
   socialAccountIds: string[];
-  /** The draft's images, in the order they post, each with its description: Approve all posts them too, so the row shows them. Missing from an API older than the web app: read as none. */
+  /** As `media`, without each file's kind: kept for a web app older than the API (they deploy apart). */
   images?: Array<{ id: string; url: string; description: string }>;
+  /**
+   * What the check before Schedule reads, as the draft itself answers it (`Draft`): the files in the order they post,
+   * each with its kind, so a video is drawn as a video; each network's choice of files; each network's own choices;
+   * and which words use Bold or Italic. Missing from an API older than the web app: the row is then not judged here,
+   * and Builtiz answers at the press.
+   */
+  media?: AttachedMedia[];
+  mediaChoices?: MediaChoices;
+  networkDetails?: NetworkDetails;
+  formatted?: boolean;
+  formattedVersions?: SocialNetwork[];
   /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
   proposedPublishAt: string | null;
   /** YouTube's own choices (title, who can see it), where the draft has any: Approve all posts them too, so the row shows them. Missing from an older API: read as none. */
@@ -1236,6 +1277,15 @@ export interface ApprovalDraft {
 export interface Approvals {
   drafts: ApprovalDraft[];
   total: number;
+}
+
+/** How many drafts wait in Approvals, alone: what the menu reads again when the list of drafts is not read. */
+export interface ApprovalsCount {
+  total: number;
+}
+
+export function isApprovalsCount(value: unknown): value is ApprovalsCount {
+  return isRecord(value) && typeof value.total === 'number';
 }
 
 export function isApprovalDraft(value: unknown): value is ApprovalDraft {
@@ -1252,6 +1302,11 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     value.socialAccountIds.every(isText) &&
     (value.images === undefined || (Array.isArray(value.images) && value.images.every((one) => isRecord(one) && isText(one.id) && isText(one.url) && typeof one.description === 'string'))) &&
     (value.youtube === undefined || value.youtube === null || isNetworkDetails({ youtube: value.youtube })) &&
+    (value.media === undefined || (Array.isArray(value.media) && value.media.every(isAttachedMedia))) &&
+    (value.mediaChoices === undefined || isMediaChoices(value.mediaChoices)) &&
+    (value.networkDetails === undefined || isNetworkDetails(value.networkDetails)) &&
+    (value.formatted === undefined || typeof value.formatted === 'boolean') &&
+    (value.formattedVersions === undefined || (Array.isArray(value.formattedVersions) && value.formattedVersions.every((network) => isOneOf(SOCIAL_NETWORKS, network)))) &&
     (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
     isText(value.writtenBy) &&
     isText(value.createdAt)

@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import sharp from 'sharp';
+import { smallCopy } from '../src/media/convert.js';
 import { ffmpegConverter, ffmpegReady } from '../src/media/ffmpeg.js';
 
 /**
@@ -121,3 +123,21 @@ describe('what FFmpeg is given', () => {
     expect(await seen).not.toContain('secret-value-for-the-test');
   });
 });
+
+describe('a video’s first frame, for its small copy', () => {
+  it('is written as a picture of the video’s shape, which the small copy is made from', async () => {
+    const input = clip('wide.mp4', { size: '1920x1080' });
+    const stored = at('wide-stored.mp4');
+    await converter.convert(input, stored, (await converter.probe(input))!);
+    expect(await converter.poster(stored, at('wide.jpg'))).toBe(true);
+    const frame = await sharp(await readFile(at('wide.jpg'))).metadata();
+    expect(frame).toMatchObject({ format: 'jpeg', width: 1280, height: 720 });
+    expect(await smallCopy(await readFile(at('wide.jpg')))).toMatchObject({ contentType: 'image/jpeg', width: 640, height: 360 });
+  });
+
+  it('answers false, and does not throw, for a file with no picture to read', async () => {
+    await writeFile(at('nothing.mp4'), 'just some words');
+    expect(await converter.poster(at('nothing.mp4'), at('nothing.jpg'))).toBe(false);
+  });
+});
+

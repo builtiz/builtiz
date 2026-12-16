@@ -26,5 +26,10 @@ export interface VideoConverter {
    * video cannot be kept (trying again would not help); any other error is a failure the queue tries again.
    */
   convert(input: string, output: string, facts: VideoFacts, signal?: AbortSignal): Promise<VideoFacts>;
+  /**
+   * Writes the first frame of the stored video at `video` as a picture at `output`, for the video's small copy.
+   * False when no frame could be read: the video is kept without one. Never throws for the video's own faults.
+   */
+  poster(video: string, output: string, signal?: AbortSignal): Promise<boolean>;
 }
 

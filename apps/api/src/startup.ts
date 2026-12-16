@@ -65,3 +65,15 @@ export function refuseTransactionPooler(databaseUrl: string): void {
   }
 }
 
+
+/**
+ * PUBLISHING_PAUSED, read once at the worker's start: `on` (or `true`, its first spelling) pauses; unset, `off` or
+ * `false` does not. Any other value stops the start with a sentence: this switch keeps a restored copy from posting
+ * twice, so a typing slip must never leave the worker posting (15 Dec: it used to pause on the exact word `true` only).
+ */
+export function readPaused(value: string | undefined): boolean {
+  const said = value?.trim().toLowerCase() ?? '';
+  if (said === 'on' || said === 'true') return true;
+  if (said === '' || said === 'off' || said === 'false') return false;
+  throw new Error('PUBLISHING_PAUSED must be on or off. The worker did not start, so nothing was posted.');
+}

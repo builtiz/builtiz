@@ -7,8 +7,11 @@ import { addedSaid, movedImage, movedSaid, removedWords, withFirstImages, withIm
 import type { DraftSaver } from './draft-saver';
 import { ApiProblem } from './drafts-api';
 import { createImageUploads, isImageFile, notAddedSaid, uploadingSaid, type ImageUploads, type Upload } from './image-uploads';
-import { deleteMedia, putFile, putParts, readMedia, startUpload, uploadDone } from './media-api';
+import { deleteMedia, partsToSend, putFile, putParts, readMedia, startUpload, uploadDone } from './media-api';
+import { keptUploads } from './kept-uploads';
+import { theSession } from './session-store';
 import { say } from './toasts';
+import { outcomeOf, takeInto, whenLoaded, type DraftWork } from './upload-keeper';
 
 /**
  * The open draft's images for the composer: the upload store bound to the account the draft was opened for, and
@@ -43,16 +46,28 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
   saverRef.current = saver;
   const videosRef = useRef(videos);
   videosRef.current = videos;
-  // Made when the composer is on the page and stopped when it leaves: made in an effect, so a store that was
-  // stopped is never the one in use (React mounts a screen twice in development).
+  // Taken from the tab's keeper when the composer is on the page, and left with it when the composer closes: files
+  // still uploading go on and join this draft, and the draft opened again takes them back (lib/upload-keeper.ts).
+  // In an effect, so a store that was stopped is never the one in use (React mounts a screen twice in development).
   const [store, setStore] = useState<ImageUploads<File> | null>(null);
   useEffect(() => {
-    const made = createImageUploads<File>(
+    const work: DraftWork = {
+      key: saver,
+      owner,
+      draftId: () => saver.snapshot().id,
+      take: takeInto(saver, () => theSession().stillSignedInAs(owner), DRAFT_IMAGES_MAX),
+      flush: () => saver.flush(),
+      outcome: (id) => outcomeOf(saver, id),
+      deleted: () => saver.deleted(),
+      watch: (run) => whenLoaded(saver, run),
+    };
+    const make = (onReady: Parameters<typeof createImageUploads<File>>[1]) => createImageUploads<File>(
         {
           api: {
             start: (contentType, bytes) => startUpload(contentType, bytes, owner),
             put: (uploadUrl, file, contentType, onProgress, signal) => putFile(uploadUrl, file, contentType, onProgress, signal),
             putParts: (parts, file, onProgress, signal) => putParts(parts, file, onProgress, signal),
+            partsToSend: (id, bytes) => partsToSend(id, bytes, owner),
             done: (id, parts) => uploadDone(id, owner, parts),
             read: (id) => readMedia(id, owner),
             remove: (id) => deleteMedia(id, owner),
@@ -60,24 +75,21 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
           statusOf: (problem) => (problem instanceof ApiProblem ? problem.status : null),
           wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
           online: () => navigator.onLine,
+          visible: () => !document.hidden,
           newKey: () => crypto.randomUUID(),
           preview: (file) => URL.createObjectURL(file),
           release: (preview) => URL.revokeObjectURL(preview),
           videos: () => videosRef.current,
         },
-        (image, upload) => {
-          const now = saverRef.current.snapshot().media;
-          if (now.some((one) => one.id === image.id)) return true;
-          if (now.length >= DRAFT_IMAGES_MAX) return false;
-          const media = [...now, image];
-          saverRef.current.change({ media });
-          setSaid(addedSaid(upload.name, media.length, media.length, image.kind));
-          return true;
-        },
+        onReady,
       );
+    const made = keptUploads().open(work, make, (image, upload) => {
+      const count = saver.snapshot().media.length;
+      setSaid(addedSaid(upload.name, count, count, image.kind));
+    });
     setStore(made);
-    return () => made.stop();
-  }, [owner]);
+    return () => keptUploads().leave(work);
+  }, [owner, saver]);
   useEffect(() => {
     if (online) store?.resume();
   }, [online, store]);
