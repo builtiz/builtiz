@@ -149,4 +149,75 @@ describe('a network sign-in joining an account with the same email', () => {
     expect(again.landed).not.toContain('error');
     expect((await api.browser().post('/api/auth/sign-in/email').send({ email: VICTIM, password: STRANGERS_PASSWORD })).status).toBe(401);
   });
+
+  it("ends the stranger's sessions with the password, disconnects assistants, and emails the owner", async () => {
+    await api.browser().post('/api/auth/sign-up/email').send({ email: VICTIM, password: STRANGERS_PASSWORD, name: '' }).expect(200);
+    await api.browser().get(api.linkSentTo(VICTIM)).expect(302);
+    // The end state of a stranger's sign-in that raced the owner's: a session, and a password still unproved.
+    const stranger = api.browser();
+    await stranger.post('/api/auth/sign-in/email').send({ email: VICTIM, password: STRANGERS_PASSWORD }).expect(200);
+    await handle.pool.query(`update auth_sign_in_methods set password_used_at = null where method = 'credential'`);
+    await stranger.get('/api/me').expect(200);
+    standInGitHub(VICTIM, true);
+    const { browser, landed } = await signInWithGitHub();
+    expect(landed).not.toContain('error');
+    await stranger.get('/api/me').expect(401);
+    await browser.get('/api/me').expect(200);
+    const told = api.mailer.sent.filter((mail) => mail.to === VICTIM).at(-1);
+    expect(told?.subject).toBe('Your Builtiz password was removed');
+    expect(told?.text).toContain('GitHub');
+    expect(told?.text).toContain('"Forgot password?"');
+  });
+
+  it('sends nothing and ends nothing when a network sign-in finds no unproved password', async () => {
+    const owner = await api.person(VICTIM);
+    const before = api.mailer.sent.length;
+    standInGitHub(VICTIM, true);
+    await signInWithGitHub();
+    await owner.agent.get('/api/me').expect(200);
+    expect(api.mailer.sent.slice(before).filter((mail) => mail.subject === 'Your Builtiz password was removed')).toHaveLength(0);
+  });
+
+  it('ends a password sign-in whose password was removed while it was being checked', async () => {
+    await api.browser().post('/api/auth/sign-up/email').send({ email: VICTIM, password: STRANGERS_PASSWORD, name: '' }).expect(200);
+    await api.browser().get(api.linkSentTo(VICTIM)).expect(302);
+    // The mark finds no row: as if the owner's network sign-in removed it between the check and the mark.
+    await handle.pool.query(`create or replace function skip_mark() returns trigger language plpgsql as $$ begin return null; end $$`);
+    await handle.pool.query(`create trigger skip_mark before update on auth_sign_in_methods for each row execute function skip_mark()`);
+    try {
+      const stranger = api.browser();
+      expect((await stranger.post('/api/auth/sign-in/email').send({ email: VICTIM, password: STRANGERS_PASSWORD })).status).toBe(401);
+      await stranger.get('/api/me').expect(401);
+    } finally {
+      await handle.pool.query('drop trigger skip_mark on auth_sign_in_methods; drop function skip_mark()');
+    }
+    expect(await handle.db.select().from(authSessions).where(eq(authSessions.userId, (await userId(VICTIM))!))).toHaveLength(0);
+  });
+
+  it('ends a password sign-in whose password could not be marked as used', async () => {
+    const owner = await api.person(VICTIM);
+    await owner.agent.post('/api/auth/sign-out').send({}).expect(200);
+    await handle.pool.query(`create or replace function fail_mark() returns trigger language plpgsql as $$ begin raise exception 'held'; end $$`);
+    await handle.pool.query(`create trigger fail_mark before update on auth_sign_in_methods for each row execute function fail_mark()`);
+    try {
+      const again = api.browser();
+      const answer = await again.post('/api/auth/sign-in/email').send({ email: VICTIM, password: TEST_PASSWORD });
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+      await again.get('/api/me').expect(401);
+    } finally {
+      await handle.pool.query('drop trigger fail_mark on auth_sign_in_methods; drop function fail_mark()');
+    }
+    await api.browser().post('/api/auth/sign-in/email').send({ email: VICTIM, password: TEST_PASSWORD }).expect(200);
+  });
+
+  it('counts a password written by an API from before this change as proved (the deploy window)', async () => {
+    standInGitHub(VICTIM, true);
+    await signInWithGitHub();
+    const id = (await userId(VICTIM))!;
+    // An older API names no time: the column's default marks the row.
+    await handle.pool.query(`insert into auth_sign_in_methods (id, user_id, method, method_user_id, password_hash) values (gen_random_uuid(), $1, 'credential', $2, 'x')`, [id, id]);
+    await signInWithGitHub();
+    const left = await handle.db.select({ providerId: authSignInMethods.providerId }).from(authSignInMethods).where(eq(authSignInMethods.userId, id));
+    expect(left.map((row) => row.providerId).sort()).toEqual(['credential', 'github']);
+  });
 });

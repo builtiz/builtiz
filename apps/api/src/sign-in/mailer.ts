@@ -263,6 +263,19 @@ export const emails = {
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
+  /** A network sign-in removed a password never used (sign-in/accounts.ts `dropUnusedPassword`): the owner is told why. */
+  passwordRemoved: (to: string, network: string, assistants = 0): Email => ({
+    to,
+    security: 'password',
+    subject: 'Your Builtiz password was removed',
+    text: `You signed in to Builtiz with ${network}. Builtiz removed the password on your account, because it was never used to sign in. Anyone can sign up with an email they do not own, so it may not have been yours. Builtiz also signed out your other devices.${
+      assistants === 1
+        ? ' It also disconnected your AI assistant. To use it again, connect Builtiz again from it.'
+        : assistants > 1
+          ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
+          : ''
+    }\n\nIf you chose that password yourself, set it again with "Forgot password?" on the sign-in screen.`,
+  }),
   passwordChanged: (to: string, assistants = 0): Email => ({
     to,
     security: 'password',

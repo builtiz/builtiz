@@ -1,6 +1,6 @@
 import { analyticsOn, sendEvent, setPerson, SIGN_IN_METHODS, type SignInMethod } from '@builtiz/analytics';
-import { accounts, authSignInMethods, authUsers, inTransaction, memberships, type Database } from '@builtiz/db';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { accounts, authSessions, authSignInMethods, authUsers, inTransaction, memberships, type Database } from '@builtiz/db';
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 
 /** The account a person works in, or nothing if they have none yet. */
 export async function accountOf(db: Database, userId: string): Promise<string | undefined> {
@@ -80,20 +80,32 @@ export async function reportAccountCreated(db: Database, userId: string, method:
  * A network just signed this person in. A password never proved to be theirs is taken away: anyone may sign up with
  * someone else's email, and once the owner confirms it (the link reaches them) and signs in with a network, the
  * stranger's password would still open their account. A password is proved by a sign-in with it, a reset from the
- * email or a change while signed in (`markPasswordUsed`); one proved stays, signed out or not. One statement, so it
- * is safe to run on every network sign-in, and one that failed is done by the next. Someone who set that password
- * themselves and never used it sets it again with "Forgot password?".
+ * email, or a change or a first password set while signed in (`markPasswordUsed`); one proved stays, signed out or
+ * not. With the password, every other sign-in of the person ends in the same transaction (one may be the stranger's),
+ * all but the one the network just made. Safe to run on every network sign-in: one that failed is done by the next.
+ * Answers whether a password was removed, so the caller ends assistants and tells the owner.
  */
-export async function dropUnusedPassword(db: Database, userId: string): Promise<void> {
-  await db
-    .delete(authSignInMethods)
-    .where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'), isNull(authSignInMethods.passwordUsedAt)));
+export async function dropUnusedPassword(db: Database, userId: string, keepSessionId: string): Promise<boolean> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const removed = await tx
+      .delete(authSignInMethods)
+      .where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential'), isNull(authSignInMethods.passwordUsedAt)))
+      .returning({ id: authSignInMethods.id });
+    if (removed.length === 0) return false;
+    await tx.delete(authSessions).where(and(eq(authSessions.userId, userId), ne(authSessions.id, keepSessionId)));
+    return true;
+  });
 }
 
-/** The person proved this password is theirs: it stays when a network signs them in (`dropUnusedPassword`). */
-export async function markPasswordUsed(db: Database, userId: string): Promise<void> {
-  await db
+/**
+ * The person proved this password is theirs: it stays when a network signs them in (`dropUnusedPassword`). Answers
+ * how many rows it marked: none when the password is gone (removed by a network sign-in in the meantime).
+ */
+export async function markPasswordUsed(db: Database, userId: string): Promise<number> {
+  const marked = await db
     .update(authSignInMethods)
     .set({ passwordUsedAt: sql`now()` })
-    .where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')));
+    .where(and(eq(authSignInMethods.userId, userId), eq(authSignInMethods.providerId, 'credential')))
+    .returning({ id: authSignInMethods.id });
+  return marked.length;
 }

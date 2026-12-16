@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ConnectRefused, type Connection, type Network, type ServerApp } from '@builtiz/connectors';
 import { connectStarts, inTransaction, socialAccounts, type Database } from '@builtiz/db';
+import { machinePath } from '@builtiz/contracts';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
@@ -42,15 +43,8 @@ export function safeReturnPath(value: unknown): string {
   if (!/^\/(?![/\\])[A-Za-z0-9\-._~/?=&%+,:;@!$'()*]*$/.test(value)) return DEFAULT_RETURN;
   // No empty part and no `.` or `..` part: `/.//evil.test` reads as a path here, and a browser may read it otherwise.
   if (value.includes('//') || value.includes('/.')) return DEFAULT_RETURN;
-  // Judged as the browser resolves it (`%2e%2e` is a step up), decoded and in any case, as the web app's nextPlace
-  // does: a machine address is not a page to come back to.
-  let path: string;
-  try {
-    path = decodeURIComponent(new URL(value, 'http://builtiz.invalid').pathname).toLowerCase();
-  } catch {
-    return DEFAULT_RETURN;
-  }
-  if (/^\/(api|mcp|\.well-known)(\/|$)/.test(path) || path.includes('/../') || path.includes('//')) return DEFAULT_RETURN;
+  // A machine address is never a page to come back to, however it is spelled (`machinePath`, shared with nextPlace).
+  if (machinePath(new URL(value, 'http://builtiz.invalid').pathname)) return DEFAULT_RETURN;
   return value;
 }
 

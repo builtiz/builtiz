@@ -1,3 +1,4 @@
+import { machinePath } from '@builtiz/contracts';
 /**
  * Where to go after signing in: the place the person asked for, when it is a place in this app. Anything else
  * (another site, an address made to look like one) becomes the start, so a link cannot send a person elsewhere.
@@ -7,8 +8,7 @@
  * dots: `/x/..//evil.example` reads as `//evil.example`, which is another site.
  */
 const HERE = 'https://builtiz.invalid';
-/** Addresses that answer a program, not a person: the API, the MCP server and the files read by sign-in clients. */
-const MACHINE = /^\/(api|mcp|\.well-known)(\/|$)/;
+/** The sign-in screens: never a place to land after signing in. Machine addresses are `machinePath` (packages/contracts). */
 const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|forgot-password|new-password|set-up)(\/|$)/;
 
 export function nextPlace(asked: string | null | undefined): string {
@@ -30,6 +30,6 @@ export function nextPlace(asked: string | null | undefined): string {
   } catch {
     return '/';
   }
-  if (MACHINE.test(path) || SIGN_IN_SCREENS.test(path)) return '/';
+  if (machinePath(read.pathname) || SIGN_IN_SCREENS.test(path)) return '/';
   return place;
 }

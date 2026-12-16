@@ -22,6 +22,7 @@ import {
 } from '@builtiz/db';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
+import { eq } from 'drizzle-orm';
 import { jwt } from 'better-auth/plugins';
 import { addressOf, allPlacesAllowed, disconnectEveryAssistant, ensureCommandLineClient, markConnected, samePlaceAsAllowed, hasLiveAssistant } from '../assistants.js';
 import { reportError } from '../error-reports.js';
@@ -213,6 +214,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // (dropUnusedPassword, accounts.ts). One the stranger signed in with after the owner confirmed stays: see
       // docs/security.md.
       accountLinking: { enabled: true },
+      // Ours, not the library's: written by the library so Create account can mark its password as not yet proved.
+      additionalFields: { passwordUsedAt: { type: 'date', required: false, input: false } },
       encryptOAuthTokens: true,
     },
     // Reset links are stored hashed, so a copy of the database cannot be used to reset a password.
@@ -269,6 +272,12 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // A person's first way to sign in (a password, or a network) is how their account was made: counted once.
       account: {
         create: {
+          // Create account's password is not proved yet: anyone may sign up with any email. Every other password
+          // row (a reset, a first password set in Settings) keeps the column's default, now (`dropUnusedPassword`).
+          before: async (method, context) => {
+            if (method.providerId === 'credential' && context?.path === '/sign-up/email') return { data: { ...method, passwordUsedAt: null } };
+            return;
+          },
           // Not awaited: a slow read for analytics never delays a sign-up. It never throws.
           after: async (method) => {
             void reportAccountCreated(db, method.userId, { id: method.id, providerId: method.providerId });
@@ -344,13 +353,29 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           if (issued) await markConnected({ db, mailer, config, log }, issued.userId, issued.clientId).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/oauth2/token' }));
         }
         // Whose password it is (`dropUnusedPassword`): a sign-in with it proves it the person's, and a sign-in with a
-        // network takes away one never proved, a stranger's who signed up with the email first. Neither may fail the
-        // sign-in: a drop that failed is done at the next network sign-in, and a mark that failed only costs a person
-        // who then signs in with a network first their password, which "Forgot password?" sets again.
-        const signedIn = context.context.newSession?.user.id;
-        if (signedIn && context.path === '/sign-in/email') await markPasswordUsed(db, signedIn).catch((error: unknown) => reportError(error, { where: 'api', route: 'POST /api/auth/sign-in/email' }));
-        if (signedIn && (context.path.startsWith('/callback/') || context.path === '/sign-in/social')) {
-          await dropUnusedPassword(db, signedIn).catch((error: unknown) => reportError(error, { where: 'api', route: `GET /api/auth${context.path}` }));
+        // network takes away one never proved, a stranger's who signed up with the email first.
+        const made = context.context.newSession;
+        if (made && context.path === '/sign-in/email') {
+          // A password removed between its check and this mark (by the owner's network sign-in) opens nothing, and
+          // neither does one that could not be marked: the session just made ends. The screen says "don't match" for
+          // the first, "not signed in, try again" for the second.
+          const marked = await markPasswordUsed(db, made.user.id).catch((error: unknown) => (reportError(error, { where: 'api', route: 'POST /api/auth/sign-in/email' }), -1));
+          if (marked !== 1) {
+            await db.delete(authSessions).where(eq(authSessions.id, made.session.id));
+            if (marked === 0) throw new APIError('UNAUTHORIZED', { message: "That email and password don't match." });
+            throw new APIError('SERVICE_UNAVAILABLE', { message: 'Builtiz did not answer, so you are not signed in. Try again in 1 minute.' });
+          }
+        }
+        if (made && (context.path.startsWith('/callback/') || context.path === '/sign-in/social')) {
+          const route = `${context.path === '/sign-in/social' ? 'POST' : 'GET'} /api/auth${context.path}`;
+          // A removal that fails is done at the next network sign-in; this one is not held up for it.
+          const removed = await dropUnusedPassword(db, made.user.id, made.session.id).catch((error: unknown) => (reportError(error, { where: 'api', route }), false));
+          if (removed) {
+            // As a reset does: the assistants someone else may have connected go too, and the owner is told why.
+            const disconnected = await disconnectEveryAssistant(db, made.user.id).catch((error: unknown) => (reportError(error, { where: 'api', route }), 0));
+            const network = networkName(context.params?.id ?? (context.body as { provider?: unknown } | undefined)?.provider);
+            if (withMail) send(emails.passwordRemoved(made.user.email, network, disconnected));
+          }
         }
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
@@ -420,4 +445,10 @@ export async function announceFirstPersonCode(
   if (code) {
     log(`[api] Nobody has an account on this copy of Builtiz yet. To create the first one, open ${config.appUrl}/set-up and enter this code: ${code}`);
   }
+}
+
+/** A sign-in network's name as people know it, for the email that says a password was removed. */
+function networkName(id: unknown): string {
+  const names: Record<string, string> = { google: 'Google', github: 'GitHub', microsoft: 'Microsoft', twitter: 'X', linkedin: 'LinkedIn' };
+  return (typeof id === 'string' && names[id]) || 'another service';
 }

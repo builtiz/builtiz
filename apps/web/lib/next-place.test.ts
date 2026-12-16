@@ -23,4 +23,8 @@ describe('where to go after signing in', () => {
     expect(nextPlace('/mcpx')).toBe('/mcpx');
     expect(nextPlace('/assistants/allow?client_id=a%2Fb')).toBe('/assistants/allow?client_id=a%2Fb');
   });
+  it('refuses a machine address however it is spelled: a sign after its name, or letters encoded twice', () => {
+    for (const machine of ['/api;x/y', '/api%3fx', '/api%00', '/%2561pi/x', '/x/%252e%252e/api', '/mcp;x', '/.well-known%2fx', '/API.x']) expect(nextPlace(machine), machine).toBe('/');
+    expect(nextPlace('/apis-and-more')).toBe('/apis-and-more');
+  });
 });

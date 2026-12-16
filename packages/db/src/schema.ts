@@ -261,7 +261,9 @@ export const authSignInMethods = pgTable(
     // When this password was last proved to be the person's own: a sign-in with it, a reset from the email, or a
     // change while signed in. Never set, it may be a stranger's who signed up with the email first, and a network
     // sign-in to the account takes it away (apps/api/src/sign-in/accounts.ts, `dropUnusedPassword`). Not the library's.
-    passwordUsedAt: timestamp('password_used_at', { withTimezone: true, precision: 3 }),
+    // Defaults to now: a row an older API writes (the minutes of a deploy) counts as proved, so no password is lost
+    // for it. The library writes null itself for a password made by Create account (auth.ts, `account.create.before`).
+    passwordUsedAt: timestamp('password_used_at', { withTimezone: true, precision: 3 }).default(sql`now()`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

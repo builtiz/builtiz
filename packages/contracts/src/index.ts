@@ -1460,3 +1460,33 @@ export function earlierUploadWords(network: string, to: 'person' | 'assistant'):
   const whose = to === 'person' ? 'your' : "the person's";
   return `We don't know if this was posted on ${network}. ${network} may still be making the video from ${whose} earlier try, so Builtiz posted nothing new.`;
 }
+
+/**
+ * Whether a path on a Builtiz host answers as a machine, never a page to send a person to: `/api`, `/mcp` or
+ * `/.well-known`, followed by nothing, `/`, or any sign that is not a letter, digit or hyphen (`/api;x`, `/api.x`).
+ * Judged as a server may read it: decoded until it stops changing (`%2561` is `a` read twice), dot segments resolved
+ * (`/x/%2e%2e/api`), in any case. A path that cannot be decoded counts as one. The API's return path after a network
+ * connect (`safeReturnPath`) and the web app's place after sign-in (`nextPlace`) both refuse these.
+ */
+export function machinePath(pathname: string): boolean {
+  let path = pathname;
+  for (let round = 0; ; round += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(path);
+    } catch {
+      return true;
+    }
+    if (next === path) break;
+    if (round === 4) return true;
+    path = next;
+  }
+  if (/[\u0000-\u001f\\]/.test(path)) return true;
+  let resolved: string;
+  try {
+    resolved = new URL(path, 'http://builtiz.invalid').pathname.toLowerCase();
+  } catch {
+    return true;
+  }
+  return /^\/(api|mcp|\.well-known)(?![a-z0-9-])/.test(resolved);
+}

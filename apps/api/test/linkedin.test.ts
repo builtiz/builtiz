@@ -292,6 +292,8 @@ describe('connecting LinkedIn', () => {
       expect(safeReturnPath(machine), machine).toBe('/social-accounts');
     }
     expect(safeReturnPath('/apis-and-more')).toBe('/apis-and-more');
+    // Anything after the name but a letter, digit or hyphen, and any spelling that decodes to it, however many times.
+    for (const machine of ['/api;x/y', '/api%3fx', '/api%00', '/%2561pi/x', '/x/%252e%252e/api', '/mcp;x', '/.well-known%2fx', '/API.x']) expect(safeReturnPath(machine), machine).toBe('/social-accounts');
     for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a'), '/.//evil.test', '/calendar//evil.test', '/../calendar', '/calendar/./x']) {
       expect(safeReturnPath(bad)).toBe('/social-accounts');
     }
