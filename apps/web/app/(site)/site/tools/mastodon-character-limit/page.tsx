@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { NetworkIcon } from '@/components/network-mark';
 import { MastodonLookup } from '@/components/site/mastodon-lookup';
+import { Question, Questions } from '@/components/site/questions';
+import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK as LINK } from '@/components/site/site-pieces';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -23,9 +25,6 @@ export const metadata: Metadata = pageMetadata(MASTODON_TOOL_HREF);
 
 const siteHost = readSiteSettings(process.env).siteHost;
 
-const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-heading';
-const LEAD = 'text-title leading-7 text-ink-secondary';
-const LINK = 'inline-flex min-h-11 items-center font-semibold underline underline-offset-4';
 
 export default async function MastodonCharacterLimitPage() {
   const servers = await readListedServers();
@@ -73,6 +72,8 @@ export default async function MastodonCharacterLimitPage() {
                       <th scope="row" className="py-2.5 pr-3 text-lead font-semibold [overflow-wrap:anywhere]">
                         {one.server}
                       </th>
+                      {/* No `tabular-nums`: a limit has a comma ("11,000"), which it would widen (apps/web/DESIGN.md, the
+                          Digits Alone Rule); right alignment keeps the column. */}
                       <td className="py-2.5 pr-3 text-right text-lead">{one.maxCharacters.toLocaleString('en-US')}</td>
                       <td className="py-2.5 text-right text-body whitespace-nowrap text-muted-foreground">
                         {/* The month in short on a phone, so the three columns fit at 320 px. */}
@@ -95,13 +96,7 @@ export default async function MastodonCharacterLimitPage() {
             <h2 id="counts" className={H2}>
               {WORDS.countsTitle}
             </h2>
-            <ul className="flex max-w-[40rem] flex-col gap-3">
-              {WORDS.countsLines.map((line) => (
-                <li key={line} className={`relative pl-5 ${LEAD} before:absolute before:top-[0.7rem] before:left-0 before:size-1.5 before:rounded-full before:bg-ink-secondary/60`}>
-                  {line}
-                </li>
-              ))}
-            </ul>
+            <Bullets lines={WORDS.countsLines} className="max-w-[40rem]" />
           </div>
         </section>
 
@@ -110,14 +105,13 @@ export default async function MastodonCharacterLimitPage() {
             <h2 id="questions" className={H2}>
               {WORDS.questionsTitle}
             </h2>
-            <dl className="flex flex-col divide-y divide-input-edge/30">
+            <Questions flush>
               {WORDS.questions.map((item) => (
-                <div key={item.q} className="py-5 first:pt-0">
-                  <dt className="text-title font-semibold">{item.q}</dt>
-                  <dd className={`mt-2 max-w-[38rem] ${LEAD}`}>{item.a}</dd>
-                </div>
+                <Question key={item.q} q={item.q}>
+                  {item.a}
+                </Question>
               ))}
-            </dl>
+            </Questions>
           </div>
         </section>
 

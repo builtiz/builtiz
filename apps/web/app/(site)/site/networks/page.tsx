@@ -10,6 +10,8 @@ import { networkPages } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networksStructuredData } from '@/lib/site-structured-data';
 import { SiteRow, SiteRows } from '@/components/site/site-row';
+import { Question, Questions } from '@/components/site/questions';
+import { LEAD } from '@/components/site/site-pieces';
 
 /**
  * The list of networks (builtiz.com/networks, docs/site-guide.md "Networks", picked 7 Dec 2026): one row per live
@@ -20,8 +22,6 @@ import { SiteRow, SiteRows } from '@/components/site/site-row';
 export const metadata: Metadata = pageMetadata('/networks');
 
 const siteHost = readSiteSettings(process.env).siteHost;
-
-const LEAD = 'text-title leading-7 text-ink-secondary';
 
 export default function NetworksPage() {
   const pages = networkPages();
@@ -69,12 +69,10 @@ export default function NetworksPage() {
         </SiteRows>
 
         {soon ? (
-          <section aria-labelledby="next" className="mt-16 max-w-[48rem] sm:mt-20">
-            <h2 id="next" className="text-title font-semibold">
-              Which networks are next?
-            </h2>
-            <p className={`mt-2 ${LEAD}`}>{soon}</p>
-          </section>
+          // A question and its answer, as /assistants ends: the same piece, not a heading drawn at text size.
+          <Questions flush className="mt-16 max-w-[48rem] sm:mt-20">
+            <Question q="Which networks are next?">{soon}</Question>
+          </Questions>
         ) : null}
       </article>
     </>
