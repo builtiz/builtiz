@@ -8,7 +8,7 @@ import { deleteOpenDraft } from './use-draft-saver';
 import { currentAccount } from './current-account';
 import { dropDraft, putBack } from './last-place';
 import { tabStorage } from './use-last-place';
-import { keptUploadsFor } from './kept-uploads';
+import { forgetKeptUploads, keptUploadsFor } from './kept-uploads';
 import { backWithoutFiles } from './upload-keeper';
 
 /**
@@ -43,7 +43,7 @@ export function offerUndo(id: string, onBack?: () => void, lost = 0): void {
 export async function deleteWithUndo(id: string, onBack?: () => void): Promise<boolean> {
   // The open draft is deleted through its composer, which saves what was typed first and
   // decides what kept text may be forgotten.
-  // Counted before the delete, which ends them.
+  // Counted before the delete: the composer's delete ends them, and so does the one below.
   const lost = keptUploadsFor(id);
   const throughComposer = deleteOpenDraft(id);
   if (throughComposer) {
@@ -65,7 +65,9 @@ export async function deleteWithUndo(id: string, onBack?: () => void): Promise<b
     }
   }
   forgetKept(id);
+  // No screen shows this draft, so nothing else ends its uploads: they could never join it.
+  forgetKeptUploads(id);
   draftDeleted(id);
-  offerUndo(id, onBack);
+  offerUndo(id, onBack, lost);
   return true;
 }

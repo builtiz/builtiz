@@ -17,7 +17,7 @@ import { legalLinks } from '@/lib/legal-links';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { theSession, useSession } from '@/lib/session-store';
 import { UNREACHABLE } from '@/lib/sign-in-words';
-import { alsoStopsUploads, SIGN_OUT_UPLOADING, signOutStops } from '@/lib/upload-keeper';
+import { alsoStopsUploads, signOutStops, signOutUploading } from '@/lib/upload-keeper';
 
 /** The place's content, which cannot be typed in or clicked while signing out. */
 function setPageInert(inert: boolean): void {
@@ -35,8 +35,12 @@ const legal = legalLinks();
 export function AccountMenu() {
   const { me } = useSession();
   /** The question before signing out: text that is not saved (and files uploading too), or files uploading alone. */
+  // The question stays as it was while the dialog fades out, so the other question never shows for a moment.
   const [asking, setAsking] = useState<{ unsaved: string[] | null; uploading: number } | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  // Held here, so the menu closed for signing out stays closed when a question comes back instead.
+  const [menuOpen, setMenuOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   if (!me) return null;
   const email = me.user.email;
@@ -45,6 +49,7 @@ export function AccountMenu() {
   // page cannot be typed in: text typed now would only be asked about too late.
   const signOut = async (answer: { deleteUnsaved?: boolean; stopUploads?: boolean } = {}) => {
     if (signingOut) return;
+    setMenuOpen(false);
     setSigningOut(true);
     setPageInert(true);
     const result = await theSession().signOut(answer);
@@ -52,14 +57,16 @@ export function AccountMenu() {
     setSigningOut(false);
     setPageInert(false);
     trigger.current?.focus();
-    if (result === 'unsaved') return setAsking({ unsaved: theSession().unsavedTitles(), uploading: theSession().uploading() });
-    if (result === 'uploading') return setAsking({ unsaved: null, uploading: theSession().uploading() });
+    if (result === 'unsaved' || result === 'uploading') {
+      setAsking({ unsaved: result === 'unsaved' ? theSession().unsavedTitles() : null, uploading: theSession().uploading() });
+      return setAskOpen(true);
+    }
     say(UNREACHABLE, { tone: 'failed' });
   };
 
   return (
     <>
-      <DropdownMenu open={signingOut ? false : undefined}>
+      <DropdownMenu open={menuOpen && !signingOut} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
           aria-label={signingOut ? 'Signing out…' : `Account: ${email}`}
           ref={trigger}
@@ -92,7 +99,7 @@ export function AccountMenu() {
           <DropdownMenuItem onSelect={() => void signOut()}>Sign out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
+      <AlertDialog open={askOpen} onOpenChange={setAskOpen}>
         <AlertDialogContent>
           {asking?.unsaved ? (
             <>
@@ -112,7 +119,7 @@ export function AccountMenu() {
           ) : (
             <>
               <AlertDialogHeader>
-                <AlertDialogTitle>{SIGN_OUT_UPLOADING}</AlertDialogTitle>
+                <AlertDialogTitle>{signOutUploading(asking?.uploading ?? 1)}</AlertDialogTitle>
                 <AlertDialogDescription>{signOutStops(asking?.uploading ?? 1)}</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

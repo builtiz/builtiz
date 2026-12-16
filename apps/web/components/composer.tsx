@@ -260,9 +260,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [tab, setTab] = useState<WordsTab>('shared');
   /** A request that YouTube's or TikTok's tab put the keyboard on the field that stops Schedule: taken once, by the tab. */
   const [detailsAsk, setDetailsAsk] = useState<{ network: 'youtube' | 'tiktok'; n: number } | null>(null);
+  // Every request gets a new number, so a tab that took one request takes the next too (the tab stays open between them).
+  const asks = useRef(0);
   const askDetails = useCallback((network: 'youtube' | 'tiktok') => {
     setTab(network);
-    setDetailsAsk((before) => ({ network, n: (before?.n ?? 0) + 1 }));
+    asks.current += 1;
+    setDetailsAsk({ network, n: asks.current });
   }, []);
   /** Set by "Write a … version", "Use the shared words again" and its Undo: the words that show next take the keyboard. Not by a tab press. */
   const focusWords = useRef(false);
@@ -274,6 +277,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // A tab per network with its own words, and per network that needs something about its images.
   const tabs = tabsWithImages(wordsTabs(networks, words), networks, words) as WordsTab[];
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
+  // A request not taken while its tab was open (TikTok's choices still loading) is dropped when the person leaves the tab,
+  // so opening it later never moves the keyboard unasked.
+  useEffect(() => {
+    if (detailsAsk && activeTab !== detailsAsk.network) setDetailsAsk(null);
+  }, [activeTab, detailsAsk]);
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
   // The tab line scrolls sideways on a phone: the chosen tab is brought into view, never left cut at the edge.
   const tabLineRef = useRef<HTMLDivElement>(null);

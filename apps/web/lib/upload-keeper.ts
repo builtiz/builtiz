@@ -44,6 +44,8 @@ export interface UploadKeeper<F extends PickedFile> {
   notReady(): number;
   /** How many files are still on their way to this draft: deleting it ends them. */
   notReadyFor(draftId: string): number;
+  /** The draft was deleted from a list, with no screen showing it: its uploads end now. Answers how many were under way. */
+  forget(draftId: string): number;
   /** The connection is back. */
   resume(): void;
   /** The person signed out: every upload ends and what was sent is deleted. */
@@ -62,10 +64,10 @@ export const notFinishedAway = (name: string) => `${name} did not finish uploadi
  */
 export const backWithoutFiles = (count: number): string | null =>
   count === 0 ? null : count === 1 ? "Your draft is back, but the file that was still uploading isn't. Add it again." : `Your draft is back, but the ${count} files that were still uploading aren't. Add them again.`;
-/** Signing out while a file uploads: the question, as closing the tab asks. */
-export const SIGN_OUT_UPLOADING = 'Sign out and stop uploading?';
+/** Signing out while files upload: the question, with the count, as closing the tab asks. */
+export const signOutUploading = (count: number) => (count === 1 ? 'Sign out and stop uploading 1 file?' : `Sign out and stop uploading ${count} files?`);
 export const signOutStops = (count: number) =>
-  count === 1 ? "1 file is still uploading. Signing out stops it, and it isn't added to your draft." : `${count} files are still uploading. Signing out stops them, and they aren't added to your drafts.`;
+  count === 1 ? "Signing out stops it, and it isn't added to your draft. You can't undo this." : "Signing out stops them, and they aren't added to your drafts. You can't undo this.";
 /** Said in the question about unsaved text when files are uploading too: one answer settles both. */
 export const alsoStopsUploads = (count: number) => (count === 1 ? 'Signing out also stops 1 file that is still uploading.' : `Signing out also stops ${count} files that are still uploading.`);
 
@@ -181,6 +183,14 @@ export function createUploadKeeper<F extends PickedFile>(deps: { say(words: stri
     },
     notReady: () => kept.reduce((sum, one) => sum + one.uploads.pending(), 0),
     notReadyFor: (draftId) => kept.filter((one) => one.work.draftId() === draftId).reduce((sum, one) => sum + one.uploads.pending(), 0),
+    forget(draftId) {
+      let ended = 0;
+      for (const one of kept.filter((other) => other.work.draftId() === draftId)) {
+        ended += one.uploads.pending();
+        drop(one);
+      }
+      return ended;
+    },
     resume() {
       for (const one of kept) one.uploads.resume();
     },

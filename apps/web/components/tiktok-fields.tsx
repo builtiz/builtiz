@@ -102,11 +102,20 @@ export function TikTokFields({
   }, [ask, drawn]);
 
   if (accountIds.length === 0) return null;
+  // One status line, mounted from the first draw and kept while the tab changes from loading to failed to filled, so
+  // a screen reader hears each change of its words (a region mounted with its words is often not read).
+  const status = (
+    <p role="status" className="sr-only">
+      {!current ? "Reading your TikTok account's choices…" : 'failed' in current ? current.failed : ''}
+    </p>
+  );
   if (!current) {
     // The fields' own shape while TikTok answers, so nothing under the tab jumps when they arrive.
     return (
+      <>
+      {status}
       <div className="mt-5 flex flex-col gap-4 border-t pt-4" aria-label="TikTok details" role="group" aria-busy="true">
-        <p role="status" className="text-xs text-muted-foreground">{"Reading your TikTok account's choices…"}</p>
+        <p aria-hidden="true" className="text-xs text-muted-foreground">{"Reading your TikTok account's choices…"}</p>
         <div aria-hidden="true" className="flex flex-col gap-1.5">
           <Skeleton className="h-4 w-24" />
           <Skeleton className="h-10 w-full rounded-lg pointer-coarse:h-11" />
@@ -121,16 +130,20 @@ export function TikTokFields({
         <Skeleton aria-hidden="true" className="h-9 w-full" />
         <Skeleton aria-hidden="true" className="h-9 w-full" />
       </div>
+      </>
     );
   }
   if ('failed' in current) {
     return (
+      <>
+      {status}
       <div className="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-4 text-xs" aria-label="TikTok details" role="group">
-        <span role="status" className="text-not-posted-foreground">
+        <span aria-hidden="true" className="text-not-posted-foreground">
           {current.failed}
         </span>
         <QuietLink onClick={() => setTries((n) => n + 1)}>Try again</QuietLink>
       </div>
+      </>
     );
   }
   if (!joined) return null;
@@ -158,6 +171,8 @@ export function TikTokFields({
   const invalid = (field: DetailsField) => (at === field && wrong ? true : undefined);
   const describedBy = (field: DetailsField, ...more: Array<string | null | false>) => [at === field ? problemId : null, ...more].filter(Boolean).join(' ') || undefined;
   return (
+    <>
+    {status}
     <div className="mt-5 flex flex-col gap-4 border-t pt-4" aria-label="TikTok details" role="group">
       <p className="text-body">
         <span className="text-muted-foreground">Posts to TikTok as </span>
@@ -281,12 +296,10 @@ export function TikTokFields({
               fields.current.disclose = node;
             }}
             aria-label="What to disclose"
-            aria-invalid={invalid('disclose')}
-            aria-describedby={describedBy('disclose')}
             className="flex flex-col gap-y-1 pl-7"
           >
             <label className={row}>
-              <input type="checkbox" className="size-4 accent-foreground" checked={details.discloseYourBrand === true} onChange={(event) => set({ discloseYourBrand: event.target.checked })} />
+              <input type="checkbox" className="size-4 accent-foreground" aria-invalid={invalid('disclose')} aria-describedby={describedBy('disclose')} checked={details.discloseYourBrand === true} onChange={(event) => set({ discloseYourBrand: event.target.checked })} />
               <span>
                 Your brand <span className="text-xs text-muted-foreground">· TikTok labels it Promotional content</span>
               </span>
@@ -295,6 +308,8 @@ export function TikTokFields({
               <input
                 type="checkbox"
                 className="size-4 accent-foreground"
+                aria-invalid={invalid('disclose')}
+                aria-describedby={describedBy('disclose')}
                 checked={details.discloseBranded === true}
                 // Greyed only to tick: one ticked earlier can always be unticked.
                 disabled={branded.brandedOff && details.discloseBranded !== true}
@@ -312,5 +327,6 @@ export function TikTokFields({
 
       {line('group')}
     </div>
+    </>
   );
 }

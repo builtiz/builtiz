@@ -33,6 +33,11 @@ export function keptUploadsFor(draftId: string): number {
   return keeper?.notReadyFor(draftId) ?? 0;
 }
 
+/** A draft deleted from a list ends the uploads still on their way to it; answers how many. */
+export function forgetKeptUploads(draftId: string): number {
+  return keeper?.forget(draftId) ?? 0;
+}
+
 /** The person signed out: every upload ends, and what was sent is deleted. */
 export function stopKeptUploads(): void {
   keeper?.stopAll();

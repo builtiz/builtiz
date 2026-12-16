@@ -15,7 +15,7 @@ function files(folder: string): string[] {
   return readdirSync(folder).flatMap((name) => {
     const path = join(folder, name);
     if (statSync(path).isDirectory()) return files(path);
-    return /\.tsx?$/.test(name) && !name.endsWith('.test.ts') ? [path] : [];
+    return /\.(tsx?|css)$/.test(name) && !name.endsWith('.test.ts') ? [path] : [];
   });
 }
 
@@ -25,11 +25,43 @@ const scanned = ['app', 'components', 'lib']
   .filter((path) => !path.startsWith('components/site/') && !path.startsWith('app/(site)/'));
 
 /**
- * A focus look of its own: a ring, border, shadow or underline under a focus variant (`focus-visible:ring-2`,
- * `has-[:focus-visible]:ring-2`, `group-focus-visible/x:ring-ring`), an outline style under one, or the outline taken
- * away (`outline-none`, `outline-hidden`). Moving the outline in or out (`outline-offset`) keeps the look and is allowed.
+ * A focus look of its own, read class by class: a ring, inset ring, border, shadow, underline or outline style under any
+ * variant that names focus (`focus-visible:ring-2`, `has-[input:focus-visible]:ring-2`, `[&:focus-visible]:ring-2`,
+ * `data-[focus-visible]:ring-2`, `focus-visible:!ring-2`, `focus-visible:[box-shadow:…]`), or the outline taken away
+ * anywhere (`outline-none`, `outline-hidden`, `outline-0`, `outline-transparent`). Moving the outline in or out
+ * (`outline-offset`) keeps the look and is allowed. Also an `outline: 'none'` in a style object, and in a CSS file a
+ * rule under `:focus…` that draws a shadow or takes the outline away.
  */
-const OWN_FOCUS = /(?<![\w-])(?:[\w-]+(?:\/[\w-]+)?:)*(?:[\w-]*focus[\w-]*|has-\[:focus[\w-]*\])(?:\/[\w-]+)?:(?:[\w-]+:)*-?(?:ring|border|shadow|underline|outline(?!-offset))[\w\-[\]/.]*|(?<![\w-])outline-(?:none|hidden)\b/g;
+const LOOK = /^-?(?:ring|inset-ring|border|shadow|inset-shadow|underline|decoration|outline(?!-offset))(?:\b|$)|^\[(?:outline|box-shadow|border|text-decoration)/;
+const GONE = /^outline-(?:none|hidden|0|transparent)$/;
+
+/** A class split into its variants and its utility, at the last `:` outside brackets. */
+function parts(token: string): { variants: string; utility: string } {
+  let depth = 0;
+  let cut = -1;
+  for (let at = 0; at < token.length; at++) {
+    const char = token[at];
+    if (char === '[' || char === '(') depth++;
+    else if (char === ']' || char === ')') depth--;
+    else if (char === ':' && depth === 0) cut = at;
+  }
+  return { variants: token.slice(0, Math.max(cut, 0)), utility: token.slice(cut + 1).replace(/^!|!$/g, '') };
+}
+
+function ownFocus(text: string, css = false): string[] {
+  if (css) {
+    return [...text.matchAll(/([^{};]*:focus[^{};]*)\{([^{}]*)\}/g)]
+      .filter((rule) => /box-shadow|outline(?:-style)?\s*:\s*(?:none|0)\b/.test(rule[2]!))
+      .map((rule) => `${rule[1]!.trim()} { … }`);
+  }
+  const styles = [...text.matchAll(/\boutline(?:Style)?\s*:\s*['"](?:none|0)['"]/g)].map((match) => match[0]);
+  const classes = text.split(/[\s"'`{}(),;]+/).filter((token) => {
+    const { variants, utility } = parts(token);
+    if (GONE.test(utility) && !/:$/.test(token)) return true;
+    return /focus/i.test(variants) && LOOK.test(utility);
+  });
+  return [...classes, ...styles];
+}
 
 /**
  * Where the outline is taken away on purpose, per file and how many times. A field whose caret is its focus mark, a
@@ -47,10 +79,10 @@ const ALLOWED: Record<string, { token: string; count: number; why: string }[]> =
   'components/rail-divider.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the divider draws its 3 px ink line on focus, as on hover and drag (`RailDivider`)' }],
   'components/emoji-picker.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the emoji list: the emoji under the keyboard is filled' }],
   'components/approvals.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/assistant-allow.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/assistant-code.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/assistant-allow.tsx': [{ token: '[&_h1]:focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/assistant-code.tsx': [{ token: '[&_h1]:focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
   'components/settings-assistants.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
-  'components/undo-link.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
+  'components/undo-link.tsx': [{ token: '[&_h1]:focus:outline-hidden', count: 1, why: 'a heading or line the page sends the keyboard to, never reached with Tab' }],
   'components/ui/dialog.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
   'components/ui/alert-dialog.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
   'components/ui/sheet.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'a dialog, sheet or popover that takes the keyboard when it opens: the control inside shows it' }],
@@ -67,7 +99,7 @@ const ALLOWED: Record<string, { token: string; count: number; why: string }[]> =
 };
 
 function found(): { path: string; token: string }[] {
-  return scanned.flatMap((path) => [...readFileSync(join(web, path), 'utf8').matchAll(OWN_FOCUS)].map((match) => ({ path, token: match[0] })));
+  return scanned.flatMap((path) => ownFocus(readFileSync(join(web, path), 'utf8'), path.endsWith('.css')).map((token) => ({ path, token })));
 }
 
 describe('focus style', () => {
@@ -80,7 +112,7 @@ describe('focus style', () => {
 
   it('finds a focus ring of its own', () => {
     const sample = `className="outline-none focus-visible:ring-2 focus-visible:ring-ring has-[:focus-visible]:ring-2 group-focus-visible/stop:ring-ring focus:ring-inset focus-within:border-foreground focus-visible:outline-offset-[-2px] group-focus-within/tile:flex focus:bg-accent"`;
-    expect([...sample.matchAll(OWN_FOCUS)].map((match) => match[0])).toEqual([
+    expect(ownFocus(sample)).toEqual([
       'outline-none',
       'focus-visible:ring-2',
       'focus-visible:ring-ring',
@@ -89,6 +121,28 @@ describe('focus style', () => {
       'focus:ring-inset',
       'focus-within:border-foreground',
     ]);
+  });
+
+  it('finds the other ways of writing one, and leaves alone what is not a focus look', () => {
+    // Each of these got past the first version of this test (review of T6).
+    const sample = `className="[&:focus-visible]:ring-2 has-[input:focus-visible]:ring-2 group-has-[:focus-visible]:ring-2 data-[focus-visible]:ring-2 focus-visible:[outline:none] focus-visible:[box-shadow:0_0_0_2px_red] focus-visible:!ring-2 focus-visible:inset-ring-2 focus-visible:[&>span]:ring-2 outline-0 outline-transparent [&_h1]:focus:outline-hidden" style={{ outline: 'none' }}`;
+    expect(ownFocus(sample)).toEqual([
+      '[&:focus-visible]:ring-2',
+      'has-[input:focus-visible]:ring-2',
+      'group-has-[:focus-visible]:ring-2',
+      'data-[focus-visible]:ring-2',
+      'focus-visible:[outline:none]',
+      'focus-visible:[box-shadow:0_0_0_2px_red]',
+      'focus-visible:!ring-2',
+      'focus-visible:inset-ring-2',
+      'focus-visible:[&>span]:ring-2',
+      'outline-0',
+      'outline-transparent',
+      '[&_h1]:focus:outline-hidden',
+      "outline: 'none'",
+    ]);
+    expect(ownFocus('className="focus-visible:-outline-offset-2 focus:bg-accent hover:ring-2 ring-1 border focus-within:flex outline-within"')).toEqual([]);
+    expect(ownFocus('.a:focus-visible { box-shadow: 0 0 0 2px red; } .b:focus { outline: none; } :focus-visible { outline: 2px solid var(--ring); }', true)).toEqual(['.a:focus-visible { … }', '.b:focus { … }']);
   });
 
   it('draws keyboard focus with the page outline only', () => {
