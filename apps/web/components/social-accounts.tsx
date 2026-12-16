@@ -41,6 +41,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { Section } from './section';
 import { TopBar } from './top-bar';
+import { OutLink } from './out-link';
 
 /** The site's privacy policy, linked beside YouTube's terms where a person connects it (none on a self-hosted copy). */
 const legal = legalLinks();
@@ -211,7 +212,7 @@ export function SocialAccountsScreen() {
               </span>
               {[0, 1].map((row) => (
                 <div key={row} className="flex items-center gap-3">
-                  <Skeleton className="size-9 rounded-lg" />
+                  <Skeleton className="size-9 rounded-full" />
                   <div className="flex flex-1 flex-col gap-2">
                     <Skeleton className="h-4 w-40" />
                     <Skeleton className="h-3 w-24" />
@@ -274,16 +275,12 @@ export function SocialAccountsScreen() {
               {offered.includes('youtube') ? (
                 <p data-network-note="YouTube" className="text-xs text-ink-secondary">
                   {'Connecting YouTube means you agree to the '}
-                  <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                    YouTube Terms of Service
-                  </a>
+                  <OutLink href="https://www.youtube.com/t/terms">YouTube Terms of Service</OutLink>
                   .
                   {legal ? (
                     <>
                       {' What Builtiz keeps from YouTube is in Builtiz’s '}
-                      <a href={`${legal.privacy}#youtube`} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-                        privacy policy
-                      </a>
+                      <OutLink href={`${legal.privacy}#youtube`}>privacy policy</OutLink>
                       .
                     </>
                   ) : null}

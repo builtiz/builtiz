@@ -257,6 +257,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   // The words in the editor: the shared words, or one network's own (a version) in its tab.
   const [tab, setTab] = useState<WordsTab>('shared');
+  /** A request that YouTube's or TikTok's tab put the keyboard on the field that stops Schedule: taken once, by the tab. */
+  const [detailsAsk, setDetailsAsk] = useState<{ network: 'youtube' | 'tiktok'; n: number } | null>(null);
+  const askDetails = useCallback((network: 'youtube' | 'tiktok') => {
+    setTab(network);
+    setDetailsAsk((before) => ({ network, n: (before?.n ?? 0) + 1 }));
+  }, []);
   /** Set by "Write a … version", "Use the shared words again" and its Undo: the words that show next take the keyboard. Not by a tab press. */
   const focusWords = useRef(false);
   /** What the status under the words said last: a limit passed, or the words fitting again. */
@@ -968,11 +974,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         if (long) setOpenImage(long.id);
         return;
       }
-      if (fix === 'choose') return setTab(network);
+      if (fix === 'choose') {
+        // Its own choices stop it: the keyboard goes to the field in its tab, else the tab opens on its images.
+        if ((network === 'youtube' || network === 'tiktok') && detailsMissing(network, saver.snapshot().networkDetails, tiktokIds)) return askDetails(network);
+        return setTab(network);
+      }
       focusWords.current = true;
       setTab(network);
     },
-    [images, onUseShared, onWriteVersion, saver],
+    [askDetails, images, onUseShared, onWriteVersion, saver, tiktokIds],
   );
 
   const railActions: RailActions = {
@@ -1917,6 +1927,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   <YoutubeFields
                     details={networkDetails.youtube ?? {}}
                     video={imagesOn('youtube', { media, mediaChoices }).find((one) => one.kind === 'video')}
+                    ask={detailsAsk?.network === 'youtube' ? detailsAsk.n : 0}
+                    onAsked={() => setDetailsAsk(null)}
                     onChange={(next) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, youtube: next } })}
                   />
                 ) : null}
@@ -1927,6 +1939,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                     owner={owner}
                     privateOnly={social.privateOnly.includes('tiktok')}
                     waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}
+                    ask={detailsAsk?.network === 'tiktok' ? detailsAsk.n : 0}
+                    onAsked={() => setDetailsAsk(null)}
                     onChange={changeTikTok}
                   />
                 ) : null}
@@ -2054,7 +2068,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           connect={ready && plan.connect}
           retiming={retiming}
           onBlocked={() => {
-            // A press that cannot send answers by taking the keyboard to what is missing: a network's mark, or the words.
+            // A press that cannot send answers by taking the keyboard to what is missing: the field in YouTube's or
+            // TikTok's tab, a network's mark, or the words.
+            if (plan.fixIn === 'youtube' || plan.fixIn === 'tiktok') return askDetails(plan.fixIn);
             const marks = '[data-network-mark][tabindex="0"], [data-account-chip]';
             // In the phone layout the marks are in the sheet: it opens with the keyboard on them.
             if (phone && pressed.length === 0 && connected > 0) return openRailSheet(marks);

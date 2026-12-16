@@ -9,6 +9,7 @@ import { chipPostWords, type ChipState } from '../lib/post-targets';
 import { shownName } from '../lib/shown-name';
 import { AccountPicture } from './account-picture';
 import { NetworkIcon } from './network-mark';
+import { LINK } from './out-link';
 
 const number = (value: number) => value.toLocaleString('en-US');
 
@@ -28,7 +29,7 @@ export function AccountChip({ chip, onPress }: { chip: ChipState<SocialAccount>;
       <span className="relative flex">
         <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
         {pressed ? (
-          <span aria-hidden="true" className="absolute -right-1 -bottom-1 flex size-3 items-center justify-center rounded-full bg-foreground text-card ring-[1.5px] ring-card">
+          <span aria-hidden="true" className="absolute -bottom-1 -left-1 flex size-3 items-center justify-center rounded-full bg-foreground text-card ring-[1.5px] ring-card">
             <Check className="size-2" strokeWidth={3} />
           </span>
         ) : null}
@@ -130,7 +131,7 @@ export function QuietLink({ onClick, children }: { onClick: () => void; children
       type="button"
       data-slot="quiet-link"
       onClick={onClick}
-      className="rounded-sm font-medium text-link underline decoration-link/45 underline-offset-2 hover:decoration-current pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className={`rounded-sm ${LINK} pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center`}
     >
       {children}
     </button>
