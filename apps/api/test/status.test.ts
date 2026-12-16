@@ -178,6 +178,28 @@ describe('recording runs', () => {
     await handle.pool.query(`delete from accounts where id = $1`, [account.rows[0].id]);
   });
 
+  it('says so while stored sign-ins cannot be read with the keys, with the way out, and stops once that is mended', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('sign-ins-unread', 100);
+    expect((await status().expect(503)).body.problems).toEqual([
+      "Some stored sign-ins cannot be read with the keys in TOKEN_KEYS, so their posts wait. Set TOKEN_KEYS on the API and the worker to the keys they were stored with. A key that is lost for good: take its name out of TOKEN_KEYS, then run rekey with --ask-to-reconnect and that name, which asks those accounts to reconnect.",
+    ]);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'sign-ins-unread'`);
+    await status().expect(200);
+  });
+
+  it('says so while a service refuses to save sign-ins with its newest key, and stops by itself', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    await ran('newest-key-not-in-use', 100);
+    expect((await status().expect(503)).body.problems).toEqual([
+      'A running service may not store with its newest key in TOKEN_KEYS (this database has no record of that key, as after a restore), so it saves no new or renewed sign-in. Restart the API and the worker with the same TOKEN_KEYS.',
+    ]);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '700 seconds' where name = 'newest-key-not-in-use'`);
+    await status().expect(200);
+  });
+
   it('fails when BILLING is set differently on the API and the worker, and not while only one has said', async () => {
     await ran('worker', 10, 3_600);
     await ran('sweep', 100);

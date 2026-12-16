@@ -90,7 +90,8 @@ test.describe("TikTok's tab and its declaration", () => {
     await page.getByRole('button', { name: /^Schedule/ }).first().click();
     const check = page.getByRole('dialog');
     await expect(check.getByText('Only you can see it')).toBeVisible();
-    await expect(check.getByText("By posting, you agree to TikTok's Music Usage Confirmation.")).toBeVisible();
+    // The link says to screen readers that it opens in a new tab (`OutLink`), in words not drawn on the screen.
+    await expect(check.getByText("By posting, you agree to TikTok's Music Usage Confirmation (opens in a new tab).")).toBeVisible();
     await expect(check.getByRole('link', { name: 'Music Usage Confirmation' })).toHaveAttribute('href', MUSIC);
     await page.screenshot({ path: info.outputPath('tiktok-check.png') });
     await check.getByRole('button', { name: /^Schedule on TikTok/ }).click();
@@ -144,7 +145,7 @@ test.describe("TikTok's tab and its declaration", () => {
     await expect(main).toHaveText('Schedule on TikTok');
     await expect(main).not.toHaveAttribute('aria-disabled', 'true');
     const above = bar.locator('[data-bar-consent]');
-    await expect(above).toHaveText("By posting, you agree to TikTok's Music Usage Confirmation.");
+    await expect(above).toHaveText("By posting, you agree to TikTok's Music Usage Confirmation (opens in a new tab).");
     await expect(above.getByRole('link', { name: 'Music Usage Confirmation' })).toHaveAttribute('href', MUSIC);
     await page.screenshot({ path: info.outputPath('tiktok-bar-consent.png') });
 
