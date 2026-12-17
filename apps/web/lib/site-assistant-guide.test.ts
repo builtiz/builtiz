@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('@/public/site/calendar-week-phone.webp', () => ({ default: { src: '/site/calendar-week-phone.webp', width: 940, height: 700 } }));
+
 // Next supplies dimensions when importing a picture. Vitest normally returns only a URL.
 vi.mock('../app/(site)/site/assistants/[assistant]/pictures', () => {
   const pictures = Object.fromEntries(['claude', 'claude-code', 'codex', 'chatgpt'].map((id) => [id, { src: '/' + id + '.webp', width: 800, height: 600 }]));
@@ -40,6 +42,19 @@ describe('the first draft in each assistant guide', () => {
     expect(article).toContain('Last tested in');
   });
 
+  it('shows the Calendar and Approvals as separate examples without taking any action', async () => {
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'codex' }) }));
+    const example = html.split('<fieldset')[1]!.split('</fieldset>')[0]!;
+    expect(example.match(/type="radio"/g)).toHaveLength(2);
+    expect(example).toMatch(/checked=""[^>]*value="schedule"|value="schedule"[^>]*checked=""/);
+    expect(example).toContain('/site/calendar-week-phone.webp');
+    expect(example.replace(/<[^>]*>/g, '')).toContain('Friday at 2 PM');
+    expect(example).toContain('In Approvals, the time is a suggestion. Nothing is scheduled.');
+    expect(example).not.toMatch(/<button|<form/);
+    expect(example.match(/href="[^"]+\.webp"/g)).toHaveLength(2);
+  });
+
   it.each(['open', 'closed'])('finishes the local example before offering another when registration is %s', async (mode) => {
     vi.stubEnv('SIGNUPS', mode);
     const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
@@ -58,9 +73,19 @@ describe('the first draft in each assistant guide', () => {
       expect(first.match(/<button/g)).toHaveLength(1);
       expect(first).toContain('https://app.builtiz.test/mcp');
       const visibleSetup = setup.replace(/<details[\s\S]*?<\/details>/g, '');
-      expect(visibleSetup).toContain('Choose &quot;Drafts only&quot;, then press Allow');
-      expect(visibleSetup).toContain('Existing connections use your saved choice.');
-      expect(visibleSetup).toContain('can’t schedule or post');
+      if (assistant === 'codex') {
+        expect(header).toContain('Schedule social posts from Codex');
+        expect(visibleSetup).toContain('Schedule after you confirm in the chat');
+        expect(visibleSetup).toContain('Select the accounts Codex can post to');
+        expect(visibleSetup).toContain('or choose &quot;Drafts only&quot;');
+        expect(setup).toContain('Existing connections use your saved choice.');
+        expect(html).not.toContain('Choose “Drafts only” for this guide.');
+        expect(html).toContain('Ready to schedule?');
+      } else {
+        expect(visibleSetup).toContain('Choose &quot;Drafts only&quot;, then press Allow');
+        expect(visibleSetup).toContain('Existing connections use your saved choice.');
+        expect(visibleSetup).toContain('can’t schedule or post');
+      }
       expect(html).toContain('without a social account');
       expect(html).not.toContain('Delete app');
       if (assistant === 'codex') {

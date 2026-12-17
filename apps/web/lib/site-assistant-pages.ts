@@ -420,7 +420,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   codex: {
-    lead: 'Turn a pull request into a post with Codex. Review the draft in Builtiz.',
+    lead: 'Ask Codex to turn a pull request into a social post. Schedule it from your terminal or save it in Builtiz for review.',
     before: 'Use Codex 0.147 or later in your terminal.',
     // Walked on 11 Dec 2026 (UTC) on the founder's Mac, codex-cli 0.175.0 (Register 12 Dec, 1 to 4): one command adds
     // Builtiz and signs in, steps in words. Each printed line is word for word from the walk; `{address}` stands for the
@@ -431,7 +431,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'command',
           title: 'Add Builtiz and sign in',
-          line: 'Check your version with `codex --version`. Run this command to add Builtiz for all projects. It opens your browser and waits for you to press Allow.',
+          line: 'Check your version with `codex --version`. Run this command once for all projects. It opens your browser and waits for you to press Allow.',
           command: `codex mcp add builtiz --url ${ADDRESS}`,
           // 11 Dec 2026, a first add: this line, then "Detected OAuth support. Starting OAuth flow…" (left out: "OAuth" is
           // not a word the site says), then the link to open (fixes), then a wait for Allow.
@@ -440,8 +440,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         },
         {
           kind: 'allow',
-          title: 'Choose what your assistant can do',
-          line: `${DRAFT_PERMISSION} Return to your terminal.`,
+          title: 'Choose what Codex can do',
+          line: 'Sign in to Builtiz. A new connection starts with "Schedule after you confirm in the chat". Existing connections use your saved choice. Select the accounts Codex can post to or choose "Drafts only", then press Allow.',
           // The command of step 1 waits for Allow, then prints this (11 Dec 2026). `codex mcp login builtiz` prints a
           // longer line, "Successfully logged in to MCP server 'builtiz'.".
           prints: 'Successfully logged in.',
