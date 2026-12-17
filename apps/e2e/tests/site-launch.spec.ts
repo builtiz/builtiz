@@ -106,3 +106,37 @@ test('the home page opened at its top leaves the cursor where it was', async ({ 
   await expect(page.locator('form button[type=submit]')).toBeEnabled();
   await expect(page.locator('#early-access-email')).not.toBeFocused();
 });
+
+test.describe('Registration on a narrow screen', () => {
+  test.use({ viewport: { width: 320, height: 700 } });
+
+  test('the keyboard reaches Sign in before the launch form', async ({ page }) => {
+    await page.goto(`${E2E.siteUrl}/pricing`);
+    const bar = page.getByRole('banner');
+    const signIn = bar.getByRole('link', { name: 'Sign in', exact: true });
+    await expect(signIn).toBeInViewport();
+    await expect(signIn).toHaveAttribute('href', `${E2E.appUrl}/sign-in`);
+    await tabTo(page, 'Sign in');
+    await expect(signIn).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(bar.getByRole('link', { name: 'Email me at launch' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await typesInField(page);
+  });
+
+  test.describe('without JavaScript', () => {
+    test.use({ javaScriptEnabled: false });
+
+    test('closed registration keeps a usable link when scripts cannot run', async ({ page }) => {
+      await page.goto(`${E2E.siteUrl}/pricing`);
+      const bar = page.getByRole('banner');
+      await expect(bar.getByRole('link', { name: 'Sign in', exact: true })).toBeInViewport();
+      await expect(bar.getByRole('link', { name: 'Start free' })).toHaveCount(0);
+      const launch = bar.getByRole('link', { name: 'Email me at launch' });
+      await expect(launch).toBeInViewport();
+      await launch.click();
+      await expect(page).toHaveURL(`${E2E.siteUrl}/#early-access`);
+      await expect(page.locator('#early-access-email')).toBeInViewport();
+    });
+  });
+});
