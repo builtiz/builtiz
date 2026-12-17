@@ -1,18 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, FolderOpen } from 'lucide-react';
+import { ArrowDown, Check, Copy, Download, FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
 import { EXAMPLE, promptFor, type Brief } from '@/lib/profile-copy';
 import { BLANK, MAX_FILE, currentBio, readKit, saveKit, textFile, type Id, type Kit } from '@/lib/profile-kit';
 import { NetworkIcon } from './network-icon';
-import { H2_REFERENCE, STANDALONE_LINK } from './site-pieces';
+import { STANDALONE_LINK } from './site-pieces';
 import styles from './draft-example.module.css';
 
 const start: Kit = { brief: BLANK, edits: {}, selected: ['bluesky', 'linkedin', 'instagram'], tone: '', language: '' };
-const field = 'mt-1.5 block min-h-11 w-full rounded-lg border border-input-edge/60 bg-card px-3 py-2 text-lead font-normal placeholder:text-ink-secondary';
+const field = 'mt-1.5 block min-h-11 w-full rounded-lg border border-input-edge/60 bg-card px-3 py-2 text-title font-normal placeholder:text-ink-secondary';
 const quiet = 'min-h-11 border-input-edge/60 text-lead font-semibold';
+const disclosure = 'cursor-pointer py-3 text-lead font-semibold hover:underline';
 const note = 'text-body leading-6 text-ink-secondary';
 
 function download(filename: string, text: string) {
@@ -102,28 +103,30 @@ export function ProfileKit() {
     else setPending(value);
   }
   return (
-    <section id="bios" aria-label="Write bios" className="ph-no-capture mt-6 min-w-0 scroll-mt-24 space-y-5">
+    <section id="bios" aria-label="Write bios" className="ph-no-capture mt-2 min-w-0 scroll-mt-24 space-y-5">
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="min-w-0 space-y-5 p-5 sm:p-8">
-          <h2 className={H2_REFERENCE}>What do you do?</h2>
-          <label className="block text-lead font-semibold">Your description
-            <textarea id="description" className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
-          </label>
-          <a href="#versions" className={`${STANDALONE_LINK} lg:hidden`}>See {sample ? 'examples' : 'my bios'} ↓</a>
-          <label className="block text-lead font-semibold">Name or brand <span className={note}>(optional)</span>
-            <input className={field} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
-          </label>
-          <details>
-            <summary className="cursor-pointer text-lead font-semibold">Add an audience, invitation or link</summary>
+        <div className="min-w-0 p-4 sm:p-7">
+          <h2 className="text-step font-semibold"><label htmlFor="description">Your description</label></h2>
+          <textarea id="description" className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
+          <div data-main="" className="my-3 lg:hidden">
+            <Button asChild className={`${quiet} w-full`}>
+              <a href="#versions">{sample ? 'See example bios' : 'See my bios'}<ArrowDown aria-hidden className="size-4" /></a>
+            </Button>
+          </div>
+          <details className="border-t border-input-edge/40 lg:mt-4">
+            <summary className={disclosure}>{kit.brief.name || kit.brief.audience || kit.brief.action || kit.brief.link ? 'Edit your details' : 'Add details (optional)'}</summary>
+            <label className="block text-lead font-semibold">Name or brand
+              <input className={field} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
+            </label>
             {([['audience', 'Who it’s for', EXAMPLE.audience], ['action', 'What to do next', EXAMPLE.action], ['link', 'Link', 'https://example.com']] as const).map(([key, label, placeholder]) => (
               <label key={key} className="mt-3 block text-lead font-semibold">{label}
                 <input className={field} maxLength={200} value={kit.brief[key]} placeholder={placeholder} onChange={e => change(key, e.target.value)} />
               </label>
             ))}
           </details>
-          <fieldset className="min-w-0">
-            <legend className="text-lead font-semibold">Choose networks</legend>
-            <div className="mt-3 flex flex-wrap gap-2">
+          <details className="border-t border-input-edge/40">
+            <summary className={disclosure}>Choose networks · {selected.length} of {choices.length}</summary>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Choose networks">
               {choices.map(item => {
                 const on = kit.selected.includes(item.id);
                 return <button key={item.id} type="button" aria-pressed={on} aria-disabled={on && selected.length === 1} onClick={() => toggle(item.id)}
@@ -136,25 +139,24 @@ export function ProfileKit() {
               {selected.length === choices.length ? `Keep only ${d.name}` : `Select all ${choices.length}`}
             </button>
             <p className={note}>You can write a bio here even if Builtiz can’t post to that network.</p>
-          </fieldset>
+          </details>
         </div>
-        <div className={`${styles.paper} flex min-w-0 flex-col justify-center gap-4 rounded-b-3xl p-5 sm:p-8 lg:rounded-l-none lg:rounded-r-3xl`}>
-          <h2 id="versions" className={`${H2_REFERENCE} scroll-mt-32`}>{sample ? 'Example bios' : 'Your bios'}</h2>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Choose a version to edit">
+        <div className={`${styles.paper} flex min-w-0 flex-col gap-3 rounded-b-3xl p-4 sm:p-7 lg:rounded-l-none lg:rounded-r-3xl`}>
+          <h2 id="versions" tabIndex={-1} aria-live="polite" className="scroll-mt-24 text-step font-semibold">{sample ? 'Example bios' : 'Your bios'}</h2>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Choose a version to edit">
             {selected.map(item => (
               <button type="button" key={item.id} aria-pressed={item.id === d.id} onClick={() => setActive(item.id)}
-                className={`flex min-h-11 items-center gap-2 rounded-full border-2 bg-card px-3 text-body font-semibold hover:underline ${item.id === d.id ? 'border-foreground' : 'border-transparent'}`}>
-                <NetworkIcon network={item.id} className="size-5" />{item.name}
+                className={`flex min-h-11 items-center gap-1.5 rounded-full border-2 bg-card px-2 text-body font-semibold hover:underline sm:px-3 ${item.id === d.id ? 'border-foreground' : 'border-transparent'}`}>
+                <NetworkIcon network={item.id} className="hidden size-5 sm:block" />{item.name}
               </button>
             ))}
           </div>
-          <div className="space-y-4 rounded-2xl bg-card p-4 shadow-card sm:p-6">
+          <div className="space-y-3 rounded-2xl bg-card p-4 shadow-card sm:p-5">
             <div className="flex items-center gap-3">
               <NetworkIcon network={d.id} className="size-7" />
               <label className="text-step font-semibold" htmlFor="version">{d.name} · {d.field}</label>
             </div>
-            <p className={note}>{d.voice}</p>
-            <textarea id="version" key={d.id} className={field} value={text} readOnly={sample} rows={5} maxLength={2500} aria-describedby="count" onChange={e => setKit({ ...kit, edits: { ...kit.edits, [d.id]: e.target.value } })} />
+            <textarea id="version" key={d.id} className={field} value={text} readOnly={sample} rows={4} maxLength={2500} aria-describedby="count" onChange={e => setKit({ ...kit, edits: { ...kit.edits, [d.id]: e.target.value } })} />
             <p className={note} id="count">{count} characters · Aim for {d.target} or fewer. {count > d.target && 'Try a shorter version.'}</p>
             {custom && <p className={note}>This edit stays when you change your description. <button type="button" className="font-semibold underline" onClick={() => {
               const edits = { ...kit.edits };
@@ -165,9 +167,12 @@ export function ProfileKit() {
               {sample ? <Button asChild className={quiet}><a href="#description">Write my own bio</a></Button> :
                 <CopyAction key={d.id + ':' + text} primary text={text} label={`Copy ${d.name} text`} />}
             </div>
-            <p className={note}>{d.guide}</p>
+            <details className="border-t border-input-edge/40">
+              <summary className={disclosure}>Tips for {d.name}</summary>
+              <p className={note}>{d.voice}</p>
+              <p className={`mt-2 ${note}`}>{d.guide}</p>
+            </details>
           </div>
-          {sample && <p className={note}>Try a description in your own words. The examples will switch to your text.</p>}
         </div>
       </div>
       <details className="rounded-2xl bg-card p-5 shadow-card sm:p-6">
@@ -198,7 +203,7 @@ export function ProfileKit() {
         <Button variant="outline" className={quiet} onClick={() => setPending(null)}>Cancel</Button>
       </div>}
       <p role="status" className="empty:hidden">{error}</p>
-      <p className={note}>Save your kit before leaving. The file keeps your details, choices and edits on this device. Download pictures separately.</p>
+      <p className={note}>Choose Save kit to keep your details and edits in a file. Download pictures separately.</p>
     </section>
   );
 }
