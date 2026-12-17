@@ -19,25 +19,27 @@
  */
 
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
-import type { Draft, Post, PostSummary } from '@builtiz/contracts';
+import { isMissedHold, type MissedHold, type Draft, type Post, type PostSummary } from '@builtiz/contracts';
 import { dayOf, takenTimes, upcomingRange } from './calendar-dates';
 import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
-import { postOn, SCHEDULE_UNCONFIRMED, type ScheduleInput } from './schedule-actions';
+import { postOn, SCHEDULE_UNCONFIRMED } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
-import { fixFirst, heldPastItsTime, unclear } from './social-accounts';
+import { heldPastItsTime, unclear } from './social-accounts';
 
 /** The most rows the press after a reconnect reads. */
 export const MISSED_MAX = 200;
 
 type Row = Pick<PostSummary, 'id' | 'draftId' | 'state' | 'publishAt' | 'socialAccount' | 'problem'>;
 
+type MissedRow<T extends Row> = T & { socialAccount: NonNullable<Row['socialAccount']>; problem: MissedHold };
+
 /** The posts that missed their time, in the order of their original times (the id breaks a tie, as the list's order does). */
-export function missedPosts<T extends Row>(posts: readonly T[]): T[] {
+export function missedPosts<T extends Row>(posts: readonly T[], now = Date.now()): MissedRow<T>[] {
   return posts
-    // Not one Builtiz paused after it went back to a copy of its data: it may already be on its network, so the
-    // person looks for each one there before it gets a time, never all at once.
-    .filter((post) => heldPastItsTime(post) && post.problem !== 'posting_paused' && !fixFirst(post))
+    // Only connection holds. Restore, plan, network-specific and unknown holds need individual review.
+    .filter((post): post is MissedRow<T> => heldPastItsTime(post, now) && isMissedHold(post.problem) &&
+      Date.parse(post.publishAt) <= now && post.socialAccount?.network !== 'tiktok')
     .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
@@ -97,6 +99,15 @@ export async function readToEnd<T extends { id: string }>(start: ReadSoFar<T> | 
   return rows.slice(0, max);
 }
 
+export interface RecoverMissedInput {
+  revision: number;
+  publishAt: string;
+  socialAccountId: string;
+  heldPostId: string;
+  heldPublishAt: string;
+  heldProblem: MissedHold;
+}
+
 export interface MissedDeps {
   now(): number;
   /** The account's time zone: the times of day offered are on its clock. */
@@ -109,7 +120,8 @@ export interface MissedDeps {
   readUpcoming(from: number, to: number): Promise<readonly Pick<PostSummary, 'publishAt' | 'state'>[]>;
   /** The draft as it is saved now: the schedule call names its revision. */
   readDraft(draftId: string): Promise<Pick<Draft, 'revision'>>;
-  schedule(draftId: string, input: ScheduleInput): Promise<{ posts: Post[]; existed: boolean }>;
+  schedule(draftId: string, input: RecoverMissedInput): Promise<{ posts: Post[] }>;
+  reviewAfter(problem: unknown): 'changed' | 'reload' | undefined;
   /** The sentence of a refusal, or `otherwise` when there was none (no answer). */
   sentenceOf(problem: unknown, otherwise: string): string;
   /** One post is scheduled again: the post on hold leaves the lists and the Calendar, and the new one is in them. */
@@ -124,7 +136,7 @@ export type GivenResult =
   /** A request after the confirmed rows may have succeeded. Check Calendar before another press. */
   | { kind: 'unconfirmed'; total: number; scheduled: Post[] }
   /** A different state is known, for example a post already sent from another tab. */
-  | { kind: 'review'; total: number; scheduled: Post[]; network: PostNetwork; state: Exclude<Post['state'], 'scheduled'> | 'unclear' }
+  | { kind: 'review'; total: number; scheduled: Post[]; network: PostNetwork; state: Exclude<Post['state'], 'scheduled'> | 'unclear' | 'changed' | 'reload' }
   /**
    * `total` posts had missed their time; `scheduled` are the ones scheduled again, in order; `refusal` is why it
    * stopped, when it did; `onHold`: the network whose social account needs reconnecting again, when it stopped
@@ -146,10 +158,10 @@ export const NOTHING_MISSED = 'No post needs a new time. Nothing was changed.';
 /** Gives each post that missed its time in `scope` a new one. See the rules at the top. */
 export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promise<GivenResult> {
   if (!deps.stillTheirs()) return { kind: 'not_theirs' };
-  let missed: PostSummary[];
+  let missed: MissedRow<PostSummary>[];
   let taken: number[];
   try {
-    missed = 'posts' in scope ? missedPosts(scope.posts) : missedPosts(await readToEnd(null, deps.readPage)).filter((post) => post.socialAccount?.id === scope.accountId);
+    missed = 'posts' in scope ? missedPosts(scope.posts, deps.now()) : missedPosts(await readToEnd(null, deps.readPage), deps.now()).filter((post) => post.socialAccount.id === scope.accountId);
     if (!deps.stillTheirs()) return { kind: 'not_theirs' };
     if (missed.length === 0) return { kind: 'given', total: 0, scheduled: [], refusal: null };
     const { from, to } = upcomingRange(dayOf(deps.now(), deps.zone), deps.zone);
@@ -174,14 +186,21 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       // Taken from here on, whatever the answer: a call that got no answer may still have scheduled it.
       taken.push(at);
       submitted = true;
-      const { posts } = await deps.schedule(held.draftId, { revision, publishAt: new Date(at).toISOString(), socialAccountId: held.socialAccount?.id ?? null });
+      const { posts } = await deps.schedule(held.draftId, {
+        revision,
+        publishAt: new Date(at).toISOString(),
+        socialAccountId: held.socialAccount.id,
+        heldPostId: held.id,
+        heldPublishAt: held.publishAt,
+        heldProblem: held.problem,
+      });
       // The draft's post on the held post's account: its other accounts' posts are not this press's.
-      const post = postOn(posts, held.socialAccount?.id ?? null);
+      const post = postOn(posts, held.socialAccount.id);
       if (!post) throw new Error('The schedule answer held no post on this account.');
       // The answer is the first account's: once another is signed in, it enters no list.
       if (!deps.stillTheirs()) return { kind: 'not_theirs' };
       deps.placed(held, post);
-      // A stale list can get an existing post back, even one that has already posted.
+      // The post can change state between scheduling and the answer.
       if (post.state === 'on_hold' && post.problem === 'needs_reconnecting' && post.socialAccount?.state === 'needs_reconnecting') {
         return { kind: 'given', total: missed.length, scheduled, refusal: null, onHold: post.network };
       }
@@ -190,6 +209,8 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       scheduled.push(post);
     } catch (problem) {
       if (problem instanceof NotThisAccount || !deps.stillTheirs()) return { kind: 'not_theirs' };
+      const review = submitted && deps.reviewAfter(problem);
+      if (review) return { kind: 'review', total: missed.length, scheduled, network: held.network, state: review };
       refusal = deps.sentenceOf(problem, submitted ? '' : "Builtiz couldn't read this draft.");
       if (!refusal) return { kind: 'unconfirmed', total: missed.length, scheduled };
       break;
@@ -218,9 +239,10 @@ export function givenWords(result: Exclude<GivenResult, { kind: 'not_theirs' }>,
     let check = "Builtiz didn't confirm the next request. Check Calendar before scheduling any more.";
     if (result.kind === 'review') {
       const network = RULES[result.network].name;
-      check = result.state === 'unclear'
-        ? `Builtiz couldn't confirm your post. Check ${network} before trying again.`
-        : `Your ${network} post ${currentStatus[result.state]}. Check Calendar for details.`;
+      if (result.state === 'changed') check = `Your ${network} post changed. Reload Builtiz and review your posts before choosing a new time.`;
+      else if (result.state === 'reload') check = 'Reload Builtiz and review your posts before choosing a new time.';
+      else if (result.state === 'unclear') check = `Builtiz couldn't confirm your post. Check ${network} before trying again.`;
+      else check = `Your ${network} post ${currentStatus[result.state]}. Check Calendar for details.`;
       if (total > done + 1) check += ' We left the rest unchanged.';
     }
     if (done === 0) return { words: null, refusal: result.kind === 'review' ? check : SCHEDULE_UNCONFIRMED };

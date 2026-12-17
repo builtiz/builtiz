@@ -37,6 +37,18 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
   });
 
+  it('only forwards guarded missed-post recovery for a same-site JSON post to a draft', () => {
+    const path = `drafts/${ID}/recover-missed`;
+    expect(planCall(call('POST', path))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: true, search: 'none' });
+    expect(forwarded('GET', path)).toBe('refused 404');
+    expect(forwarded('PATCH', path)).toBe('refused 404');
+    expect(forwarded('POST', `${path}/more`)).toBe('refused 404');
+    expect(forwarded('POST', 'drafts/unknown/recover-missed')).toBe('refused 404');
+    expect(forwarded('POST', path, { contentType: 'text/plain' })).toBe('refused 415');
+    expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+  });
+
   it('passes on the image calls: start an upload, say it is done, read it, its file, and delete it', () => {
     expect(planCall(call('POST', 'media'))).toEqual({ kind: 'forward', path: '/api/media', hasBody: true, search: 'none' });
     expect(planCall(call('POST', `media/${ID}/done`))).toEqual({ kind: 'forward', path: `/api/media/${ID}/done`, hasBody: true, search: 'none' });

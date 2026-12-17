@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET, HEAD } from '../app/api/[[...path]]/route';
+import { GET, HEAD, POST } from '../app/api/[[...path]]/route';
 
 /**
  * The proxy route itself, end to end, for an assistant's sign-in link opened in a browser (failure audit and code
@@ -174,5 +174,32 @@ describe("a post's image, fetched by a network while the post is sent", () => {
     const got = await fetchImage('GET');
     expect(got.status).toBe(404);
     expect(got.headers.get('cache-control')).toBe('no-store');
+  });
+});
+
+describe('giving missed posts new times through the web app', () => {
+  it.each([['schedule', 'navigate'], ['recover-missed', 'cors']] as const)('marks %s as a browser request and preserves a conflict', async (action, mode) => {
+    const id = '69886c30-709c-4263-aa28-8dabcd17b1a9';
+    const path = ['drafts', id, action];
+    const origin = 'https://app.builtiz.test';
+    const conflict = { code: 'missed_post_changed', message: 'Refresh the page.' };
+    const calls: unknown[] = [];
+    await standIn((request, response) => {
+      calls.push({ path: request.url, mode: request.headers['x-builtiz-fetch-mode'] });
+      response.writeHead(409, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(conflict));
+    });
+    const request = new NextRequest(`${origin}/api/${path.join('/')}`, {
+      method: 'POST',
+      headers: {
+        origin, 'content-type': 'application/json', 'x-builtiz-client': 'web',
+        ...(mode === 'cors' ? SCRIPT_CALL : {}),
+      },
+      body: JSON.stringify({ revision: 1, socialAccountId: id }),
+    });
+    const answer = await POST(request, { params: Promise.resolve({ path }) });
+    expect(calls).toEqual([{ path: `/api/drafts/${id}/${action}`, mode }]);
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual(conflict);
   });
 });

@@ -185,16 +185,16 @@ describe('a choice the create itself refuses, before writing (review, 14 Dec)', 
 });
 
 describe('a reconnect counts the posts that need a new time (review, 14 Dec)', () => {
-  it('leaves out a post held until the person changes it, which a new time alone would not send', async () => {
+  it('counts only the three connection holds that can be given new times together', async () => {
     const row = await connected();
     const past = new Date(Date.now() - 3_600_000);
-    for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', null] as const) {
+    for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', null, 'disconnected', 'needs_reconnecting', 'account_cannot_post'] as const) {
       await seedPost(handle, { text: `held ${problem}`, publishAt: past, accountId: row.accountId, socialAccountId: row.id, network: 'bluesky', status: 'on_hold', problem });
     }
     const again = await saveConnection(handle.db, queue, routed, row.accountId, 'bluesky', await fake.connect({ handle: 'fake.test' }));
     if (again.kind !== 'connected') throw new Error(again.kind);
-    // TikTok's day used up, and a plain hold: a new time sends them. The other three wait for a change to the post.
-    expect(again.stillOnHold).toBe(2);
+    // Unknown and network-specific holds need individual review.
+    expect(again.stillOnHold).toBe(3);
   });
 });
 
