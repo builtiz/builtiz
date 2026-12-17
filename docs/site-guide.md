@@ -10,7 +10,7 @@ Decided 2 Dec 2026 (the growth research, approved as recommended): search basics
 
 ## The rules every page keeps
 
-1. **True today.** Every claim comes from `apps/web/lib/site-claims.ts` (networks, features, phase) or a list in code named below. A page, a section or a link whose claim is not true is not drawn. Never "coming soon" or a date; the one exception is the demo's "Soon in Builtiz" (`docs/ui-copy.md`).
+1. **True today.** Every claim comes from `apps/web/lib/site-claims.ts` (networks, features, phase) or a list in code named below. A page, a section or a link whose claim is not true is not drawn. Mark unavailable networks in the demo "Preview only" without promising an opening date.
 2. **Decided is not built.** A decision on record (a price, the assistant connection, a new promise) reaches a page only in the pull request that makes it true on the hosted copy.
 3. **Hand-written, never stamped.** No pages by the hundred from one template, no generated comparisons, no "best X" lists, no mascots made from other companies' logos. Pages that share a design differ in their facts: limits, steps, captures, questions. A check fails a page that shares more than half its words with another page (below).
 4. **One product, one look.** Built only from the shared components and tokens. Nothing from "What Builtiz never looks like".
