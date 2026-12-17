@@ -13,7 +13,7 @@ it.each([false, true])('keeps the visible Discord label in the accessible name (
   const html = renderToStaticMarkup(createElement(NetworkTiles));
   const button = html.match(/<button\b[^>]*aria-label="([^"]+)"[^>]*>(.*?)<\/button>/);
   expect(button).toBeTruthy();
-  const label = button?.[2]?.replace(/<[^>]*>/g, '').trim().toLowerCase();
+  const label = Array.from((button?.[2] ?? '').matchAll(/>([^<>]+)</g), (match) => match[1]).join('').trim().toLowerCase();
   expect(label).toBe('discord channel');
   expect(button?.[1]?.toLowerCase()).toContain(label);
 });
