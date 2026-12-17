@@ -33,7 +33,7 @@ insert into seed (title, body, at, status, nets) values
   ('Approvals', 'Drafts from your AI assistant wait in Approvals until you say yes.', '2026-12-10 17:30-08', 'scheduled', 'b'),
   ('Emoji count', 'On Telegram and Discord, Builtiz counts each emoji as 2. Here is why.', '2026-12-11 09:05-08', 'scheduled', 'b'),
   ('6 networks', 'How one release post goes to 6 networks from one draft.', '2026-12-11 14:00-08', 'scheduled', 'b'),
-  ('Never twice', 'Builtiz posts each post once, or marks it Failed. Here is how.', '2026-12-12 11:00-08', 'scheduled', 'b'),
+  ('Check a post', 'Did your post go live? Here’s how to check each account in Builtiz.', '2026-12-12 11:00-08', 'scheduled', 'b'),
   ('Week recap', 'This week in Builtiz: Telegram, Discord and a free Mastodon tool.', '2026-12-13 10:00-08', 'scheduled', 'b'),
   ('Which network next', 'Which network should Builtiz post to next? Reply here.', null, null, ''),
   ('Roadmap for January', 'What Builtiz gets next, in order.', null, null, '');

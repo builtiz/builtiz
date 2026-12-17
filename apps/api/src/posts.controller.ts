@@ -5,6 +5,7 @@ import {
   ConflictException,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Inject,
   NotFoundException,
@@ -15,7 +16,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { isMissedHold, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -240,6 +241,30 @@ export class PostsController {
     return { places: result.places };
   }
 
+  /** A batch press names the original held post. Never fall back to ordinary Schedule. */
+  @Post('drafts/:id/recover-missed')
+  async recoverMissed(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Scheduled> {
+    const nothing = 'Nothing was scheduled for this post.';
+    const invalid = `Builtiz couldn't tell which post missed its time. ${nothing} Refresh the page and check your posts.`;
+    const input = fields(body, invalid);
+    const allowed = ['revision', 'publishAt', 'socialAccountId', 'heldPostId', 'heldPublishAt', 'heldProblem'];
+    if (Object.keys(input).some((key) => !allowed.includes(key))) throw new BadRequestException(invalid);
+    const socialAccountId = readSocialAccount(input.socialAccountId, nothing);
+    if (!socialAccountId || typeof input.heldPostId !== 'string' || !UUID.test(input.heldPostId) || !isMissedHold(input.heldProblem)) {
+      throw new BadRequestException(invalid);
+    }
+    if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), {
+      revision: readRevision(input.revision, nothing),
+      publishAt: readTime(input.publishAt, nothing),
+      socialAccountIds: [socialAccountId],
+      missed: { id: input.heldPostId.toLowerCase(), publishAt: readTime(input.heldPublishAt, nothing, 'heldPublishAt'), problem: input.heldProblem },
+    }, this.check);
+    if (result.kind === 'created') return this.scheduled(request, result);
+    if (result.kind === 'refused') throw new BadRequestException(scheduleRefusal(result, nothing));
+    throw new ConflictException({ code: 'missed_post_changed', message: 'This post changed. Refresh the page and check your posts before choosing a new time.' });
+  }
+
   /**
    * Schedule: the approval of a draft, on the social accounts in `socialAccountIds` (or one, `socialAccountId`;
    * `null` names the test network). Answers every live post of the draft: 201 when one was written, 200 when
@@ -247,6 +272,7 @@ export class PostsController {
    */
   @Post('drafts/:id/schedule')
   async schedule(
+    @Headers('x-builtiz-fetch-mode') browser: string | undefined,
     @Req() request: object,
     @Param('id') id: string,
     @Body() body: unknown,
@@ -264,18 +290,17 @@ export class PostsController {
     }
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountIds = readSocialAccounts(input, nothing);
+    // Older web tabs used this shape only for missed posts. The proxy always sets the
+    // browser header. Deliberate editor retries send a list, even for one real account.
+    if (browser !== undefined && input.socialAccountId != null && publishAt !== 'now') {
+      throw new ConflictException({ code: 'missed_post_changed', message: 'Refresh the page to give missed posts new times.' });
+    }
     const consent = readConsent(input.consent, nothing);
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created':
-        // Schedule again at a time in another plan month frees the place the replaced post had, and one moved behind
-        // a post held for the plan may now be the one that waits: its posts are answered as they stand after the settle.
-        // The rest of what the settle changed is `alsoChanged`.
-        const now = new Map(((await this.also(request)).alsoChanged ?? []).map((post) => [post.id, post]));
-        const own = new Set(result.posts.map((post) => post.id));
-        const others = [...now.values()].filter((post) => !own.has(post.id));
-        return { posts: result.posts.map((post) => now.get(post.id) ?? post), leftOut: result.leftOut, ...(others.length > 0 ? { alsoChanged: others } : {}) };
+        return this.scheduled(request, result);
       case 'existing':
         response.status(200);
         return { posts: result.posts, leftOut: result.leftOut ?? [] };
@@ -287,6 +312,16 @@ export class PostsController {
       case 'refused':
         throw new BadRequestException(scheduleRefusal(result, nothing));
     }
+  }
+
+  private async scheduled(request: object, result: Pick<Scheduled, 'posts' | 'leftOut'>): Promise<Scheduled> {
+    // Schedule again at a time in another plan month frees the place the replaced post had, and one moved behind
+    // a post held for the plan may now be the one that waits: its posts are answered as they stand after the settle.
+    // The rest of what the settle changed is `alsoChanged`.
+    const now = new Map(((await this.also(request)).alsoChanged ?? []).map((post) => [post.id, post]));
+    const own = new Set(result.posts.map((post) => post.id));
+    const others = [...now.values()].filter((post) => !own.has(post.id));
+    return { posts: result.posts.map((post) => now.get(post.id) ?? post), leftOut: result.leftOut, ...(others.length > 0 ? { alsoChanged: others } : {}) };
   }
 
   /**

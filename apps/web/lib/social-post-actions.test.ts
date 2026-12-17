@@ -10,7 +10,7 @@ const m = vi.hoisted(() => ({
 vi.mock('./session-store', () => ({ theSession: () => ({ stillSignedInAs: (owner: string) => owner === m.owner }) }));
 vi.mock('./drafts-api', async original => ({ ...await original<object>(), readDraft: async () => ({ revision: 1 }) }));
 vi.mock('./posts-api', async original => ({
-  ...await original<object>(), listPosts: m.list, listPostRange: async () => ({ posts: [] }), schedulePost: m.schedule,
+  ...await original<object>(), listPosts: m.list, listPostRange: async () => ({ posts: [] }), recoverMissedPost: m.schedule,
 }));
 vi.mock('./posts-store', () => ({ loadCounts: m.counts, postScheduledAgain: m.placed, refreshPostLists: m.lists }));
 vi.mock('./calendar-store', () => ({ refreshCalendar: m.calendar }));
@@ -74,4 +74,37 @@ it('does not mention remaining posts after the last result', async () => {
   m.schedule.mockResolvedValueOnce({ existed: true, posts: [{ ...post, state: 'posted', problem: null }] });
   await giveNewTimesNow('owner', 'UTC', { posts: [post] });
   expect(m.failure).toHaveBeenCalledExactlyOnceWith('Your Bluesky post was already posted. Check Calendar for details.');
+});
+
+it('stops a partial batch on a changed hold and refreshes instead of offering to retry', async () => {
+  const posts = [held('a'), { ...held('b'), draftId: 'draft-b', problem: 'disconnected' as const }, held('c')];
+  m.schedule.mockResolvedValueOnce({ posts: [{ ...posts[0], state: 'scheduled' }] });
+  m.schedule.mockRejectedValueOnce(new ApiRefusal(409, 'Stale.', 'missed_post_changed'));
+  await giveNewTimesNow('owner', 'UTC', { posts });
+  expect(m.schedule).toHaveBeenCalledTimes(2);
+  expect(m.schedule).toHaveBeenNthCalledWith(2, 'draft-b', {
+    revision: 1, publishAt: expect.any(String), socialAccountId: 'sa',
+    heldPostId: 'b', heldPublishAt: posts[1]!.publishAt, heldProblem: 'disconnected',
+  }, 'owner');
+  expect(m.placed).toHaveBeenCalledOnce();
+  for (const refresh of [m.lists, m.calendar, m.accounts]) expect(refresh).toHaveBeenCalledOnce();
+  expect(m.say).not.toHaveBeenCalled();
+  expect(m.failure).toHaveBeenCalledExactlyOnceWith('1 of 3 posts is scheduled again. Your Bluesky post changed. Reload Builtiz and review your posts before choosing a new time. We left the rest unchanged.');
+});
+
+it('asks for a refresh after reconnecting to an older server and skips unrelated holds', async () => {
+  m.list.mockResolvedValue({ posts: [{ ...held('a'), problem: null }, held('b'), held('c')], next: null });
+  m.schedule.mockRejectedValueOnce(new ApiRefusal(404, 'Not found'));
+  await giveNewTimesNow('owner', 'UTC', { accountId: 'sa' });
+  expect(m.schedule).toHaveBeenCalledExactlyOnceWith('b', expect.objectContaining({ heldPostId: 'b' }), 'owner');
+  expect(m.placed).not.toHaveBeenCalled();
+  for (const refresh of [m.lists, m.calendar, m.accounts]) expect(refresh).toHaveBeenCalledOnce();
+  expect(m.say).not.toHaveBeenCalled();
+  expect(m.failure).toHaveBeenCalledExactlyOnceWith('Reload Builtiz and review your posts before choosing a new time. We left the rest unchanged.');
+});
+
+it('keeps an unrelated conflict distinct from a changed hold', async () => {
+  m.schedule.mockRejectedValueOnce(new ApiRefusal(409, 'Review your draft.'));
+  await giveNewTimesNow('owner', 'UTC', { posts: [held('a')] });
+  expect(m.failure).toHaveBeenCalledExactlyOnceWith('Review your draft.');
 });

@@ -694,3 +694,174 @@ describe('Post as planned', () => {
     expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
   });
 });
+
+describe('recovering a missed post from the Scheduled list', () => {
+  async function missed(problem = 'needs_reconnecting', minutes = -120) {
+    const person = await api.person();
+    const place = await connected(new FakeConnector('words', { refusesBeforeWriting: true }), person.accountId);
+    const id = await copied(place, minutes);
+    await handle.db.update(posts).set({ status: 'on_hold', problem }).where(eq(posts.id, id));
+    const list = await person.agent.get('/api/posts?view=scheduled').expect(200);
+    const [held] = list.body.posts;
+    expect(held).toMatchObject({ id, state: 'on_hold', problem, socialAccount: { id: place.id, state: 'connected' } });
+    const draft = `/api/drafts/${held.draftId}`;
+    const readDraft = async () => (await person.agent.get(draft).expect(200)).body;
+    const { revision } = await readDraft();
+    const body = {
+      revision,
+      publishAt: new Date(Date.now() + 2 * HOUR).toISOString(),
+      socialAccountId: held.socialAccount.id,
+      heldPostId: held.id,
+      heldPublishAt: held.publishAt,
+      heldProblem: held.problem,
+    };
+    const recover = (changes: Record<string, unknown> = {}) => person.agent.post(`${draft}/recover-missed`).set('x-builtiz-fetch-mode', 'cors').send({ ...body, ...changes });
+    const schedule = () => person.agent.post(`${draft}/schedule`).set('x-builtiz-fetch-mode', 'cors').send({ revision, publishAt: body.publishAt, socialAccountIds: [place.id] }).expect(201);
+    return { id, person, draft, body, readDraft, recover, schedule };
+  }
+
+  async function snapshot() {
+    const rows = await handle.pool.query('select id, status, problem, publish_at from posts order by id');
+    const jobs = await handle.pool.query('select id from pgboss.job where name = $1 order by id', [PUBLISH_QUEUE]);
+    return { rows: rows.rows, jobs: jobs.rows };
+  }
+
+  function expectChanged(answer: { status: number; body: unknown }) {
+    expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+    expect(answer.body).toMatchObject({ code: 'missed_post_changed', message: expect.stringMatching(/\S/) });
+  }
+
+  for (const change of ['restore pause', 'failed replacement'] as const) {
+    it.each(['before', 'after'])('keeps a ' + change + ' that happened %s reading the draft, but allows a deliberate retry', async (when) => {
+      const { id, body, readDraft, recover, schedule } = await missed();
+      const before = await readDraft();
+      let current = id;
+      if (change === 'restore pause') {
+        // A check after a restore changes the reason for the hold without changing the row's ID.
+        await settle();
+        expect(await checkPost(deps, id)).toBe('on_hold');
+        expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
+      } else {
+        // Another tab already scheduled this post. Its replacement has since failed definitively.
+        current = (await schedule()).body.posts[0].id;
+        expect(current).not.toBe(id);
+        await handle.pool.query("update posts set publish_at = now() - interval '1 second' where id = $1", [current]);
+        fake.next('refused');
+        expect(await publishPost(deps, current)).toBe('failed');
+        expect(await read(current)).toMatchObject({ status: 'failed', problem: 'refused' });
+      }
+      const seen = when === 'before' ? await readDraft() : before;
+      expect(seen.revision).toBe(body.revision);
+      expect(seen.posts[0]).toMatchObject(when === 'after'
+        ? { id, problem: 'needs_reconnecting' }
+        : { id: current, problem: change === 'restore pause' ? 'posting_paused' : 'refused' });
+      const unchanged = await snapshot();
+      expectChanged(await recover({ revision: seen.revision }));
+      expect(await snapshot()).toEqual(unchanged);
+      const [retry] = (await schedule()).body.posts;
+      expect(retry).toMatchObject({ state: 'scheduled', socialAccount: { id: body.socialAccountId } });
+      expect(retry.id).not.toBe(current);
+      expect((await read(current)).status).toBe('canceled');
+      expect(await queuedJobs(handle, PUBLISH_QUEUE, retry.id)).toHaveLength(1);
+      expect(fake.posts).toHaveLength(0);
+    });
+  }
+
+  it.each(['canceled', 'retimed'])('leaves a %s row and its jobs alone', async (change) => {
+    const { id, person, recover } = await missed();
+    if (change === 'canceled') await person.agent.post(`/api/posts/${id}/cancel`).expect(200);
+    else await handle.pool.query("update posts set publish_at = publish_at + interval '1 minute' where id = $1", [id]);
+    const unchanged = await snapshot();
+    expectChanged(await recover());
+    expect(await snapshot()).toEqual(unchanged);
+  });
+
+  it('leaves even a matching hold alone if its time is still ahead', async () => {
+    const { recover } = await missed('needs_reconnecting', 60);
+    const unchanged = await snapshot();
+    expectChanged(await recover());
+    expect(await snapshot()).toEqual(unchanged);
+  });
+
+  it('rejects a mismatched post ID or hold reason, and stops if the account needs reconnecting again', async () => {
+    const { body, recover } = await missed();
+    const unchanged = await snapshot();
+    expectChanged(await recover({ heldPostId: body.socialAccountId }));
+    expectChanged(await recover({ heldProblem: 'disconnected' }));
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, body.socialAccountId));
+    expectChanged(await recover());
+    expect(await snapshot()).toEqual(unchanged);
+  });
+
+  it('rechecks a hold changed while recovery waits to replace the row', async () => {
+    const { id, recover } = await missed();
+    const holder = await handle.pool.connect();
+    let committed = false;
+    try {
+      await holder.query('begin');
+      const { pid } = (await holder.query('select pg_backend_pid() as pid')).rows[0];
+      await holder.query('select 1 from posts where id = $1 for update', [id]);
+      const pending = recover().then((answer) => answer);
+      // Wait for the actual write to block, after the earlier reads saw an eligible hold.
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        const waiting = await handle.pool.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and query ilike 'update%posts%'", [pid]);
+        if (waiting.rowCount) break;
+        if (Date.now() > deadline) throw new Error('Recovery did not reach the guarded update.');
+      }
+      await holder.query("update posts set problem = 'posting_paused', restored_at = now() where id = $1", [id]);
+      await holder.query('commit');
+      committed = true;
+      expectChanged(await pending);
+      const { rows, jobs } = await snapshot();
+      expect(rows).toEqual([expect.objectContaining({ id, status: 'on_hold', problem: 'posting_paused' })]);
+      expect(jobs).toEqual([]);
+    } finally {
+      if (!committed) await holder.query('rollback');
+      holder.release();
+    }
+  });
+
+  it.each(['in sequence', 'concurrently'])('recovers exactly the selected row once when two requests arrive %s', async (mode) => {
+    const { id, body, recover } = await missed();
+    const answers = mode === 'concurrently' ? await Promise.all([recover(), recover()]) : [await recover(), await recover()];
+    expect(answers.map((reply) => reply.status).sort()).toEqual([201, 409]);
+    expectChanged(answers.find((reply) => reply.status === 409)!);
+    const [replacement] = answers.find((reply) => reply.status === 201)!.body.posts;
+    expect(replacement).toMatchObject({ state: 'scheduled', publishAt: body.publishAt, socialAccount: { id: body.socialAccountId } });
+    expect(replacement.id).not.toBe(id);
+    expect((await read(id)).status).toBe('canceled');
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, replacement.id)).toHaveLength(1);
+    const { rows, jobs } = await snapshot();
+    expect(rows).toHaveLength(2);
+    expect(jobs).toHaveLength(1);
+  });
+
+  it.each(['disconnected', 'account_cannot_post'])('recovers a %s hold after the account reconnects', async (problem) => {
+    const { body, recover } = await missed(problem);
+    const answer = await recover().expect(201);
+    expect(answer.body.posts[0]).toMatchObject({ state: 'scheduled', publishAt: body.publishAt });
+  });
+
+  it('refuses a legacy browser batch without changing anything, but accepts the direct API request', async () => {
+    const { person, draft, body } = await missed();
+    const { revision, publishAt, socialAccountId } = body;
+    const legacy = { revision, publishAt, socialAccountId };
+    const unchanged = await snapshot();
+    expectChanged(await person.agent.post(`${draft}/schedule`).set('x-builtiz-fetch-mode', 'cors').send(legacy));
+    expect(await snapshot()).toEqual(unchanged);
+    const answer = await person.agent.post(`${draft}/schedule`).send(legacy).expect(201);
+    expect(answer.body.posts[0]).toMatchObject({ state: 'scheduled', publishAt, socialAccount: { id: socialAccountId } });
+  });
+
+  it('requires the full listed row and rejects malformed fields or extra scheduling instructions', async () => {
+    const { body, recover } = await missed();
+    const unchanged = await snapshot();
+    for (const key of Object.keys(body)) await recover({ [key]: undefined }).expect(400);
+    for (const invalid of [
+      { revision: 0 }, { publishAt: 'later' }, { socialAccountId: null }, { heldPostId: 'bad' },
+      { heldPublishAt: 'earlier' }, { heldProblem: null }, { heldProblem: 'posting_paused' }, { heldProblem: 'unknown_problem' }, { now: true }, { socialAccountIds: [body.socialAccountId] },
+    ]) await recover(invalid).expect(400);
+    expect(await snapshot()).toEqual(unchanged);
+  });
+});

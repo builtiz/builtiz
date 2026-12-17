@@ -107,7 +107,7 @@ const CONNECT_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network].sig
  */
 const SIGN_IN_PAGE_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address'));
 /** What a draft can be asked to do, and the one method each takes. All have a body. */
-const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
+const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'recover-missed': 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
 const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle', 'post-as-planned']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".

@@ -1,5 +1,5 @@
 import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
-import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
+import { isMissedHold, type MissedHold, POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES, tagsOver } from '@builtiz/connectors/rules';
 import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -324,6 +324,8 @@ export async function schedule(
     revision: number;
     publishAt: Date | 'now';
     socialAccountIds?: string[] | null;
+    /** Give a missed post a new time only if this exact connection hold still stands. */
+    missed?: { id: string; publishAt: Date; problem: MissedHold };
     /**
      * The networks whose own declaration the person saw on Builtiz's Schedule dialog before pressing (TikTok's).
      * Only the composer's dialog sends it; every other way to schedule leaves it out, so TikTok is refused there.
@@ -337,7 +339,10 @@ export async function schedule(
   /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
   readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
-  const read = await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
+  const { missed } = input;
+  // A failed-post lookup can change the row. Recovery must never touch a newer failed attempt.
+  if (missed && (input.socialAccountIds?.length !== 1 || input.publishAt === 'now' || !isMissedHold(missed.problem))) return { kind: 'changed_elsewhere' };
+  const read = missed ? undefined : await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
   if (read && 'refusal' in read) return { kind: 'refused', ...read.refusal };
   // The posts this press wrote, for the event sent once the press has committed.
   let scheduled: ScheduledPost[] = [];
@@ -362,12 +367,31 @@ export async function schedule(
         const ids = [...new Set(input.socialAccountIds)];
         for (const id of ids) {
           const place = await readForNewPost(tx, accountId, id);
+          if (missed && place?.status !== 'connected') return { kind: 'changed_elsewhere' };
           if (!place) return { kind: 'refused', reason: notConnected(ids.length) };
           places.push(place);
         }
       }
       const live = await readPostsOfDraft(tx, accountId, draftId);
       const postOf = (place: (typeof places)[number]) => live.find((post) => (post.socialAccount?.id ?? null) === (place?.id ?? null));
+      // The revision protects the draft's words, not the held post. Check before the ordinary
+      // create/retry paths, then repeat the predicate in the write in case a hold changed meanwhile.
+      const place = places[0];
+      const sameHold = missed && place ? and(
+        ownPost(accountId, missed.id),
+        eq(posts.draftId, draftId),
+        eq(posts.socialAccountId, place.id),
+        eq(posts.network, place.network),
+        eq(posts.status, 'on_hold'),
+        eq(posts.problem, missed.problem),
+        sql`date_trunc('milliseconds', ${posts.publishAt}) = ${missed.publishAt.toISOString()}::timestamptz`,
+        sql`${posts.publishAt} <= now()`,
+      ) : undefined;
+      if (missed) {
+        if (!place || !sameHold || postOf(place)?.id !== missed.id) return { kind: 'changed_elsewhere' };
+        const [held] = await tx.select({ id: posts.id }).from(posts).where(sameHold);
+        if (!held) return { kind: 'changed_elsewhere' };
+      }
       // A post on hold is replaced only once its account can post again (a retry). While the account still needs
       // reconnecting it keeps its time, and the reconnect schedules it (social-accounts.ts, `saveConnection`).
       const due = places.filter((place) => {
@@ -473,10 +497,10 @@ export async function schedule(
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
+            .where(and(ownPost(accountId, earlier.id), sameHold, inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
-          if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: 'not_yet' });
+          if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: missed ? 'changed_elsewhere' : 'not_yet' });
         }
         // A social account that needs reconnecting takes the post on hold: it posts at its time once the person
         // reconnects, and has no job until then.

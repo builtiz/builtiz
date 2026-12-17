@@ -1,0 +1,50 @@
+import type { Post } from '@builtiz/contracts';
+import { afterEach, expect, it, vi } from 'vitest';
+import { recoverMissedPost } from './posts-api';
+
+const input = {
+  revision: 3, publishAt: '2026-12-19T12:00:00.000Z', socialAccountId: 'social',
+  heldPostId: 'held', heldPublishAt: '2026-12-16T12:00:00.000Z', heldProblem: 'account_cannot_post',
+} as const;
+const replacement: Post = {
+  id: 'new', draftId: 'draft', title: '', text: 'Release notes', state: 'scheduled', publishAt: input.publishAt,
+  postedAt: null, network: 'bluesky', problem: null, changed: false, scheduledBy: null, url: null,
+  socialAccount: { id: 'social', network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'connected' },
+};
+function reply(status: number, body: object) {
+  const request = vi.fn(async () => Response.json(body, { status }));
+  vi.stubGlobal('fetch', request);
+  return request;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it('sends the original hold and the proposed time only to guarded recovery for this account', async () => {
+  const answer = { posts: [replacement] };
+  const request = reply(201, answer);
+  await expect(recoverMissedPost('draft', input, 'owner')).resolves.toEqual(answer);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/recover-missed', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify(input),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it.each([404, 409])('keeps the %i refusal for review without a fallback request', async status => {
+  const body = status === 409 ? { code: 'missed_post_changed', message: 'Post changed.' } : { message: 'Not found.' };
+  const request = reply(status, body);
+  await expect(recoverMissedPost('draft', input, 'owner')).rejects.toMatchObject({ status, sentence: body.message, code: body.code });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [200, [replacement]],
+  [201, []],
+  [201, [replacement, replacement]],
+  [201, [{ ...replacement, draftId: 'other' }]],
+  [201, [{ ...replacement, socialAccount: { ...replacement.socialAccount, id: 'other' } }]],
+  [201, [{ ...replacement, id: input.heldPostId }]],
+  [201, [{ ...replacement, publishAt: input.heldPublishAt }]],
+] as const)('treats an ambiguous %i answer as unconfirmed', async (status, posts) => {
+  const request = reply(status, { posts });
+  await expect(recoverMissedPost('draft', input, 'owner')).rejects.toMatchObject({ status: 502, sentence: null });
+  expect(request).toHaveBeenCalledOnce();
+});
