@@ -262,7 +262,7 @@ describe('what every assistant needs before it can be shown', () => {
     // Builtiz tells every assistant to wait for the yes in the chat, but cannot see the chat (the terms; PRODUCT.md).
     // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
     const guarantees = [/Builtiz asks/i, /as well as Builtiz/i, /\bonly after\b/i, /Builtiz (schedules|posts|never posts)/i, /Nothing is posted until/i, /^No\. (It|An assistant) (schedules|posts|drafts|saves)/];
-    const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
+    const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ...Object.values(ASSISTANTS_WORDS.example), ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
     const texts: [string, string][] = shared.map((text) => ['shared', text]);
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id]!;
@@ -366,7 +366,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
 
   it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
     expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
-    // Choosing "Drafts only" and changing it later is off the main path: a fix, which ends at "Reconnect".
+    // Changing the permission later has its own fix, which ends at "Reconnect".
     const draftsOnly = connect.fixes!.find((fix) => fix.happens === 'ChatGPT drafts but does not schedule.')!;
     expect(draftsOnly.todo).toContain('"Drafts only"');
     expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", then Allow in Builtiz\./);

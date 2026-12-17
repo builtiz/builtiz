@@ -65,7 +65,7 @@ describe('the AI assistants structured data', () => {
 
   it('names the list and where it sits: the home page, then the list', () => {
     const graph = assistantsStructuredData('https://builtiz.com')['@graph'] as Record<string, unknown>[];
-    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/assistants', name: 'Draft posts from your AI assistant' });
+    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/assistants', name: 'Draft posts with your AI assistant' });
     expect(crumbsOf(graph)).toEqual(['https://builtiz.com/', 'https://builtiz.com/assistants']);
   });
 

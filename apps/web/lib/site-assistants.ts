@@ -343,14 +343,21 @@ export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS)
 
 /**
  * The list page's words, said only once an assistant is shown. The answer says what the terms say: Builtiz tells every
- * assistant to wait for the yes in the chat but cannot see the chat, then what Builtiz enforces itself (allowed
- * accounts, 10 a day, Unschedule).
+ * assistant to wait for the yes in the chat but cannot see the chat, and explains the difference
+ * between the two permission choices.
  */
 export const ASSISTANTS_WORDS = {
-  title: 'Draft posts from your AI assistant',
-  lead: 'Connect Builtiz to the AI assistant you already use. Ask it to draft a post about what you shipped, and approve it in Builtiz.',
+  title: 'Draft posts with your AI assistant',
+  lead: 'Write your update once. Your assistant can adapt it for each network and save the versions together in Builtiz.',
+  example: {
+    signup: 'New here? Choose Create account when you connect.',
+    intro: 'You need a Builtiz account to save drafts. No social account needed.',
+    allow: 'Choose "Drafts only" before you press Allow.',
+    existing: 'Already connected? To turn off scheduling, open Settings, then AI assistants. Choose Change, Drafts only and Save changes.',
+    send: 'Copy the sample message and paste it into your assistant.',
+  },
   asks: {
-    q: 'Will it post without asking me?',
-    a: 'Builtiz tells every assistant to show you the words and wait for your yes in the chat. Builtiz cannot see your chat, so it also sets limits. An assistant posts only to the social accounts you allowed for it. All your assistants together post at most 10 times a day. You can unschedule anything an assistant schedules before it posts.',
+    q: 'Can my assistant post for me?',
+    a: 'With “Drafts only”, it can’t schedule or post. If you turn on scheduling, your assistant can post to the accounts you choose. It should ask first, but Builtiz can’t see your chat.',
   },
 } as const;

@@ -1,0 +1,105 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CHOICES } from './assistants';
+import { ASSISTANT_PAGES } from './site-assistant-pages';
+import { shownAssistants } from './site-assistants';
+import { CLOSED_WORDS } from './site-claims';
+import { sampleTopics } from './site-draft-examples';
+import { liveNetworkNames } from './site-claims';
+import { DEMO_MOMENTS } from './site-demo';
+import { pageMetadata } from './site-map';
+import { assistantsStructuredData } from './site-structured-data';
+
+const walked = new Date('2026-12-12T12:00:00Z');
+
+async function directory(phase: 'open' | 'closed' | 'first-person' | undefined) {
+  vi.useFakeTimers({ now: walked });
+  vi.stubEnv('SIGNUPS', phase);
+  vi.stubEnv('SITE_HOST', 'builtiz.test');
+  vi.stubEnv('APP_URL', 'https://app.builtiz.test');
+  const { default: AssistantsPage } = await import('../app/(site)/site/assistants/page');
+  return renderToStaticMarkup(createElement(AssistantsPage));
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+describe('the first private draft', () => {
+  it.each(['closed', 'first-person', undefined] as const)('keeps signup and app links out of the example when SIGNUPS is %s', async (phase) => {
+    const html = await directory(phase);
+    expect(html).toContain('You need a Builtiz account to save drafts.');
+    expect(html).toContain('Choose your assistant');
+    expect(html).toContain(CLOSED_WORDS);
+    expect(html).toContain('These are examples. Nothing is saved or posted here.');
+    expect(html).not.toContain('Choose Create account');
+    expect(html).not.toContain('href="https://app.builtiz.test/approvals"');
+    for (const assistant of shownAssistants(walked)) {
+      const link = html.indexOf(`href="/assistants/${assistant.id}"`);
+      expect(link).toBeGreaterThan(html.indexOf(CLOSED_WORDS));
+    }
+  });
+
+  it('shows a complete example to copy and a way to find the saved draft', async () => {
+    const html = await directory('open');
+    expect(html).not.toContain(CLOSED_WORDS);
+    expect(html).toContain('No social account needed.');
+    expect(html).toContain('One draft, two versions');
+    expect(html).toContain('Save two versions in one Builtiz draft');
+    expect(html).toContain('a short Bluesky post and a friendly Discord message. Show me both.');
+    expect(html).toContain('Don’t schedule or post.');
+    expect(html).toContain('the sample message');
+    expect(html).toContain('href="https://app.builtiz.test/approvals"');
+    expect(html).toContain('Read both versions in your chat.');
+    expect(html).toContain('Choose &quot;Drafts only&quot; before you press Allow.');
+    expect(html).toContain('can read posts and drafts in Builtiz and edit drafts.');
+    expect(html).toContain('it can’t schedule or post');
+    expect(html).toContain('Choose Create account');
+    expect(html).toContain('can’t see your chat');
+    expect(html).toContain('Choose a sample topic');
+    expect(html).toContain('Builtiz now posts to Telegram and Discord channels. Which network should we add next?');
+    expect(html).toContain('Builtiz can now post to Discord and Telegram channels.');
+    expect(html).toContain('id="draft-example"');
+  });
+
+  it.each(['open', 'closed'] as const)('shows the Settings steps as a plain paragraph with signup %s', async (phase) => {
+    const html = await directory(phase);
+    const sample = html.split('id="try"')[1]!.split('</section>')[0]!;
+    expect(sample).not.toMatch(/<details|<summary|aria-expanded=|<p[^>]*\bhidden\b/);
+    expect(sample).toMatch(/<p[^>]*>Already connected\?[^<]*Settings[^<]*AI assistants[^<]*Change[^<]*Drafts only[^<]*Save changes\.<\/p>/);
+  });
+
+  it('gives both audiences the same news as Home, with a different voice', () => {
+    const examples = sampleTopics(liveNetworkNames());
+    expect(examples.map((sample) => sample.name)).toEqual(DEMO_MOMENTS.map((moment) => moment.label));
+    const facts = [[/Telegram/, /Discord/], [/approval/i], [/Mastodon/, /free/i], [/Builtiz/, /Discord/, /Bluesky/]];
+    for (const [index, sample] of examples.entries()) {
+      expect(sample.bluesky).not.toBe(sample.discord);
+      for (const fact of facts[index]!) {
+        expect(sample.bluesky).toMatch(fact);
+        expect(sample.discord).toMatch(fact);
+      }
+    }
+    const limited = sampleTopics(['Bluesky', 'Discord']);
+    expect(limited.map((sample) => sample.name)).toEqual(['A fix', 'A milestone']);
+    expect(limited.at(-1)?.news).toContain('2 networks');
+  });
+
+  it('answers the account question consistently in search, social cards and structured data', () => {
+    const description = 'Use one AI assistant to save an unpublished draft in Builtiz. You need a Builtiz account. No social account is needed to draft.';
+    expect(pageMetadata('/assistants', walked)).toMatchObject({ description, openGraph: { description }, twitter: { description } });
+    expect(assistantsStructuredData('https://builtiz.test')['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
+  });
+
+  it('distinguishes a new connection from a saved choice in every tested client', () => {
+    expect(shownAssistants(walked).length).toBeGreaterThan(0);
+    for (const assistant of shownAssistants(walked)) {
+      const allow = ASSISTANT_PAGES[assistant.id]!.connect!.steps.find((step) => step.kind === 'allow');
+      expect(allow?.line, assistant.id).toContain(`A new connection starts with "${CHOICES[0].label}"`);
+      expect(allow?.line, assistant.id).toContain('Existing connections use your saved choice.');
+      expect(allow?.line, assistant.id).toContain(`"${CHOICES[1].label}", then press Allow`);
+    }
+  });
+});

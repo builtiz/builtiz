@@ -72,6 +72,9 @@ export interface TryIt {
 /** Builtiz's answer to a new draft, word for word as the API sends it (create_draft, apps/api/src/assistant-tools.ts). */
 export const DRAFT_ANSWER = 'Saved the draft. Nothing was scheduled.';
 
+// startingChoice in lib/assistants.ts uses the existing permission when the assistant is already connected.
+const DRAFT_PERMISSION = 'A new connection starts with "Schedule after you confirm in the chat". Existing connections use your saved choice. For a draft, choose "Drafts only", then press Allow.';
+
 /** Every sentence and label of an assistant's steps in this form, for the tests that read a page's words. */
 export function connectWords(connect: AssistantPage['connect']): string[] {
   if (!connect) return [];
@@ -237,7 +240,7 @@ export function assistantRows(address: string, day: Date = new Date()): { id: st
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   claude: {
     // "Save a draft in Builtiz", not "draft a post": on claude.ai, "Draft a post" got the words in the chat (12 Dec).
-    lead: 'Ask Claude, in the chat, to save a draft in Builtiz about what you shipped. You approve it there.',
+    lead: 'Ask Claude to save a draft about your latest release. Review it in Builtiz.',
     // Walked on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra plan (Register 12 Dec, 9): every label as
     // claude.ai and Builtiz showed it that day. The founder filled claude.ai's form and pressed "Reconnect". On 13 Dec
     // 2026 (UTC) he opened the form again with "OAuth" and cancelled it: "…" at the right of "Other options" opens a box
@@ -274,10 +277,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what Claude may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          line: DRAFT_PERMISSION,
           // The card went, and Claude did not ask again by itself; asked again, it listed the 8 accounts.
-          see: 'Back in Claude, the card is gone. Ask Claude again, and it lists your social accounts.',
+          see: 'Back in Claude, the card is gone. Ask Claude again, and it lists your social accounts. An empty list is fine.',
         },
       ],
       // On Builtiz's own account, 12 Dec 2026: two drafts saved, nothing scheduled, then deleted. Cropped to the chat:
@@ -287,7 +289,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         takenOn: '2026-12-12',
       },
       tryIt: {
-        line: 'To check that it works, open a new chat in Claude. Then send this.',
+        line: 'Send this in a new Claude chat.',
         // Claude saved this draft on 12 Dec 2026, 20 minutes after Allow, with no new sign-in.
         prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
         // Seen with "Permission mode" on "Manual", where the founder pressed "Allow once"; on "Auto", every other chat
@@ -342,7 +344,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   'claude-code': {
-    lead: 'Ask Claude Code, as you finish a change, to draft a post about it. You approve it in Builtiz.',
+    lead: 'Turn a code change into a draft with Claude Code. Review it in Builtiz.',
     // Walked on 11 and 12 Dec 2026 on the founder's Mac, Claude Code 2.1.345 and 2.1.346 (Register 12 Dec, 1 to 4):
     // shell commands only, added for every project, steps in words. Each printed line is word for word from the walk
     // (Claude Code's check mark left out); `{address}` stands for the address it printed.
@@ -369,8 +371,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what Claude Code may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. Then return to your terminal.',
+          line: `${DRAFT_PERMISSION} Return to your terminal.`,
           // The command of step 2 waits for Allow, then prints this (11 and 12 Dec 2026).
           prints: 'Authenticated with "builtiz". Its tools are now available in Claude Code.',
           see: 'Claude Code prints this in your terminal, under the command of step 2.',
@@ -386,7 +387,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         takenOn: '2026-12-12',
       },
       tryIt: {
-        line: 'To check that it works, run `claude` in any project\'s folder to start Claude Code. Then send this.',
+        line: 'In your project folder, run `claude` and send this message.',
         prompt: 'Save a draft in Builtiz that says: "Fixed the sign-in bug today."',
         // 2.1.346 in manual mode, as a new person has it, before "builtiz — Write a draft". Not seen in auto mode, so "may".
         asks: 'Claude Code may ask "Do you want to proceed?" before it uses a Builtiz tool. Choose "Yes". "Yes, and don\'t ask again" stops it asking for that tool in that project.',
@@ -431,7 +432,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   codex: {
-    lead: 'Ask Codex to draft a post about the change you made together. You approve it in Builtiz.',
+    lead: 'Ask Codex to draft a post about your latest change. Review it in Builtiz.',
     // Walked on 11 Dec 2026 (UTC) on the founder's Mac, codex-cli 0.175.0 (Register 12 Dec, 1 to 4): one command adds
     // Builtiz and signs in, steps in words. Each printed line is word for word from the walk; `{address}` stands for the
     // address it printed. No chat picture: the walk took none, and a chat picture comes only from a walk (Register 12
@@ -451,8 +452,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what Codex may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. Then go back to your terminal.',
+          line: `${DRAFT_PERMISSION} Return to your terminal.`,
           // The command of step 1 waits for Allow, then prints this (11 Dec 2026). `codex mcp login builtiz` prints a
           // longer line, "Successfully logged in to MCP server 'builtiz'.".
           prints: 'Successfully logged in.',
@@ -460,7 +460,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         },
       ],
       tryIt: {
-        line: 'To check that it works, run `codex` in a project\'s folder to start Codex. Then send this.',
+        line: 'In your project folder, run `codex` and send this message.',
         // Codex saved this draft on 11 Dec 2026 (the walk's re-test).
         prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
         // Codex asks first only before a tool that can change what is posted: on 12 Dec it saved a draft with
@@ -581,7 +581,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   chatgpt: {
-    lead: 'Ask ChatGPT, in a chat on the web, to draft a post about what you shipped. You approve it in Builtiz.',
+    lead: 'Ask ChatGPT on the web to save a draft about your release. Review it in Builtiz.',
     // Walked by the founder on 10 Dec 2026 (web, Plus): every label as ChatGPT and Builtiz showed it that day.
     connect: {
       steps: [
@@ -617,8 +617,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'allow',
           title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what ChatGPT may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          line: DRAFT_PERMISSION,
           // 9 Dec 2026, a first add. ChatGPT's toast is not quoted: it said "Primary is now connected" on 9 Dec and
           // "Builtiz plugin installed" on a reinstall on 10 Dec.
           see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
@@ -632,7 +631,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         takenOn: '2026-12-10',
       },
       tryIt: {
-        line: 'To check that it works, open a new chat, type @Builtiz and pick it from the list. Then send this.',
+        line: 'In a new chat, type @Builtiz, select it and send this message.',
         prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
         // Seen before the draft in one of the two 10 Dec walks, so "may".
         asks: 'ChatGPT may first show its own box, "Allow ChatGPT to use Builtiz?". It has the same title as Builtiz\'s screen. If it shows, press "Allow once".',

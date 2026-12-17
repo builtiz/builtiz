@@ -8,7 +8,7 @@ import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, DRAFT_ANSWER, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -108,21 +108,21 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               </div>
             ) : lead ? (
               <div className="mt-5 max-w-[36rem]">
-                <p className="text-body font-semibold">Added an MCP server before? Here is Builtiz's address.</p>
+                <p className="text-body font-semibold">Builtiz address</p>
                 <CopyText kind="address" text={lead.text} what="Builtiz's address" />
               </div>
             ) : null}
             <p className="mt-3 max-w-[36rem] text-body text-muted-foreground">
               {`Last tested in ${assistant.name} on `}
               <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-              {`. What ${assistant.name} itself needs comes from ${possessive(assistant.name)} help page, read on `}
+              {`. ${possessive(assistant.name)} help page checked on `}
               <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
             </p>
           </header>
           {picture ? (
             // The page's first picture, in the first screen from 1024 px, so it loads first. 45% of the row below 1280 px, so
             // Claude Code's command keeps to two lines at 1024 and its step 1 stays in the first screen there.
-            <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Approvals in Builtiz, where a draft from ${assistant.name} waits for you. Sample draft.`} />
+            <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Sample draft from ${assistant.name} in Approvals.`} />
           ) : null}
         </div>
 
@@ -147,7 +147,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} toFixes={(connect.fixes?.length ?? 0) > 0} approvalsHref={approvals} />
               {lead?.kind === 'command' ? (
                 <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
-                  <p className="text-body font-semibold">Adding Builtiz another way? Here is Builtiz's address.</p>
+                  <p className="text-body font-semibold">Builtiz address for manual setup</p>
                   <CopyText kind="address" text={address} what="Builtiz's address" />
                 </div>
               ) : null}
@@ -179,6 +179,11 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
         {/* What to ask comes next, for the person whose steps worked; what to do when one did not, after it (Register 13
             Dec, 4). */}
         <Block id="prompts" title="Things to ask" lines={page.prompts} />
+        {connect ? (
+          <p className={`mt-4 ${STEP}`}>
+            <TextLink href={`${ASSISTANTS_HREF}#draft-example`}>See a draft example without a social account</TextLink>
+          </p>
+        ) : null}
         {connect?.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
 
         <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
@@ -287,8 +292,6 @@ function ZoomLink({ image, what }: { image: StaticImageData; what: string }) {
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
-  // Its caption says it shows another message than the one to send above it; the sentence before it already says the
-  // assistant words its answer its own way.
   // Never drawn past its own half size (`--chat-own`), at any width (#141's review: Claude Code's at 114% from 640 px).
   // Under that, 34rem, large enough to read ChatGPT's text at 1280; from 1280 px a wide chat (Claude's) draws at its
   // own half size, so its words are not drawn smaller than ChatGPT's.
@@ -303,7 +306,7 @@ function ChatPicture({ id, name, chat }: { id: string; name: string; chat: Assis
         <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
       </FullSize>
       <figcaption className="mt-3 text-xs text-muted-foreground">
-        {`Another message, from our test in ${name} on ${checkedWords(chat.takenOn)}, drafting posts for Builtiz itself. `}
+        {`A different example from our ${name} test on ${checkedWords(chat.takenOn)}. `}
         <ZoomLink image={image} what="chat" />
       </figcaption>
     </figure>
@@ -489,8 +492,7 @@ function Fixes({ fixes }: { fixes: Fix[] }) {
 }
 
 /**
- * After the steps: what to send, what the assistant shows first, Builtiz's answer, then the walk's real chat, as what
- * the person will see (Register 13 Dec, 2), and the way to Approvals.
+ * After the steps, show one prompt, any permission question, where to find the saved draft and a real chat.
  */
 function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: TryIt; id: string; name: string; chat?: AssistantScreen; toFixes: boolean; approvalsHref: string | null }) {
   return (
@@ -502,25 +504,15 @@ function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: T
       <CopyText kind="message" text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{wordsWithCode(tryIt.asks)}</p> : null}
       <p className={`mt-4 ${STEP}`}>
-        {`Builtiz saves the draft and answers ${name}: "${DRAFT_ANSWER}" ${name} tells you this in its own words. Your draft then waits in `}
+        {'In Builtiz, open '}
         {approvalsHref ? (
           <TextLink href={approvalsHref}>Approvals</TextLink>
         ) : (
           'Approvals'
         )}
-        {' in Builtiz.'}
+        {' to check your draft. Nothing was scheduled.'}
       </p>
-      {chat ? (
-        <>
-          {/* In the steps' own words and eye, so the picture reads as an example of what comes back, not a match to
-              check: it shows another message than the one above (its caption says so). */}
-          <p className={`mt-4 flex items-start gap-2 ${STEP}`}>
-            <Eye aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-secondary" />
-            <span className="font-semibold">You should see something like this:</span>
-          </p>
-          <ChatPicture id={id} name={name} chat={chat} />
-        </>
-      ) : null}
+      {chat ? <ChatPicture id={id} name={name} chat={chat} /> : null}
       {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
       <p className={`mt-4 ${STEP}`}>
         {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}

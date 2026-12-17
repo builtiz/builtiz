@@ -23,6 +23,10 @@ describe('the permission screen\'s starting choice', () => {
     expect(startingChoice(ASSISTANT, ['s1', 's2'])).toEqual({ canPost: false, socialAccountIds: ['s1'] });
   });
 
+  it('keeps scheduling on for a returning assistant without adding newly connected accounts', () => {
+    expect(startingChoice({ ...ASSISTANT, canPost: true }, ['s1', 's2'])).toEqual({ canPost: true, socialAccountIds: ['s1'] });
+  });
+
   it('keeps a connected one\'s accounts when the list could not be read', () => {
     expect(startingChoice(ASSISTANT, null)).toEqual({ canPost: false, socialAccountIds: ['s1', 'gone'] });
     expect(startingChoice(null, null)).toEqual({ canPost: true, socialAccountIds: [] });
