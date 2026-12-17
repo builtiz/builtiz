@@ -129,7 +129,12 @@ export async function giveNewTimesNow(owner: string | null, zone: string, scope:
     setGiving(false);
   }
   if (result.kind === 'not_theirs' || !stillTheirs(owner)) return;
-  if (result.kind === 'given' && (result.scheduled.length > 0 || result.onHold)) {
+  if (result.kind === 'unconfirmed') {
+    // Even the first request may have replaced a held row. Refresh what is visible without sending it again.
+    refreshPostLists();
+    refreshCalendar();
+    loadSocialAccounts(true);
+  } else if (result.kind === 'given' && (result.scheduled.length > 0 || result.onHold)) {
     // Once, at the end: the counts beside the lists, and the social accounts' counts of posts on hold.
     loadCounts();
     loadSocialAccounts(true);
