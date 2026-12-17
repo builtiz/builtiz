@@ -87,6 +87,15 @@ describe('the first private draft', () => {
     }
   });
 
+  it.each(['open', 'closed'] as const)('separates free writing skills and previews from saving a draft with signup %s', async (phase) => {
+    const html = await directory(phase);
+    const answer = html.split('Can I try it without a Builtiz account?')[1]!.split('</dd>')[0]!;
+    expect(answer).toContain('href="/tools/social-media-bio-generator#skills"');
+    expect(answer).not.toContain('Connecting an assistant to Builtiz requires an account.');
+    expect(answer).toContain('preview a post without signing in to Builtiz');
+    expect(answer).toContain('Sign in to Builtiz to save drafts or schedule posts.');
+  });
+
   it('omits generic setup when the configured address is incomplete', async () => {
     vi.stubEnv('NEXT_PUBLIC_MCP_URL', 'https://');
     expect(await directory('open')).not.toContain('id="other-assistants"');
