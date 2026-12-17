@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EARLY_ACCESS_ID } from './early-access';
 import { planColumns, pricingNotice } from './site-pricing';
-import { emailListOpen } from './site-claims';
+import { CLOSED_WORDS, emailListOpen } from './site-claims';
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
@@ -15,13 +15,15 @@ afterEach(() => {
 });
 
 describe('pricing before checkout', () => {
-  it.each(['closed', 'open'])('shows an honest comparison with registration %s', async (mode) => {
+  it.each(['closed', 'first-person', 'open'])('shows an honest comparison with registration %s', async (mode) => {
     vi.stubEnv('SIGNUPS', mode);
     const { default: page } = await import('../app/(site)/site/pricing/page');
     const html = renderToStaticMarkup(page());
-    const prelaunch = mode === 'closed';
+    const prelaunch = mode !== 'open';
     const notice = pricingNotice({ prelaunch, emailList: emailListOpen() });
-    expect(html).toContain(notice.strong);
+    expect(html).toContain('Paid plans aren’t available yet.');
+    expect(html.includes(CLOSED_WORDS)).toBe(prelaunch);
+    expect(html).not.toMatch(/upgrade to|plans start at launch/i);
     expect(html.includes(`href="#${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html.includes(`id="${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html).not.toMatch(/every feature|checkout|subscribe now|buy now/i);

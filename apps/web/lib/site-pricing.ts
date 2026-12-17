@@ -6,7 +6,7 @@
  * never typed. Prices are in US dollars: each country's price comes from the payment provider, with checkout.
  *
  * The page went up before plans can be paid for (Register 8 Dec 2026, 8): while `FEATURES.billing` is false it sells
- * nothing, has no button on a plan, and says plans start when Builtiz opens. No founding-member line is drawn; one
+ * nothing, has no button on a plan, and separates registration from billing. No founding-member line is drawn; one
  * may join only while `FEATURES.foundingOpen`.
  */
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
@@ -158,15 +158,17 @@ export function pricingStatus(): 'before' | 'open' {
 
 /** The note under the lead while plans cannot be paid for. `email`: whether "Leave your email" follows, to the form. */
 export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string; email: boolean } {
-  // Once registration opens, only paid plans are unavailable.
-  if (!prelaunch) return { strong: 'Paid plans aren’t available yet.', rest: 'Nothing is charged.', email: false };
-  return { strong: 'Plans start at launch.', rest: 'No charges yet.', email: emailList };
+  return {
+    strong: 'Paid plans aren’t available yet.',
+    rest: prelaunch ? CLOSED_WORDS : 'Nothing is charged.',
+    email: prelaunch && emailList,
+  };
 }
 
 /** Shared wording for pricing, from the comparison through the launch form. */
 export const PRICING_WORDS = {
   h1: 'Plans and pricing',
-  lead: `Start with ${PLANS.free.postsPerMonth} free posts a month. Upgrade to post on X, schedule more often or connect more accounts.`,
+  lead: `Free includes ${PLANS.free.postsPerMonth} posts a month. Paid plans add posting on X, more posts and more accounts per network.`,
   currency: 'Prices in US dollars.',
   tax: 'Plus tax where it applies.',
   yearlyOnce: 'Billed once a year.',

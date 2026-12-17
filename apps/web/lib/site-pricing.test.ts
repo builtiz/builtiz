@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
+import { CLOSED_WORDS, FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
 import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
@@ -134,7 +134,7 @@ describe('the pricing page', () => {
   it('sells nothing while plans cannot be paid for', () => {
     expect(FEATURES.billing).toBe(false);
     expect(pricingStatus()).toBe('before');
-    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Plans start at launch.', rest: 'No charges yet.', email: true });
+    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: CLOSED_WORDS, email: true });
     expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
     // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
     expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: 'Nothing is charged.', email: false });
@@ -188,8 +188,8 @@ describe('the pricing page', () => {
 
 describe('the lead', () => {
   it('states the Free allowance and makes the paid X requirement clear', () => {
-    expect(PRICING_WORDS.lead).toContain(`Start with ${PLANS.free.postsPerMonth} free posts a month.`);
-    expect(PRICING_WORDS.lead).toContain('Upgrade to post on X');
+    expect(PRICING_WORDS.lead).toContain(`Free includes ${PLANS.free.postsPerMonth} posts a month.`);
+    expect(PRICING_WORDS.lead).toContain('Paid plans add posting on X');
     expect(freeNetworks()).toBe(networksSentence(liveNetworks().filter((one) => one.network !== 'x').map(({ name }) => name)));
     expect(freeNetworks()).not.toMatch(/\bX\b|Instagram|YouTube/);
   });
