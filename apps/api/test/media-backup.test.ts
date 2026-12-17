@@ -18,6 +18,8 @@ const copies = () => stand.bucket('files-backup');
 const copyCalls = () => stand.calls.filter((line) => line.startsWith('PUT /files-backup/')).length;
 const storageFor = (backupBucket?: string) => createStorage({ endpoint: stand.url, bucket: 'files', ...(backupBucket ? { backupBucket } : {}), accessKeyId: stand.accessKeyId, secretAccessKey: stand.secretAccessKey, region: 'auto' });
 const deps = () => ({ db: handle.db, storage });
+// A millisecond column can round now() into the future. A row due immediately must already be due at the next query.
+const dueNow = sql`date_trunc('milliseconds', now())`;
 
 /** One night, and moments around the midnight (UTC) that ends it. */
 const NIGHT = new Date('2026-03-01T10:00:00.000Z');
@@ -140,7 +142,7 @@ describe('the nightly second copy of stored files', () => {
     expect(await backedUp(file.id)).toBe(false);
     expect(stand.calls.filter((line) => line.includes('backup'))).toEqual([]);
     // A deleted file's row goes as soon as the file does: there is no copy to wait for.
-    await handle.db.insert(storageDeletions).values({ storageKey: file.key });
+    await handle.db.insert(storageDeletions).values({ storageKey: file.key, createdAt: dueNow });
     expect(await removeDeletedFiles({ db: handle.db, storage: plain }, 0)).toBe(1);
     expect(files().has(file.key)).toBe(false);
     expect(await handle.db.select().from(storageDeletions)).toHaveLength(0);
@@ -155,7 +157,7 @@ describe('the copy of a deleted file', () => {
     const file = await kept(1);
     await backUpFiles(deps(), { now: NIGHT });
     await handle.db.update(media).set({ deletedAt: sql`now()` }).where(eq(media.id, file.id));
-    await handle.db.insert(storageDeletions).values({ storageKey: file.key });
+    await handle.db.insert(storageDeletions).values({ storageKey: file.key, createdAt: dueNow });
     expect(await removeDeletedFiles(deps(), 0)).toBe(1);
     return file.key;
   }
@@ -183,7 +185,7 @@ describe('the copy of a deleted file', () => {
     const key = await deletedWithCopy();
     expect(await removeOldBackups(deps())).toBe(0);
     expect(copies().has(key)).toBe(true);
-    await handle.db.update(storageDeletions).set({ removedAt: sql`now() - make_interval(days => ${BACKUP_KEPT_DAYS})` });
+    await handle.db.update(storageDeletions).set({ removedAt: sql`${dueNow} - make_interval(days => ${BACKUP_KEPT_DAYS})` });
     expect(await removeOldBackups(deps())).toBe(1);
     expect(copies().has(key)).toBe(false);
   });
