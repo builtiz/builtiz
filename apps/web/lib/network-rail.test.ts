@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
+import { checkPlan } from './schedule-bar';
+import { leftOutSentence } from './schedule-checks';
 import {
   allWords,
   addedWords,
@@ -22,6 +24,7 @@ import {
   pressNetwork,
   pressRange,
   railNetworks,
+  railTileTag,
   railWidth,
   RAIL_DEFAULT,
   withoutLeftOut,
@@ -320,34 +323,48 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(countLine(marks)).toEqual({ line: '@maya@big.example on Mastodon', leftOut: 2 });
   });
 
-  it('an X post counted among the posts with links for its images alone: the same tag, and posting it without them', () => {
-    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: "@maya used all its X posts with links for this post's month, so this will not post there. A post with images counts as one with a link. Post it on X without images, or choose a later time.", leftOutImages: true };
+  it('an X post with images alone uses the shared limit and can drop its images', () => {
+    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: "@maya used all its X posts with links or images for this post's month, so this will not post there. Post it on X without images, or choose a later time.", leftOutImages: true };
     const x = rail(['x1'], 'a photo', {}, [], [X]).find((one) => one.network === 'x')!;
     expect(x.problem).toMatchObject({ kind: 'counted', withImages: true });
-    expect(x.tag).toBe('No posts with links left');
+    expect(x.tag).toBe('Link or image limit');
+    expect(railTileTag(x)).toBe('Limit');
+    expect(x.state).toBe('monthly limit reached for posts with links or images');
+    expect(checkPlan([], [x]).left[0]?.tag).toBe('Link or image limit');
+    expect(railTileTag({ ...x, on: 2, tag: '1 left out' })).toBe('1 left out');
     // With one network or more, the fix is the same: no other words would help.
     expect(fixesFor(x, 1)).toEqual(['no_images']);
     expect(fixWords('no_images', 'x')).toBe('Post on X without images');
     // A link too: going without the images, and an X version without the link when another network shares the words.
-    const BOTH = { ...X, leftOutLinks: true };
+    const BOTH = { ...X, leftOutLinks: true, leftOut: leftOutSentence('x', { problem: 'allowance_used', until: null, images: 'and_link' }, '@maya') };
     const both = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, BOTH]).find((one) => one.network === 'x')!;
     expect(both.problem).toMatchObject({ kind: 'counted', links: true, withImages: true });
     expect(fixesFor(both, 2)).toEqual(['no_images', 'write']);
+    expect(fixesFor(both, 1)).toEqual(['no_images']);
+    const LINKS = { ...BOTH, leftOutImages: false, leftOut: leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya', false, undefined, true) };
+    const withoutImages = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, LINKS]);
+    const stillBlocked = withoutImages.find((one) => one.network === 'x')!;
+    expect(stillBlocked.state).toBe('monthly limit reached for posts with links or images');
+    expect(stillBlocked.problem?.sentence).toContain('Write an X version without the link');
+    expect(fixesFor(stillBlocked, 2)).toEqual(['write']);
+    expect(countLine(withoutImages)).toMatchObject({ line: expect.stringContaining('LinkedIn'), leftOut: 1 });
   });
 
   it("an X account whose link posts are used up: its own tag, and with another network chosen, an X version to drop the link", () => {
-    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: '@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Remove the link, or choose a later time.', leftOutLinks: true };
+    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: '@maya has no X posts with links or images left until Mon, Nov 30, 4:00 PM, so this will not post there. Remove the link, or choose a later time.', leftOutLinks: true };
     const marks = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, X]);
     const x = marks.find((one) => one.network === 'x')!;
     expect(x.problem).toMatchObject({ kind: 'counted', links: true });
-    expect(x.tag).toBe('No posts with links left');
-    expect(x.state).toContain('no posts with links left');
+    expect(x.tag).toBe('Link or image limit');
+    expect(railTileTag(x)).toBe('Limit');
+    expect(x.state).toBe('monthly limit reached for posts with links or images');
     expect(fixesFor(x, 2)).toEqual(['write']);
     expect(fixesFor(x, 1)).toEqual([]);
     // A full day is not fixed by other words: no button.
     const DAY = { ...X, leftOut: '@maya has no X posts left until today, 4:00 PM, so this will not post there. Choose a later time.', leftOutLinks: false };
     const day = rail(['x1', 'li'], 'hi', {}, [], [LI, DAY]).find((one) => one.network === 'x')!;
     expect(day.tag).toBe('No posts left');
+    expect(railTileTag(day)).toBe('No posts left');
     expect(fixesFor(day, 2)).toEqual([]);
   });
 
@@ -355,13 +372,16 @@ describe('a limit or a count of its own: one account left out, the network still
     const PLAN = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: 'Your plan does not cover more X posts until Mon, Nov 30, 4:00 PM, so this will not post on X. Choose a later time.', leftOutPlan: true };
     const plan = rail(['x1', 'li'], 'hi', {}, [], [LI, PLAN]).find((one) => one.network === 'x')!;
     expect(plan.tag).toBe('Not covered by your plan');
+    expect(railTileTag(plan)).toBe('Plan');
     expect(plan.state).toContain('not covered by your plan');
     expect(plan.state).not.toContain('left');
+    expect(plan.state).not.toContain('monthly limit');
     expect(fixesFor(plan, 2)).toEqual([]);
-    const LINKS = { ...PLAN, leftOut: 'Your plan does not cover more X posts with links until Mon, Nov 30, 4:00 PM, so this will not post on X. Write an X version without the link, or choose a later time.', leftOutLinks: true };
+    const LINKS = { ...PLAN, leftOut: 'Your plan does not cover more X posts with links or images until Mon, Nov 30, 4:00 PM, so this will not post on X. Write an X version without the link, or choose a later time.', leftOutLinks: true };
     const links = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, LINKS]).find((one) => one.network === 'x')!;
     expect(links.tag).toBe('Not covered by your plan');
-    expect(links.state).toContain('not covered by your plan');
+    expect(railTileTag(links)).toBe('Plan');
+    expect(links.state).toBe('not covered by your plan · monthly limit reached for posts with links or images');
     expect(fixesFor(links, 2)).toEqual(['write']);
   });
 

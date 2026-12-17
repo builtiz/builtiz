@@ -671,15 +671,23 @@ describe('plans through the API and the worker', () => {
       more: 'Schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
     expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until }, false, false, { timeZone: LA, now })).toEqual({
-      reason: 'You have no X posts with links left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      reason: 'You have no X posts with links or images left until Mon, Dec 14, 9:30 AM (Los Angeles time).',
       more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
     // The plan's count of posts with links (plans on): the plan's words, as for its posts.
     expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until, planCount: true }, false, false, { timeZone: LA, now })).toEqual({
-      reason: 'Your plan does not cover more X posts with links until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      reason: 'Your plan does not cover more X posts with links or images until Mon, Dec 14, 9:30 AM (Los Angeles time).',
       more: 'Remove the link to post it on X, or schedule it for Mon, Dec 14, 9:30 AM or later.',
     });
-    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until: null, planCount: true }, false, false, { timeZone: LA, now }).reason).toBe("Your plan does not cover more X posts with links in this post's month.");
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until: null, planCount: true }, false, false, { timeZone: LA, now }).reason).toBe("Your plan does not cover more X posts with links or images in this post's month.");
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until: null, images: 'alone' })).toEqual({
+      reason: "You used all your X posts with links or images for this post's month.",
+      more: 'Post it on X without images, or choose a later time.',
+    });
+    expect(leftOutReason('x', { kind: 'left_out', problem: 'allowance_used', until, planCount: true, images: 'and_link' }, false, true, { timeZone: LA, now })).toEqual({
+      reason: 'Your plan does not cover more X posts with links or images until Mon, Dec 14, 9:30 AM (Los Angeles time).',
+      more: 'Remove the link and post it on X without images, or schedule it for Mon, Dec 14, 9:30 AM or later.',
+    });
     // No zone yet (Register 11 Dec, 10): universal time, named.
     expect(leftOutReason('bluesky', { kind: 'left_out', problem: 'plan_used', until }, false, false, { timeZone: null, now }).reason).toBe('Your plan does not cover more posts until Mon, Dec 14, 5:30 PM (universal time).');
     // No day known: the post's own month, never "this month".
@@ -811,7 +819,7 @@ describe('plans through the API and the worker', () => {
     const [dX2] = await handle.db.select().from(drafts).where(eq(drafts.id, madeX.id));
     const linked = await maya.agent.post(`/api/posts/${onX}/update`).send({ revision: dX2!.revision });
     expect(linked.status, JSON.stringify(linked.body)).toBe(400);
-    expect(JSON.stringify(linked.body)).toContain('posts with links');
+    expect(JSON.stringify(linked.body)).toContain('X posts with links or images');
     await onPlans([[maya, 'free']]);
     // Into another month that is full: moved, and it waits for the plan there.
     await seed(maya, sky, 'bluesky', 15, ahead(2, 10), { status: 'scheduled', stepMs: 60_000 });
@@ -853,7 +861,7 @@ describe('plans through the API and the worker', () => {
     const [d3] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
     const linked = await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d3!.revision });
     expect(linked.status, JSON.stringify(linked.body)).toBe(400);
-    expect(JSON.stringify(linked.body)).toContain('posts with links');
+    expect(JSON.stringify(linked.body)).toContain('X posts with links or images');
     // 30 more waiting, later than all: 156 on Builder's 150. The next edit is saved, and the latest 6 wait for the plan.
     const lateFrom = new Date(at.getTime() + 2 * 3_600_000);
     await seed(maya, x, 'x', 30, lateFrom, { status: 'scheduled', stepMs: 60_000 });
@@ -1283,7 +1291,7 @@ describe('plans through the API and the worker', () => {
     expect((await check(maya, made.id, [{ socialAccountId: x, text: 'see builtiz.com' }], new Date(edge.getTime() - 1)))[0]).toMatchObject({ leftOut: { problem: 'allowance_used', from: start.toISOString(), until: edge.toISOString() } });
     expect((await check(maya, made.id, [{ socialAccountId: x, text: 'see builtiz.com' }], edge))[0]).toMatchObject({ leftOut: null, uses: { used: 1, of: 25 } });
     const refused = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(edge.getTime() - 60_000).toISOString(), socialAccountIds: [x] }), 400);
-    expect(refused.body.message).toBe(`You have no X posts with links left from ${dayTime(start, 'Europe/London')} to ${cityTime(edge, 'Europe/London')}. Nothing was scheduled. Remove the link to post it on X, or schedule it for ${dayTime(edge, 'Europe/London')} or later.`);
+    expect(refused.body.message).toBe(`You have no X posts with links or images left from ${dayTime(start, 'Europe/London')} to ${cityTime(edge, 'Europe/London')}. Nothing was scheduled. Remove the link to post it on X, or schedule it for ${dayTime(edge, 'Europe/London')} or later.`);
     // Signed up on the 31st: the month after January's ends on the last day of February.
     const sam = await api.person();
     await signedUpAt(sam, '2026-01-31T09:00:00.000Z');

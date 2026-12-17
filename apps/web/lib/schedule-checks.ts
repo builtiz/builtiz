@@ -9,8 +9,6 @@ import { article } from './network-words';
 import { rowWords } from './schedule-times';
 
 const DAY_MS = 86_400_000;
-/** Said wherever a post with images is counted among X's posts with links. */
-const IMAGES_COUNT = 'A post with images counts as one with a link.';
 
 /**
  * The chosen accounts on a network that counts, each with the words and the number of images it would post (X counts a
@@ -48,8 +46,6 @@ export function leftOutSentence(
 ): string {
   const name = RULES[network].name;
   const { fact, action } = said(network, leftOut, account, now, when, withOthers, partly);
-  // A post with images counted among the posts with links: why, said with the fact, before what to do.
-  if (leftOut.problem === 'allowance_used' && leftOut.images) return `${fact} ${IMAGES_COUNT} ${action}`;
   // A new account's smaller day count is the reason: said before what to do.
   const young = leftOut.problem === 'daily_cap' && leftOut.firstWeekPerDay ? ` In its first week on Builtiz, ${account} posts at most ${leftOut.firstWeekPerDay} times a day on ${name}.` : '';
   return `${fact}${young} ${action}`;
@@ -84,17 +80,18 @@ function said(
     return { fact: `Your plan does not cover more ${what} in this post's month, so ${outcome}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
-    // Counted for its images alone (X counts a post with images as one with a link): the fix is posting it without them.
+    const what = `${name} posts with links or images`;
+    // The fix depends on what the proposed post contains.
     const without = leftOut.images === 'alone' ? `Post it on ${name} without images` : leftOut.images === 'and_link' ? `Remove the link and post it on ${name} without images` : withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
     if (leftOut.planCount) {
       const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
-      if (from) return { fact: `Your plan does not cover more ${name} posts with links from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
-      if (until) return { fact: `Your plan does not cover more ${name} posts with links until ${until}, so ${outcome}.`, action: `${without}, or choose a later time.` };
-      return { fact: `Your plan does not cover more ${name} posts with links in this post's month, so ${outcome}.`, action: `${without}, or choose a later time.` };
+      if (from) return { fact: `Your plan does not cover more ${what} from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
+      if (until) return { fact: `Your plan does not cover more ${what} until ${until}, so ${outcome}.`, action: `${without}, or choose a later time.` };
+      return { fact: `Your plan does not cover more ${what} in this post's month, so ${outcome}.`, action: `${without}, or choose a later time.` };
     }
-    if (from) return { fact: `${account} has no ${name} posts with links left from ${from} to ${until}, so this will not post there.`, action: `${without}, or choose an earlier or later time.` };
-    if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
-    return { fact: `${account} used all its ${name} posts with links for this post's month, so this will not post there.`, action: `${without}, or choose a later time.` };
+    if (from) return { fact: `${account} has no ${what} left from ${from} to ${until}, so this will not post there.`, action: `${without}, or choose an earlier or later time.` };
+    if (until) return { fact: `${account} has no ${what} left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
+    return { fact: `${account} used all its ${what} for this post's month, so this will not post there.`, action: `${without}, or choose a later time.` };
   }
   // Post now chose no day: the count is today's.
   if (now) return until ? { fact: `${account} has no ${name} posts left until ${until}, so this did not post there.`, action: 'Schedule it for later.' } : { fact: `${account} has no ${name} posts left today, so this did not post there.`, action: 'Schedule it for another day.' };
@@ -117,24 +114,18 @@ function againWords(monthUntil: string | undefined, when: { zone: string; now: n
   return when && Number.isFinite(at) ? ` The count starts again ${dayWords(at, when)}.` : '';
 }
 
-/** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links. The count starts again Thu, Jan 14, 9:00 AM." */
+/** The proposed post's place in the allowance shared by posts with links or images. */
 export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>, monthUntil?: string, when?: { zone: string; now: number }): string {
-  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links.${uses.images ? ` ${IMAGES_COUNT}` : ''}${againWords(monthUntil, when)}`;
+  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links or images.${againWords(monthUntil, when)}`;
 }
 
-/**
- * What a post uses, shown where it is spent: the allowance alone ("This is post 1 of your 25 X posts with links. The
- * count starts again Thu, Jan 14, 9:00 AM."), or with billing on the plan's month beside it ("Post 12 of your 150 X
- * posts, 3 of your 25 with links. The count starts again …"; on Free elsewhere, "Post 4 of your 15 posts. …"). Null
- * when it uses nothing counted.
- */
+/** What the proposed post uses of the plan and the shared allowance, with the reset in the person's zone. */
 export function spendWords(network: SocialNetwork, check: Pick<PlaceCheck, 'uses' | 'planUses' | 'monthUntil'>, when?: { zone: string; now: number }): string | null {
   const plan = check.planUses ?? null;
   if (!plan) return check.uses ? usesWords(network, check.uses, check.monthUntil, when) : null;
   const what = network === 'x' ? `${RULES[network].name} posts` : 'posts';
-  const links = check.uses ? `, ${check.uses.used} of your ${check.uses.of} with links` : '';
-  const pictured = check.uses?.images ? ` ${IMAGES_COUNT}` : '';
-  return `Post ${plan.used} of your ${plan.of} ${what}${links}.${pictured}${againWords(check.monthUntil, when)}`;
+  const allowance = check.uses ? ` This is post ${check.uses.used} of your ${check.uses.of} with links or images.` : '';
+  return `Post ${plan.used} of your ${plan.of} ${what}.${allowance}${againWords(check.monthUntil, when)}`;
 }
 
 /**

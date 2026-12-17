@@ -65,7 +65,7 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   checked: 'true' | 'false' | 'mixed';
   /** Only for a network that is on. */
   problem: NetworkProblem | null;
-  /** The few words under the mark: "12 over", "No words", "Reconnect". */
+  /** The short reason shown in Preview and in the rail unless the tile needs a shorter label. */
   tag: string | null;
   /** True when the network has words of its own. */
   own: boolean;
@@ -73,7 +73,7 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   left: number;
   /** Its state in words, after its name: for screen readers and the hint line under the marks. */
   state: string;
-  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links. The count starts again …"). */
+  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links or images. The count starts again …"). */
   uses: string | null;
 }
 
@@ -116,13 +116,22 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
   // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
-  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'No posts with links left' : 'No posts left'),
+  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'Link or image limit' : 'No posts left'),
   images: (problem) => imageTag(problem.image!),
   details: () => 'Choose',
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
 export const problemTag = (problem: NetworkProblem) => TAG[problem.kind](problem);
+
+/** The tile has room for a shorter label. Preview and confirmation use the descriptive tag. */
+export function railTileTag({ on, problem, tag }: Pick<RailNetwork, 'on' | 'problem' | 'tag'>): string | null {
+  if (problem?.kind === 'counted' && problem.accounts.length === on) {
+    if (problem.plan) return 'Plan';
+    if (problem.links || problem.withImages) return 'Limit';
+  }
+  return tag;
+}
 
 /** One entry per connected network, in one fixed order, from the chips (lib/post-targets.ts `chipStates`). */
 export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[] = []): RailNetwork<T>[] {
@@ -141,7 +150,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
     // What the post uses of an allowance there, said where it is spent (X's posts with links).
     const uses = goes.map((account) => account.uses).find(Boolean) ?? null;
     const some = !!problem?.leftOut && problem.accounts.length < on;
-    const tag = !problem ? null : some ? `${number(problem.accounts.length)} left out` : TAG[problem.kind](problem);
+    const tag = !problem ? null : some ? `${number(problem.accounts.length)} left out` : problemTag(problem);
     const state =
       on === 0
         ? `Off · ${accountsWords(total)}`
@@ -153,7 +162,14 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
   if (problem?.kind === 'images') return imageTag(problem.image!).toLowerCase();
   if (problem?.kind === 'details') return 'choices to make';
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links || problem.withImages ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
+  if (problem?.kind === 'counted') {
+    if (problem.links || problem.withImages) {
+      const limit = 'monthly limit reached for posts with links or images';
+      return problem.plan ? `not covered by your plan · ${limit}` : limit;
+    }
+    return problem.plan ? 'not covered by your plan' : 'no posts left';
+  }
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 

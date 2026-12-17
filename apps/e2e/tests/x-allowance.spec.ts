@@ -1,0 +1,71 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from './traffic.ts';
+
+// A draft with X as its only network. The browser answers the account, draft and count requests locally.
+for (const [surface, start] of [
+  ['desktop preview', 'shared words'],
+  ['phone preview', 'shared words'],
+  ['phone accounts', 'shared words'],
+  ['desktop preview', 'X image tab'],
+  ['phone preview', 'shared words with an X version'],
+] as const) {
+  test(`omit images from X in the ${surface} from ${start} and focus the words X uses`, async ({ page }) => {
+    const account = randomUUID();
+    const id = randomUUID();
+    const image = randomUUID();
+    const version = start === 'shared words with an X version' ? 'See https://builtiz.com' : null;
+    const at = new Date().toISOString();
+    const draft = {
+      id, title: 'Release notes', text: 'We added a calendar.', versions: version ? { x: version } : {}, socialAccountIds: [account],
+      revision: 1, createdAt: at, updatedAt: at, posts: [],
+      mediaChoices: start === 'X image tab' ? { x: { mode: 'chosen', mediaIds: [image] } } : {},
+      media: [{ id: image, contentType: 'image/png', kind: 'image', description: 'Calendar', width: 64, height: 64, bytes: 100, url: '/sample.png' }],
+    };
+    const writes: unknown[] = [];
+    const counts: number[] = [];
+    await page.setViewportSize({ width: surface === 'desktop preview' ? 1280 : 320, height: 840 });
+    await page.route('**/sample.png', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' }));
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+      accounts: [{ id: account, network: 'x', networkAccountId: '12345', handle: 'maya', name: 'Maya', state: 'connected', connectedAt: at, onHold: 0, problem: null, signInEndsAt: null, textMax: null, senderName: null, avatarUrl: null }],
+      turnedOn: true, offered: ['x'], counted: ['x'], onTestNetwork: 0, images: true, videos: false,
+    } }));
+    await page.route(`**/api/drafts/${id}`, route => {
+      if (route.request().method() === 'PATCH') {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        draft.mediaChoices = body.mediaChoices;
+        draft.revision++;
+      }
+      return route.fulfill({ json: draft });
+    });
+    await page.route(`**/api/drafts/${id}/schedule-check`, route => {
+      const { imageCount: count, text } = route.request().postDataJSON().places[0];
+      counts.push(count);
+      const linked = text.includes('https://');
+      const leftOut = count || linked ? { problem: 'allowance_used', images: count ? (linked ? 'and_link' : 'alone') : undefined, until: null } : null;
+      return route.fulfill({ json: { places: [{ socialAccountId: account, leftOut, uses: null }] } });
+    });
+    await page.goto(`/drafts/${id}`);
+    if (start === 'X image tab') {
+      await page.getByRole('tab', { name: 'X', exact: true }).press('Enter');
+      await expect(page.getByText('Uses the shared words', { exact: true })).toBeVisible();
+    }
+    if (surface === 'phone accounts') await page.getByRole('button', { name: /Posting to · 1 left out/ }).press('Enter');
+    if (surface === 'phone preview') await page.getByRole('button', { name: 'Preview', exact: true }).press('Enter');
+    const fix = page.getByRole('button', { name: 'Post on X without images' });
+    await expect(fix).toBeVisible();
+    await fix.press('Enter');
+    const editor = page.getByRole('textbox', { name: version ? 'X text' : 'Text', exact: true });
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText(version ?? draft.text);
+    await expect.poll(() => counts.at(-1)).toBe(0);
+    if (version) {
+      await expect(page.locator('[data-main-action]')).toBeDisabled();
+      await expect(page.getByRole('checkbox', { name: /Image 1/ })).not.toBeChecked();
+    } else {
+      await expect(page.getByRole('button', { name: 'Schedule on X' })).toBeEnabled();
+      await expect(page.getByRole('button', { name: /^Image 1 of 1/ })).toBeVisible();
+    }
+    await expect.poll(() => writes).toEqual([{ revision: 1, text: draft.text, title: draft.title, mediaChoices: { x: { mode: 'none' } } }]);
+  });
+}

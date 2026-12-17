@@ -10,7 +10,7 @@ import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, h
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { readBilling } from '../src/billing/plans.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
@@ -41,7 +41,7 @@ afterAll(async () => {
 const REDIRECT = 'http://127.0.0.1:33418/callback';
 const server = () => request(api.app.getHttpServer());
 
-async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'mastodon' = 'bluesky'): Promise<string> {
+async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'mastodon' | 'x' = 'bluesky'): Promise<string> {
   const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName }).returning();
   return row!.id;
 }
@@ -138,6 +138,27 @@ describe('the tool list', () => {
 });
 
 describe('schedule_post', () => {
+  it('names the shared X limit and the X-only fix when another network is scheduled', async () => {
+    await api.close();
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_POSTING_CLIENT_ID: 'test', X_POSTING_CLIENT_SECRET: 'test', X_POST_CAPS: 'on' });
+    api = await testApp(handle, queue, { networks });
+    const person = await api.person();
+    const x = await socialAccount(person, 'ada', 'x');
+    const sky = await socialAccount(person);
+    const claude = await connect(person, { socialAccountIds: [x, sky] });
+    // Spread the posts across the signup month so the daily cap never applies.
+    for (let day = 1; day <= 25; day++) {
+      await seedPost(handle, { accountId: person.accountId, socialAccountId: x, network: 'x', text: 'See https://builtiz.com', publishAt: new Date(inHours(day * 24)) });
+    }
+    const draft = await newDraft(claude.token, [x, sky], 'New at https://builtiz.com');
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.data.posts).toMatchObject([{ network: 'Bluesky', state: 'scheduled' }]);
+    expect(done.data.leftOut).toEqual([{ socialAccountId: x, reason: expect.stringContaining('X posts with links or images') }]);
+    expect(done.text).toContain(done.data.leftOut[0].reason);
+    expect(done.text).toContain('Write an X version without the link');
+  });
+
   it('schedules on an allowed social account, marks the post as Claude\'s, and records it', async () => {
     const { person, claude, draft } = await ready();
     const at = inHours(3);

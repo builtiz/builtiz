@@ -103,7 +103,7 @@ import { LinkCard, PostPreviews, type PreviewItem } from './composer-preview';
 import { useSavedChoiceRail } from './saved-choices';
 import { NetworkIcon } from './network-mark';
 import { NetworkRail, RailFirstUse, RailWaiting, type Dock, type RailActions } from './network-rail';
-import { AccountChip, QuietLink } from './network-rail-panels';
+import { AccountChip, FixButtons, QuietLink } from './network-rail-panels';
 import { RailDivider } from './rail-divider';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
@@ -429,7 +429,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [sheet, setSheet] = useState<'rail' | 'preview' | null>(null);
   /** What takes the keyboard once the sheet is open; and whether the keyboard stays where it went once it shuts. */
   const sheetFocus = useRef<string | null>(null);
-  const sheetKeepsFocus = useRef(false);
+  const focusAfterFix = useRef<'words' | 'keep' | null>(null);
   // Wide again: the rail is beside the words, so its sheet goes.
   useEffect(() => {
     if (!phone) setSheet(null);
@@ -438,11 +438,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const openRailSheet = useCallback((focus: string | null) => {
     sheetFocus.current = focus;
     setSheet('rail');
-  }, []);
-  /** Shuts the sheet, leaving the keyboard where the action put it (the words, a tab). */
-  const shutSheet = useCallback(() => {
-    sheetKeepsFocus.current = true;
-    setSheet(null);
   }, []);
   const writeFold = useWriteFold();
   const onRailWidth = useCallback(
@@ -1010,6 +1005,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [askDetails, images, onUseShared, onWriteVersion, saver, tiktokIds],
   );
 
+  // A fix can be pressed while the plain text box still stands in for the editor.
+  const returnToEditor = () => {
+    if (editorHandle.current) editorHandle.current.focus();
+    else earlyBox.current?.focus();
+  };
+
   const railActions: RailActions = {
     onNetwork: (network, range) => {
       const chosen = targets.choice.chosen();
@@ -1072,8 +1073,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     onAccount,
     // In the phone layout a fix works on the words: the sheet shuts so they show, with the keyboard in them.
     onFix: (fix, network) => {
-      if (phone) shutSheet();
+      // The X image fix removes its own button. Put the keyboard in the words once the sheet releases it.
+      const returnToWords = fix === 'no_images' && network === 'x';
+      // An image-only tab shows the shared words read-only. A remaining link belongs in the version X uses.
+      if (returnToWords) setTab(typeof versions.x === 'string' ? 'x' : 'shared');
+      if (phone) {
+        focusAfterFix.current = returnToWords ? 'words' : 'keep';
+        setSheet(null);
+      }
       onFix(fix, network);
+      if (returnToWords && !phone) requestAnimationFrame(returnToEditor);
     },
     onSeePreview: (network) => {
       setPreviewShown(network);
@@ -1097,6 +1106,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   }, [openRailSheet, phone, wordsPaneId]);
   const sheetNow = useRef(sheet);
   sheetNow.current = sheet;
+  const onSheetCloseFocus = (event: Event) => {
+    // Switching sheets or opening another field must not move the keyboard back to the old opener.
+    if (focusAfterFix.current || sheetNow.current !== null) event.preventDefault();
+    if (focusAfterFix.current === 'words' && sheetNow.current === null) returnToEditor();
+    focusAfterFix.current = null;
+  };
 
   useEffect(() => {
     // Text typed into the box the server drew, before this page's code ran, is the person's: keep it. Only text
@@ -1182,12 +1197,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     );
   }
 
-  /** Until the editor's code has arrived: a plain text box in the editor's place and size, bound to the shared words. */
+  /** Until the editor's code has arrived, edit the same words the open tab will show. */
   const earlyEditor = (
     <textarea
       ref={earlyBox}
-      value={text}
-      onChange={(event) => changeText(event.target.value)}
+      value={shownWords}
+      onChange={(event) => changeWords(event.target.value)}
       onFocus={(event) => {
         // Handed over from the box the server drew: the cursor goes after the last character, where typing was.
         if (earlyFocus.current) {
@@ -1263,6 +1278,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const previewProblem = (one: (typeof rail)[number]) => (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="text-not-posted-foreground">{one.problem?.sentence}</p>
+      {solo && one.network === 'x' && one.problem?.kind === 'counted' && one.problem.withImages ? (
+        <FixButtons one={one} chosenNetworks={1} onFix={railActions.onFix} />
+      ) : null}
       {/* Some of its accounts are left out, the others still post: the same one-press fix as the left-out list. */}
       {one.problem && one.problem.accounts.length < one.on ? (
         <div>
@@ -1617,14 +1635,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     solo && rail[0]!.problem?.leftOut ? (
       // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
       <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs focus:outline-hidden">
-        <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
-        {rail[0]!.problem.accounts.length < rail[0]!.on ? (
-          <div>
-            <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
-              {leftOutHeading(rail[0]!.problem.accounts.length).button}
-            </Button>
-          </div>
-        ) : null}
+        {previewProblem(rail[0]!)}
       </div>
     ) : null;
   const sheetBody =
@@ -2211,11 +2222,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             const box = event.currentTarget as HTMLElement;
             requestAnimationFrame(() => box.querySelector<HTMLElement>(want)?.focus());
           }}
-          onCloseAutoFocus={(event) => {
-            // A fix put the keyboard in the words, or the preview opened instead: it stays there.
-            if (sheetKeepsFocus.current || sheetNow.current !== null) event.preventDefault();
-            sheetKeepsFocus.current = false;
-          }}
+          onCloseAutoFocus={onSheetCloseFocus}
           onEscapeKeyDown={(event) => {
             // Esc shuts what is open under the marks first, as beside the words.
             if (!dock) return;
@@ -2243,10 +2250,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               <Button className="h-11 w-full bg-foreground text-lead font-medium text-card hover:bg-foreground/90">Back to the words</Button>
             </SheetClose>
           }
-          onCloseAutoFocus={(event) => {
-            if (sheetKeepsFocus.current || sheetNow.current !== null) event.preventDefault();
-            sheetKeepsFocus.current = false;
-          }}
+          onCloseAutoFocus={onSheetCloseFocus}
         >
           {sheet === 'preview' ? previewPane : null}
         </SheetContent>
