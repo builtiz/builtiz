@@ -126,13 +126,14 @@ export function faqWith(faq: AssistantPage['faq'], address: string): AssistantPa
   return faq.map((item) => ({ ...item, a: withAddress(item.a, address), ...(item.lines ? { lines: withAddress(item.lines, address) } : {}) }));
 }
 
-/** Optional shortcut for assistants that may already have a connection. */
+/** Where the guide starts, plus an optional shortcut for existing connections. */
 interface ConnectionGuideOptions {
+  setup: 'Web' | 'Terminal' | 'Editor' | 'Desktop';
   shortcut?: string;
 }
 
 /** list_social_accounts reads the account list even if no networks are connected. */
-export function connectionGuide(line: string, guide: ConnectionGuideOptions = {}) {
+export function connectionGuide(line: string, guide: ConnectionGuideOptions) {
   const tryIt: TryIt = { line, prompt: 'Which social accounts do I have connected to Builtiz?' };
   return { guide, tryIt };
 }
@@ -235,7 +236,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // 2026 (UTC) he opened the form again with "OAuth" and cancelled it: "…" at the right of "Other options" opens a box
     // with a "Sign in when needed" tick box, so step 1 names that click.
     connect: {
-      ...connectionGuide('Ask Claude the same question again.'),
+      ...connectionGuide('Ask Claude the same question again.', { setup: 'Web' }),
       steps: [
         {
           kind: 'path',
@@ -331,7 +332,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // shell commands only, added for every project, steps in words. Each printed line is word for word from the walk
     // (Claude Code's check mark left out); `{address}` stands for the address it printed.
     connect: {
-      ...connectionGuide('Run `claude` in your terminal. Then send this message.'),
+      ...connectionGuide('Run `claude` in your terminal. Then send this message.', { setup: 'Terminal' }),
       steps: [
         {
           kind: 'command',
@@ -418,6 +419,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     // Dec, 6), so the page waits for the next one.
     connect: {
       ...connectionGuide('Run `codex` in your terminal. Then send this message.', {
+        setup: 'Terminal',
         shortcut: 'Already connected in ChatGPT?',
       }),
       steps: [
@@ -556,7 +558,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     before: 'Use ChatGPT in a web browser for setup.',
     // Walked by the founder on 10 Dec 2026 (web, Plus): every label as ChatGPT and Builtiz showed it that day.
     connect: {
-      ...connectionGuide('In a new chat, type @Builtiz, select it and send this message.'),
+      ...connectionGuide('In a new chat, type @Builtiz, select it and send this message.', { setup: 'Web' }),
       steps: [
         {
           kind: 'path',

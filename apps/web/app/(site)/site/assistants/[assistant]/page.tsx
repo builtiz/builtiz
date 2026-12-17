@@ -1,4 +1,5 @@
 import { ConnectionGuide } from './connection-guide';
+import { ChevronRight } from 'lucide-react';
 import type { Metadata } from 'next';
 import type { CSSProperties, ReactNode } from 'react';
 import Image, { type StaticImageData } from 'next/image';
@@ -84,10 +85,6 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   );
 }
 
-function Label({ children }: { children: string }) {
-  return <span className="inline-flex items-center rounded-md bg-card px-2 py-0.5 text-lead leading-6 font-medium shadow-card">{children}</span>;
-}
-
 function FullSize({ image, children }: { image: StaticImageData; children: ReactNode }) {
   return (
     <div className="relative">
@@ -113,21 +110,22 @@ function StepBody({ step, number }: { step: ConnectStep; number: number }) {
     case 'path':
       return (
         <>
-          <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2">
-            <span className={STEP}>{`${step.where} `}</span>
-            {/* "›" ends the label before it, so a path that wraps on a phone starts each line with a label. */}
-            {step.path.map((place, index) => (
-              <span key={index} className="inline-flex items-center gap-1.5">
-                <Label>{place}</Label>
-                {index < step.path.length - 1 ? (
-                  <>
-                    <span aria-hidden="true" className="text-muted-foreground">›</span>
-                    <span className="sr-only"> then </span>
-                  </>
-                ) : null}
-              </span>
-            ))}
-          </p>
+          <div className="@container mt-2">
+            <p className={STEP}>{step.where}</p>
+            <ol role="list" className="mt-2 flex w-fit max-w-full flex-col gap-1.5 rounded-xl bg-secondary px-2.5 py-2 text-body font-semibold @min-[22rem]:text-lead @min-[18rem]:flex-row @min-[18rem]:items-center @min-[18rem]:gap-1 @min-[22rem]:gap-2">
+              {step.path.map((place, index) => (
+                <li key={index} className="flex min-w-0 items-center gap-2 first:pl-6 @min-[18rem]:gap-1 @min-[18rem]:first:pl-0 @min-[22rem]:gap-2">
+                  {index > 0 ? (
+                    <>
+                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 rotate-90 text-ink-secondary @min-[18rem]:rotate-0" />
+                      <span className="sr-only">then </span>
+                    </>
+                  ) : null}
+                  <span>{place}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
           {step.fields.length > 0 ? (
             <dl className="mt-4 flex flex-col divide-y divide-input-edge/30 rounded-lg bg-card shadow-card">
               {step.fields.map((field) => (

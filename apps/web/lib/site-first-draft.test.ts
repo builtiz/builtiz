@@ -1,3 +1,4 @@
+import { GuideList, matchingGuides } from '../app/(site)/site/assistants/guide-list';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +27,40 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe('finding a setup guide', () => {
+  it('lists the same public names in the grid and structured data before the demo', async () => {
+    const html = await directory('open');
+    const names = shownAssistants(walked).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    const setup = html.split('id="setup"')[1]!.split('</ul>')[0]!;
+    expect(html.indexOf('id="setup"')).toBeLessThan(html.indexOf('id="draft-example"'));
+    expect(setup).not.toContain('type="search"');
+    expect(setup).toContain('Web · 3 steps');
+    expect(setup).toContain('Terminal · 2 steps');
+    expect([...setup.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1])).toEqual(names.map((one) => one.id));
+    const graph = JSON.parse(html.split('application/ld+json">')[1]!.split('</script>')[0]!)['@graph'];
+    const list = graph.find((entry: { '@type': string }) => entry['@type'] === 'CollectionPage').mainEntity;
+    expect(list.itemListElement).toEqual(names.map(({ id, name }, i) => ({
+      '@type': 'ListItem', position: i + 1, name, url: `https://builtiz.test/assistants/${id}`,
+    })));
+  });
+
+  it('keeps 16 links available without scripts and filters locally above eight guides', () => {
+    const guides = Array.from({ length: 16 }, (_, index) => {
+      const name = ['ChatGPT', 'Claude', 'Claude Code', 'VS Code'][index] ?? `Example ${index}`;
+      return { id: String(index), name, link: createElement('a', { href: `/assistants/${index}` }, name) };
+    });
+    const render = (size: number) => renderToStaticMarkup(createElement(GuideList, { guides: guides.slice(0, size) }));
+    expect(render(8)).not.toContain('type="search"');
+    expect(render(9)).toContain('type="search"');
+    expect(render(16).match(/<a href/g)).toHaveLength(16);
+    expect(matchingGuides(guides, '  CLAUDE ')).toEqual(guides.slice(1, 3));
+    expect(matchingGuides(guides, 'chat gpt')).toEqual([guides[0]]);
+    expect(matchingGuides(guides, 'VS-Code')).toEqual([guides[3]]);
+    expect(matchingGuides(guides, 'unknown')).toEqual([]);
+    expect(matchingGuides(guides, '')).toEqual(guides);
+  });
+});
+
 describe('the first private draft', () => {
   it.each([
     ['closed', '', 'https://app.builtiz.test/mcp'],
@@ -36,14 +71,14 @@ describe('the first private draft', () => {
     const setup = html.split('<details id="other-assistants"')[1]!.split('</details>')[0]!;
     expect(setup).not.toMatch(/^[^>]*\sopen(?:[\s=>]|$)/);
     expect(setup).toContain('Using another AI assistant?');
-    expect(setup).toContain('We haven’t tested other assistants.');
+    expect(setup).toContain('Compatibility may vary.');
     expect(setup).toContain('remote MCP');
     expect(setup).toContain(expected);
     expect(setup).toContain('the Builtiz MCP address');
     expect(setup).toContain('without signing in to Builtiz');
     expect(setup).toContain('Use Builtiz to preview the post ‘Hello’.');
-    expect(setup).toContain('Sign in to Builtiz in your browser');
-    expect(setup).toContain('Choose “Drafts only” before you press Allow');
+    expect(setup).toContain('sign in to Builtiz in your browser');
+    expect(setup).toContain('choose what your assistant can do');
     expect(html.indexOf('id="other-assistants"')).toBeGreaterThan(html.indexOf('</ul>'));
     for (const assistant of ASSISTANTS.filter((a) => !a.lastTested)) {
       expect(html).not.toContain(`/assistants/${assistant.id}`);
@@ -133,9 +168,9 @@ describe('the first private draft', () => {
   });
 
   it('answers the account question consistently in search, social cards and structured data', () => {
-    const description = 'Use one AI assistant to save an unpublished draft in Builtiz. You need a Builtiz account. No social account is needed to draft.';
+    const description = 'Connect your AI assistant to Builtiz to draft and schedule social posts. You need a Builtiz account. No social account is needed to draft.';
     expect(pageMetadata('/assistants', walked)).toMatchObject({ description, openGraph: { description }, twitter: { description } });
-    expect(assistantsStructuredData('https://builtiz.test')['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
+    expect(assistantsStructuredData('https://builtiz.test', shownAssistants(walked))['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
   });
 
   it('lets people check every listed connection without saving a draft', () => {

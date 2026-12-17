@@ -52,7 +52,7 @@ Finish one assistant end to end before you start the next.
 
 ### Using the shared connection guide
 
-Claude, Claude Code, ChatGPT and Codex share one template. To add a verified guide, spread `...connectionGuide('Open a new chat and send this message.')` into its `connect` data in `apps/web/lib/site-assistant-pages.ts`. Replace the introductory sentence with the client’s actual instructions, including any required tool mention. This supplies the shared read-only question in place of the old draft prompt.
+Claude, Claude Code, ChatGPT and Codex share one template. To add a verified guide, spread `...connectionGuide('Open a new chat and send this message.', { setup: 'Web' })` into its `connect` data in `apps/web/lib/site-assistant-pages.ts`. Choose the setup surface the guide actually covers (Web, Terminal, Editor or Desktop). Replace the introductory sentence with the client’s actual instructions, including any required tool mention. This supplies the shared read-only question in place of the old draft prompt.
 
 Keep `command`, `path`, `press` and `allow` steps in the order observed. The template renders both permission labels from Builtiz. Keep the allow step’s own text short and include any client-specific return step. Optional form pictures belong beside the relevant fields. The examples use the shared calendar and network copy. A release example uses that assistant’s own attributed Approvals capture when available.
 

@@ -24,7 +24,7 @@ export function DraftExample({ topics, bluesky, discord, blueskyMark, discordMar
   if (!topic) return null;
   const prompt = `${topic.news} Write a ${bluesky} post and a ${discord} message about this. Save both in one Builtiz draft and show me each version. Don’t schedule or post.`;
   return (
-    <section id="draft-example" aria-labelledby="sample-heading" className={`${styles.paper} min-w-0 rounded-3xl p-4 sm:p-7 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center`}>
+    <section id="draft-example" aria-labelledby="sample-heading" className={`${styles.paper} min-w-0 rounded-3xl p-4 sm:p-7`}>
       <h2 id="sample-heading" className={H2_REFERENCE}>One draft, two versions</h2>
       <fieldset disabled={!interactive} className="mt-3 mb-4 grid grid-cols-2 gap-1 sm:flex sm:flex-wrap sm:gap-2">
         <legend className="sr-only">Choose a sample topic</legend>

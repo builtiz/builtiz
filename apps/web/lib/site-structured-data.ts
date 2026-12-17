@@ -43,12 +43,22 @@ export const LOGO = { url: '/apple-icon.png', size: 180 } as const;
  * The list of AI assistants' structured data, drawn only while an assistant is shown: the page (CollectionPage) and
  * where it sits (BreadcrumbList): the home page, then the list (docs/site-guide.md, "AI assistants").
  */
-export function assistantsStructuredData(origin: string): Record<string, unknown> {
+export function assistantsStructuredData(origin: string, guides: readonly Pick<Assistant, 'id' | 'name'>[]): Record<string, unknown> {
   const url = `${origin}${ASSISTANTS_HREF}`;
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'CollectionPage', '@id': url, url, name: ASSISTANTS_WORDS.title, description: SITE_SEO[ASSISTANTS_HREF].description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
+      {
+        '@type': 'CollectionPage', '@id': url, url, name: ASSISTANTS_WORDS.title,
+        description: SITE_SEO[ASSISTANTS_HREF].description,
+        isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` },
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: guides.map((guide, index) => ({
+            '@type': 'ListItem', position: index + 1, name: guide.name, url: `${origin}${assistantHref(guide)}`,
+          })),
+        },
+      },
       {
         '@type': 'BreadcrumbList',
         itemListElement: [

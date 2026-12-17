@@ -1,16 +1,17 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { GuideList } from './guide-list';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
 import { DraftExample } from '@/components/site/draft-example';
-import { ArrowUpRight, MessageSquareText, ShieldCheck, FilePenLine } from 'lucide-react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { TextLink } from '@/components/site/text-link';
 import { liveNetworks, phaseFrom } from '@/lib/site-claims';
-import { approvalsHref, connectCount } from '@/lib/site-assistant-pages';
+import { approvalsHref, ASSISTANT_PAGES, connectCount } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -20,12 +21,6 @@ import { assistantsStructuredData, jsonLd } from '@/lib/site-structured-data';
 import { Question, Questions } from '@/components/site/questions';
 import { H2_REFERENCE, LEAD } from '@/components/site/site-pieces';
 
-/**
- * The list of AI assistants (builtiz.com/assistants, docs/site-guide.md "AI assistants", picked 7 Dec 2026): one row
- * per assistant tested within 90 days (lib/site-assistants.ts), each to its own page, saying what the click costs,
- * "Connect Claude in 3 steps", as the home page's rows do (Register 13 Dec, 3); the day it was tested is on its page.
- * While none is shown, it answers the site's not-found, and no link, footer or sitemap names it.
- */
 export function generateMetadata(): Metadata {
   // No title or description for a page that answers not-found (none drawn today): the site's not-found brings its own.
   return pageMetadata('/assistants');
@@ -35,7 +30,7 @@ const { siteHost, appUrl } = readSiteSettings(process.env);
 
 export default function AssistantsPage() {
   // Read when the page is drawn: at build, then on the first visit more than a day later (ISR, app/(site)/layout.tsx).
-  const shown = shownAssistants();
+  const shown = shownAssistants().sort((a, b) => a.name.localeCompare(b.name, 'en'));
   if (shown.length === 0) notFound();
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const approvals = approvalsHref({ prelaunch, appUrl });
@@ -48,16 +43,51 @@ export default function AssistantsPage() {
 
   return (
     <>
-      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantsStructuredData(siteOrigin(siteHost))) }} /> : null}
-      <article className="pt-7 pb-16 sm:pt-10 lg:pt-14 lg:pb-24">
-        <div className="grid items-start gap-7 lg:grid-cols-[0.83fr_1.17fr] lg:gap-x-14 lg:gap-y-8">
-          <header className="min-w-0 max-w-[32rem] lg:self-end">
-            <h1 className="text-hero-phone text-balance sm:text-hero">{ASSISTANTS_WORDS.title}</h1>
-            <p className={`mt-4 ${LEAD}`}>{ASSISTANTS_WORDS.lead}</p>
-            <ClosedLine />
-            <a href="#setup" className="mt-2 inline-flex min-h-11 items-center gap-1 font-semibold underline underline-offset-4 lg:hidden">Choose your assistant</a>
-          </header>
+      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantsStructuredData(siteOrigin(siteHost), shown)) }} /> : null}
+      <article className="pt-6 pb-16 sm:pt-10 lg:pb-24">
+        <header>
+          <h1 className="text-hero-phone text-balance sm:text-hero">{ASSISTANTS_WORDS.title}</h1>
+          <p className={`mt-3 ${LEAD}`}>{ASSISTANTS_WORDS.lead}</p>
+          <ClosedLine />
+          {shown.length > 8 && showSample ? <a href="#draft-example" className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See an example</a> : null}
+        </header>
 
+        <section aria-labelledby="setup" className="mt-7 sm:mt-9">
+          <GuideList guides={shown.map((assistant) => {
+            const setup = ASSISTANT_PAGES[assistant.id]?.connect?.guide.setup;
+            const steps = connectCount(assistant);
+            return {
+              id: assistant.id,
+              name: assistant.name,
+              link: (
+                <Link href={assistantHref(assistant)} prefetch={false} className="group flex h-full items-center gap-3 rounded-2xl bg-card p-4 shadow-card transition-shadow hover:ring-2 hover:ring-foreground/50 min-[23rem]:max-sm:flex-wrap min-[23rem]:max-sm:gap-y-3">
+                  <AssistantLogo id={assistant.id} size="directory" />
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere] min-[23rem]:max-sm:order-last min-[23rem]:max-sm:basis-full">
+                    <span className="block text-title font-bold group-hover:underline group-hover:underline-offset-4">{assistant.name}</span>
+                    <span className="mt-0.5 block text-body text-ink-secondary">{setup ? `${setup} · ` : null}{steps} {steps === 1 ? 'step' : 'steps'}</span>
+                  </span>
+                  <ArrowRight className="ml-auto size-5 shrink-0 text-ink-secondary" aria-hidden="true" />
+                </Link>
+              ),
+            };
+          })} />
+          {URL.canParse(address) && /^https?:\/\//.test(address) ? (
+            <details id="other-assistants" className="group mt-2 max-w-[44rem] rounded-2xl open:bg-card open:shadow-card">
+              <summary className="flex min-h-12 w-fit cursor-pointer list-none items-center gap-2 rounded-xl text-lead font-semibold group-open:px-5 hover:underline [&::-webkit-details-marker]:hidden">
+                Using another AI assistant?
+                <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
+              </summary>
+              <div className="px-5 pb-5 text-lead leading-6">
+                <p className="mb-3">If your assistant supports remote MCP, try adding Builtiz with this address. Compatibility may vary.</p>
+                <CopyText kind="address" inCard joined text={address} what="the Builtiz MCP address" />
+                <p className="mt-4">To try it without signing in to Builtiz, ask “Use Builtiz to preview the post ‘Hello’.”</p>
+                <p className="mt-3">To save drafts or schedule posts, sign in to Builtiz in your browser and choose what your assistant can do.</p>
+              </div>
+            </details>
+          ) : null}
+        </section>
+
+        <div className="mt-6 grid items-center gap-7 border-t border-input-edge/30 pt-8 lg:grid-cols-[1.2fr_1fr] lg:gap-14 lg:pt-10">
           {showSample ? (
             <DraftExample
               topics={sampleTopics(networks.map(({ name }) => name))}
@@ -67,56 +97,27 @@ export default function AssistantsPage() {
               discordMark={<DiscordMark className="size-5" />}
             />
           ) : null}
-
-          <section aria-labelledby="setup" className="min-w-0 lg:col-start-1">
-            <h2 id="setup" className={H2_REFERENCE}>Choose your assistant</h2>
-            <ul className="mt-3 divide-y divide-input-edge/30 border-y border-input-edge/30">
-              {shown.map((assistant) => (
-                <li key={assistant.id}>
-                  <Link href={assistantHref(assistant)} className="group flex min-h-16 items-center gap-3 rounded-lg py-2">
-                    <AssistantLogo id={assistant.id} />
-                    <span className="flex-1 text-title font-bold underline-offset-4 group-hover:underline">{assistant.name}</span>
-                    <span className="text-body text-ink-secondary">{connectCount(assistant)} steps</span>
-                    <ArrowUpRight className="size-5 text-ink-secondary" aria-hidden="true" />
-                  </Link>
+          <section aria-labelledby="try" className="min-w-0">
+            <h2 className={H2_REFERENCE} id="try">Try it without posting</h2>
+            <p className="mt-2 text-lead leading-6 text-ink-secondary">{example.intro} {prelaunch ? null : example.signup}</p>
+            <ol role="list" className="mt-5 space-y-4">
+              {([
+                ['Set permissions', <>{example.allow} Your assistant can read posts and drafts in Builtiz and edit drafts.</>],
+                ['Send a message', <>{showSample ? example.send : 'Ask your assistant to save a draft in Builtiz.'} {shown.some(({ id }) => id === 'chatgpt') ? 'In ChatGPT, select @Builtiz first.' : null}</>],
+                ['Review your draft', <>{showSample ? 'Read both versions in your chat. ' : null}Find the draft in {approvals ? <TextLink href={approvals}>Approvals</TextLink> : 'Approvals'}.</>],
+              ] as const).map(([title, detail], index) => (
+                <li key={title} className="flex items-start gap-3">
+                  <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-body font-bold text-card">{index + 1}</span>
+                  <div>
+                    <h3 className="text-title leading-7">{title}</h3>
+                    <p className="mt-1 text-lead leading-6 text-ink-secondary">{detail}</p>
+                  </div>
                 </li>
               ))}
-            </ul>
-            {URL.canParse(address) && /^https?:\/\//.test(address) ? (
-              <details id="other-assistants" className="group mt-2 rounded-2xl open:bg-card open:shadow-card">
-                <summary className="cursor-pointer rounded-xl py-3 text-lead font-semibold underline underline-offset-4 group-open:px-4 hover:decoration-2">
-                  Using another AI assistant?
-                </summary>
-                <div className="px-4 pb-4 text-lead leading-6">
-                  <p className="text-ink-secondary">We haven’t tested other assistants. Look for remote MCP in your assistant’s settings.</p>
-                  <p className="mt-3 mb-2">Add a connection named Builtiz and paste this address.</p>
-                  <CopyText kind="address" inCard text={address} what="the Builtiz MCP address" />
-                  <p className="mt-4"><strong>Try without signing in to Builtiz</strong><br />“Use Builtiz to preview the post ‘Hello’.”</p>
-                  <p className="mt-3"><strong>To save drafts</strong><br />Sign in to Builtiz in your browser. Choose “Drafts only” before you press Allow.</p>
-                </div>
-              </details>
-            ) : null}
+            </ol>
+            <p className="mt-5 border-t border-input-edge/30 pt-4 text-body leading-5 text-ink-secondary">{example.existing}</p>
           </section>
         </div>
-        <section className="mt-10 border-t border-input-edge/30 pt-8 sm:mt-14 sm:pt-10" aria-labelledby="try">
-          <h2 className={H2_REFERENCE} id="try">Try it without posting</h2>
-          <p className="mt-2 text-lead text-ink-secondary">{example.intro} {prelaunch ? null : example.signup}</p>
-          <ol className="mt-6 grid gap-6 md:grid-cols-3 md:gap-10">
-            <li>
-              <h3 className="flex items-center gap-2 text-title"><ShieldCheck className="size-5" aria-hidden="true" />Set permissions</h3>
-              <p className="mt-2 text-lead leading-6 text-ink-secondary">{example.allow} Your assistant can read posts and drafts in Builtiz and edit drafts.</p>
-            </li>
-            <li>
-              <h3 className="flex items-center gap-2 text-title"><MessageSquareText className="size-5" aria-hidden="true" />Send a message</h3>
-              <p className="mt-2 text-lead leading-6 text-ink-secondary">{showSample ? example.send : 'Ask your assistant to save a draft in Builtiz.'} {shown.some(({ id }) => id === 'chatgpt') ? 'In ChatGPT, select @Builtiz first.' : null}</p>
-            </li>
-            <li>
-              <h3 className="flex items-center gap-2 text-title"><FilePenLine className="size-5" aria-hidden="true" />Review your draft</h3>
-              <p className="mt-2 text-lead leading-6 text-ink-secondary">{showSample ? 'Read both versions in your chat. ' : null}Find the draft in {approvals ? <TextLink href={approvals}>Approvals</TextLink> : 'Approvals'}.</p>
-            </li>
-          </ol>
-          <p className="mt-7 border-t border-input-edge/30 pt-5 text-lead text-ink-secondary">{example.existing}</p>
-        </section>
         <Questions columns={2} className="mt-6">
           <Question q="Do I need AI to write different versions?">
             No. You can edit each network’s version yourself in Builtiz. If you ask your assistant to write or translate, your usual AI plan limits apply.

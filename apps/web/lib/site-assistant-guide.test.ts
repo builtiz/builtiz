@@ -60,7 +60,13 @@ describe('assistant guides', () => {
       expect(text).toContain(action);
       expect(text.split(setupText)).toHaveLength(2);
       expect(main).toContain(`Connect in ${assistant === 'codex' ? 2 : 3} steps`);
-      expect(main.split('</li>')[0]!.match(/<button/g)).toHaveLength(1);
+      const firstStep = main.split('Step 2.')[0]!;
+      expect(firstStep.match(/<button/g)).toHaveLength(1);
+      if (assistant === 'claude' || assistant === 'chatgpt') {
+        const menu = firstStep.split('</ol>')[0]!.split('<ol ').at(-1)!;
+        expect(menu.match(/<li /g)).toHaveLength(3);
+        expect(menu.replace(/<[^>]+>/g, '')).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
+      }
       expect(main).toContain('Existing connections use your saved choice.');
       expect(main).toContain('haven’t connected any yet');
       expect(main).toContain('Builtiz can’t see your chat');

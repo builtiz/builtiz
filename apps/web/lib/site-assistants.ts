@@ -347,7 +347,7 @@ export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS)
  * between the two permission choices.
  */
 export const ASSISTANTS_WORDS = {
-  title: 'Draft posts with your AI assistant',
+  title: 'Draft and schedule posts with your AI assistant',
   lead: 'Use your existing AI subscription to tailor one update for each network. No extra AI fees from Builtiz.',
   example: {
     signup: 'New here? Choose Create account when you connect.',

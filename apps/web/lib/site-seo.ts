@@ -72,7 +72,7 @@ export const SITE_SEO = {
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
   '/assistants': {
     title: 'AI assistants that work with Builtiz',
-    description: 'Use one AI assistant to save an unpublished draft in Builtiz. You need a Builtiz account. No social account is needed to draft.',
+    description: 'Connect your AI assistant to Builtiz to draft and schedule social posts. You need a Builtiz account. No social account is needed to draft.',
   },
   // The network part of the site (lib/site-networks.ts): the list, then one page per network that is `live`;
   // site-networks.test.ts holds the two lists together.
