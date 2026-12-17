@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
 import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
-import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, isShown, pickerChoices, shownAssistants, stepWith, TEST_DUE_DAYS, TEST_GOOD_DAYS, testDue, type Assistant } from './site-assistants';
+import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, featuredAssistants, isShown, pickerChoices, shownAssistants, stepWith, TEST_DUE_DAYS, TEST_GOOD_DAYS, testDue, type Assistant } from './site-assistants';
 import { closedLine } from './site-claims';
 import { sitemapXml } from './site-crawl';
 import { footerGroups, siteMap } from './site-map';
@@ -160,10 +160,19 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
     expect(group('2027-03-12')).toBeUndefined();
   });
 
-  it('links the same pages as the sitemap, so every shown page is one click from the footer (9 Dec, 7)', () => {
+  it('features four current guides without dropping other guides from discovery', () => {
     const day = new Date('2026-12-12T12:00:00Z');
-    const map = siteMap(day);
-    expect(footerGroups(map).find((one) => one.title === 'AI assistants')?.links.map((link) => link.href) ?? []).toEqual(map.filter((page) => page.group === 'assistants').map((page) => page.href));
+    const featured = shownAssistants(day);
+    const extras = Array.from({ length: 12 }, (_, i) => ({ id: `sample-${i}`, name: `Sample ${i}` }));
+    const entries = [...extras, ...featured];
+    const map = siteMap(day, { assistants: entries });
+    const links = footerGroups(map).find((one) => one.title === 'AI assistants')!.links;
+    expect(links.map((link) => link.href)).toEqual(['/assistants', ...assistantRows('https://app.builtiz.com/mcp', day).map((one) => one.href)]);
+    expect(links).toHaveLength(5);
+    expect(map.filter((page) => page.group === 'assistants')).toHaveLength(17);
+    const withoutClaude = entries.filter((one) => one.id !== 'claude');
+    expect(featuredAssistants(withoutClaude, (one) => one.id).map((one) => one.id)).toEqual(['claude-code', 'codex', 'chatgpt', 'sample-0']);
+    expect(featuredAssistants(extras, (one) => one.id)).toEqual(extras.slice(0, 4));
   });
 });
 

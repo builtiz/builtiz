@@ -90,9 +90,9 @@ export function GuideExamples({ assistant }: { assistant: Assistant }) {
   }
   if (!examples.length) return null;
   return (
-    <section id="prompts" aria-labelledby="examples" className="mt-10 scroll-mt-24 sm:mt-14">
+    <section id="prompts" aria-labelledby="examples" className="mt-10 scroll-mt-24 border-t border-input-edge/50 pt-7">
       <h2 id="examples" className={H2_REFERENCE}>What you can do with {assistant.name}</h2>
-      <fieldset className="group mt-5 grid min-w-0 items-center gap-5 rounded-3xl bg-card p-4 shadow-card sm:p-7 lg:grid-cols-[1fr_1.1fr] lg:gap-9">
+      <fieldset className="group mt-5 grid min-w-0 items-center gap-5 rounded-3xl border border-input-edge/25 bg-card p-4 shadow-card sm:p-7 lg:grid-cols-[1fr_1.1fr] lg:gap-9">
         <legend className="sr-only">Choose an example</legend>
         <div className="min-w-0">
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">

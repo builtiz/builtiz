@@ -7,7 +7,7 @@
  */
 
 import { ADDRESS, withAddress } from './assistant-step';
-import { assistantHref, shownAssistants, type Assistant } from './site-assistants';
+import { assistantHref, featuredAssistants, shownAssistants, type Assistant } from './site-assistants';
 import { connectTitle } from './site-networks';
 import { CLOSED_WORDS } from './site-claims';
 
@@ -217,13 +217,13 @@ export function assistantConnectTitle(assistant: Pick<Assistant, 'id' | 'name' |
 }
 
 /**
- * The home page's rows of assistants (Register 13 Dec, 3): one per assistant whose own page is drawn, so each row links
+ * The home page's rows of assistants (Register 13 Dec, 3): up to four featured guides, so each row links
  * to a page that exists: shown today (tested within 90 days), on a copy with a whole address to paste, as the page's
  * `generateStaticParams` asks. Empty otherwise, and the home page then draws no section.
  */
 export function assistantRows(address: string, day: Date = new Date()): { id: string; name: string; href: string; title: string }[] {
   if (!address.startsWith('http')) return [];
-  return shownAssistants(day).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one), title: assistantConnectTitle(one) }));
+  return featuredAssistants(shownAssistants(day), (one) => one.id).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one), title: assistantConnectTitle(one) }));
 }
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {

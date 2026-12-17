@@ -115,12 +115,17 @@ describe("the footer's groups", () => {
     expect(groups[4]!.links.map((link) => link.href)).toEqual(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
   });
 
-  it('links every page the sitemap lists but home and a network in review, and nothing else', () => {
+  it('keeps all ordinary page links and limits assistant links to the directory and four featured guides', () => {
     const on = day('2026-12-13');
     const linked = footerGroups(siteMap(on)).flatMap((group) => group.links.map((link) => link.href));
     const review: string[] = networkPages().filter((page) => page.inReview).map((page) => page.href);
     expect(review).toEqual(['/networks/instagram', '/networks/youtube']);
-    expect(linked.sort()).toEqual(sitemapPaths(on).filter((path) => path !== '/' && !review.includes(path)).sort());
+    const expected = sitemapPaths(on).filter((path) => path !== '/' && !review.includes(path));
+    const ordinary = (path: string) => !path.startsWith('/assistants/');
+    expect(linked.filter(ordinary).sort()).toEqual(expected.filter(ordinary).sort());
+    const guides = linked.filter((path) => !ordinary(path));
+    expect(guides).toHaveLength(Math.min(4, expected.filter((path) => !ordinary(path)).length));
+    for (const guide of guides) expect(expected).toContain(guide);
   });
 
   it('leaves out a group with no page, but always draws Builtiz, which holds Sign in', () => {

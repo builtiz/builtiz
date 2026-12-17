@@ -1,0 +1,16 @@
+.intro {
+  background: linear-gradient(115deg, var(--card) 14%, #e4ecff 90%);
+}
+.intro::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle, rgb(27 29 34 / 16%) 1px, transparent 1px) 0 0 / 14px 14px;
+  mask-image: linear-gradient(100deg, transparent 48%, black);
+}
+@media (width < 64rem) {
+  .intro::before {
+    mask-image: linear-gradient(105deg, transparent 68%, rgb(0 0 0 / 50%));
+  }
+}

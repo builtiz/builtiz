@@ -1,9 +1,8 @@
-import { ArrowLeft, ArrowLeftRight, ChevronDown, MessageCircleQuestion } from 'lucide-react';
-import Image from 'next/image';
+import { ArrowLeft, ChevronDown, MessageCircleQuestion } from 'lucide-react';
+import { AssistantIntro } from '../assistant-intro';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { wordsWithCode } from '@/components/command-words';
-import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { CopyText } from '@/components/site/copy-text';
 import styles from '@/components/site/draft-example.module.css';
@@ -64,33 +63,26 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
   const permissionScreen = steps.some((step) => step.kind === 'allow') && ALLOW_PICTURES[id];
   return (
     <article className="mx-auto max-w-[66rem] pt-4 pb-16 [overflow-wrap:anywhere] sm:pt-6 sm:pb-24">
-      <header className="mb-6">
-        <Link href={ASSISTANTS_HREF} className={`${STANDALONE_LINK} gap-1 text-lead text-ink-secondary`}>
-          <ArrowLeft aria-hidden="true" className="size-4" />AI assistants
-        </Link>
-        <div className="mt-2 flex items-center justify-between gap-5">
-          <h1 className="text-hero-phone text-balance sm:text-hero">{heading}</h1>
-          <div aria-hidden="true" className="hidden items-center gap-3 sm:flex">
-            <AssistantLogo id={id} size="page" />
-            <ArrowLeftRight className="size-5 text-ink-secondary" />
-            <Image src="/brand/icon.svg" width={56} height={56} alt="" unoptimized />
-          </div>
-        </div>
+      <Link href={ASSISTANTS_HREF} className={`${STANDALONE_LINK} mb-2 gap-1 text-lead text-ink-secondary`}>
+        <ArrowLeft aria-hidden="true" className="size-4" />AI assistants
+      </Link>
+      <AssistantIntro assistant={id}>
+        <h1 className="text-hero-phone text-balance sm:text-hero">{heading}</h1>
         <p className={`mt-2 ${LEAD}`}>{page.lead}</p>
         <p className="mt-1 text-lead leading-6">Use your existing AI plan. No extra AI fees from Builtiz.</p>
         <ClosedLine />
-      </header>
+      </AssistantIntro>
 
-      <section id="connect" aria-label={`Connect in ${steps.length} steps`} className="scroll-mt-24 overflow-hidden rounded-3xl bg-card shadow-card">
+      <section id="connect" aria-label={`Connect in ${steps.length} steps`} className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
         <div className={permissionScreen ? 'grid items-stretch lg:grid-cols-[1.5fr_1fr]' : ''}>
           <div className="min-w-0 p-5 sm:p-8">
             <p className="text-lead leading-6 text-ink-secondary">{account} {page.before}</p>
             {guide.shortcut ? (
               <p className="mt-1 text-lead leading-6">{guide.shortcut} <TextLink href="#check">Check your connection first</TextLink>.</p>
             ) : null}
-            <ol role="list" className="mt-6 space-y-7">
+            <ol role="list" className="mt-6 divide-y divide-input-edge/30">
               {steps.map((step, index) => (
-                <li key={step.title} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3">
+                <li key={step.title} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 py-6 first:pt-0 last:pb-0">
                   <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full bg-foreground text-title font-bold text-card">{index + 1}</span>
                   <h2 className="text-[1.375rem] leading-7"><span className="sr-only">{`Step ${index + 1}. `}</span>{step.title}</h2>
                   <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">
@@ -113,23 +105,23 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
             </figure>
           ) : null}
         </div>
-        <section aria-labelledby="check" className="border-t border-input-edge/30 p-5 sm:px-8 sm:py-7">
+        <section aria-labelledby="check" className="bg-foreground p-5 text-card selection:bg-card selection:text-foreground sm:px-8 sm:py-7">
           <h2 id="check" className={`flex scroll-mt-28 items-center gap-3 ${H2_REFERENCE}`}>
             <MessageCircleQuestion aria-hidden="true" className="size-6 shrink-0" />Check your connection
           </h2>
           <div className="mt-3 grid items-center gap-3 lg:grid-cols-[1fr_1.65fr] lg:gap-8">
             <p className="text-lead leading-6">{wordsWithCode(tryIt.line)}</p>
-            <CopyText inCard kind="message" text={tryIt.prompt} joined what="the connection check" />
+            <div className="min-w-0 text-foreground"><CopyText inCard kind="message" text={tryIt.prompt} joined what="the connection check" /></div>
           </div>
-          <p className="mt-3 text-lead leading-6 text-ink-secondary">You’re connected if {name} lists your accounts or says you haven’t connected any yet. This check doesn’t save or post anything.</p>
+          <p className="mt-3 text-lead leading-6 text-card/85">You’re connected if {name} lists your accounts or says you haven’t connected any yet. This check doesn’t save or post anything.</p>
         </section>
       </section>
 
       <GuideExamples assistant={assistant} />
 
-      <section aria-labelledby="help" className="mt-10 sm:mt-14">
+      <section aria-labelledby="help" className="mt-10 grid gap-4 border-t border-input-edge/50 pt-7 lg:grid-cols-[1fr_2fr] lg:gap-10">
         <h2 id="help" className={H2_REFERENCE}>Need help?</h2>
-        <div className="mt-4 divide-y divide-input-edge/30 border-y border-input-edge/30">
+        <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
           <HelpRow title={`Can ${name} post without asking me?`}>
             <p>With “Drafts only”, {name} can’t schedule or post. With scheduling enabled, {name} should ask first. Builtiz can’t see your chat.</p>
             <Bullets className="mt-3" lines={[ASSISTANT_CAN[0], ASSISTANT_CAN[3]]} />

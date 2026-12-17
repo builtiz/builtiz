@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { AssistantIntro } from './assistant-intro';
 import { GuideList } from './guide-list';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
@@ -10,7 +11,8 @@ import { DraftExample } from '@/components/site/draft-example';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { TextLink } from '@/components/site/text-link';
-import { liveNetworks, phaseFrom } from '@/lib/site-claims';
+import { NETWORKS_HREF } from '@/lib/site-networks';
+import { liveNetworks, networksSentence, phaseFrom } from '@/lib/site-claims';
 import { approvalsHref, ASSISTANT_PAGES, connectCount } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -44,15 +46,15 @@ export default function AssistantsPage() {
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantsStructuredData(siteOrigin(siteHost), shown)) }} /> : null}
-      <article className="pt-6 pb-16 sm:pt-10 lg:pb-24">
-        <header>
+      <article className="pt-4 pb-16 sm:pt-6 lg:pb-24">
+        <AssistantIntro>
           <h1 className="text-hero-phone text-balance sm:text-hero">{ASSISTANTS_WORDS.title}</h1>
           <p className={`mt-3 ${LEAD}`}>{ASSISTANTS_WORDS.lead}</p>
           <ClosedLine />
           {shown.length > 8 && showSample ? <a href="#draft-example" className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See an example</a> : null}
-        </header>
+        </AssistantIntro>
 
-        <section aria-labelledby="setup" className="mt-7 sm:mt-9">
+        <section aria-labelledby="setup" className="mt-8 sm:mt-10">
           <GuideList guides={shown.map((assistant) => {
             const setup = ASSISTANT_PAGES[assistant.id]?.connect?.guide.setup;
             const steps = connectCount(assistant);
@@ -60,13 +62,13 @@ export default function AssistantsPage() {
               id: assistant.id,
               name: assistant.name,
               link: (
-                <Link href={assistantHref(assistant)} prefetch={false} className="group flex h-full items-center gap-3 rounded-2xl bg-card p-4 shadow-card transition-shadow hover:ring-2 hover:ring-foreground/50 min-[23rem]:max-sm:flex-wrap min-[23rem]:max-sm:gap-y-3">
+                <Link href={assistantHref(assistant)} prefetch={false} className="group flex h-full items-center gap-3 rounded-2xl border border-input-edge/30 bg-card p-4 shadow-card transition-[box-shadow,border-color] hover:border-foreground/60 hover:shadow-lift min-[23rem]:max-sm:flex-wrap min-[23rem]:max-sm:gap-y-3">
                   <AssistantLogo id={assistant.id} size="directory" />
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere] min-[23rem]:max-sm:order-last min-[23rem]:max-sm:basis-full">
                     <span className="block text-title font-bold group-hover:underline group-hover:underline-offset-4">{assistant.name}</span>
                     <span className="mt-0.5 block text-body text-ink-secondary">{setup ? `${setup} · ` : null}{steps} {steps === 1 ? 'step' : 'steps'}</span>
                   </span>
-                  <ArrowRight className="ml-auto size-5 shrink-0 text-ink-secondary" aria-hidden="true" />
+                  <ArrowRight className="ml-auto size-5 shrink-0 text-ink-secondary motion-safe:transition-transform motion-safe:group-hover:translate-x-1" aria-hidden="true" />
                 </Link>
               ),
             };
@@ -87,7 +89,7 @@ export default function AssistantsPage() {
           ) : null}
         </section>
 
-        <div className="mt-6 grid items-center gap-7 border-t border-input-edge/30 pt-8 lg:grid-cols-[1.2fr_1fr] lg:gap-14 lg:pt-10">
+        <div className={`mt-6 grid items-center overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8 ${showSample ? 'lg:grid-cols-[1.2fr_1fr]' : ''}`}>
           {showSample ? (
             <DraftExample
               topics={sampleTopics(networks.map(({ name }) => name))}
@@ -97,7 +99,7 @@ export default function AssistantsPage() {
               discordMark={<DiscordMark className="size-5" />}
             />
           ) : null}
-          <section aria-labelledby="try" className="min-w-0">
+          <section aria-labelledby="try" className="min-w-0 p-5 sm:p-8">
             <h2 className={H2_REFERENCE} id="try">Try it without posting</h2>
             <p className="mt-2 text-lead leading-6 text-ink-secondary">{example.intro} {prelaunch ? null : example.signup}</p>
             <ol role="list" className="mt-5 space-y-4">
@@ -118,12 +120,20 @@ export default function AssistantsPage() {
             <p className="mt-5 border-t border-input-edge/30 pt-4 text-body leading-5 text-ink-secondary">{example.existing}</p>
           </section>
         </div>
-        <Questions columns={2} className="mt-6">
-          <Question q="Do I need AI to write different versions?">
-            No. You can edit each network’s version yourself in Builtiz. If you ask your assistant to write or translate, your usual AI plan limits apply.
-          </Question>
-          <Question q={asks.q}>{asks.a}</Question>
-        </Questions>
+        <section aria-labelledby="questions" className="mt-10 grid gap-4 border-t border-input-edge/50 pt-7 lg:grid-cols-[1fr_2fr] lg:gap-10">
+          <h2 id="questions" className={H2_REFERENCE}>Common questions</h2>
+          <Questions flush>
+            {networks.length > 0 ? (
+              <Question q="Which networks does Builtiz support?">
+                Builtiz supports {networksSentence(networks.map(({ name }) => name))}. <TextLink href={NETWORKS_HREF}>See network guides</TextLink>.
+              </Question>
+            ) : null}
+            <Question q="Do I need AI to write different versions?">
+              No. You can edit each network’s version yourself in Builtiz. If you ask your assistant to write or translate, your usual AI plan limits apply.
+            </Question>
+            <Question q={asks.q}>{asks.a}</Question>
+          </Questions>
+        </section>
       </article>
     </>
   );

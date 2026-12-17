@@ -6,7 +6,7 @@ import { ASSISTANT_PAGES } from './site-assistant-pages';
 import { ASSISTANTS, shownAssistants } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
 import { sampleTopics } from './site-draft-examples';
-import { liveNetworkNames } from './site-claims';
+import { liveNetworkNames, networksSentence } from './site-claims';
 import { DEMO_MOMENTS } from './site-demo';
 import { pageMetadata } from './site-map';
 import { assistantsStructuredData } from './site-structured-data';
@@ -96,6 +96,8 @@ describe('the first private draft', () => {
     expect(header).toContain('Use your existing AI subscription');
     expect(header).toContain('No extra AI fees from Builtiz.');
     expect(html).toContain('your usual AI plan limits apply');
+    expect(html).toContain(`Builtiz supports ${networksSentence(liveNetworkNames())}.`);
+    expect(html).toContain('href="/networks"');
   });
 
   it.each(['closed', 'first-person', undefined] as const)('keeps signup and app links out of the example when SIGNUPS is %s', async (phase) => {

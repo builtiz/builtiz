@@ -12,7 +12,7 @@
  */
 import type { Metadata } from 'next';
 import type { Network } from '@builtiz/connectors/rules';
-import { ASSISTANTS_HREF, assistantHref, shownAssistants, type Assistant } from './site-assistants';
+import { ASSISTANTS_HREF, assistantHref, featuredAssistants, shownAssistants, type Assistant } from './site-assistants';
 import { NETWORKS_HREF, networkPages, type ShownNetworkPage } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 import { assistantSeo, metadataOf, SITE_SEO, type PageSeo, type SitePath } from './site-seo';
@@ -102,7 +102,7 @@ export interface FooterLink {
 
 /**
  * The footer's groups, each under its heading: Builtiz (the site's own pages; the footer adds Sign in, on the app's
- * host), Networks and AI assistants (the list as "All networks", then each page, Register 10 Dec, 6), Free tools and
+ * host), Networks and AI assistants (directory first, followed by live networks or featured assistants), Free tools and
  * Legal. A group with no page is left out, but Builtiz, which always holds Sign in.
  */
 export function footerGroups(map: readonly SitePage[] = siteMap()): { title: string; links: FooterLink[] }[] {
@@ -110,7 +110,10 @@ export function footerGroups(map: readonly SitePage[] = siteMap()): { title: str
   const part = (group: 'networks' | 'assistants') => {
     // A network in review is not listed among the networks Builtiz posts to (decision 1A, 14 Dec 2026).
     const [list, ...pages] = map.filter((page) => page.group === group && !page.inReview);
-    return list ? { title: list.label, links: [{ href: list.href, label: list.all ?? list.label }, ...pages.map(link)] } : null;
+    const selected = group === 'assistants'
+      ? featuredAssistants(pages, (page) => page.href.slice(ASSISTANTS_HREF.length + 1))
+      : pages;
+    return list ? { title: list.label, links: [{ href: list.href, label: list.all ?? list.label }, ...selected.map(link)] } : null;
   };
   const own = (group: 'tools' | 'legal', title: string) => ({ title, links: map.filter((page) => page.group === group).map(link) });
   return [{ title: 'Builtiz', links: map.filter((page) => page.group === 'builtiz').map(link) }, part('networks'), part('assistants'), own('tools', 'Free tools'), own('legal', 'Legal')].filter(
