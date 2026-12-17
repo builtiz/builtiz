@@ -348,7 +348,7 @@ export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS)
  */
 export const ASSISTANTS_WORDS = {
   title: 'Draft posts with your AI assistant',
-  lead: 'Write your update once. Your assistant can adapt it for each network and save the versions together in Builtiz.',
+  lead: 'Use your existing AI subscription to tailor one update for each network. No extra AI fees from Builtiz.',
   example: {
     signup: 'New here? Choose Create account when you connect.',
     intro: 'You need a Builtiz account to save drafts. No social account needed.',

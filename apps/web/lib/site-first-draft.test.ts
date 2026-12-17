@@ -28,6 +28,14 @@ afterEach(() => {
 });
 
 describe('the first private draft', () => {
+  it.each(['open', 'closed'] as const)('explains AI costs up front with signup %s', async (phase) => {
+    const html = await directory(phase);
+    const header = html.split('</header>')[0]!;
+    expect(header).toContain('Use your existing AI subscription');
+    expect(header).toContain('No extra AI fees from Builtiz.');
+    expect(html).toContain('your usual AI plan limits apply');
+  });
+
   it.each(['closed', 'first-person', undefined] as const)('keeps signup and app links out of the example when SIGNUPS is %s', async (phase) => {
     const html = await directory(phase);
     expect(html).toContain('You need a Builtiz account to save drafts.');
