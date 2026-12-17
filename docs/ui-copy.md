@@ -37,6 +37,7 @@ Every message about a post uses one of these, word for word:
 | Case | Sentence |
 | --- | --- |
 | Nothing posted | Nothing was posted. |
+| No clear reply after Schedule or Post now, including a draft dropped on the Calendar | Builtiz didn't confirm your request. Check Calendar before trying again. |
 | Some networks posted | Posted on {posted}. Not posted on {notPosted}. |
 | Posted | Posted on {network}. (with a link to the post: View on {network}; where the network gave only the account's profile, as TikTok does for a post that is not public: Your {network} profile) |
 | Not known yet | We don't know yet. We are checking with {network}. |

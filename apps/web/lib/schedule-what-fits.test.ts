@@ -301,6 +301,14 @@ describe('Schedule sends only what fits', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each(['now', LATER] as const)('asks the person to check Calendar when the reply is lost after sending (%s)', async (at) => {
+    const schedule = vi.fn(async () => Promise.reject(new Error('Lost reply')));
+    const { deps } = setUp(schedule);
+    const result = await scheduleWhatFits(deps, saver({}), at, { chosen: [SKY], connected: 1 });
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ok: false, message: "Builtiz didn't confirm your request. Check Calendar before trying again." });
+  });
+
   it("shows the API's sentence when it refuses", async () => {
     const { deps } = setUp(vi.fn(async () => Promise.reject(new Refused('Cut 3 characters to post this on Bluesky. Nothing was scheduled.'))));
     expect(await scheduleWhatFits(deps, saver({}), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'Cut 3 characters to post this on Bluesky. Nothing was scheduled.' });
