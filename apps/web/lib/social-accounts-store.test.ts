@@ -1,4 +1,4 @@
-import { SOCIAL_NETWORKS, type PictureRead, type PostSummary, type SocialAccount, type SocialAccounts } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, type PictureRead, type ProfileCheck, type PostSummary, type SocialAccount, type SocialAccounts } from '@builtiz/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls: Array<{ account: string | null | undefined; answer: (list: SocialAccounts) => void; fail: () => void }> = [];
@@ -6,7 +6,11 @@ let signedIn: string | null = 'acc-1';
 
 const pictureReads: Array<{ avatarUrl: string; answer: (read: PictureRead) => void }> = [];
 const refreshes: Array<{ id: string; owner: string; answer: (read: PictureRead) => void; fail: () => void }> = [];
+const profileChecks: Array<{ id: string; owner: string; answer: (read: ProfileCheck) => void; fail: () => void }> = [];
 vi.mock('./social-accounts-api', () => ({
+  checkAccountProfile: (id: string, owner: string) => new Promise<ProfileCheck>((resolve, reject) => {
+    profileChecks.push({ id, owner, answer: resolve, fail: () => reject(new Error('offline')) });
+  }),
   refreshAccountPicture: (id: string, owner: string) => new Promise<PictureRead>((resolve, reject) => {
     refreshes.push({ id, owner, answer: resolve, fail: () => reject(new Error('offline')) });
   }),
@@ -347,6 +351,16 @@ describe('a photo refresh chosen from the row menu', () => {
     expect(store.canRefreshPhoto(account({ state: 'disconnected' }))).toBe(false);
   });
 
+  it('does not offer or request a TikTok photo until there is a username to verify', async () => {
+    const row = account({ network: 'tiktok', handle: '' });
+    const stop = await open(answerOf([row]));
+    expect(store.canRefreshPhoto(row)).toBe(false);
+    await expect(store.refreshSocialAccountPhoto(row, 'acc-1')).resolves.toEqual({ kind: 'discarded' });
+    expect(refreshes).toHaveLength(0);
+    expect(store.canRefreshPhoto({ ...row, handle: 'studio.sample' })).toBe(true);
+    stop();
+  });
+
   it('makes no photo request on list load and updates a missing photo after one click', async () => {
     const row = account();
     const stop = await open(answerOf([row]));
@@ -558,6 +572,100 @@ describe('a photo refresh chosen from the row menu', () => {
     refreshes[2]!.fail();
     await expect(offline).resolves.toEqual({ kind: 'failed' });
     expect(store.readForTest().accounts[0]?.avatarUrl).toBe(OLD);
+    stop();
+  });
+});
+
+describe('opening a profile after a click', () => {
+  const profile = { id: 'profile-row', network: 'instagram', networkAccountId: '123', handle: 'sam.art' } as const;
+  const row = () => account(profile);
+  beforeEach(() => { profileChecks.length = 0; });
+
+  it('makes no request on load and opens an exact match only once for the current owner', async () => {
+    const selected = row();
+    const stop = await open(answerOf([selected]));
+    const go = vi.fn();
+    const signal = new AbortController().signal;
+    expect(profileChecks).toHaveLength(0);
+    await expect(store.openCheckedProfile(selected, 'acc-2', signal, go)).resolves.toBe('discarded');
+    const first = store.openCheckedProfile(selected, 'acc-1', signal, go);
+    await expect(store.openCheckedProfile(selected, 'acc-1', signal, go)).resolves.toBe('discarded');
+    expect(profileChecks).toHaveLength(1);
+    expect(profileChecks[0]).toMatchObject({ id: profile.id, owner: 'acc-1' });
+    expect(go).not.toHaveBeenCalled();
+    profileChecks[0]!.answer({ profile });
+    await expect(first).resolves.toBe('opened');
+    expect(go).toHaveBeenCalledExactlyOnceWith('https://www.instagram.com/sam.art/');
+    stop();
+  });
+
+  it('stays in Builtiz after a different account action supersedes the profile check', async () => {
+    const selected = row();
+    const stop = await open(answerOf([selected]));
+    const go = vi.fn();
+    const pending = store.openCheckedProfile(selected, 'acc-1', new AbortController().signal, go);
+    store.cancelProfileNavigation('acc-1');
+    profileChecks[0]!.answer({ profile });
+    await expect(pending).resolves.toBe('discarded');
+    expect(go).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it.each([true, false])('discards A when a later click on B fails (B finishes first: %s)', async (newerFirst) => {
+    const first = row();
+    const second = account({ id: 'second-row', network: 'threads', networkAccountId: '456', handle: 'maya.art' });
+    const stop = await open(answerOf([first, second]));
+    const go = vi.fn();
+    const signal = new AbortController().signal;
+    const pending = store.openCheckedProfile(first, 'acc-1', signal, go);
+    const newer = store.openCheckedProfile(second, 'acc-1', signal, go);
+    expect(profileChecks.map((call) => call.id)).toEqual([first.id, second.id]);
+    if (newerFirst) {
+      profileChecks[1]!.fail();
+      await expect(newer).resolves.toBe('failed');
+    }
+    profileChecks[0]!.answer({ profile });
+    await expect(pending).resolves.toBe('discarded');
+    if (!newerFirst) {
+      profileChecks[1]!.fail();
+      await expect(newer).resolves.toBe('failed');
+    }
+    expect(go).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it.each(['signed out', 'changed owner', 'disconnected', 'reconnected', 'left the screen'] as const)('discards a delayed response after the person %s', async (change) => {
+    const selected = row();
+    const stop = await open(answerOf([selected]));
+    const go = vi.fn();
+    const lifetime = new AbortController();
+    const pending = store.openCheckedProfile(selected, 'acc-1', lifetime.signal, go);
+    if (change === 'signed out') signedIn = null;
+    if (change === 'changed owner') signedIn = 'acc-2';
+    if (change === 'disconnected') store.socialAccountDisconnected(selected.id, 0);
+    if (change === 'reconnected') store.socialAccountConnected({ ...selected });
+    if (change === 'left the screen') lifetime.abort();
+    profileChecks[0]!.answer({ profile });
+    await expect(pending).resolves.toBe('discarded');
+    expect(go).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('offers a retry on failure and reconnect on a mismatch', async () => {
+    const selected = row();
+    const stop = await open(answerOf([selected]));
+    const go = vi.fn();
+    const signal = new AbortController().signal;
+    const empty = store.openCheckedProfile(selected, 'acc-1', signal, go);
+    profileChecks[0]!.answer({ profile: null });
+    await expect(empty).resolves.toBe('failed');
+    const offline = store.openCheckedProfile(selected, 'acc-1', signal, go);
+    profileChecks[1]!.fail();
+    await expect(offline).resolves.toBe('failed');
+    const renamed = store.openCheckedProfile(selected, 'acc-1', signal, go);
+    profileChecks[2]!.answer({ profile: { ...profile, handle: 'sam.renamed' } });
+    await expect(renamed).resolves.toBe('reconnect');
+    expect(go).not.toHaveBeenCalled();
     stop();
   });
 });

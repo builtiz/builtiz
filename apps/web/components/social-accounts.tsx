@@ -26,13 +26,13 @@ import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
-import { socialProfileHref, recentPostHref } from '../lib/social-profile';
+import { canCheckProfile, socialProfileHref, recentPostHref } from '../lib/social-profile';
 import { shownName } from '../lib/shown-name';
 import { endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
-import { canRefreshPhoto, loadSocialAccounts, refreshSocialAccountPhoto, settleSocialAccountPhoto, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
+import { cancelProfileNavigation, canRefreshPhoto, loadSocialAccounts, openCheckedProfile, refreshSocialAccountPhoto, settleSocialAccountPhoto, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
 import { movedWithUndo } from '../lib/social-post-actions';
 import { failureToast, say } from '../lib/toasts';
 import { AccountPicture } from './account-picture';
@@ -159,7 +159,7 @@ export function SocialAccountsScreen() {
           <Notice
             role="status"
             actions={
-              <Button variant="outline" size="sm" aria-disabled={busy || undefined} className="max-w-full pointer-coarse:h-11" onClick={() => void moveTestPosts()}>
+              <Button variant="outline" size="sm" aria-disabled={busy || undefined} className="max-w-full pointer-coarse:h-11" onClick={() => { cancelProfileNavigation(owner); void moveTestPosts(); }}>
                 <span className="truncate">{notice.button}</span>
               </Button>
             }
@@ -213,7 +213,10 @@ export function SocialAccountsScreen() {
                   busy={busy}
                   zone={zone}
                   leaving={leaving}
-                  onReconnect={() => openConnectForm(account.id)}
+                  onReconnect={() => {
+                    cancelProfileNavigation(owner);
+                    openConnectForm(account.id);
+                  }}
                   onDisconnect={() => {
                     confirmed.current = false;
                     askedFor.current = account.id;
@@ -226,7 +229,7 @@ export function SocialAccountsScreen() {
         </Section>
         {status === 'ready' && turnedOn ? (
           <Section aria-labelledby="connect-networks">
-            <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]">
+            <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]" onClickCapture={() => cancelProfileNavigation(owner)}>
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               <NetworkTiles />
             </div>
@@ -283,6 +286,34 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
 
 /** One social account: its network's mark, its @name and name, its state, and the buttons that act on it. */
 function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: { account: SocialAccount; owner: string | null; canConnect: boolean; busy: boolean; zone: string; leaving: boolean; onReconnect: () => void; onDisconnect: () => void }) {
+  const [checkingProfile, setCheckingProfile] = useState(false);
+  const profileAttempt = useRef<AbortController | null>(null);
+  useEffect(() => () => profileAttempt.current?.abort(), []);
+
+  async function openProfile() {
+    if (profileAttempt.current || busy || !theSession().stillSignedInAs(owner)) return;
+    const attempt = new AbortController();
+    profileAttempt.current = attempt;
+    setCheckingProfile(true);
+    try {
+      const result = await openCheckedProfile(account, owner, attempt.signal, (address) => {
+        if (!theSession().stillSignedInAs(owner)) return;
+        const link = document.createElement('a');
+        link.href = address;
+        link.target = '_self';
+        link.rel = 'noreferrer noopener';
+        link.referrerPolicy = 'no-referrer';
+        link.click();
+      });
+      if (attempt.signal.aborted || !theSession().stillSignedInAs(owner)) return;
+      if (result === 'reconnect') failureToast('Reconnect this account to confirm its profile.');
+      if (result === 'failed') failureToast('Builtiz could not confirm this profile. Try again later, or reconnect if your username changed.');
+    } finally {
+      profileAttempt.current = null;
+      if (!attempt.signal.aborted) setCheckingProfile(false);
+    }
+  }
+
   const [refreshing, setRefreshing] = useState(false);
   const [imageRetry, setImageRetry] = useState<{ address: string; attempt: number; row: SocialAccount } | null>(null);
   const retry = imageRetry?.row === account ? imageRetry : null;
@@ -355,6 +386,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           {profile ? (
             <a
               href={profile}
+              onClick={() => cancelProfileNavigation(owner)}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open ${name} on ${network} in a new tab`}
@@ -364,6 +396,18 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
               <span className="truncate">{name}</span>
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </a>
+          ) : canCheckProfile(account) && canConnect ? (
+            <button
+              type="button"
+              aria-label={checkingProfile ? `Checking ${name} on ${network}` : `Open ${name} on ${network}`}
+              aria-busy={checkingProfile}
+              aria-disabled={checkingProfile || busy}
+              className="flex min-w-0 w-fit max-w-full items-center gap-1 text-left font-semibold underline-offset-2 hover:text-link hover:underline pointer-coarse:min-h-11"
+              onClick={() => void openProfile()}
+            >
+              <span className="truncate">{checkingProfile ? 'Checking profile…' : name}</span>
+              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </button>
           ) : (
             <span className="truncate font-semibold" title={name}>{name}</span>
           )}
@@ -371,6 +415,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           {recentPost ? (
             <a
               href={recentPost}
+              onClick={() => cancelProfileNavigation(owner)}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open recent post on ${network} for ${name} in a new tab`}
@@ -390,7 +435,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           </Button>
         ) : null}
         {words.canDisconnect ? (
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => { if (open) cancelProfileNavigation(owner); }}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" data-account-menu aria-label={`More for ${shownName(account)}`} className="pointer-coarse:size-11">
                 <Ellipsis aria-hidden="true" />

@@ -250,6 +250,27 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     return host;
   };
 
+  async function readConnectedProfile(ctx: CallContext): Promise<Record<string, unknown>> {
+    const { networkAccountId, serverUrl, handle } = ctx.account;
+    const id = localId(networkAccountId);
+    const host = hostOf(serverUrl);
+    const username = ADDRESS.exec(handle)?.[1];
+    const token = ctx.secrets.token;
+    if (!token?.trim() || !HOST.test(host) || serverOf(host) !== serverUrl ||
+      !ID.test(id) || networkAccountId !== `${id}@${host}` || !usableUsername(username)) {
+      throw new Error('the sign-in did not confirm the connected Mastodon account');
+    }
+    const me = await whoAmI(ctx, serverUrl, token);
+    if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
+    const person = body(me);
+    // A custom address domain may differ from the server host. Compare only the local username.
+    if (Object.hasOwn(person, 'error') || person.id !== id ||
+      !usableUsername(person.username) || person.username.toLowerCase() !== username.toLowerCase()) {
+      throw new Error('verify_credentials did not confirm the connected Mastodon account');
+    }
+    return person;
+  }
+
   const connector: Connector = {
     network: 'mastodon',
     rules: MASTODON_RULES,
@@ -386,18 +407,16 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const me = await whoAmI(ctx, ctx.account.serverUrl, ctx.secrets.token ?? '');
-      if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
-      const person = body(me);
-      // A custom address domain may differ from the server host. Compare only the local username.
-      const username = ADDRESS.exec(ctx.account.handle)?.[1];
-      if (Object.hasOwn(person, 'error') || person.id !== localId(ctx.account.networkAccountId) ||
-        !usableUsername(person.username) || person.username.toLowerCase() !== username?.toLowerCase()) {
-        throw new Error('verify_credentials did not confirm the connected Mastodon account');
-      }
+      const person = await readConnectedProfile(ctx);
       if (!Object.hasOwn(person, 'avatar')) return null;
       const picture = refreshedPicture(person.avatar, 2048);
       return picture === null || picture.endsWith('/missing.png') ? null : new URL(picture).href;
+    },
+
+    async confirmProfile(ctx) {
+      if (!ctx.account.handle) return false;
+      await readConnectedProfile(ctx);
+      return true;
     },
 
     async signOut(account, secrets, ctx) {

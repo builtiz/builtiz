@@ -5,7 +5,8 @@ import { useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
 import { whenPostsSeen } from './posts-seen';
 import { forgetFailedPictures, photoRefreshSettled, pictureKnownToFail, usablePicture, whenPictureFails } from './account-picture';
-import { listSocialAccounts, readPictureAgain, refreshAccountPicture } from './social-accounts-api';
+import { checkAccountProfile, listSocialAccounts, readPictureAgain, refreshAccountPicture } from './social-accounts-api';
+import { canCheckProfile, checkedProfileHref } from './social-profile';
 
 /**
  * The one list of social accounts in the browser, for the Builtiz account signed in: the Social accounts
@@ -95,7 +96,7 @@ function keepUnchangedAccounts(current: SocialAccount[], incoming: SocialAccount
 /** Reads the list. `quiet` keeps what is on screen until the answer is here, and keeps it when nothing answers. */
 export function loadSocialAccounts(quiet = false): void {
   const owner = currentAccount();
-  if (state.owner !== null && state.owner !== owner) clearPhotoWork();
+  if (state.owner !== null && state.owner !== owner) clearAccountWork();
   const mine = ++asked;
   const keep = quiet && state.status === 'ready' && state.owner === owner;
   pendingQuietRead = keep ? mine : null;
@@ -172,7 +173,7 @@ export function resetSocialAccountsStore(): void {
   asked += 1;
   pendingQuietRead = null;
   askedAbout.clear();
-  clearPhotoWork();
+  clearAccountWork();
   state = start();
   for (const listener of listeners) listener();
 }
@@ -186,15 +187,52 @@ whenPostsSeen((posts) => {
 /** Networks that can read a connected account's photo without reconnecting. */
 const photoNetworks = new Set<SocialNetwork>(['bluesky', 'instagram', 'linkedin', 'mastodon', 'threads', 'tiktok']);
 
-export function canRefreshPhoto(account: Pick<SocialAccount, 'state' | 'network'>): boolean {
+export function canRefreshPhoto(account: SocialAccount): boolean {
+  // TikTok may connect without returning the username needed to verify a photo.
+  if (account.network === 'tiktok') return canCheckProfile(account);
   return account.state === 'connected' && photoNetworks.has(account.network);
 }
 
 const photoRefreshes = new Map<string, symbol>();
+const profileChecks = new Map<string, { id: string; signal: AbortSignal }>();
 
 function isCurrentRow(row: SocialAccount, owner: string | null): boolean {
   return owner !== null && state.owner === owner && currentAccount() === owner && state.status === 'ready' &&
     state.accounts.includes(row);
+}
+
+/** A later account action takes priority over a slow profile lookup. */
+export function cancelProfileNavigation(owner: string | null): void {
+  if (owner) profileChecks.delete(owner);
+}
+
+/** Check and open in one step so a returned address never outlives the selected row or signed-in owner. */
+export async function openCheckedProfile(
+  row: SocialAccount,
+  owner: string | null,
+  signal: AbortSignal,
+  open: (address: string) => void,
+): Promise<'opened' | 'failed' | 'reconnect' | 'discarded'> {
+  if (!owner || signal.aborted || !isCurrentRow(row, owner) || !canCheckProfile(row)) return 'discarded';
+  const earlier = profileChecks.get(owner);
+  if (earlier?.id === row.id && !earlier.signal.aborted) return 'discarded';
+  // Clicking another profile supersedes the last navigation, even if the newer check fails.
+  const attempt = { id: row.id, signal };
+  profileChecks.set(owner, attempt);
+  const stillCurrent = () => !signal.aborted && profileChecks.get(owner) === attempt && isCurrentRow(row, owner);
+  try {
+    const { profile } = await checkAccountProfile(row.id, owner);
+    if (!stillCurrent()) return 'discarded';
+    if (!profile) return 'failed';
+    const address = checkedProfileHref(row, profile);
+    if (!address) return 'reconnect';
+    open(address);
+    return 'opened';
+  } catch {
+    return stillCurrent() ? 'failed' : 'discarded';
+  } finally {
+    if (profileChecks.get(owner) === attempt) profileChecks.delete(owner);
+  }
 }
 
 type PhotoRefresh = { kind: 'updated' | 'retry_image'; address: string; row: SocialAccount } | { kind: 'unchanged' | 'missing' | 'failed' | 'discarded' };
@@ -247,9 +285,10 @@ export function settleSocialAccountPhoto(row: SocialAccount, owner: string | nul
   return true;
 }
 
-function clearPhotoWork(): void {
+function clearAccountWork(): void {
   picturesWaiting.clear();
   photoRefreshes.clear();
+  profileChecks.clear();
   forgetFailedPictures();
 }
 

@@ -437,7 +437,7 @@ export interface SocialAccount {
   networkAccountId?: string;
   /** A connected Discord channel identified by a delivery receipt. */
   channelUrl?: string;
-  /** A confirmed LinkedIn post or private Telegram message, when available on the account list. */
+  /** A confirmed LinkedIn or X post or private Telegram message, when available on the account list. */
   recentPostUrl?: string;
   handle: string;
   /** The name the person shows on the network. May be empty. */
@@ -480,6 +480,21 @@ export function isPictureRead(value: unknown): value is PictureRead {
   if (!isRecord(value)) return false;
   const account = value.socialAccount;
   return account === null || (isRecord(account) && isText(account.id) && (account.avatarUrl === null || isText(account.avatarUrl)));
+}
+
+/** A fresh match for a selected connection. The browser builds the destination itself. */
+export interface ProfileCheck {
+  profile: { id: string; network: SocialNetwork; networkAccountId: string; handle: string } | null;
+}
+
+export function isProfileCheck(value: unknown): value is ProfileCheck {
+  if (!isRecord(value)) return false;
+  const profile = value.profile;
+  return profile === null || (
+    isRecord(profile) &&
+    isOneOf(SOCIAL_NETWORKS, profile.network) &&
+    [profile.id, profile.networkAccountId, profile.handle].every((part) => isText(part) && part.trim().length > 0)
+  );
 }
 
 export interface SocialAccounts {
@@ -750,7 +765,7 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isOneOf(SOCIAL_NETWORKS, value.network) &&
     (value.networkAccountId === undefined || isText(value.networkAccountId)) &&
     (value.channelUrl === undefined || (value.network === 'discord' && isText(value.channelUrl))) &&
-    (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin') && isText(value.recentPostUrl))) &&
+    (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin' || value.network === 'x') && isText(value.recentPostUrl))) &&
     isText(value.handle) &&
     isText(value.name) &&
     (value.senderName === undefined || value.senderName === null || isText(value.senderName)) &&

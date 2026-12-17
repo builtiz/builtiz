@@ -12,6 +12,7 @@ import {
   RULES,
   SignInEnded,
   telegramPostAddress,
+  xPostAddress,
   type BaseContext,
   type Connection,
   type Connector,
@@ -1166,6 +1167,11 @@ function linksFromReceipt(row: SocialAccountRow, receipt: Receipt): AccountLinks
       return { channelUrl: channelAddress(match[1]!, row.networkAccountId) };
     }
   }
+  if (row.network === 'x' && /^[1-9]\d{0,19}$/.test(row.networkAccountId)) {
+    // The handle at publication can change owners. Only link by the post ID on a matching delivery.
+    const match = /^https:\/\/x\.com\/(?:\w{1,15}|i\/web)\/status\/([1-9]\d{0,19})$/.exec(receipt.url);
+    if (match && match[1] === receipt.externalId) return { recentPostUrl: xPostAddress(receipt.externalId, '') };
+  }
   if (row.network === 'linkedin' && /^[A-Za-z0-9_-]{1,100}$/.test(row.networkAccountId)) {
     // A LinkedIn post ID names a post, never the person's profile. Both pieces must come from the same receipt.
     if (/^urn:li:(share|ugcPost):[1-9]\d{0,19}$/.test(receipt.externalId) && linkedinPostAddress(receipt.externalId) === receipt.url) {
@@ -1192,7 +1198,7 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
   // Bound the receipt lookup by the publish-time index. Return candidates in delivery order so an unusable
   // newer receipt cannot hide an older confirmed one within that window.
   const receipts = sql<Receipt[] | null>`case when social_accounts.status = 'connected' and
-    (social_accounts.network = 'linkedin'
+    (social_accounts.network in ('linkedin', 'x')
       or (social_accounts.network = 'discord' and social_accounts.discord_guild_id is null)
       or (social_accounts.network = 'telegram' and social_accounts.handle = ''))
     then (

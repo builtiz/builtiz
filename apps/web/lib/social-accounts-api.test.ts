@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, connectTelegram, disconnectSocialAccount, findTelegramChats, listSocialAccounts, moveTestNetworkPosts, refreshAccountPicture, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
+import { answerNotKnown, checkAccountProfile, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, connectTelegram, disconnectSocialAccount, findTelegramChats, listSocialAccounts, moveTestNetworkPosts, refreshAccountPicture, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const account = { id: ID, network: 'bluesky', networkAccountId: 'did:plc:demo', handle: 'demo.bsky.social', name: 'Demo', senderName: null, avatarUrl: null, state: 'connected', problem: null, signInEndsAt: null, textMax: null,
@@ -261,5 +261,25 @@ describe('Refresh photo', () => {
     await expect(refreshAccountPicture(ID, 'acc-1')).resolves.toEqual({ socialAccount: null });
     answerWith(json(200, { socialAccount: { id: ID, avatarUrl: false } }));
     await expect(refreshAccountPicture(ID, 'acc-1')).rejects.toMatchObject({ status: 502 });
+  });
+});
+
+describe('Checking the selected profile', () => {
+  it('sends a bodyless POST for the owner that opened the screen', async () => {
+    const profile = { id: ID, network: 'instagram', networkAccountId: '12345', handle: 'sam.art' };
+    const fetched = answerWith(json(200, { profile }));
+    await expect(checkAccountProfile(ID, 'acc-1')).resolves.toEqual({ profile });
+    expect(fetched).toHaveBeenCalledExactlyOnceWith(`/api/social-accounts/${ID}/profile/check`, {
+      method: 'POST',
+      headers: { 'x-builtiz-client': 'web', 'x-builtiz-account': 'acc-1' },
+      cache: 'no-store',
+    });
+  });
+
+  it('rejects a malformed reply and preserves an inconclusive result', async () => {
+    answerWith(json(200, { profile: null }));
+    await expect(checkAccountProfile(ID, 'acc-1')).resolves.toEqual({ profile: null });
+    answerWith(json(200, { profile: { id: ID, network: 'instagram', handle: 'sam.art' } }));
+    await expect(checkAccountProfile(ID, 'acc-1')).rejects.toMatchObject({ status: 502 });
   });
 });

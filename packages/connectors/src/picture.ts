@@ -6,13 +6,16 @@ export function pictureOf(value: unknown): string | null {
   return typeof value === 'string' && value.startsWith('https://') && value.length <= 2_000 ? value : null;
 }
 
+export function isMetaUsername(username: unknown): username is string {
+  return typeof username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(username) && /\w/.test(username);
+}
+
 /**
  * Instagram and Threads link by username. After a rename, reconnect before showing the new
  * picture beside an old handle. A connection saved without a handle has no profile link.
  */
 export function confirmsMetaUsername(username: unknown, handle: string): boolean {
-  return typeof username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(username) && /\w/.test(username) &&
-    (handle === '' || username.toLowerCase() === handle.toLowerCase());
+  return isMetaUsername(username) && (handle === '' || username.toLowerCase() === handle.toLowerCase());
 }
 
 /** A confirmed profile may explicitly return no picture. A bad address is a failed read. */

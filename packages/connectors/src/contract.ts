@@ -695,6 +695,8 @@ export interface Connector {
    * changes their picture. Reads only. Throws when the network could not be asked or refused: the saved one then stays.
    */
   readPicture?(ctx: CallContext): Promise<string | null>;
+  /** Confirms the stored account identity and nonempty username through a fresh read with its sign-in. */
+  confirmProfile?(ctx: CallContext): Promise<boolean>;
   /** Ends the sign-in at the network, where the network allows. */
   signOut(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<void>;
   /**

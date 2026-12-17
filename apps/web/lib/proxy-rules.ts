@@ -221,6 +221,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       if (UUID.test(first ?? '') && action === 'picture' && step === 'refresh' && method === 'POST') {
         return { kind: 'forward', path: `/api/social-accounts/${first}/picture/refresh`, hasBody: false, search: 'none' };
       }
+      if (UUID.test(first ?? '') && action === 'profile' && step === 'check' && method === 'POST') {
+        return { kind: 'forward', path: `/api/social-accounts/${first}/profile/check`, hasBody: false, search: 'none' };
+      }
       const undoing = UUID.test(first ?? '') && action === 'test-network-posts' && step === 'undo' && method === 'POST';
       return undoing ? { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts/undo`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     }

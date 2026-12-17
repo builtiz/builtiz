@@ -123,6 +123,32 @@ describe('links from Social accounts', () => {
     }
   });
 
+  it('uses only a confirmed X post ID and drops the old handle from its address', async () => {
+    const me = await api.person();
+    const [row] = await handle.db.insert(socialAccounts).values({
+      accountId: me.accountId, network: 'x', networkAccountId: '123456789', handle: 'current_name',
+    }).returning();
+    const read = async () => (await me.agent.get('/api/social-accounts').expect(200)).body.accounts[0];
+    const externalId = '1234567890123456789';
+    const url = 'https://x.com/old_name/status/' + externalId;
+    const canonical = 'https://x.com/i/web/status/' + externalId;
+    const sent = { accountId: me.accountId, socialAccountId: row!.id, network: 'x', text: 'Notes', status: 'posted' as const,
+      postedAt: new Date(), publishAt: new Date(), externalId, url };
+    await seedPost(handle, { ...sent, accountId: (await api.person()).accountId });
+    await seedPost(handle, { ...sent, status: 'failed' });
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+    const post = await seedPost(handle, sent);
+    expect((await read()).recentPostUrl).toBe(canonical);
+    await handle.db.update(posts).set({ url: canonical }).where(eq(posts.id, post.id));
+    expect((await read()).recentPostUrl).toBe(canonical);
+    for (const address of [url + '?extra', url + '0', url.replace('x.com', 'x.com.example'), url.replace('old_name', 'other/user')]) {
+      await handle.db.update(posts).set({ url: address }).where(eq(posts.id, post.id));
+      expect(await read()).not.toHaveProperty('recentPostUrl');
+    }
+    await handle.db.update(posts).set({ url, externalId: '0' }).where(eq(posts.id, post.id));
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+  });
+
   it('uses only the connected LinkedIn account’s own post ID and exact feed address', async () => {
     const me = await api.person();
     const other = await api.person();

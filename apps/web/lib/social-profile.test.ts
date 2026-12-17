@@ -1,9 +1,11 @@
-import type { SocialNetwork } from '@builtiz/contracts';
+import type { ProfileCheck, SocialNetwork } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { socialProfileHref, recentPostHref } from './social-profile';
+import { canCheckProfile, checkedProfileHref, socialProfileHref, recentPostHref } from './social-profile';
 
-const link = (network: SocialNetwork, handle: string, networkAccountId = '') =>
-  socialProfileHref({ network, handle, networkAccountId, state: 'connected' });
+const link = (network: SocialNetwork, handle: string, networkAccountId = '') => {
+  const account = { network, handle, networkAccountId, state: 'connected' as const };
+  return socialProfileHref(account);
+};
 
 describe('opening an account from Social accounts', () => {
   it('uses the network identity even when the handle changes', () => {
@@ -13,17 +15,34 @@ describe('opening an account from Social accounts', () => {
     expect(link('youtube', '', 'UCabcdefghijklmnopqrstuv')).toBe('https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv');
   });
 
-  it('uses the Mastodon server that hosts the account, even on a custom domain', () => {
-    expect(link('mastodon', 'sam@example.org', '123@social.example.org')).toBe('https://social.example.org/@sam');
-    expect(link('mastodon', 'sam@example.org', '42@example.org')).toBe('https://example.org/@sam');
+  it.each([
+    ['mastodon', 'sam@example.org', '123@social.example.org', 'https://social.example.org/@sam'],
+    ['threads', 'sam.art', '123', 'https://www.threads.com/@sam.art'],
+    ['instagram', 'sam.art', '123', 'https://www.instagram.com/sam.art/'],
+    ['tiktok', 'sam.art', '123', 'https://www.tiktok.com/@sam.art'],
+    ['telegram', 'sam_art', '-1001234567890', 'https://t.me/sam_art'],
+  ] as const)('checks %s before opening the profile', (network, handle, networkAccountId, address) => {
+    const profile = { id: 'account', network, handle, networkAccountId };
+    const account = { ...profile, state: 'connected' as const };
+    expect(socialProfileHref(account)).toBeNull();
+    expect(canCheckProfile(account)).toBe(true);
+    expect(checkedProfileHref(account, profile)).toBe(address);
+    for (const changed of [
+      { id: 'other' }, { network: 'x' }, { handle: handle.toUpperCase() }, { networkAccountId: 'other' },
+    ] as const) {
+      expect(checkedProfileHref(account, { ...profile, ...changed })).toBeNull();
+    }
+    expect(checkedProfileHref(account, null)).toBeNull();
+    expect(checkedProfileHref({ ...account, state: 'needs_reconnecting' }, profile)).toBeNull();
+    expect(canCheckProfile({ ...account, networkAccountId: '' })).toBe(false);
   });
 
-  it('opens each handle on its own network', () => {
-    expect(link('x', 'sam_1')).toBe('https://x.com/sam_1');
-    expect(link('threads', 'sam.art')).toBe('https://www.threads.com/@sam.art');
-    expect(link('instagram', 'sam.art')).toBe('https://www.instagram.com/sam.art/');
-    expect(link('tiktok', 'sam.art')).toBe('https://www.tiktok.com/@sam.art');
-    expect(link('telegram', 'sam_art')).toBe('https://t.me/sam_art');
+  it('leaves the saved X username as plain text', () => {
+    const profile = { id: 'account', network: 'x', handle: 'sam_1', networkAccountId: '1' } as const;
+    const account = { ...profile, state: 'connected' as const };
+    expect(socialProfileHref(account)).toBeNull();
+    expect(canCheckProfile(account)).toBe(false);
+    expect(checkedProfileHref(account, profile)).toBeNull();
   });
 
   it('opens only a Discord channel on the connected account, never a message, invite or another channel', () => {
@@ -66,6 +85,19 @@ describe('opening an account from Social accounts', () => {
     expect(recentPostHref({ ...account, network: 'discord', recentPostUrl: share })).toBeNull();
   });
 
+  it('opens only a canonical X post receipt for a connected numeric account', () => {
+    const account = { network: 'x', networkAccountId: '12345', state: 'connected', handle: 'old_handle' } as const;
+    const recentPostUrl = 'https://x.com/i/web/status/12345678901234567890';
+    expect(recentPostHref({ ...account, recentPostUrl })).toBe(recentPostUrl);
+    for (const wrong of [recentPostUrl + '?extra', recentPostUrl + '0', recentPostUrl + '/', 'https://x.com/old_handle/status/12345', 'https://x.com/i/web/status/0', 'https://x.com.evil.example/i/web/status/1']) {
+      expect(recentPostHref({ ...account, recentPostUrl: wrong })).toBeNull();
+    }
+    for (const networkAccountId of ['0', '-1', 'old_handle', '0123', '1'.repeat(21)]) {
+      expect(recentPostHref({ ...account, networkAccountId, recentPostUrl })).toBeNull();
+    }
+    expect(recentPostHref({ ...account, state: 'needs_reconnecting', recentPostUrl })).toBeNull();
+  });
+
   it('leaves ambiguous destinations and stale connections alone', () => {
     expect(link('linkedin', '', 'opaque')).toBeNull();
     expect(link('discord', '', '123456789123456789')).toBeNull();
@@ -74,20 +106,25 @@ describe('opening an account from Social accounts', () => {
     expect(link('bluesky', 'old.example.org')).toBeNull();
     expect(link('mastodon', 'sam@example.org')).toBeNull();
     for (const state of ['disconnected', 'needs_reconnecting'] as const) {
-      expect(socialProfileHref({ network: 'x', handle: 'sam', state })).toBeNull();
+      expect(socialProfileHref({ network: 'youtube', networkAccountId: 'UCabcdefghijklmnopqrstuv', state })).toBeNull();
     }
   });
 
-  it('rejects unexpected paths, hosts and account IDs', () => {
-    for (const network of ['x', 'instagram', 'threads', 'tiktok', 'telegram'] as const) {
+  it('rejects unexpected paths, hosts and account IDs even with matching fields', () => {
+    function reject(profile: NonNullable<ProfileCheck['profile']>) {
+      const account = { ...profile, state: 'connected' as const };
+      expect(canCheckProfile(account)).toBe(false);
+      expect(checkedProfileHref(account, profile)).toBeNull();
+    }
+    for (const network of ['instagram', 'threads', 'tiktok', 'telegram'] as const) {
       for (const handle of ['', '..', 'sam/../a', 'sam?b', 'sam#b', '%2f', '@sam', 'sam\n']) {
-        expect(link(network, handle)).toBeNull();
+        reject({ id: 'account', network, handle, networkAccountId: '123' });
       }
     }
     expect(link('bluesky', 'sam.example.org', 'did:web:evil.test/path')).toBeNull();
-    expect(link('mastodon', 'sam@example.org', '43@otherexample.org')).toBeNull();
+    reject({ id: 'account', network: 'mastodon', handle: 'sam@example.org', networkAccountId: '43@otherexample.org' });
     for (const host of ['127.0.0.1', 'localhost', 'social.test:8080', 'name@social.test', 'site.test/path', 'site..test']) {
-      expect(link('mastodon', 'sam@' + host, '42@' + host)).toBeNull();
+      reject({ id: 'account', network: 'mastodon', handle: 'sam@' + host, networkAccountId: '42@' + host });
     }
   });
 });

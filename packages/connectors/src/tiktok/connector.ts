@@ -228,6 +228,24 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     return readTikTokStatus(object(json(answer).data), (postId) => (!handle ? '' : postId ? `${profileOf(handle)}/video/${postId}` : profileOf(handle)), publishId);
   }
 
+  async function readConnectedProfile(ctx: CallContext): Promise<Record<string, unknown>> {
+    const { handle, networkAccountId } = ctx.account;
+    const { accessToken, openId } = ctx.secrets;
+    if (!accessToken?.trim() || !openId || openId !== networkAccountId || !/^[\w.]{1,40}$/.test(handle) || !/\w/.test(handle)) {
+      throw new Error('the sign-in did not confirm the connected TikTok account');
+    }
+    const answer = await askCreatorInfo(ctx, ctx.secrets);
+    if (answer.status !== 200 || codeOf(answer) !== 'ok') throw new Error(`creator info ${detail(answer)}`);
+    // Creator info does not normally return an ID. The stored grant binds this read to the account.
+    const person = object(json(answer).data);
+    if ((Object.hasOwn(person, 'open_id') && person.open_id !== openId) ||
+      typeof person.creator_username !== 'string' || !/^[\w.]{1,40}$/.test(person.creator_username) ||
+      person.creator_username.toLowerCase() !== handle.toLowerCase()) {
+      throw new Error('creator info did not confirm the connected TikTok account');
+    }
+    return person;
+  }
+
   return {
     network: 'tiktok',
     rules: TIKTOK_RULES,
@@ -345,20 +363,15 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const handle = ctx.account.handle;
-      if (!/^[\w.]{1,40}$/.test(handle) || ctx.secrets.openId !== ctx.account.networkAccountId) {
-        throw new Error('the sign-in did not confirm the connected TikTok account');
-      }
-      const answer = await askCreatorInfo(ctx, ctx.secrets);
-      if (answer.status !== 200 || codeOf(answer) !== 'ok') throw new Error(`creator info ${detail(answer)}`);
-      // Creator info returns a username but no open_id. The stored grant binds it to the account, and the username
-      // must still agree. A renamed creator can reconnect to confirm the new handle.
-      const person = object(json(answer).data);
-      if (typeof person.creator_username !== 'string' || person.creator_username.toLowerCase() !== handle.toLowerCase()) {
-        throw new Error('creator info did not confirm the connected TikTok account');
-      }
+      const person = await readConnectedProfile(ctx);
       if (!Object.hasOwn(person, 'creator_avatar_url') && typeof person.creator_nickname === 'string' && Array.isArray(person.privacy_level_options)) return null;
       return refreshedPicture(person.creator_avatar_url);
+    },
+
+    async confirmProfile(ctx) {
+      if (!ctx.account.handle) return false;
+      await readConnectedProfile(ctx);
+      return true;
     },
 
     async signOut(_account, secrets, ctx) {

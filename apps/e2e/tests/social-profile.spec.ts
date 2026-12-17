@@ -8,8 +8,12 @@ const REFRESH = `/api/social-accounts/${SKY}/picture/refresh`;
 const CHANNEL = 'https://discord.com/channels/222222222222222222/111111111111111111';
 const POST = 'https://www.linkedin.com/feed/update/urn:li:share:123456789/';
 
-// Use the signed-in app with local account and image responses. Never follow an external link.
-async function openAccounts(page: Page, result: 'updated' | 'failed') {
+const THREADS = { id: '11111111-2222-4333-8444-555555555554', network: 'threads', networkAccountId: '23456', handle: 'studio.sample' };
+const CHECK = `/api/social-accounts/${THREADS.id}/profile/check`;
+const THREADS_URL = 'https://www.threads.com/@studio.sample';
+
+// All accounts, images and navigation responses are local fixtures.
+async function openAccounts(page: Page, result: 'updated' | 'failed', checked: typeof THREADS | null = null) {
   const base = {
     state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
     avatarUrl: null, connectedAt: '2026-12-12T15:00:00Z', onHold: 0, handle: '',
@@ -19,6 +23,9 @@ async function openAccounts(page: Page, result: 'updated' | 'failed') {
     { ...base, id: '11111111-2222-4333-8444-555555555551', network: 'discord', name: 'Releases', networkAccountId: '111111111111111111', channelUrl: CHANNEL },
     { ...base, id: '11111111-2222-4333-8444-555555555552', network: 'telegram', name: 'Private updates', networkAccountId: '-1001111111111' },
     { ...base, id: '11111111-2222-4333-8444-555555555553', network: 'linkedin', name: 'Sam Example', networkAccountId: 'sample', recentPostUrl: POST },
+    { ...base, ...THREADS, name: 'Studio notes' },
+    { ...base, id: '11111111-2222-4333-8444-555555555555', network: 'x', name: 'Studio on X', handle: 'sample_x',
+      networkAccountId: '234567', recentPostUrl: 'https://x.com/i/web/status/7654321' },
   ];
   const writes: string[] = [];
   await page.route('https://pictures.example.test/**', (route) => {
@@ -32,6 +39,7 @@ async function openAccounts(page: Page, result: 'updated' | 'failed') {
       return route.fulfill({ json: { accounts, turnedOn: true, offered: accounts.map((row) => row.network), onTestNetwork: 0, counted: [] } });
     }
     writes.push(`${request.method()} ${path}`);
+    if (path === CHECK && request.method() === 'POST') return route.fulfill({ json: { profile: checked } });
     if (path !== REFRESH || request.method() !== 'POST') return route.fulfill({ status: 404, json: {} });
     return route.fulfill({ json: { socialAccount: result === 'updated' ? { id: SKY, avatarUrl: NEW } : null } });
   });
@@ -82,4 +90,69 @@ test('Social accounts keeps the previous photo when a refresh fails', async ({ p
   await expect(image).toHaveCSS('opacity', '1');
   expect(writes).toEqual([`POST ${REFRESH}`]);
   expect(traffic.sent.some((request) => request.url === NEW)).toBe(false);
+});
+
+test('a mismatched reply stops navigation and a recent X post never uses the old handle', async ({ page, traffic }) => {
+  const { writes } = await openAccounts(page, 'updated', { ...THREADS, handle: 'somebody_else' });
+  const account = page.locator(`li[data-account="${THREADS.id}"]`);
+  const x = page.locator('li[data-account]').filter({ hasText: 'sample_x' });
+  await expect(x.getByRole('link')).toHaveAttribute('href', 'https://x.com/i/web/status/7654321');
+  await expect(account.getByRole('link')).toHaveCount(0);
+  const button = account.getByRole('button', { name: /^Open .*Threads/ });
+  await button.hover();
+  await button.focus();
+  expect(writes).toEqual([]);
+  await button.press('Enter');
+  await expect(page.locator('[data-sonner-toast]')).toContainText('Reconnect this account to confirm its profile.');
+  expect(writes).toEqual([`POST ${CHECK}`]);
+  await expect(page).toHaveURL(/\/social-accounts$/);
+  expect(traffic.sent.some(({ url }) => url.includes('threads.com/'))).toBe(false);
+});
+
+test('only a confirmed profile opens after the person asks', async ({ page, traffic }) => {
+  const { writes } = await openAccounts(page, 'updated', THREADS);
+  await page.route(THREADS_URL, (route) => route.fulfill({ contentType: 'text/plain', body: 'Example profile' }));
+  const account = page.locator(`li[data-account="${THREADS.id}"]`);
+  await account.getByRole('button', { name: /^Open .*Threads/ }).click();
+  await expect(page).toHaveURL(THREADS_URL);
+  expect(writes).toEqual([`POST ${CHECK}`]);
+  const opened = traffic.sent.filter(({ url }) => url === THREADS_URL);
+  expect(opened).toHaveLength(1);
+  expect(opened[0]!.headers.referer).toBeUndefined();
+});
+
+test('a provider that cannot confirm a saved name leaves the person in Builtiz', async ({ page, traffic }) => {
+  const { writes } = await openAccounts(page, 'updated', null);
+  const account = page.locator(`li[data-account="${THREADS.id}"]`);
+  await account.getByRole('button', { name: /^Open .*Threads/ }).click();
+  await expect(page.locator('[data-sonner-toast]')).toContainText('Builtiz could not confirm this profile.');
+  await expect(page).toHaveURL(/\/social-accounts$/);
+  expect(writes).toEqual([`POST ${CHECK}`]);
+  expect(traffic.sent.some(({ url }) => url.includes('threads.com/'))).toBe(false);
+});
+
+test('a slow profile response cannot replace a disconnect dialog', async ({ page, traffic }) => {
+  await openAccounts(page, 'updated');
+  const account = page.locator(`li[data-account="${THREADS.id}"]`);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname === CHECK, async (route) => {
+    await held;
+    await route.fulfill({ json: { profile: THREADS } });
+  });
+  const requested = page.waitForRequest((request) => new URL(request.url()).pathname === CHECK);
+  const button = account.getByRole('button', { name: /^Open .*Threads/ });
+  await button.click();
+  await requested;
+  try {
+    await account.getByRole('button', { name: /^More for/ }).click();
+    await page.getByRole('menuitem', { name: 'Disconnect', exact: true }).click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(account.locator('button[aria-label^="Open "][aria-busy="false"]')).toHaveCount(1);
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await expect(page).toHaveURL(/\/social-accounts$/);
+  expect(traffic.sent.some(({ url }) => url.includes('threads.com/'))).toBe(false);
 });
