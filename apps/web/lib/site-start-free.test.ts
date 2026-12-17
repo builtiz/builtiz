@@ -38,7 +38,7 @@ describe('the main action in the public header', () => {
   it.each(['closed', 'first-person', '', undefined])('keeps the launch form when SIGNUPS is %s', async (mode) => {
     const bar = await header(mode);
     expect(bar).toContain('href="/#early-access"');
-    expect(bar.replace(/<[^>]*>/g, '')).toContain('Email me at launch');
+    expect(bar).toMatch(/Email me<span\b[^>]*> at launch<\/span>/);
     expect(bar).not.toContain('Start free');
     expect(bar).not.toContain('/create-account');
   });
