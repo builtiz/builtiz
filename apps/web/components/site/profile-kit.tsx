@@ -172,10 +172,10 @@ export function ProfileKit() {
       </div>
       <details className="rounded-2xl bg-card p-5 shadow-card sm:p-6">
         <summary className="cursor-pointer text-title font-semibold">Want another tone or language? Use your AI assistant</summary>
-        <p className={`mt-3 ${note}`}>Copy the prompt below into your usual AI chat. It includes all the details you enter, including links. Review it before sharing.</p>
+        <p className={`mt-3 ${note}`}>This prompt uses your details, including any link. It leaves out edits to individual bios. To use your edits, copy the bio itself. Review before pasting into your AI chat.</p>
         <div className="my-4 grid gap-4 sm:grid-cols-2">
           {(['tone', 'language'] as const).map(key => <label key={key} className="text-lead font-semibold">{key === 'tone' ? 'Tone' : 'Language by network'}
-            <input className={field} maxLength={80} placeholder={key === 'tone' ? 'Warm and direct' : 'Spanish for Instagram, English for the rest'} value={kit[key]} onChange={e => setKit({ ...kit, [key]: e.target.value })} />
+            <input className={field} maxLength={80} placeholder={key === 'tone' ? 'Warm and direct' : 'X in French, rest in English'} value={kit[key]} onChange={e => setKit({ ...kit, [key]: e.target.value })} />
           </label>)}
         </div>
         {sample ? <p className={note}>Enter a description first to create your prompt.</p> : <><textarea aria-label="Prompt for your assistant" className={`${field} mb-4`} readOnly value={prompt} rows={5} />
