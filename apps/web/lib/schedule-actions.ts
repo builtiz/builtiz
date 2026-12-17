@@ -68,6 +68,9 @@ const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 const NOTHING_POSTED = 'Nothing was posted.';
 const NOTHING_CHANGED = 'Nothing was changed.';
 
+// A lost reply can follow a successful write, even for Post now.
+export const SCHEDULE_UNCONFIRMED = "Builtiz didn't confirm your request. Reload Calendar to check before trying again.";
+
 /**
  * Why words cannot be posted, in the API's words, or null when they can. Counted by the rules of the network the
  * post goes to (`@builtiz/connectors/rules`), which the API reads too; the test network when none is named.
@@ -604,7 +607,7 @@ export async function scheduleWhatFits(
     return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {
     deps.scheduleRefused?.();
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${nothing} Try again.`) };
+    return { ok: false, message: deps.sentenceOf(problem, SCHEDULE_UNCONFIRMED) };
   }
 }
 

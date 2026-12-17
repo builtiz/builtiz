@@ -233,6 +233,16 @@ describe('a draft dropped on the Calendar', () => {
     expect(await scheduleDropped(d, shown(), NOW)).toEqual({ ok: false, message: TIME_PASSED });
   });
 
+  it.each(['lost', 'empty'])('asks the person to check Calendar after a drop when the reply is %s', async (reply) => {
+    const schedule = vi.fn(async () => {
+      if (reply === 'lost') throw new Error('Lost reply');
+      return { posts: [], existed: false };
+    });
+    const result = await scheduleDropped(deps({ schedule }), shown(), NEW);
+    expect(schedule).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ok: false, message: "Builtiz didn't confirm your request. Reload Calendar to check before trying again." });
+  });
+
   it('a refusal reads the social accounts again, so the dialog names where the draft goes now', async () => {
     const CHANGED = 'Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.';
     const reread = vi.fn();

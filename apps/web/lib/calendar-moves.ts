@@ -12,7 +12,7 @@
 import type { Draft, DraftVersions, Post, PostSummary, SocialNetwork } from '@builtiz/contracts';
 import type { ActionDeps, LeftOut, Result, TargetAccount } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
-import { leftByApi, mainButton, postsMade, refuseText, whatFits } from './schedule-actions';
+import { leftByApi, mainButton, postsMade, refuseText, SCHEDULE_UNCONFIRMED, whatFits } from './schedule-actions';
 import { CHOOSE_NOTHING_SCHEDULED, wordsFor } from './network-words';
 import { refuseTime } from './schedule-times';
 
@@ -209,10 +209,10 @@ export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at:
     const { posts, existed, leftOut } = await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...where });
     const sent = leftByApi(plan, leftOut);
     const made = postsMade(posts, sent.targets);
-    if (posts.length === 0) return { ok: false, message: `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.` };
+    if (posts.length === 0) return { ok: false, message: SCHEDULE_UNCONFIRMED };
     return { ok: true, value: { made: made.length > 0 ? made : posts, posts, existed, left: sent.left } };
   } catch (problem) {
     deps.scheduleRefused?.();
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
+    return { ok: false, message: deps.sentenceOf(problem, SCHEDULE_UNCONFIRMED) };
   }
 }
