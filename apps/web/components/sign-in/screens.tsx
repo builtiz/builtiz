@@ -50,7 +50,13 @@ export function SignInScreen() {
   const query = useSearchParams();
   const next = nextPlace(query.get('next'));
   const options = useSignInOptions();
-  const [problem, setProblem] = useState<string | null>(returnProblem(query.get('error')));
+  // Only show the provider's error until this form has a result of its own. Options arrive after the first render.
+  const [formProblem, setProblem] = useState<string | null>();
+  const code = query.get('error');
+  const providerProblem = code === 'network_email_unconfirmed' && options?.signUps !== 'open'
+    ? "That service didn't confirm your email, so no account was made. If you already have an account, sign in with it."
+    : returnProblem(code, { mail: Boolean(options?.email) });
+  const problem = formProblem === undefined ? providerProblem : formProblem;
   const [waiting, setWaiting] = useState(false);
   useLeaveWhenSignedIn(next, !waiting);
 
@@ -131,8 +137,7 @@ export function SignInScreen() {
         >
           {(field) => <PasswordInput {...field} name="password" autoComplete="current-password" required />}
         </Field>
-        {/* Whether "Forgot password?" is offered is known once this copy's options are read. */}
-        {problem ? <CardMessage tone="problem">{problem === returnProblem('account_not_linked') ? returnProblem('account_not_linked', { mail: Boolean(options?.email) }) : problem}</CardMessage> : null}
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Signing in…">
           Sign in
         </MainButton>
