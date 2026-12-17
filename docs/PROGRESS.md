@@ -37,6 +37,8 @@ As of 16 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Done
 
+- **Assistant guides in local review.** The directory shows a single update adapted for two networks. Each tested guide now separates setup from the first draft, with optional screenshots and troubleshooting. Real client retests remain separate.
+
 - **Web checks.** The web app inherits the shared TypeScript checks, including unchecked indexed access. Run `pnpm lint` before typechecking. It checks hook order and effect dependencies in web code and tests. The CI check runs it too.
 
 | Date | What a person can do now | PR |

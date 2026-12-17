@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, isShown, pickerChoices, shownAssistants, stepWith, TEST_DUE_DAYS, TEST_GOOD_DAYS, testDue, type Assistant } from './site-assistants';
 import { closedLine } from './site-claims';
@@ -369,10 +369,10 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     // Changing the permission later has its own fix, which ends at "Reconnect".
     const draftsOnly = connect.fixes!.find((fix) => fix.happens === 'ChatGPT drafts but does not schedule.')!;
     expect(draftsOnly.todo).toContain('"Drafts only"');
-    expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", then Allow in Builtiz\./);
+    expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", check your permissions, then press Allow/);
     // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
     expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
-    expect(connect.tryIt.asks).toContain('the same title as Builtiz\'s screen');
+    expect(connect.tryIt.asks).toContain('Choose "Allow once" for this draft.');
     // One of the two 10 Dec walks showed no box before the draft, so the page does not promise one.
     expect(connect.tryIt.asks).toMatch(/^ChatGPT may /);
     expect(connect.tryIt.asks).not.toContain('Always allow');
@@ -554,14 +554,14 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([claude.step.copy]);
     // The click that turns "Sign in when needed" on, seen on 13 Dec: one line says it, so no form picture.
-    expect(of('path').line).toContain('Claude then warns that Builtiz didn\'t ask for sign-in.');
+    expect(fix('"Add anyway"').todo).toContain("Claude warns that Builtiz didn't ask for sign-in.");
     expect(of('path').line).toContain('In "Other options", press "…" and tick "Sign in when needed".');
     expect(of('path').line).not.toMatch(/help page/);
-    // "Leave the rest" comes last, after the one change in "Other options".
-    expect(of('path').line).toMatch(/Leave the rest as it is, and press "Add"\.$/);
+    // Keep the final action after the change to Other options.
+    expect(of('path').line).toMatch(/Press "Add"\.$/);
     expect(of('path').picture).toBeUndefined();
     expect(of('press').line).toContain('"Authorization required"');
-    expect(of('press').line).toContain('Press "Reconnect" on it.');
+    expect(of('press').line).toContain('press "Reconnect", even the first time');
     expect(of('press').see).toContain('"Allow Claude to use Builtiz?"');
     expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
     // Claude did not ask again by itself after Allow.
@@ -591,12 +591,12 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     // Under "No sign-in" the walk saw no "…" in "Other options". An add without "Sign in when needed" was not walked:
     // its fix is step 1's add again, and claims no test.
     expect(fix('there is no "…"').todo).toMatch(/^Choose "OAuth" under "Sign-in method" first\./);
-    expect(fix('shows no card').todo).toBe('Remove Builtiz in Plugins, and add it again as step 1 says, with "OAuth" and "Sign in when needed".');
+    expect(fix('shows no card').todo).toContain('"OAuth" and "Sign in when needed"');
     // "Drafts only" at Allow, then scheduling allowed in Settings: claude.ai's card, and "Reconnect" on it.
     expect(fix('does not schedule').todo).toContain('"Drafts only"');
     expect(fix('does not schedule').todo).toContain('"Allow additional access to continue"');
     expect(fix('does not schedule').todo).toContain('Then ask Claude to schedule again.');
-    expect(fix('a card, "Allow additional access to continue"').todo).toMatch(/^Press "Reconnect" on the card, press Allow in Builtiz/);
+    expect(fix('a card, "Allow additional access to continue"').todo).toContain('press "Reconnect" on the card');
     // "Draft a post…" got the words in the chat: the fix asks to save it in Builtiz.
     expect(fix('in the chat, not in Builtiz').todo).toContain('"Save a draft in Builtiz"');
     // In the order a person meets them: Try it's chat comes before scheduling.
@@ -653,9 +653,9 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect(connect.steps[1]!.prints).toBe('Successfully logged in.');
     expect(command.see).toContain('"Allow Codex to use Builtiz?"');
     expect(connect.steps[1]!.line).toContain('"Schedule after you confirm in the chat"');
-    // The version, and how to check it, are in the step a person runs, not only under "What Codex needs"; and the
-    // command waits for Allow, so nobody stops it early.
-    expect(command.line).toContain('0.147 or later');
+    // The minimum version comes before the command, and the version check stays in the step.
+    // The command waits for Allow, so nobody stops it early.
+    expect(page.before).toContain('0.147 or later');
     expect(command.line).toContain('`codex --version`');
     expect(command.line).toContain('waits for you to press Allow');
     expect(codex.lastTested).toBe('2026-12-11');
@@ -691,7 +691,7 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     // A Codex that adds without signing in prints no link: the sign-in is its own command then.
     expect(fix('browser does not open').todo).toContain('If it printed no link, run `codex mcp login builtiz`.');
     // After an earlier Allow that covered every choice, Builtiz may not ask again.
-    expect(fix('"Authorization server response missing required issuer"').todo).toContain('If Builtiz\'s Allow screen opens, press Allow.');
+    expect(fix('"Authorization server response missing required issuer"').todo).toContain('check the permissions before you press Allow');
     // No fix says to approve schedule_post in Codex's settings, which would drop the yes before a post (Register 12 Dec, 4).
     expect(connectWords(connect).join(' ')).not.toMatch(/approval_mode|approve"/);
   });
@@ -805,25 +805,6 @@ describe('commands inside sentences (written between backticks, drawn in monospa
 });
 
 describe('what every assistant page offers first, and what it needs (Fable\'s review of #138, Register 12 Dec, 7)', () => {
-  const address = 'https://app.builtiz.com/mcp';
-  const filled = (id: string) => (ASSISTANT_PAGES[id]!.connect ? connectWith(ASSISTANT_PAGES[id]!.connect!, address) : undefined);
-
-  it('offers a terminal assistant\'s first command under the lead, with the address filled in, the same as step 1\'s', () => {
-    expect(leadCopy(filled('codex'), address)).toEqual({ kind: 'command', text: `codex mcp add builtiz --url ${address}` });
-    expect(leadCopy(filled('claude-code'), address)).toEqual({ kind: 'command', text: `claude mcp add --transport http --scope user builtiz ${address}` });
-    const codexFirst = filled('codex')!.steps[0]!;
-    expect(codexFirst.kind === 'command' && codexFirst.command).toBe(leadCopy(filled('codex'), address)!.text);
-  });
-
-  it('keeps the address under the lead where the first step is not a command, and offers nothing for the tested sentences', () => {
-    // ChatGPT's first step is its form, where the address is what you paste (Register 10 Dec, 10 (1)).
-    expect(leadCopy(filled('chatgpt'), address)).toEqual({ kind: 'address', text: address });
-    // Claude's first step is its form too, so the address; every page not yet walked in the steps you copy and see keeps
-    // its sentences and offers nothing.
-    expect(leadCopy(filled('claude'), address)).toEqual({ kind: 'address', text: address });
-    for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(leadCopy(filled(assistant.id), address), assistant.id).toBeNull();
-  });
-
   it('counts each page\'s steps one way, for its heading and for its rows on the home page and /assistants (Register 13 Dec, 3)', () => {
     const byId = (id: string) => ASSISTANTS.find((one) => one.id === id)!;
     expect(assistantConnectTitle(byId('claude'))).toBe('Connect Claude in 3 steps');
@@ -876,7 +857,7 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
     // Before launch, "not open yet" is said once, above the steps (closedLine), not again here (Register 13 Dec, 4 and 5).
     expect(accountLine({ prelaunch: true })).toBe('You need a Builtiz account.');
     // Open: every plan has the assistant connection, Free too (apps/web/PRODUCT.md), and no "not open" line.
-    expect(accountLine({ prelaunch: false })).toBe('You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.');
+    expect(accountLine({ prelaunch: false })).toBe('You need a Builtiz account. All Builtiz plans include AI connections, even Free.');
   });
 
   it('says Builtiz is not open yet above the steps before launch, with no date, and nothing once open (Register 13 Dec, 5)', () => {

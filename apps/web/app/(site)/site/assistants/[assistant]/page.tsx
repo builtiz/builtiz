@@ -2,13 +2,13 @@ import type { Metadata } from 'next';
 import type { CSSProperties, ReactNode } from 'react';
 import Image, { getImageProps, type StaticImageData } from 'next/image';
 import Link from 'next/link';
-import { Eye } from 'lucide-react';
+import styles from '@/components/site/draft-example.module.css';
 import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
-import { accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, faqWith, leadCopy, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
+import { accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, connectCount, connectWith, DISCONNECT_IN_BUILTIZ, faqWith, type AssistantScreen, type ConnectStep, type Fix, type TryIt } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, stepWith } from '@/lib/site-assistants';
 import { phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
@@ -22,13 +22,12 @@ import { ALLOW_PICTURES, APPROVALS_PHONE_PICTURES, ASSISTANT_PICTURES, CHAT_PICT
 import { TEXT_LINK, TextLink } from '@/components/site/text-link';
 import { ClosedLine } from '@/components/site/closed-line';
 import { Question, Questions } from '@/components/site/questions';
-import { Bullets, H2_REFERENCE as H2, LEAD, STEP } from '@/components/site/site-pieces';
+import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK, STEP } from '@/components/site/site-pieces';
 
 /**
- * An AI assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"): how to connect Builtiz
- * to it, in its own words and commands, prompts to try, what to do when a step looks different, what it can do there,
- * its limits, how to disconnect, and questions (the order since Register 13 Dec, 4). Drawn only while the assistant is shown (tested on the real assistant within 90 days,
- * lib/site-assistants.ts); any other address under /assistants answers the site's not-found.
+ * Each tested guide opens with requirements and two paths, setup and a first draft.
+ * Keep commands in their steps. Extra guidance stays available without JavaScript.
+ * Assistants without a test in the last 90 days return not-found.
  */
 export const dynamicParams = false;
 
@@ -65,7 +64,6 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
   const count = connectCount(assistant);
   const faq = faqWith(page.faq, address);
-  const lead = leadCopy(connect, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const account = accountLine({ prelaunch });
   const approvals = approvalsHref({ prelaunch, appUrl: settings.appUrl });
@@ -75,13 +73,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantPageStructuredData(siteOrigin(siteHost), assistant)) }} /> : null}
       {/* A long file path in a step (~/.config/devin/mcp_config.json) breaks rather than widens the page on a phone. */}
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
-        {/*
-          Every page opens the same way (Register 13 Dec, 2): the logo, the title, the lead and one Copy, with Approvals,
-          where a draft waits, beside them from 1024 px, so the steps start in the first screen. The words first, then
-          the picture: a screen reader and the keyboard meet the lead before it. A phone has the same order, stacked.
-          32 px between them below 1280 px, so "Builtiz in Claude Code" stays on one line at 1024 and its step 1 in the
-          first screen.
-        */}
+        {/* Keep setup and the shortcut to a first draft ahead of the sample on phones. */}
         <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-8 xl:gap-10' : undefined}>
           <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
             <p className="text-body font-semibold text-ink-secondary">
@@ -89,108 +81,107 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
                 AI assistants
               </Link>
             </p>
-            {/* Its maker's logo above the name, as its row on /assistants shows it (Register 10 Dec, 7). */}
-            <div className="mt-3">
+            <div className="mt-3 flex items-center gap-4">
               <AssistantLogo id={assistant.id} size="page" />
+              <h1 className="text-hero-phone text-balance sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
             </div>
-            <h1 className="mt-5 text-hero-phone font-extrabold sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
-            <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
-            {/* Before launch, that the steps need an account no one can make yet, before step 1, with no date (Register
-                13 Dec, 5); gone once sign-ups open. */}
+            <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
+            <div className="mt-4 max-w-[36rem] space-y-1 text-lead leading-6">
+              <p>{account} {page.before}</p>
+              <p className="text-ink-secondary">Use your existing AI plan. No extra AI fees from Builtiz.</p>
+            </div>
             <ClosedLine />
-            {/* For someone who has added an MCP server before: the address first, so they need not read on (Register 10
-                Dec, 10 (1)). A terminal assistant's first command instead, and its address after "Try it" (12 Dec, 7):
-                what a person copies first there is what they run, and a second Copy box above the steps crowds a phone. */}
-            {lead?.kind === 'command' ? (
-              <div className="mt-5 max-w-[36rem]">
-                <p className="text-body font-semibold">{`Step 1 of ${count}: run this in your terminal.`}</p>
-                <CopyText kind="command" text={lead.text} what="the command that adds Builtiz" />
-              </div>
-            ) : lead ? (
-              <div className="mt-5 max-w-[36rem]">
-                <p className="text-body font-semibold">Builtiz address</p>
-                <CopyText kind="address" text={lead.text} what="Builtiz's address" />
-              </div>
-            ) : null}
-            <p className="mt-3 max-w-[36rem] text-body text-muted-foreground">
-              {`Last tested in ${assistant.name} on `}
-              <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-              {`. ${possessive(assistant.name)} help page checked on `}
-              <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
-            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-6 text-lead">
+              <a href="#connect" className={STANDALONE_LINK}>Setup steps</a>
+              {connect ? <a href="#first-draft" className={STANDALONE_LINK}>Try a draft</a> : null}
+            </div>
           </header>
           {picture ? (
-            // The page's first picture, in the first screen from 1024 px, so it loads first. 45% of the row below 1280 px, so
-            // Claude Code's command keeps to two lines at 1024 and its step 1 stays in the first screen there.
             <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Sample draft from ${assistant.name} in Approvals.`} />
           ) : null}
         </div>
 
-        <section aria-labelledby="connect" className="mt-12 max-w-[48rem] lg:mt-8">
-          <h2 id="connect" className={H2}>
-            {`Connect in ${count} ${count === 1 ? 'step' : 'steps'}`}
-          </h2>
+        <div className="mt-10 grid items-start gap-8 border-t border-input-edge/30 pt-8 lg:grid-cols-[1.35fr_1fr] lg:gap-12">
+          <section aria-labelledby="connect" className="min-w-0 max-w-[48rem]">
+            <h2 id="connect" className={`scroll-mt-24 ${H2}`}>
+              {`Connect in ${count} ${count === 1 ? 'step' : 'steps'}`}
+            </h2>
+            {connect ? (
+              <>
+                {assistant.id === 'codex' ? (
+                  <p className={`mt-3 ${LEAD}`}>Already connected in ChatGPT? If you use the same account, <TextLink href="#first-draft">try a draft</TextLink> before adding Builtiz again.</p>
+                ) : null}
+                <ol role="list" className="mt-6 flex flex-col">
+                  {connect.steps.map((step, index) => (
+                    <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
+                  ))}
+                </ol>
+              </>
+            ) : (
+            /* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */
+            <ol role="list" className="mt-6 flex flex-col">
+              {steps.map((step, index) => (
+                <li key={step.words} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0">
+                  <span aria-hidden="true" className="text-display font-extrabold tabular-nums">
+                    {index + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className={STEP}>
+                      {/* The big number is hidden from screen readers, so they hear the step's number here, as "Copy step 1" names it. */}
+                      <span className="sr-only">{`Step ${index + 1}. `}</span>
+                      {wordsWithCode(step.words)}
+                    </p>
+                    {/* Tested sentences, on a page not yet walked in the steps you copy and see (none shown today): drawn
+                        light, as nothing marks what they copy as a command run in a terminal. */}
+                    {step.copy ? <CopyText kind={step.copy.includes('\n') ? 'lines' : 'address'} text={step.copy} what={`step ${index + 1}`} /> : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
+            )}
+          </section>
+
           {connect ? (
-            <>
-              {/* A step can fail before "Try it": the way to the fixes is here too, not only at the end (Register 10 Dec, 10). */}
-              {connect.fixes?.length ? (
-                <p className={`mt-3 ${LEAD}`}>
-                  {'If a step looks different, '}
-                  <TextLink href="#different">see what to do</TextLink>.
-                </p>
-              ) : null}
-              <ol role="list" className="mt-6 flex flex-col">
-                {connect.steps.map((step, index) => (
-                  <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
-                ))}
-              </ol>
-              <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} toFixes={(connect.fixes?.length ?? 0) > 0} approvalsHref={approvals} />
-              {lead?.kind === 'command' ? (
-                <div className="mt-6 border-t border-input-edge/30 pt-6 pl-14">
-                  <p className="text-body font-semibold">Builtiz address for manual setup</p>
-                  <CopyText kind="address" text={address} what="Builtiz's address" />
-                </div>
-              ) : null}
-            </>
-          ) : (
-          /* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */
-          <ol role="list" className="mt-6 flex flex-col">
-            {steps.map((step, index) => (
-              <li key={step.words} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0">
-                <span aria-hidden="true" className="text-display font-extrabold tabular-nums">
-                  {index + 1}
-                </span>
-                <div className="min-w-0">
-                  <p className={STEP}>
-                    {/* The big number is hidden from screen readers, so they hear the step's number here, as "Copy step 1" names it. */}
-                    <span className="sr-only">{`Step ${index + 1}. `}</span>
-                    {wordsWithCode(step.words)}
-                  </p>
-                  {/* Tested sentences, on a page not yet walked in the steps you copy and see (none shown today): drawn
-                      light, as nothing marks what they copy as a command run in a terminal. */}
-                  {step.copy ? <CopyText kind={step.copy.includes('\n') ? 'lines' : 'address'} text={step.copy} what={`step ${index + 1}`} /> : null}
-                </div>
-              </li>
-            ))}
-          </ol>
-          )}
+            <TryItPart tryIt={connect.tryIt} id={assistant.id} name={assistant.name} chat={connect.chat} approvalsHref={approvals} />
+          ) : null}
+        </div>
+
+        <section aria-labelledby="help" className="mt-10 max-w-[48rem]">
+          <h2 id="help" className={H2}>More help</h2>
+          <div className="mt-4 divide-y divide-input-edge/30 border-y border-input-edge/30">
+            {connect?.fixes?.length ? (
+              <Help id="different" title="Troubleshooting">
+                <Fixes fixes={connect.fixes} />
+              </Help>
+            ) : null}
+            <Help id="prompts" title={`More ways to use ${assistant.name}`}>
+              <Bullets lines={page.prompts} draw={wordsWithCode} />
+              {connect ? <p className={`mt-4 ${STEP}`}><TextLink href={`${ASSISTANTS_HREF}#draft-example`}>See one draft adapted for two networks</TextLink></p> : null}
+            </Help>
+            <Help id="can" title={`What ${assistant.name} can do`}>
+              <Bullets lines={ASSISTANT_CAN} draw={wordsWithCode} />
+            </Help>
+            <Help id="limits" title="Requirements and test details">
+              <Bullets lines={page.limits} draw={wordsWithCode} />
+              <p className="mt-3 text-body text-ink-secondary">
+                {`Last tested in ${assistant.name} on `}
+                <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>.
+                {` We checked ${possessive(assistant.name)} help page on `}
+                <time dateTime={assistant.source.readOn}>{checkedWords(assistant.source.readOn)}</time>.
+              </p>
+            </Help>
+            {connect?.steps[0]?.kind === 'command' ? (
+              <Help id="manual" title="Builtiz address for manual setup">
+                <CopyText kind="address" text={address} what="Builtiz's address" />
+              </Help>
+            ) : null}
+            <Help id="disconnect" title="How to disconnect">
+              <Bullets lines={[DISCONNECT_IN_BUILTIZ, page.disconnect]} draw={wordsWithCode} />
+            </Help>
+          </div>
         </section>
 
-        {/* What to ask comes next, for the person whose steps worked; what to do when one did not, after it (Register 13
-            Dec, 4). */}
-        <Block id="prompts" title="Things to ask" lines={page.prompts} />
-        {connect ? (
-          <p className={`mt-4 ${STEP}`}>
-            <TextLink href={`${ASSISTANTS_HREF}#draft-example`}>See a draft example without a social account</TextLink>
-          </p>
-        ) : null}
-        {connect?.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
-
-        <Block id="can" title={`What ${assistant.name} can do`} lines={ASSISTANT_CAN} />
-        <Block id="limits" title={`What ${assistant.name} needs`} lines={[account, ...page.limits]} />
-        <Block id="disconnect" title="How to disconnect" lines={[DISCONNECT_IN_BUILTIZ, page.disconnect]} />
-
-        <section aria-labelledby="questions" className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
+        <section aria-labelledby="questions" className="mt-10 max-w-[48rem]">
           <h2 id="questions" className={H2}>
             Questions
           </h2>
@@ -209,14 +200,12 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   );
 }
 
-function Block({ id, title, lines }: { id: string; title: string; lines: readonly string[] }) {
+function Help({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={id} className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
-      <h2 id={id} className={H2}>
-        {title}
-      </h2>
-      <Bullets lines={lines} draw={wordsWithCode} className="mt-6" />
-    </section>
+    <details id={id} className="scroll-mt-24">
+      <summary className="cursor-pointer rounded-md py-4 text-title font-semibold hover:underline">{title}</summary>
+      <div className="pb-6">{children}</div>
+    </details>
   );
 }
 
@@ -292,16 +281,12 @@ function ZoomLink({ image, what }: { image: StaticImageData; what: string }) {
 function ChatPicture({ id, name, chat }: { id: string; name: string; chat: AssistantScreen }) {
   const image = CHAT_PICTURES[id];
   if (!image) throw new Error(`No picture of a chat in ${name}: add chat-${id}.webp to pictures.ts.`);
-  // Never drawn past its own half size (`--chat-own`), at any width (#141's review: Claude Code's at 114% from 640 px).
-  // Under that, 34rem, large enough to read ChatGPT's text at 1280; from 1280 px a wide chat (Claude's) draws at its
-  // own half size, so its words are not drawn smaller than ChatGPT's.
+  // Never enlarge the original chat beyond half its capture width.
   const own = Math.round(image.width / 2);
   // A tall chat keeps the 34rem cap at xl too, so at a larger browser font it does not shrink there (bundle B's review).
   const wide = image.width > image.height ? `${own}px` : `min(34rem, ${own}px)`;
   return (
-    // It loads as it nears the screen, below the steps. On a phone it leaves "Try it"'s indent (3.5rem, which lines up
-    // with step numbers "Try it" has none of), so it is drawn the width of the page's column, as it was in the opening.
-    <figure className="m-0 mt-3 -ml-14 w-[calc(100%+3.5rem)] max-w-(--chat-own) sm:ml-0 sm:w-full sm:max-w-[min(34rem,var(--chat-own))] xl:max-w-(--chat-width)" style={{ '--chat-width': wide, '--chat-own': `${own}px` } as CSSProperties}>
+    <figure className="m-0 mt-3 w-full max-w-(--chat-width)" style={{ '--chat-width': wide } as CSSProperties}>
       <FullSize image={image}>
         <Image src={image} alt={chat.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
       </FullSize>
@@ -331,15 +316,22 @@ function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: nu
           <span className="sr-only">{`Step ${number}. `}</span>
           {step.title}
         </h3>
-        <StepBody step={step} number={number} id={id} name={name} />
-        {step.see || step.prints ? <SeeLine text={step.see} prints={step.prints} /> : null}
+        <StepBody step={step} number={number} />
+        {(step.see || step.prints || step.kind === 'allow' || (step.kind === 'path' && step.picture)) ? (
+          <Hint title={`Check step ${number}`}>
+            {step.kind === 'path' && step.picture ? <FormPicture id={id} name={name} picture={step.picture} /> : null}
+            {step.kind === 'allow' ? <AllowPicture id={id} /> : null}
+            {step.prints ? <samp className="mt-2 block border-l-2 border-input-edge pl-3 font-mono text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{step.prints}</samp> : null}
+            {step.see ? <p className={`mt-2 ${LEAD}`}>{wordsWithCode(step.see)}</p> : null}
+          </Hint>
+        ) : null}
       </div>
     </li>
   );
 }
 
 /** What a step shows under its title, by kind; a new kind does not build until it is drawn here. */
-function StepBody({ step, number, id, name }: { step: ConnectStep; number: number; id: string; name: string }) {
+function StepBody({ step, number }: { step: ConnectStep; number: number }) {
   switch (step.kind) {
     case 'path':
       return (
@@ -379,34 +371,14 @@ function StepBody({ step, number, id, name }: { step: ConnectStep; number: numbe
               ))}
             </dl>
           ) : null}
-          {step.picture ? <FormPicture id={id} name={name} picture={step.picture} /> : null}
           <p className={`mt-4 ${STEP}`}>{wordsWithCode(step.line)}</p>
         </>
       );
     case 'press':
+    case 'allow':
       return <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>;
-    case 'allow': {
-      // The page does not build without the picture: a step that names Builtiz's screen must show it.
-      const picture = ALLOW_PICTURES[id];
-      const alt = captureList.captures.find((one) => one.id === `allow-${id}`)?.alt;
-      if (!picture || !alt) throw new Error(`No picture of Builtiz's Allow screen for ${id}: add allow-${id} to site-captures.json and pictures.ts.`);
-      return (
-        <>
-          <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          {/* Under 448 px, where the step's column is narrower than the screen (360 px), it leaves the step's indent (3.5rem,
-              its number's column), as the chat picture does: 99% of its size at 390 px, 84% in the column (the 13 Dec site
-              audit asks 85% or more). */}
-          {/* Never past its own size: `max-w-card` alone (22.5rem) drew it at 125% at a 20 px browser font. */}
-          <figure className="m-0 mt-5 w-full max-w-[min(var(--container-card),var(--own))] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]" style={{ '--own': `${Math.round(picture.width / 2)}px` } as CSSProperties}>
-            {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
-            <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
-            <figcaption className="mt-1 text-xs text-muted-foreground">{`Part of Builtiz's own screen, where you choose what ${name} may do. Sample account.`}</figcaption>
-          </figure>
-        </>
-      );
-    }
     case 'command':
-      // The line first, then the command to copy: what it prints is in the line after it (`SeeLine`).
+      // Show terminal output separately in the optional step check.
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
@@ -438,27 +410,26 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   );
 }
 
-/**
- * What shows once a step is done, as the walk saw it, so a person can tell the step worked (Register 10 Dec, 10). An
- * eye in grey, not a green tick: green means done, and this shows before anything is. `prints`, a line a terminal
- * prints, comes first on a line of its own: monospace behind the home page's thin quote rule, as `<samp>` (the output
- * of a program), with no Copy, no prompt and no box, so it reads as a quoted line, never as a terminal drawn as if real.
- */
-function SeeLine({ text, prints }: { text?: string; prints?: string }) {
+function Hint({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className={`mt-4 flex items-start gap-2 ${STEP}`}>
-      <Eye aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-secondary" />
-      <div className="min-w-0 flex-1">
-        <p>
-          <span className="font-semibold">You should see:</span>
-          {prints ? null : <> {wordsWithCode(text ?? '')}</>}
-        </p>
-        {prints ? (
-          <samp className="mt-2 block border-l-2 border-input-edge/60 py-0.5 pl-4 font-mono text-body leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{prints}</samp>
-        ) : null}
-        {prints && text ? <p className="mt-2">{wordsWithCode(text)}</p> : null}
-      </div>
-    </div>
+    <details className="mt-1">
+      <summary className="w-fit cursor-pointer rounded-md py-3 text-body font-semibold underline underline-offset-4 hover:decoration-2">{title}</summary>
+      {children}
+    </details>
+  );
+}
+
+function AllowPicture({ id }: { id: string }) {
+  // The page does not build without the picture: a step that names Builtiz's screen must show it.
+  const picture = ALLOW_PICTURES[id];
+  const alt = captureList.captures.find((one) => one.id === `allow-${id}`)?.alt;
+  if (!picture || !alt) throw new Error(`No picture of Builtiz's Allow screen for ${id}: add allow-${id} to site-captures.json and pictures.ts.`);
+  return (
+    <figure className="m-0 mt-5 w-full max-w-[min(var(--container-card),var(--own))] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]" style={{ '--own': `${Math.round(picture.width / 2)}px` } as CSSProperties}>
+      {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
+      <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
+      <figcaption className="mt-1 text-xs text-muted-foreground">This example shows the default. Choose “Drafts only” for this guide.</figcaption>
+    </figure>
   );
 }
 
@@ -469,57 +440,35 @@ function SeeLine({ text, prints }: { text?: string; prints?: string }) {
  */
 function Fixes({ fixes }: { fixes: Fix[] }) {
   return (
-    <section aria-labelledby="different" className="mt-16 max-w-[48rem] border-t border-input-edge/30 pt-12">
-      <h2 id="different" className={H2}>
-        If something looks different
-      </h2>
-      <div className="mt-6 rounded-lg bg-card shadow-card">
-        <p aria-hidden="true" className="hidden grid-cols-[16rem_minmax(0,1fr)] gap-x-6 border-b border-input-edge/30 px-4 py-3 text-body font-semibold text-ink-secondary sm:grid">
-          <span>What happens</span>
-          <span>What to do</span>
-        </p>
-        <dl className="flex flex-col divide-y divide-input-edge/30">
-          {fixes.map((fix) => (
-            <div key={fix.happens} className="grid gap-x-6 gap-y-1.5 px-4 py-4 sm:grid-cols-[16rem_minmax(0,1fr)]">
-              <dt className="text-lead leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
-              <dd className="text-lead leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </section>
+    <div className="rounded-lg bg-card shadow-card">
+      <p aria-hidden="true" className="hidden grid-cols-[16rem_minmax(0,1fr)] gap-x-6 border-b border-input-edge/30 px-4 py-3 text-body font-semibold text-ink-secondary sm:grid">
+        <span>What happens</span>
+        <span>What to do</span>
+      </p>
+      <dl className="flex flex-col divide-y divide-input-edge/30">
+        {fixes.map((fix) => (
+          <div key={fix.happens} className="grid gap-x-6 gap-y-1.5 px-4 py-4 sm:grid-cols-[16rem_minmax(0,1fr)]">
+            <dt className="text-lead leading-6 font-semibold">{wordsWithCode(fix.happens)}</dt>
+            <dd className="text-lead leading-6 text-ink-secondary">{wordsWithCode(fix.todo)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 
-/**
- * After the steps, show one prompt, any permission question, where to find the saved draft and a real chat.
- */
-function TryItPart({ tryIt, id, name, chat, toFixes, approvalsHref }: { tryIt: TryIt; id: string; name: string; chat?: AssistantScreen; toFixes: boolean; approvalsHref: string | null }) {
+function TryItPart({ tryIt, id, name, chat, approvalsHref }: { tryIt: TryIt; id: string; name: string; chat?: AssistantScreen; approvalsHref: string | null }) {
   return (
-    // Under the steps' text, past their numbers (2.5rem and a 1rem gap), at every width; only the chat picture leaves it
-    // on a phone.
-    <div className="border-t border-input-edge/30 pt-6 pl-14">
-      <h3 className="text-title font-semibold">Try it</h3>
-      <p className={`mt-2 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
+    <section aria-labelledby="first-draft" className={`${styles.paper} min-w-0 max-w-[44rem] rounded-3xl p-5 sm:p-7`}>
+      <h2 id="first-draft" className={`scroll-mt-28 ${H2}`}>Save your first draft</h2>
+      <p className="mt-2 text-lead text-ink-secondary">Try this without a social account. With “Drafts only”, {name} can’t schedule or post.</p>
+      <p className={`mt-5 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
       <CopyText kind="message" text={tryIt.prompt} what="the message to send" />
-      {tryIt.asks ? <p className={`mt-4 ${STEP}`}>{wordsWithCode(tryIt.asks)}</p> : null}
-      <p className={`mt-4 ${STEP}`}>
-        {'In Builtiz, open '}
-        {approvalsHref ? (
-          <TextLink href={approvalsHref}>Approvals</TextLink>
-        ) : (
-          'Approvals'
-        )}
-        {' to check your draft. Nothing was scheduled.'}
+      {tryIt.asks ? <p className="mt-4 text-lead">{wordsWithCode(tryIt.asks)}</p> : null}
+      <p className={`mt-5 border-t border-input-edge/30 pt-4 ${STEP}`}>
+        Once {name} confirms it saved the draft, open {approvalsHref ? <TextLink href={approvalsHref}>Approvals</TextLink> : 'Approvals'} in Builtiz to review it.
       </p>
-      {chat ? <ChatPicture id={id} name={name} chat={chat} /> : null}
-      {/* What the walk showed off the main path (a name clash, a card, a note) is in the fixes, else Questions; the steps lead there. */}
-      <p className={`mt-4 ${STEP}`}>
-        {toFixes ? 'If something looks different, ' : `If ${name} shows something else, `}
-        <span className="whitespace-nowrap">
-          <TextLink href={toFixes ? '#different' : '#questions'}>{toFixes ? 'see what to do' : 'see Questions'}</TextLink>.
-        </span>
-      </p>
-    </div>
+      {chat ? <Hint title={`See a sample ${name} chat`}><ChatPicture id={id} name={name} chat={chat} /></Hint> : null}
+    </section>
   );
 }
