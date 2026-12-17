@@ -1,3 +1,4 @@
+import { renderedText } from './rendered-text.test-helper';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { networkPages } from './site-networks';
@@ -57,7 +58,7 @@ describe('network guides', () => {
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: page.slug }) }));
     const main = html.split('<article')[1]!;
-    const visible = main.replace(/<details[^>]*>([\s\S]*?<\/summary>)[\s\S]*?<\/details>/g, '$1').replace(/<[^>]+>/g, '');
+    const visible = renderedText(main.replace(/<details[^>]*>([\s\S]*?<\/summary>)[\s\S]*?<\/details>/g, '$1'));
     expect(visible).toContain(page.title);
     expect(visible).toContain(page.counts);
     expect(main).not.toContain(page.checkedOn);

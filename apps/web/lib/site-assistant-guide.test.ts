@@ -1,3 +1,4 @@
+import { renderedText } from './rendered-text.test-helper';
 import { CHOICES } from './assistants';
 import { shownAssistants } from './site-assistants';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -59,7 +60,7 @@ describe('assistant guides', () => {
       const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant }) }));
       const main = html.split('<article')[1]!;
       const visible = main.replace(/<details[\s\S]*?<\/details>/g, '');
-      const text = visible.replace(/<[^>]+>/g, '');
+      const text = renderedText(visible);
       const title = `Connect ${name} to Builtiz`;
       expect(html).toContain(`"name":"${title}"`);
       expect(text).toContain(title);
@@ -83,7 +84,7 @@ describe('assistant guides', () => {
       if (assistant === 'claude' || assistant === 'chatgpt') {
         const menu = firstStep.split('</ol>')[0]!.split('<ol ').at(-1)!;
         expect(menu.match(/<li /g)).toHaveLength(3);
-        expect(menu.replace(/<[^>]+>/g, '')).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
+        expect(renderedText(menu)).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
       }
       expect(main).toContain('Existing connections use your saved choice.');
       expect(main).toContain('haven’t connected any yet');
@@ -121,7 +122,7 @@ describe('assistant guides', () => {
       expect(example.match(/type="radio"/g)).toHaveLength(4);
       expect(example).toMatch(/checked=""[^>]*value="event"|value="event"[^>]*checked=""/);
       expect(example).toContain('/site/calendar-week-phone.webp');
-      expect(example.replace(/<[^>]*>/g, '')).toContain('Friday at 2 PM');
+      expect(renderedText(example)).toContain('Friday at 2 PM');
       expect(example).toContain('The time is a suggestion. Nothing is scheduled.');
       expect(example).toContain('A phone is enough.');
       expect(example).toContain('Join us for a free photo walk');

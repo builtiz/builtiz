@@ -1,3 +1,4 @@
+import { renderedText } from './rendered-text.test-helper';
 import { GuideList, matchingGuides } from '../app/(site)/site/assistants/guide-list';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -34,7 +35,7 @@ describe('finding a setup guide', () => {
     const setup = html.split('id="setup"')[1]!.split('</ul>')[0]!;
     expect(html.indexOf('id="setup"')).toBeLessThan(html.indexOf('id="draft-example"'));
     expect(setup).not.toContain('type="search"');
-    const labels = setup.replace(/<[^>]+>/g, '');
+    const labels = renderedText(setup);
     expect(labels).toContain('Web · 3 steps');
     expect(labels).toContain('Terminal · 2 steps');
     expect([...setup.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1])).toEqual(names.map((one) => one.id));
