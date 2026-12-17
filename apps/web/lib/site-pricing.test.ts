@@ -170,7 +170,7 @@ describe('the pricing page', () => {
     const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at $${PLAN_PRICES_USD.builder.month} a month.`;
     expect(pricingAnswer('open')).toBe(answer);
     expect(pricingAnswer('before')).toBe(`${answer} Paid plans aren’t available yet.`);
-    expect(pricingAnswer()).toBe(pricingAnswer(pricingStatus()));
+    expect(pricingAnswer()).toBe(FEATURES.billing ? answer : `${answer} Paid plans aren’t available yet.`);
   });
 
   it('is a page of the site: in the bar, the footer and the sitemap', () => {
