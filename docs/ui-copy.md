@@ -38,6 +38,8 @@ Every message about a post uses one of these, word for word:
 | --- | --- |
 | Nothing posted | Nothing was posted. |
 | No clear reply after Schedule or Post now, including a draft dropped on the Calendar | Builtiz didn't confirm your request. Reload Calendar to check before trying again. |
+| Giving missed posts new times, when the next draft cannot be read | Builtiz couldn't read this draft. |
+| Giving missed posts new times, when a reply is lost after a confirmed post | 1 of 3 posts is scheduled again. Builtiz didn't confirm the next request. Check Calendar before scheduling any more. |
 | Some networks posted | Posted on {posted}. Not posted on {notPosted}. |
 | Posted | Posted on {network}. (with a link to the post: View on {network}; where the network gave only the account's profile, as TikTok does for a post that is not public: Your {network} profile) |
 | Not known yet | We don't know yet. We are checking with {network}. |

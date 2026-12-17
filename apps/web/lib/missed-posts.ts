@@ -23,7 +23,7 @@ import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { dayOf, takenTimes, upcomingRange } from './calendar-dates';
 import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
-import { postOn, type ScheduleInput } from './schedule-actions';
+import { postOn, SCHEDULE_UNCONFIRMED, type ScheduleInput } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
 import { fixFirst, heldPastItsTime } from './social-accounts';
 
@@ -121,6 +121,8 @@ export type GivenResult =
   | { kind: 'not_theirs' }
   /** The posts could not be read: nothing was sent. */
   | { kind: 'not_read'; words: string }
+  /** A request after the confirmed rows may have succeeded. Check Calendar before another press. */
+  | { kind: 'unconfirmed'; total: number; scheduled: Post[] }
   /**
    * `total` posts had missed their time; `scheduled` are the ones scheduled again, in order; `refusal` is why it
    * stopped, when it did; `onHold`: the network whose social account needs reconnecting again, when it stopped
@@ -138,7 +140,6 @@ export type MissedScope =
 export const POSTS_NOT_READ = "Builtiz couldn't read your scheduled posts. Nothing was changed. Try again in 1 minute.";
 export const NO_OPEN_TIME = 'The next 30 days have no open time left. Nothing more was scheduled.';
 export const NOTHING_MISSED = 'No post needs a new time. Nothing was changed.';
-const NO_ANSWER = 'Builtiz did not answer. Nothing was scheduled. Try again.';
 
 /** Gives each post that missed its time in `scope` a new one. See the rules at the top. */
 export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promise<GivenResult> {
@@ -159,6 +160,7 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
   let refusal: string | null = null;
   for (const held of missed) {
     if (!deps.stillTheirs()) return { kind: 'not_theirs' };
+    let submitted = false;
     try {
       const { revision } = await deps.readDraft(held.draftId);
       // Worked out at the moment it is sent: the clock moved while the posts before it were scheduled.
@@ -169,6 +171,7 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       }
       // Taken from here on, whatever the answer: a call that got no answer may still have scheduled it.
       taken.push(at);
+      submitted = true;
       const { posts } = await deps.schedule(held.draftId, { revision, publishAt: new Date(at).toISOString(), socialAccountId: held.socialAccount?.id ?? null });
       // The draft's post on the held post's account: its other accounts' posts are not this press's.
       const post = postOn(posts, held.socialAccount?.id ?? null);
@@ -182,7 +185,8 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       scheduled.push(post);
     } catch (problem) {
       if (problem instanceof NotThisAccount || !deps.stillTheirs()) return { kind: 'not_theirs' };
-      refusal = deps.sentenceOf(problem, NO_ANSWER);
+      refusal = deps.sentenceOf(problem, submitted ? '' : "Builtiz couldn't read this draft.");
+      if (!refusal) return { kind: 'unconfirmed', total: missed.length, scheduled };
       break;
     }
   }
@@ -195,11 +199,17 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
  */
 export function givenWords(result: Exclude<GivenResult, { kind: 'not_theirs' }>, zone: string, now: number): { words: string | null; refusal: string | null } {
   if (result.kind === 'not_read') return { words: null, refusal: result.words };
-  const { total, scheduled, refusal } = result;
+  const { total, scheduled } = result;
   const done = scheduled.length;
+  if (result.kind === 'unconfirmed') {
+    if (done === 0) return { words: null, refusal: SCHEDULE_UNCONFIRMED };
+    const check = "Builtiz didn't confirm the next request. Check Calendar before scheduling any more.";
+    return { words: null, refusal: done === 1 ? `1 of ${total} posts is scheduled again. ${check}` : `${done} of ${total} posts are scheduled again. ${check}` };
+  }
+  const { refusal } = result;
   if (total === 0) return { words: NOTHING_MISSED, refusal: null };
   if (result.onHold) return { words: null, refusal: onHoldAgainWords(done, total, result.onHold) };
-  if (done === 0) return { words: null, refusal: refusal ?? NO_ANSWER };
+  if (done === 0) return { words: null, refusal: refusal ?? SCHEDULE_UNCONFIRMED };
   if (done >= total) {
     const first = Math.min(...scheduled.map((post) => Date.parse(post.publishAt)));
     const when = whenWithCity(first, zone, now);

@@ -248,10 +248,40 @@ describe('one press for missed posts', () => {
     expect(givenWords(result as never, ZONE, NOW)).toEqual({ words: '2 of 4 posts are scheduled again. Open the others to schedule them.', refusal: 'Cut 4 characters to post this on Bluesky.' });
   });
 
-  it('stops when a draft cannot be read, or nothing answers, and says so', async () => {
+  it('stops before scheduling when the first draft cannot be read', async () => {
     const unread = setUp([row('a', 300), row('b', 200)], { readDraft: vi.fn(async () => Promise.reject(new Error('offline'))) });
-    expect(await giveNewTimes(unread.deps, unread.scope)).toEqual({ kind: 'given', total: 2, scheduled: [], refusal: 'Builtiz did not answer. Nothing was scheduled. Try again.' });
+    expect(await giveNewTimes(unread.deps, unread.scope)).toEqual({ kind: 'given', total: 2, scheduled: [], refusal: "Builtiz couldn't read this draft." });
     expect(unread.sent).toEqual([]);
+  });
+
+  it('keeps earlier confirmations when the next draft cannot be read', async () => {
+    const { deps, scope, sent } = setUp([row('a', 300), row('b', 200), row('c', 100)]);
+    vi.mocked(deps.readDraft).mockResolvedValueOnce({ revision: 1 }).mockRejectedValueOnce(new Error('offline'));
+    const result = await giveNewTimes(deps, scope);
+    expect(sent.map(call => call.draftId)).toEqual(['d-a']);
+    expect(givenWords(result as never, ZONE, NOW)).toEqual({
+      words: '1 of 3 posts is scheduled again. Open the others to schedule them.',
+      refusal: "Builtiz couldn't read this draft.",
+    });
+  });
+
+  it.each(['lost', 'empty', 'other account'])('stops after a submitted request with no usable reply (%s)', async answer => {
+    const { deps, scope, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100)]);
+    const schedule = deps.schedule;
+    deps.schedule = async (draftId, input) => {
+      const result = await schedule(draftId, input);
+      if (draftId !== 'd-b') return result;
+      if (answer === 'lost') throw new Error('offline');
+      return { posts: answer === 'empty' ? [] : [{ ...result.posts[0]!, socialAccount: { ...account, id: 'another' } }], existed: false };
+    };
+    const result = await giveNewTimes(deps, scope);
+    expect(sent.map(call => call.draftId)).toEqual(['d-a', 'd-b']);
+    expect(placed).toEqual(['a>new-d-a']);
+    expect(deps.readDraft).toHaveBeenCalledTimes(2);
+    expect(givenWords(result as never, ZONE, NOW)).toEqual({
+      words: null,
+      refusal: "1 of 3 posts is scheduled again. Builtiz didn't confirm the next request. Check Calendar before scheduling any more.",
+    });
   });
 
   it('stops when the next 30 days have no open time left', async () => {
