@@ -38,7 +38,7 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
 /** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
 export const DEMO_TEXT_MAX = 3500;
 
-/** A network in the demo: every network Builtiz has rules for. `soon` when it is not open on the hosted copy yet. */
+/** A network in the demo. The `soon` flag means "Preview only" and makes no timing promise. */
 export interface DemoNetwork {
   network: Network;
   name: string;
@@ -47,7 +47,7 @@ export interface DemoNetwork {
 
 /**
  * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet, which
- * the demo shows marked soon, and the page says are built. Threads (#44) is the only one today: Telegram (#92) left
+ * the demo marks "Preview only". Threads (#44) is the only one today: Telegram (#92) left
  * the list by itself when it went live on 8 Dec 2026. YouTube, Instagram and TikTok are built too and are not here:
  * a network that is not live is in the demo only when this list names it (docs/site-guide.md, "A new network").
  * Add a network here, with its sample account, only when the demo may show it before it opens.
