@@ -76,6 +76,7 @@ jobs:
       - run: pnpm check:pins
       - run: node --test .claude/hooks/guard-push.test.mjs
       - run: pnpm check:captures
+      - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test:rest

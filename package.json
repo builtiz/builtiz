@@ -5,13 +5,14 @@
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^22.22.0 || >=24"
   },
   "scripts": {
+    "lint": "eslint apps/web --max-warnings 0",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm --filter @builtiz/api run test && pnpm test:rest",
-    "test:rest": "pnpm -r --filter '!@builtiz/api' run test && node --test scripts/check-deploy.test.mjs scripts/check-pins.test.mjs scripts/deploy-paths.test.mjs scripts/vercel-ignore.test.mjs scripts/check-pr-body.test.mjs",
+    "test:rest": "pnpm -r --filter '!@builtiz/api' run test && node --test scripts/check-web-lint.test.mjs scripts/check-deploy.test.mjs scripts/check-pins.test.mjs scripts/deploy-paths.test.mjs scripts/vercel-ignore.test.mjs scripts/check-pr-body.test.mjs",
     "check:copy": "node scripts/check-copy.mjs && node scripts/check-names.mjs",
     "check:captures": "node scripts/check-captures.mjs",
     "check:pins": "node scripts/check-pins.mjs",
@@ -19,5 +20,11 @@
     "db:generate": "pnpm --filter @builtiz/db run generate",
     "db:migrate": "pnpm --filter @builtiz/api run migrate",
     "db:studio": "pnpm --filter @builtiz/db run studio"
+  },
+  "devDependencies": {
+    "@typescript-eslint/parser": "8.76.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "typescript": "5.9.3"
   }
 }

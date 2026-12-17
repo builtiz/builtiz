@@ -67,7 +67,7 @@ export function YoutubeFields({
     if (now) focusField(fields.current[fieldOf({ network: 'youtube', problem: now })]);
     else onNothingToFix?.();
     // Once per request; `details` is read as it is at that moment.
-  }, [ask]);
+  }, [ask, details, onAsked, stillAsked, onNothingToFix]);
 
   const at = problem ? fieldOf({ network: 'youtube', problem }) : null;
   const wrong = problem !== null && shownAsWrong(problem, asked);

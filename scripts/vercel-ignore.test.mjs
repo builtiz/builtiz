@@ -55,7 +55,7 @@ test('run as Vercel runs it, in a repo of its own: docs since the last deploymen
   const repo = mkdtempSync(join(tmpdir(), 'builtiz-vercel-ignore-'));
   const script = join(process.cwd(), 'scripts/vercel-ignore.mjs');
   const git = (...args) => {
-    const done = spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' });
+    const done = spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, env: { PATH: process.env.PATH }, encoding: 'utf8' });
     assert.equal(done.status, 0, done.stderr);
     return done.stdout.trim();
   };

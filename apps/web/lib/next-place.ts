@@ -13,7 +13,7 @@ const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|choose-password|
 
 export function nextPlace(asked: string | null | undefined): string {
   if (!asked || !asked.startsWith('/')) return '/';
-  // Nothing a person types into an address needs these, and each is a way to disguise one.
+  // eslint-disable-next-line no-control-regex -- reject control characters that disguise a redirect target
   if (/[\u0000-\u0020\\]/.test(asked) || /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(asked.split(/[?#]/)[0] ?? '')) return '/';
   let read: URL;
   try {

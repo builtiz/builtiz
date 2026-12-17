@@ -1,7 +1,7 @@
 'use client';
 
 import type { PostNetwork } from '@builtiz/connectors/rules';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { pictureFailed, pictureKnownToFail, usablePicture } from '../lib/account-picture';
 import { NetworkIcon } from './network-mark';
 
@@ -26,11 +26,11 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
   // The address that failed here; with the ones that failed before in this tab, the mark shows at once.
   const [failed, setFailed] = useState<string | null>(null);
   const shown = address && failed !== address && !pictureKnownToFail(address) ? address : null;
-  const onError = () => {
+  const onError = useCallback(() => {
     if (!address) return;
     pictureFailed(address);
     setFailed(address);
-  };
+  }, [address]);
   // A picture that failed before this page's code ran never fires onError: look once it is on the page.
   const picture = useRef<HTMLImageElement>(null);
   /** The picture that has drawn: until then the mark underneath shows, with no badge, so the mark is never doubled. */
@@ -41,7 +41,7 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
     if (img.naturalWidth === 0 && img.naturalHeight === 0) onError();
     else if (shown && loaded !== shown) setLoaded(shown);
     // Once per picture shown, not after every draw of the screen around it.
-  }, [shown, loaded]);
+  }, [shown, loaded, onError]);
 
   if (size === 'chip') {
     return (

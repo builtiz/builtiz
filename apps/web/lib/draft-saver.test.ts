@@ -385,6 +385,28 @@ describe('a save that fails', () => {
     expect(kept.size).toBe(0);
   });
 
+  it('leaving the composer during a reconnect waits for the new revision without saving twice', async () => {
+    const { saver, server } = setup({ retryAfterMs: [2_000] });
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    server.failNextWith(500);
+    saver.change({ text: 'v2' });
+    await settle(800);
+    expect(saver.snapshot().saveState).toBe('failed');
+
+    const release = server.holdNext();
+    const reconnect = saver.flush();
+    // The offer on leaving reads the revision after its own flush, even if the save is already under way.
+    const leaving = saver.flush().then(() => saver.snapshot());
+    await settle();
+    expect(saver.snapshot().saveState).toBe('saving');
+    release();
+    await reconnect;
+    expect(await leaving).toMatchObject({ saveState: 'saved', revision: 2, text: 'v2' });
+    await settle(2_000);
+    expect(server.sent).toHaveLength(2); // The failed save and its one retry.
+  });
+
   it('stops trying after a few times and waits for the person', async () => {
     const { saver, server } = setup({ retryAfterMs: [100, 100] });
     server.put({ id: 'a', text: 'v1' });

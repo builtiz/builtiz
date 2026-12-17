@@ -37,7 +37,9 @@ type Options = {
 
 function run(files: Record<string, string | Buffer>, options: Options = {}) {
   root = mkdtempSync(join(tmpdir(), 'check-names-'));
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, stdio: 'pipe' });
+  // A worktree or hook can set GIT_DIR and redirect even git init and commit to the caller's checkout.
+  const env: NodeJS.ProcessEnv = { NODE_ENV: 'test', PATH: process.env.PATH, PR_TITLE: options.prTitle ?? '' };
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, env, stdio: 'pipe' });
   git('init', '-q', '-b', 'main');
   writeFileSync(join(root, 'README.md'), 'start\n');
   git('add', '-A');
@@ -55,8 +57,6 @@ function run(files: Record<string, string | Buffer>, options: Options = {}) {
   if (options.untrackAll) git('rm', '-r', '-q', '--cached', '.');
   // Written after the commit, so it is untracked, as the ignored file is in the real repo.
   if (options.localFile !== undefined) writeFileSync(join(root, '.check-names.local'), options.localFile);
-  const env: NodeJS.ProcessEnv = { ...process.env, PR_TITLE: options.prTitle ?? '' };
-  for (const key of ['BLOCKED_NAMES', 'CI', 'GITHUB_ACTIONS', 'PR_FROM_FORK']) delete env[key];
   const names = options.names === undefined ? NAME : options.names;
   if (names !== null) env.BLOCKED_NAMES = names;
   if (options.ci) env.GITHUB_ACTIONS = 'true';

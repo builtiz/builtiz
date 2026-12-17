@@ -608,11 +608,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setSavedNote(true);
     } else if (saveState !== 'saved') setSavedNote(false);
   }, [saveState]);
-  // Back online: what Builtiz does not have yet is sent at once, as the offline notice promises.
+  // Read the saver when the browser comes back online. Watching every edit here would bypass the save delay.
   useEffect(() => {
-    if (online && (saveState === 'failed' || saveState === 'unsaved')) void saver.flush();
-    // Only the moment the browser comes back online.
-  }, [online]);
+    if (!online) return;
+    const { saveState } = saver.snapshot();
+    if (saveState === 'failed' || saveState === 'unsaved') void saver.flush();
+  }, [online, saver]);
   useEffect(() => {
     if (!savedNote) return;
     const timer = setTimeout(() => setSavedNote(false), 5_000);
@@ -802,14 +803,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const left_ = useRef(false);
   useEffect(() => {
     left_.current = false;
+    const offerAfterSave = () => {
+      // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
+      if (!left_.current) return;
+      // ScheduleBar writes the latest choice as the fields change. The draft revision comes from the completed save.
+      const offer = wholeLeavingOffer(saver.snapshot(), chosenTime.current, Date.now());
+      if (offer) offerWholeUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
+    };
     return () => {
       left_.current = true;
-      void saver.flush().then(() => {
-        // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
-        if (!left_.current) return;
-        const offer = wholeLeavingOffer(saver.snapshot(), chosenTime.current, Date.now());
-        if (offer) offerWholeUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
-      });
+      void saver.flush().then(offerAfterSave);
     };
   }, [saver]);
 
@@ -1103,8 +1106,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (typed !== null) changeText(typed);
     if (box && document.activeElement === box) earlyFocus.current = true;
     setInBrowser(true);
-    // Once, on the first run in the browser.
-  }, []);
+  }, [changeText]);
 
   const onDelete = useCallback(async () => {
     const id = saver.snapshot().id;
