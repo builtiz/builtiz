@@ -50,11 +50,13 @@ describe('assistant guides', () => {
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'codex' }) }));
     const example = html.split('<fieldset')[1]!.split('</fieldset>')[0]!;
     expect(example.match(/type="radio"/g)).toHaveLength(4);
-    expect(example).toMatch(/checked=""[^>]*value="release"|value="release"[^>]*checked=""/);
+    expect(example).toMatch(/checked=""[^>]*value="event"|value="event"[^>]*checked=""/);
     expect(example).toContain('/site/calendar-week-phone.webp');
     expect(example.replace(/<[^>]*>/g, '')).toContain('Friday at 2 PM');
     expect(example).toContain('The time is a suggestion. Nothing is scheduled.');
-    expect(example).toContain('Bug fix');
+    expect(example).toContain('Join us for a free photo walk');
+    expect(example).toContain('Saturday’s photo walk is on.');
+    expect(example).toContain('Launch');
     expect(example).toContain('Upcoming');
     expect(example).not.toMatch(/<button|<form/);
     expect(html).toContain('href="/assistants#draft-example"');
@@ -84,6 +86,9 @@ describe('assistant guides', () => {
     const main = html.split('<article')[1]!;
     expect(html).toContain('"name":"Connect Codex to Builtiz"');
     expect(main).toContain('Connect Codex to Builtiz');
+    expect(main).toContain('turn one idea into posts for each network');
+    expect(main).toContain('Save them as drafts or schedule them in Builtiz.');
+    expect(html).not.toMatch(/pull request|what you ship|bug fix/i);
     expect(main).toContain('No extra AI fees from Builtiz.');
     expect(main.includes('Builtiz is not open to new accounts yet.')).toBe(mode === 'closed');
     expect(main).toContain('You need a Builtiz account.');

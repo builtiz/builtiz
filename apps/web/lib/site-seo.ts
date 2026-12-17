@@ -153,7 +153,9 @@ export const LINK_PREVIEW = {
 export function assistantSeo(name: string): PageSeo {
   return {
     title: `Builtiz in ${name}: draft and schedule posts`,
-    description: `Connect Builtiz to ${name} and draft posts about what you ship. You choose what it may do, and where it may post.`,
+    description: name === 'Codex'
+      ? 'Connect Codex to Builtiz to draft social posts, adapt them for each network, schedule posts and see what’s coming up.'
+      : `Connect Builtiz to ${name} and draft posts about what you ship. You choose what it may do, and where it may post.`,
   };
 }
 

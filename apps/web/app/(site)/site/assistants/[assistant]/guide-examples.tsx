@@ -1,4 +1,4 @@
-import { CalendarDays, CalendarClock, FilePenLine, Wrench, ZoomIn } from 'lucide-react';
+import { CalendarDays, CalendarClock, FilePenLine, Users, ZoomIn } from 'lucide-react';
 import Image, { type StaticImageData } from 'next/image';
 import type { ReactNode } from 'react';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
@@ -8,7 +8,6 @@ import { TextLink } from '@/components/site/text-link';
 import { ASSISTANTS_HREF, type Assistant } from '@/lib/site-assistants';
 import captures from '@/lib/site-captures.json';
 import { liveNetworks } from '@/lib/site-claims';
-import { sampleTopics } from '@/lib/site-draft-examples';
 import calendarImage from '@/public/site/calendar-week-phone.webp';
 import { APPROVALS_PHONE_PICTURES } from './pictures';
 
@@ -44,41 +43,40 @@ type Example = {
 // All outcomes are examples. No assistant request, sign-in or clipboard write on selection.
 export function GuideExamples({ assistant }: { assistant: Assistant }) {
   const networks = liveNetworks().map(({ name }) => name);
-  const fix = sampleTopics(networks).find(({ name }) => name === 'A fix');
   const approval = APPROVALS_PHONE_PICTURES[assistant.id];
   const examples: Example[] = [];
-  if (approval && networks.includes('Bluesky') && networks.includes('Telegram') && networks.includes('Discord')) {
+  if (networks.includes('Bluesky') && networks.includes('Discord')) {
     examples.push({
-      id: 'release', label: 'Release', icon: FilePenLine,
-      prompt: 'Draft a Bluesky post about Telegram and Discord support. Suggest a time for tomorrow.',
-      result: <GuideImage image={approval} capture={`approvals-${assistant.id}-phone`} label="Enlarge the Approvals screenshot" />,
-      note: 'The draft is in Approvals. The time is a suggestion. Nothing is scheduled.',
-      visibility: 'group-has-[[value=release]:checked]:visible group-has-[[value=release]:checked]:block',
-    });
-  }
-  if (fix && networks.includes('Bluesky') && networks.includes('Discord')) {
-    examples.push({
-      id: 'fix', label: 'Bug fix', icon: Wrench,
-      prompt: 'We fixed a bug that asked for permission twice. Write a Bluesky post and a friendly Discord update.',
+      id: 'event', label: 'Event', icon: Users,
+      prompt: 'Our free photo walk is this Saturday. Invite people on Bluesky and remind our Discord group.',
       result: (
         <div className="mx-auto max-w-[26rem] space-y-3 text-left text-lead leading-6">
           <div className="rounded-2xl bg-card p-4 shadow-card">
-            <h3 className="mb-1 flex items-center gap-2 text-title"><BlueskyMark className="size-5" />Bluesky</h3>{fix.bluesky}
+            <h3 className="mb-1 flex items-center gap-2 text-title"><BlueskyMark className="size-5" />Bluesky</h3>Join us for a free photo walk this Saturday. All you need is your phone.
           </div>
           <div className="rounded-2xl bg-card p-4 shadow-card">
-            <h3 className="mb-1 flex items-center gap-2 text-title"><DiscordMark className="size-5" />Discord</h3>{fix.discord}
+            <h3 className="mb-1 flex items-center gap-2 text-title"><DiscordMark className="size-5" />Discord</h3>Saturday’s photo walk is on. 📷 Who’s joining us this time?
           </div>
         </div>
       ),
-      note: 'Two versions of the same update, each written for its audience.',
-      visibility: 'group-has-[[value=fix]:checked]:visible group-has-[[value=fix]:checked]:block',
+      note: 'One invitation for newcomers and a reminder for regulars.',
+      visibility: 'group-has-[[value=event]:checked]:visible group-has-[[value=event]:checked]:block',
+    });
+  }
+  if (approval && networks.includes('Bluesky') && networks.includes('Telegram') && networks.includes('Discord')) {
+    examples.push({
+      id: 'launch', label: 'Launch', icon: FilePenLine,
+      prompt: 'We just added Telegram and Discord. Draft a Bluesky announcement and suggest a time for tomorrow.',
+      result: <GuideImage image={approval} capture={`approvals-${assistant.id}-phone`} label="Enlarge the Approvals screenshot" />,
+      note: 'The draft is in Approvals. The time is a suggestion. Nothing is scheduled.',
+      visibility: 'group-has-[[value=launch]:checked]:visible group-has-[[value=launch]:checked]:block',
     });
   }
   if (networks.includes('Bluesky')) {
     const calendar = <GuideImage image={calendarImage} capture="calendar-week-phone" label="Enlarge the Calendar screenshot" />;
     examples.push({
       id: 'schedule', label: 'Schedule', icon: CalendarClock,
-      prompt: `Schedule my release post on Bluesky for Friday at ${sampleTime}.`,
+      prompt: `Schedule my Bluesky post for Friday at ${sampleTime}.`,
       result: calendar,
       note: `Check the account, text and time before confirming. Calendar shows the post on Friday at ${sampleTime}.`,
       visibility: 'group-has-[[value=schedule]:checked]:visible group-has-[[value=schedule]:checked]:block',

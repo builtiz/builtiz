@@ -431,7 +431,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   codex: {
-    lead: 'Turn a pull request into a social post. Save it for review or schedule it from your terminal.',
+    lead: 'Ask Codex to turn one idea into posts for each network. Save them as drafts or schedule them in Builtiz.',
     before: 'Use Codex 0.147 or later.',
     // Walked on 11 Dec 2026 (UTC) on the founder's Mac, codex-cli 0.175.0 (Register 12 Dec, 1 to 4): one command adds
     // Builtiz and signs in, steps in words. Each printed line is word for word from the walk; `{address}` stands for the
@@ -488,8 +488,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'We tested Builtiz on Codex 0.175 on a Mac, sending each message with `codex exec` in the terminal.',
     ],
     prompts: [
-      'Draft a post about the pull request we finished, for LinkedIn.',
-      'Turn these release notes into a short post for X and save it as a draft.',
+      'Turn my workshop notes into a LinkedIn post.',
+      'Write a short launch announcement for X and save it as a draft.',
       'Show me my scheduled posts for this week in Builtiz.',
     ],
     // Walked in this order on 11 Dec 2026: `codex mcp logout builtiz` printed "Removed OAuth credentials for 'builtiz'.",
