@@ -166,8 +166,11 @@ describe('the pricing page', () => {
     expect(answer).toContain('may still have room for plain text');
   });
 
-  it("answers the home page's question from the lowest paid price", () => {
-    expect(pricingAnswer()).toBe(`Free to start, with no card. Paid plans add posting on X, from $${PLAN_PRICES_USD.builder.month} a month.`);
+  it('keeps the home price and the availability of X posting in sync with Pricing', () => {
+    const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at $${PLAN_PRICES_USD.builder.month} a month.`;
+    expect(pricingAnswer('open')).toBe(answer);
+    expect(pricingAnswer('before')).toBe(`${answer} Paid plans aren’t available yet.`);
+    expect(pricingAnswer()).toBe(pricingAnswer(pricingStatus()));
   });
 
   it('is a page of the site: in the bar, the footer and the sitemap', () => {

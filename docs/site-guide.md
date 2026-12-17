@@ -235,6 +235,8 @@ Regenerate the two text-only skill downloads with `python3 apps/web/scripts/buil
 
 **Monthly or Yearly works without JavaScript:** two native radios, and every word that depends on the choice is drawn twice and shown by CSS, so the server's HTML holds both prices and nothing moves when the choice changes.
 
+The home page gives the free allowance and the lowest paid price for X. While checkout is closed, the answer also says paid plans are unavailable, even when people can create a free account.
+
 **Data:** `PLANS` and `PLAN_PRICES_USD` in `packages/contracts`, re-exported by `lib/site-prices.ts`; every sentence and cell comes from `lib/site-pricing.ts`, so the page, the home page's answer, the terms and the API's limits say the same numbers.
 
 **Search:** title "Builtiz pricing: Free, Builder and Pro plans" (set whole; the plans' names from their list, never a price: 13 Dec audit); WebPage and BreadcrumbList (`pricingStructuredData`), with no offers until `FEATURES.billing`, since a price in structured data says it can be bought; linked from the bar, the footer, the home page's last question and the app's sign-in page.

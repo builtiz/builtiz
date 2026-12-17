@@ -188,9 +188,10 @@ export function planNames(): string {
 }
 
 /** The home page's answer to "What does Builtiz cost?", from the same prices as the table. */
-export function pricingAnswer(): string {
+export function pricingAnswer(status = pricingStatus()): string {
   const from = Math.min(...PAID.map((plan) => PLAN_PRICES_USD[plan].month));
-  return `Free to start, with no card. Paid plans add posting on X, from ${dollars(from)} a month.`;
+  const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at ${dollars(from)} a month.`;
+  return status === 'before' ? `${answer} ${pricingNotice({ prelaunch: false, emailList: false }).strong}` : answer;
 }
 
 /** Why X is counted apart, in plain words, under the table. */
