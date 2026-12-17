@@ -1,9 +1,8 @@
+import { ConnectionGuide } from './connection-guide';
 import type { Metadata } from 'next';
 import type { CSSProperties, ReactNode } from 'react';
 import Image, { getImageProps, type StaticImageData } from 'next/image';
 import Link from 'next/link';
-import { buttonVariants } from '@/components/ui/button';
-import { CodexExamples } from './codex-examples';
 import styles from '@/components/site/draft-example.module.css';
 import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
@@ -27,7 +26,7 @@ import { Question, Questions } from '@/components/site/questions';
 import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK, STEP } from '@/components/site/site-pieces';
 
 /**
- * Each tested guide opens with requirements and two paths, setup and a first draft.
+ * Guides opt into the connection template individually. The remaining pages keep their first-draft walkthrough.
  * Keep commands in their steps. Extra guidance stays available without JavaScript.
  * Assistants without a test in the last 90 days return not-found.
  */
@@ -52,8 +51,6 @@ export async function generateMetadata({ params }: { params: Promise<{ assistant
   return assistant ? pageMetadata(assistantHref(assistant)) : {};
 }
 
-
-
 export default async function AssistantPage({ params }: { params: Promise<{ assistant: string }> }) {
   const assistant = shown((await params).assistant);
   const page = assistant ? ASSISTANT_PAGES[assistant.id] : undefined;
@@ -64,67 +61,74 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   // Its steps in the form you copy and see, once walked in it (Register 10 Dec, 9), with the address filled in; else
   // its tested sentences.
   const connect = page.connect ? connectWith(page.connect, address) : undefined;
-  const codex = assistant.id === 'codex';
+  const heading = connect?.guide ? `Connect ${assistant.name} to Builtiz` : `Builtiz in ${assistant.name}`;
   const count = connectCount(assistant);
   const faq = faqWith(page.faq, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const account = accountLine({ prelaunch });
   const approvals = approvalsHref({ prelaunch, appUrl: settings.appUrl });
 
+  const structuredData = siteHost ? (
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantPageStructuredData(siteOrigin(siteHost), assistant, heading)) }} />
+  ) : null;
+
+  if (connect?.guide) {
+    return (
+      <>
+        {structuredData}
+        <ConnectionGuide
+          assistant={assistant}
+          heading={heading}
+          page={page}
+          connect={connect}
+          account={account}
+          address={address}
+          faq={faq}
+          fixes={connect.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
+          renderStep={(step, number) => (
+            <>
+              <StepBody step={step} number={number} joined />
+              {step.kind === 'path' && step.picture ? (
+                <Hint title="Show the setup screen"><FormPicture id={assistant.id} name={assistant.name} picture={step.picture} /></Hint>
+              ) : null}
+            </>
+          )}
+        />
+      </>
+    );
+  }
+
   return (
     <>
-      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantPageStructuredData(siteOrigin(siteHost), assistant)) }} /> : null}
-      {/* A long file path in a step (~/.config/devin/mcp_config.json) breaks rather than widens the page on a phone. */}
+      {structuredData}
       <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
-        {codex && picture ? (
-          <div className="grid items-center gap-8 lg:grid-cols-[1fr_1.1fr] xl:gap-14">
-            <header className="max-w-[34rem]">
-              <div className="flex items-center gap-3 text-lead font-semibold">
-                <AssistantLogo id="codex" size="row" />
-                <Link href={ASSISTANTS_HREF} className={STANDALONE_LINK}>AI assistants</Link>
-                <span className="text-muted-foreground" aria-hidden="true">/</span>
-                Codex
-              </div>
-              <h1 className="mt-5 text-hero-phone text-balance sm:text-hero">Schedule social posts from Codex</h1>
-              <p className={`mt-4 max-w-[30rem] ${LEAD}`}>{page.lead}</p>
-              <p className="mt-3 text-lead font-semibold">Use your existing AI plan. No extra AI fees from Builtiz.</p>
-              <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-lead">
-                <a data-slot="button" data-main href="#connect" className={`${buttonVariants({ size: 'hero' })} shadow-main`}>Set up Codex</a>
-                <a href="#first-draft" className={STANDALONE_LINK}>Try a draft</a>
-              </div>
-              <p className="mt-5 text-body leading-6 text-ink-secondary">{account} {page.before}</p>
-              <ClosedLine />
-            </header>
-            <CodexExamples />
-          </div>
-        ) : (
-          <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-8 xl:gap-10' : undefined}>
-            <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
-              <p className="text-body font-semibold text-ink-secondary">
-                <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4 hover:decoration-2 active:decoration-2">
-                  AI assistants
-                </Link>
-              </p>
-              <div className="mt-3 flex items-center gap-4">
-                <AssistantLogo id={assistant.id} size="page" />
-                <h1 className="text-hero-phone text-balance sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
-              </div>
-              <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
-              <div className="mt-4 max-w-[36rem] space-y-1 text-lead leading-6">
-                <p>{account} {page.before}</p>
-                <p className="text-ink-secondary">Use your existing AI plan. No extra AI fees from Builtiz.</p>
-              </div>
-              <ClosedLine />
-              <div className="mt-3 flex flex-wrap items-center gap-x-6 text-lead">
-                <a href="#connect" className={STANDALONE_LINK}>Setup steps</a>
-                {connect ? <a href="#first-draft" className={STANDALONE_LINK}>Try a draft</a> : null}
-              </div>
-            </header>
-            {picture ? (
-              <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Sample draft from ${assistant.name} in Approvals.`} />
-            ) : null}
-          </div>
-        )}
+        {/* Keep setup and the shortcut to a first draft ahead of the sample on phones. */}
+        <div className={picture ? 'flex flex-col gap-10 lg:flex-row lg:items-start lg:gap-8 xl:gap-10' : undefined}>
+          <header className={picture ? 'max-w-[44rem] lg:min-w-0 lg:flex-1' : 'max-w-[44rem]'}>
+            <p className="text-body font-semibold text-ink-secondary">
+              <Link href={ASSISTANTS_HREF} className="inline-flex min-h-11 items-center underline underline-offset-4 hover:decoration-2 active:decoration-2">
+                AI assistants
+              </Link>
+            </p>
+            <div className="mt-3 flex items-center gap-4">
+              <AssistantLogo id={assistant.id} size="page" />
+              <h1 className="text-hero-phone text-balance sm:text-hero">{`Builtiz in ${assistant.name}`}</h1>
+            </div>
+            <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{page.lead}</p>
+            <div className="mt-4 max-w-[36rem] space-y-1 text-lead leading-6">
+              <p>{account} {page.before}</p>
+              <p className="text-ink-secondary">Use your existing AI plan. No extra AI fees from Builtiz.</p>
+            </div>
+            <ClosedLine />
+            <div className="mt-3 flex flex-wrap items-center gap-x-6 text-lead">
+              <a href="#connect" className={STANDALONE_LINK}>Setup steps</a>
+              {connect ? <a href="#first-draft" className={STANDALONE_LINK}>Try a draft</a> : null}
+            </div>
+          </header>
+          {picture ? (
+            <ApprovalsPicture id={assistant.id} wide={picture} alt={pictureAlt} caption={`Sample draft from ${assistant.name} in Approvals.`} />
+          ) : null}
+        </div>
 
         <div className="mt-10 grid items-start gap-8 border-t border-input-edge/30 pt-8 lg:grid-cols-[1.35fr_1fr] lg:gap-12">
           <section aria-labelledby="connect" className="min-w-0 max-w-[48rem]">
@@ -133,9 +137,6 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
             </h2>
             {connect ? (
               <>
-                {assistant.id === 'codex' ? (
-                  <p className={`mt-3 ${LEAD}`}>Already connected in ChatGPT? If you use the same account, <TextLink href="#first-draft">try a draft</TextLink> before adding Builtiz again.</p>
-                ) : null}
                 <ol role="list" className="mt-6 flex flex-col">
                   {connect.steps.map((step, index) => (
                     <ConnectItem key={step.title} step={step} number={index + 1} id={assistant.id} name={assistant.name} />
@@ -206,11 +207,11 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
           </div>
         </section>
 
-        <section aria-labelledby="questions" className={codex ? 'mt-10 border-t border-input-edge/30 pt-8' : 'mt-10 max-w-[48rem]'}>
+        <section aria-labelledby="questions" className="mt-10 max-w-[48rem]">
           <h2 id="questions" className={H2}>
             Questions
           </h2>
-          <Questions flush columns={codex ? 2 : 1} className="mt-6">
+          <Questions flush className="mt-6">
             {faq.map((item) => (
               <Question key={item.q} q={wordsWithCode(item.q)}>
                 {wordsWithCode(item.a)}
@@ -356,7 +357,7 @@ function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: nu
 }
 
 /** What a step shows under its title, by kind; a new kind does not build until it is drawn here. */
-function StepBody({ step, number }: { step: ConnectStep; number: number }) {
+function StepBody({ step, number, joined = false }: { step: ConnectStep; number: number; joined?: boolean }) {
   switch (step.kind) {
     case 'path':
       return (
@@ -407,7 +408,7 @@ function StepBody({ step, number }: { step: ConnectStep; number: number }) {
       return (
         <>
           <p className={`mt-2 ${STEP}`}>{wordsWithCode(step.line)}</p>
-          <CopyText kind="command" text={step.command} what={`the command, step ${number}`} />
+          <CopyText kind="command" joined={joined} text={step.command} what={`the command, step ${number}`} />
         </>
       );
     default: {
@@ -453,7 +454,7 @@ function AllowPicture({ id }: { id: string }) {
     <figure className="m-0 mt-5 w-full max-w-[min(var(--container-card),var(--own))] max-[28rem]:-ml-14 max-[28rem]:w-[calc(100%+3.5rem)]" style={{ '--own': `${Math.round(picture.width / 2)}px` } as CSSProperties}>
       {/* Cropped below the choices, so the edge fades: the rest of the screen and its Allow button are not shown. */}
       <Image src={picture} alt={alt} width={Math.round(picture.width / 2)} height={Math.round(picture.height / 2)} unoptimized className="h-auto w-full [mask-image:linear-gradient(to_bottom,black_80%,transparent)]" />
-      <figcaption className="mt-1 text-xs text-muted-foreground">{id === 'codex' ? 'With “Drafts only”, Codex can’t schedule or post.' : 'This example shows the default. Choose “Drafts only” for this guide.'}</figcaption>
+      <figcaption className="mt-1 text-xs text-muted-foreground">This example shows the default. Choose “Drafts only” for this guide.</figcaption>
     </figure>
   );
 }
@@ -486,19 +487,13 @@ function TryItPart({ tryIt, id, name, chat, approvalsHref }: { tryIt: TryIt; id:
   return (
     <section aria-labelledby="first-draft" className={`${styles.paper} min-w-0 max-w-[44rem] rounded-3xl p-5 sm:p-7`}>
       <h2 id="first-draft" className={`scroll-mt-28 ${H2}`}>Save your first draft</h2>
-      <p className="mt-2 text-lead text-ink-secondary">Try this without a social account.{id !== 'codex' ? <> With “Drafts only”, {name} can’t schedule or post.</> : null}</p>
+      <p className="mt-2 text-lead text-ink-secondary">Try this without a social account. With “Drafts only”, {name} can’t schedule or post.</p>
       <p className={`mt-5 ${STEP}`}>{wordsWithCode(tryIt.line)}</p>
       <CopyText kind="message" text={tryIt.prompt} what="the message to send" />
       {tryIt.asks ? <p className="mt-4 text-lead">{wordsWithCode(tryIt.asks)}</p> : null}
       <p className={`mt-5 border-t border-input-edge/30 pt-4 ${STEP}`}>
         Once {name} confirms it saved the draft, open {approvalsHref ? <TextLink href={approvalsHref}>Approvals</TextLink> : 'Approvals'} in Builtiz to review it.
       </p>
-      {id === 'codex' ? (
-        <div className="mt-5 border-t border-input-edge/30 pt-4">
-          <h3 className="text-title">Ready to schedule?</h3>
-          <p className="mt-2 text-lead leading-6">With scheduling enabled, tell Codex which connected account to use and when to post. Check the text, account and time before you confirm.</p>
-        </div>
-      ) : null}
       {chat ? <Hint title={`See a sample ${name} chat`}><ChatPicture id={id} name={name} chat={chat} /></Hint> : null}
     </section>
   );

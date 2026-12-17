@@ -50,6 +50,14 @@ Finish one assistant end to end before you start the next.
 8. **Clean up.** Ask once to delete the test drafts. Leave one Builtiz in the assistant and one row for it in Settings. Tell him which test chats stay in his history.
 9. **Records:** the Register row, the Task Board card, `docs/PROGRESS.md`, the pull request's body, and each doc the change makes untrue (`docs/site-guide.md`'s "AI assistant" section; `docs/design-system.md` for a new step kind).
 
+### Using the shared connection guide
+
+Only Codex uses this template in the current preview. To migrate another verified guide later, spread `...connectionGuide('Open a new chat and send this message.')` into its `connect` data in `apps/web/lib/site-assistant-pages.ts`. Replace the introductory sentence with the client’s actual instructions, including any required tool mention. This supplies the shared read-only question in place of the old draft prompt.
+
+Keep `command`, `path`, `press` and `allow` steps in the order observed. The template renders both permission labels from Builtiz. Keep the allow step’s own text short and include any client-specific return step. Optional form pictures belong beside the relevant fields. The examples use the shared calendar and network copy. A release example uses that assistant’s own attributed Approvals capture when available.
+
+Update the opt-in assertion in `site-assistant-guide.test.ts` when migrating a guide. Check both registration states, the copied address, an empty account list, phone widths and keyboard navigation. The template, screenshots and account-list check do not replace a real client verification or change its date.
+
 ## 3. Pictures
 
 A chat, a terminal or a screen drawn in HTML is never shown as if real (`docs/design-system.md`). Each picture is a real capture, with the day of the walk.

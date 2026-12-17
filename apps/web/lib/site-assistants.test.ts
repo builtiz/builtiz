@@ -652,12 +652,11 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     // The command waits in the terminal for Allow, then prints this; `codex mcp login builtiz` prints a longer line.
     expect(connect.steps[1]!.prints).toBe('Successfully logged in.');
     expect(command.see).toContain('"Allow Codex to use Builtiz?"');
-    expect(connect.steps[1]!.line).toContain('"Schedule after you confirm in the chat"');
-    // The minimum version comes before the command, and the version check stays in the step.
-    // The command waits for Allow, so nobody stops it early.
+    expect(connect.steps[1]!.line).toContain('Sign in to Builtiz');
+    // Shared permission labels are exercised in the rendered guide. Version help is optional.
     expect(page.before).toContain('0.147 or later');
-    expect(command.line).toContain('`codex --version`');
-    expect(command.line).toContain('waits for you to press Allow');
+    expect(command.line).toContain('opens your browser');
+    expect(fix('missing required issuer').todo).toContain('`codex --version`');
     expect(codex.lastTested).toBe('2026-12-11');
   });
 
@@ -671,7 +670,7 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect([codex.step.words, ...codex.steps.map((step) => step.words)].join(' ')).not.toContain('config.toml');
     expect(connectWords(connect).join(' ')).not.toContain('[mcp_servers.builtiz]');
     // The two lines step 1 writes, drawn with Copy under the answer, one per line, so `url = "…"` never breaks.
-    const where = page.faq.find((item) => item.q === 'Where does Codex keep Builtiz?')!;
+    const where = page.faq.find((item) => item.q.includes('MCP server manually'))!;
     expect(where.lines).toBe(`[mcp_servers.builtiz]\nurl = "${ADDRESS}"`);
     expect(where.a).toContain('`~/.codex/config.toml`');
     expect(where.a).toContain('`codex mcp login builtiz`');
@@ -698,17 +697,17 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
 
   it('says that Codex already has the Builtiz added in ChatGPT, and only what the 12 Dec test showed (Register 12 Dec, 3)', () => {
     const chatgpt = page.faq.find((item) => item.q.includes('ChatGPT'))!;
-    expect(chatgpt.a).toMatch(/^Yes, if you sign in to Codex with that ChatGPT account\./);
+    expect(chatgpt.a).toContain('same ChatGPT account');
     expect(chatgpt.a).toContain('"From ChatGPT"');
     expect(chatgpt.a).not.toMatch(/schedul|asdk_|app id/i);
     // With both added, Codex listed both; which one it uses was not tested, and the answer says so.
-    expect(chatgpt.a).toContain('Codex has it twice');
-    expect(chatgpt.a).toContain('We did not test which one Codex uses.');
+    expect(chatgpt.a).toContain('check the connection before adding Builtiz again');
+    expect(chatgpt.a).toContain('unclear which connection Codex uses');
   });
 
-  it('claims only what the walk watched: how the test ran, 20 minutes signed in, and sign out before remove', () => {
+  it('claims only what the walk watched: terminal only and sign out before remove', () => {
     expect(page.limits.join(' ')).toContain('sending each message with `codex exec`');
-    expect(page.faq.find((item) => item.q === 'Will I have to sign in again?')!.a).toMatch(/^Not in our test\..*20 minutes/);
+    expect(page.faq.some(({ a }) => a.includes('20 minutes'))).toBe(false);
     // Walked in this order: logout, then remove.
     expect(page.disconnect).toMatch(/^In your terminal, run `codex mcp logout builtiz`.*To remove Builtiz from Codex too, run `codex mcp remove builtiz`\.$/);
     // "What Codex can do" answers whether it posts on its own (docs/site-guide.md, "AI assistant", section 7).
@@ -764,7 +763,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
       const faq = faqWith(ASSISTANT_PAGES[assistant.id]!.faq, 'https://app.builtiz.com/mcp');
       expect(faq.map((item) => `${item.q} ${item.a} ${item.lines ?? ''}`).join(' '), assistant.id).not.toContain(ADDRESS);
     }
-    expect(faqWith(ASSISTANT_PAGES.codex!.faq, 'https://app.builtiz.com/mcp').find((item) => item.q === 'Where does Codex keep Builtiz?')!.lines).toBe('[mcp_servers.builtiz]\nurl = "https://app.builtiz.com/mcp"');
+    expect(faqWith(ASSISTANT_PAGES.codex!.faq, 'https://app.builtiz.com/mcp').find((item) => item.lines)!.lines).toBe('[mcp_servers.builtiz]\nurl = "https://app.builtiz.com/mcp"');
   });
 
   it('writes Builtiz\'s address only where it is filled in: a field, a command, a printed line, an answer or its lines', () => {

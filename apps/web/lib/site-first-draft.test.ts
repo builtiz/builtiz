@@ -139,10 +139,13 @@ describe('the first private draft', () => {
     expect(assistantsStructuredData('https://builtiz.test')['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
   });
 
-  it('distinguishes a new connection from a saved choice in every tested client', () => {
+  it('explains saved permissions in the steps of each draft-first guide', () => {
     expect(shownAssistants(walked).length).toBeGreaterThan(0);
     for (const assistant of shownAssistants(walked)) {
-      const allow = ASSISTANT_PAGES[assistant.id]!.connect!.steps.find((step) => step.kind === 'allow');
+      const setup = ASSISTANT_PAGES[assistant.id]!.connect!;
+      // Connection guides render both live options from CHOICES, covered by site-assistant-guide.test.ts.
+      if (setup.guide) continue;
+      const allow = setup.steps.find((step) => step.kind === 'allow');
       expect(allow?.line, assistant.id).toContain(`A new connection starts with "${CHOICES[0].label}"`);
       expect(allow?.line, assistant.id).toContain('Existing connections use your saved choice.');
       expect(allow?.line, assistant.id).toContain(`"${CHOICES[1].label}", then press Allow`);
