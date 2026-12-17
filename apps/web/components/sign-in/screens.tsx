@@ -129,7 +129,7 @@ export function SignInScreen() {
           label="Password"
           aside={
             options?.email ? (
-              <Link href="/forgot-password" className={quietLink} data-slot="quiet-link">
+              <Link href={withNext('/forgot-password', next)} className={quietLink} data-slot="quiet-link">
                 Forgot password?
               </Link>
             ) : null
@@ -330,6 +330,8 @@ export function CheckEmailScreen() {
 }
 
 export function ForgotPasswordScreen() {
+  // Keep the destination on this tab's back link only. The reset email always goes to /new-password.
+  const back = withNext('/sign-in', useSearchParams().get('next'));
   const options = useSignInOptions();
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -353,7 +355,7 @@ export function ForgotPasswordScreen() {
         <p className="text-body text-ink-secondary">
           If <strong className="font-semibold break-all text-foreground">{sentTo}</strong> has a Builtiz account, we sent it a link to choose a new password. The link works once, for 1 hour.
         </p>
-        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+        <Link href={back} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
       </SignInCard>
@@ -363,7 +365,7 @@ export function ForgotPasswordScreen() {
     return (
       <SignInCard title="Reset your password">
         <p className="text-body text-ink-secondary">This copy of Builtiz sends no email, so it cannot send a reset link. Ask the person who runs this copy to reset your password.</p>
-        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+        <Link href={back} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
       </SignInCard>
@@ -379,7 +381,7 @@ export function ForgotPasswordScreen() {
           Send reset link
         </MainButton>
       </form>
-      <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+      <Link href={back} className={`${quietLink} text-center`} data-slot="quiet-link">
         Back to sign in
       </Link>
     </SignInCard>

@@ -2,7 +2,7 @@ import type { SignInOptions } from '@builtiz/contracts';
 import { Children, createElement, isValidElement, useState, type ComponentProps, type SubmitEvent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CheckEmailScreen, CreateAccountScreen, SignInScreen } from '@/components/sign-in/screens';
+import { CheckEmailScreen, CreateAccountScreen, ForgotPasswordScreen, SignInScreen } from '@/components/sign-in/screens';
 import { networkSignInAddress } from './sign-in-api';
 import { withNext } from './sign-up-place';
 
@@ -128,5 +128,21 @@ describe('a signed-out visitor following an assistant link', () => {
     expect(linked).toContain('Sign in with its password');
     expect(linked).not.toContain('Forgot password?');
     expect(linked).not.toContain('href="/forgot-password');
+  });
+
+  it('keeps the permission request when someone goes back from password recovery', () => {
+    const from = withNext('/sign-in', allow);
+    const recovery = withNext('/forgot-password', allow);
+    expect(render(SignInScreen, from, 'closed')).toContain(`href="${recovery}"`);
+    for (const email of [true, false]) {
+      expect(render(ForgotPasswordScreen, recovery, 'closed', email)).toContain(`href="${from}"`);
+    }
+  });
+
+  it('drops unrelated query values and keeps the default back link without a valid destination', () => {
+    for (const query of ['', '?next=%2Fsign-in', '?next=https%3A%2F%2Fexample.test', '?token=unused']) {
+      expect(render(SignInScreen, '/sign-in' + query)).toContain('href="/forgot-password"');
+      expect(render(ForgotPasswordScreen, '/forgot-password' + query)).toContain('href="/sign-in"');
+    }
   });
 });
