@@ -60,7 +60,7 @@ export default function ProfileKitPage() {
         <Questions flush>
           <Question q="How does it write my bios?">
             Builtiz arranges your words to suit each profile. A short description may look the same on several networks.
-            To rewrite or translate it, copy the prompt into your own AI assistant.
+            To rewrite or translate an edited bio, paste that bio into your AI chat and ask for the change.
           </Question>
           <Question q="Will my bio fit?">
             The lengths are writing suggestions. Check the final count in each network’s editor, especially if you use emoji or links.
