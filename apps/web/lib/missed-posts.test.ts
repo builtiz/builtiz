@@ -318,9 +318,10 @@ describe('one press for missed posts', () => {
   });
 
   it.each([
-    ['posting', null, 'is being published'],
-    ['posted', null, 'was already published'],
-    ['checking', 'unclear', 'is still being checked'],
+    ['posting', null, 'is posting now'],
+    ['posted', null, 'was already posted'],
+    ['checking', 'unclear', ''],
+    ['checking', null, 'is still being checked'],
     ['failed', 'refused', 'failed'],
     ['on_hold', 'posting_paused', 'is on hold'],
     ['on_hold', 'needs_plan', 'is on hold'],
@@ -338,7 +339,9 @@ describe('one press for missed posts', () => {
     expect(placed).toEqual(['a>new-d-a', 'b>new-d-b']);
     expect(givenWords(result as never, ZONE, NOW)).toEqual({
       words: null,
-      refusal: `1 of 3 posts is scheduled again. Your Bluesky post ${status}. Check Calendar for details. We left the rest unchanged.`,
+      refusal: problem === 'unclear'
+        ? "1 of 3 posts is scheduled again. Builtiz couldn't confirm your post. Check Bluesky before trying again. We left the rest unchanged."
+        : `1 of 3 posts is scheduled again. Your Bluesky post ${status}. Check Calendar for details. We left the rest unchanged.`,
     });
   });
 

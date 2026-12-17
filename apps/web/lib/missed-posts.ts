@@ -25,7 +25,7 @@ import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
 import { postOn, SCHEDULE_UNCONFIRMED, type ScheduleInput } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
-import { fixFirst, heldPastItsTime } from './social-accounts';
+import { fixFirst, heldPastItsTime, unclear } from './social-accounts';
 
 /** The most rows the press after a reconnect reads. */
 export const MISSED_MAX = 200;
@@ -124,7 +124,7 @@ export type GivenResult =
   /** A request after the confirmed rows may have succeeded. Check Calendar before another press. */
   | { kind: 'unconfirmed'; total: number; scheduled: Post[] }
   /** A different state is known, for example a post already sent from another tab. */
-  | { kind: 'review'; total: number; scheduled: Post[]; network: PostNetwork; state: Exclude<Post['state'], 'scheduled'> }
+  | { kind: 'review'; total: number; scheduled: Post[]; network: PostNetwork; state: Exclude<Post['state'], 'scheduled'> | 'unclear' }
   /**
    * `total` posts had missed their time; `scheduled` are the ones scheduled again, in order; `refusal` is why it
    * stopped, when it did; `onHold`: the network whose social account needs reconnecting again, when it stopped
@@ -185,7 +185,7 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       if (post.state === 'on_hold' && post.problem === 'needs_reconnecting' && post.socialAccount?.state === 'needs_reconnecting') {
         return { kind: 'given', total: missed.length, scheduled, refusal: null, onHold: post.network };
       }
-      if (post.state !== 'scheduled') return { kind: 'review', total: missed.length, scheduled, network: post.network, state: post.state };
+      if (post.state !== 'scheduled') return { kind: 'review', total: missed.length, scheduled, network: post.network, state: unclear(post) ? 'unclear' : post.state };
       taken.push(Date.parse(post.publishAt));
       scheduled.push(post);
     } catch (problem) {
@@ -199,8 +199,8 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
 }
 
 const currentStatus = {
-  posted: 'was already published',
-  posting: 'is being published',
+  posted: 'was already posted',
+  posting: 'is posting now',
   checking: 'is still being checked',
   on_hold: 'is on hold',
   failed: 'failed',
@@ -215,9 +215,14 @@ export function givenWords(result: Exclude<GivenResult, { kind: 'not_theirs' }>,
   const { total, scheduled } = result;
   const done = scheduled.length;
   if (result.kind === 'review' || result.kind === 'unconfirmed') {
-    const check = result.kind === 'review'
-      ? `Your ${RULES[result.network].name} post ${currentStatus[result.state]}. Check Calendar for details.${total > done + 1 ? ' We left the rest unchanged.' : ''}`
-      : "Builtiz didn't confirm the next request. Check Calendar before scheduling any more.";
+    let check = "Builtiz didn't confirm the next request. Check Calendar before scheduling any more.";
+    if (result.kind === 'review') {
+      const network = RULES[result.network].name;
+      check = result.state === 'unclear'
+        ? `Builtiz couldn't confirm your post. Check ${network} before trying again.`
+        : `Your ${network} post ${currentStatus[result.state]}. Check Calendar for details.`;
+      if (total > done + 1) check += ' We left the rest unchanged.';
+    }
     if (done === 0) return { words: null, refusal: result.kind === 'review' ? check : SCHEDULE_UNCONFIRMED };
     return { words: null, refusal: done === 1 ? `1 of ${total} posts is scheduled again. ${check}` : `${done} of ${total} posts are scheduled again. ${check}` };
   }

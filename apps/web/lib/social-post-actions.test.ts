@@ -56,7 +56,7 @@ it('leaves another signed-in account alone after losing the reply', async () => 
 });
 
 it.each([
-  ['posted', null, 'connected', 'was already published'],
+  ['posted', null, 'connected', 'was already posted'],
   ['on_hold', 'needs_plan', 'needs_reconnecting', 'is on hold'],
 ])('refreshes an existing %s row without claiming it needs reconnecting', async (state, problem, accountState, status) => {
   const post = held('a');
@@ -73,5 +73,5 @@ it('does not mention remaining posts after the last result', async () => {
   const post = held('a');
   m.schedule.mockResolvedValueOnce({ existed: true, posts: [{ ...post, state: 'posted', problem: null }] });
   await giveNewTimesNow('owner', 'UTC', { posts: [post] });
-  expect(m.failure).toHaveBeenCalledExactlyOnceWith('Your Bluesky post was already published. Check Calendar for details.');
+  expect(m.failure).toHaveBeenCalledExactlyOnceWith('Your Bluesky post was already posted. Check Calendar for details.');
 });
