@@ -409,6 +409,14 @@ describe('who may create an account', () => {
     expect(await people()).toEqual(['owner@builtiz.test']);
   });
 
+  it('first person only, without mail: Create account without the code answers like any sign-up and makes nobody', async () => {
+    // The screen learns it from the sign-in that follows, which fails, and says the set-up code ran out.
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person', mail: undefined } });
+    await api.browser().post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
+    expect(await people()).toEqual([]);
+    expect((await api.browser().post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD })).status).toBe(401);
+  });
+
   it('first person only: of two people racing with the code, one gets in', async () => {
     api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
     const lines: string[] = [];

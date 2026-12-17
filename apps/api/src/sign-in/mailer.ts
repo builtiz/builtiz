@@ -1,6 +1,9 @@
 import { createHmac } from 'node:crypto';
 import { createTransport } from 'nodemailer';
+import { RULES } from '@builtiz/connectors';
+import type { SocialNetwork } from '@builtiz/db';
 import type { CallLimits } from '../call-limit.js';
+import { nameForEmail } from '../networks/email-name.js';
 
 /** One email, as plain text. Every word in it follows docs/ui-copy.md. */
 export interface Email {
@@ -249,6 +252,35 @@ function assistantLines(input: { name: string; address: string; canPost: boolean
   }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`;
 }
 
+/**
+ * After a takeover (an account made before 16 Dec whose email was never confirmed, taken back by its email's owner):
+ * what the account already held, which may have been someone else's. A handle or name comes from outside: only a
+ * plain one is written, with its whitespace collapsed, as networks/reconnect-email.ts names an account.
+ */
+interface Kept {
+  socialAccounts: Array<{ network: SocialNetwork; handle: string; name: string }>;
+  posts: number;
+}
+
+const SHOWN_ACCOUNTS = 10;
+
+function accountForEmail(account: Kept['socialAccounts'][number]): string {
+  const handle = account.handle.normalize('NFKC').replace(/\s+/g, '').slice(0, 80);
+  const who = /^@?[\p{L}\p{N}._:@-]+$/u.test(handle) ? handle : (nameForEmail(account.name) ?? 'an account');
+  return `${RULES[account.network].name}: ${who}`;
+}
+
+function keptLines(kept: Kept | undefined): string {
+  if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return '';
+  const shown = kept.socialAccounts.slice(0, SHOWN_ACCOUNTS).map(accountForEmail);
+  const more = kept.socialAccounts.length - shown.length;
+  const check = [shown.length > 0 ? 'disconnect it on the Social accounts page' : '', kept.posts > 0 ? `check ${kept.posts === 1 ? 'it' : 'them'} in Calendar` : ''].filter(Boolean).join(', and ');
+  const intro = `This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`;
+  const list = shown.length > 0 ? [`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`] : [];
+  const posts = kept.posts > 0 ? `It has ${kept.posts === 1 ? '1 post' : `${kept.posts} posts`} scheduled or on hold. ` : '';
+  return ['', intro, ...list, `${posts}If any of this is not yours, ${check}.`].join('\n\n');
+}
+
 export const emails = {
   /** Create account's link (sign-up-by-link.ts): the account is made when the password is chosen there. */
   finishSignUp: (to: string, link: string): Email => ({
@@ -264,7 +296,7 @@ export const emails = {
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
-  passwordChanged: (to: string, assistants = 0): Email => ({
+  passwordChanged: (to: string, assistants = 0, kept?: Kept): Email => ({
     to,
     security: 'password',
     subject: 'Your Builtiz password changed',
@@ -274,7 +306,7 @@ export const emails = {
         : assistants > 1
           ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
           : ''
-    }\n\nIf you did not change it, reset your password now from the sign-in screen.`,
+    }${keptLines(kept)}\n\nIf you did not change it, reset your password now from the sign-in screen.`,
   }),
   /**
    * A security email, like "your password changed": an AI assistant was allowed on the account. The assistant's

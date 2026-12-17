@@ -54,10 +54,46 @@ export function problemOf(outcome: Outcome, refused: string): string | null {
 
 /** Create account's emailed link, run out or used. */
 export const SIGN_UP_LINK_DEAD = 'A link works once, for 24 hours. If you already chose your password, sign in. If not, create your account again to get a new link.';
-/** Create account, refused for something about the email or the password. */
 /** A password sign-in to an account never confirmed, where Create account sends no link: a reset confirms the email. */
 export const NEVER_CONFIRMED = 'This account\'s email was never confirmed. Choose "Forgot password?": the link it sends sets your password and confirms your email.';
 
+/** The same on a new copy with nobody yet: a reset confirms nobody there without the set-up code. */
+export const NEVER_CONFIRMED_NEW_COPY = 'This account\'s email was never confirmed. Enter the set-up code, then create your account with this email.';
+
+/**
+ * What a password sign-in to an account never confirmed says, by the copy's sign-ups. Null on an open copy: the
+ * screen asks Create account for a new link instead, and says NEVER_CONFIRMED only if that is refused.
+ */
+export function neverConfirmed(signUps: 'open' | 'closed' | 'set_up' | undefined): string | null {
+  if (signUps === 'open') return null;
+  return signUps === 'set_up' ? NEVER_CONFIRMED_NEW_COPY : NEVER_CONFIRMED;
+}
+
+/** Create the first account on a new copy, refused: the set-up code this browser holds ran out or was used. */
+export const SETUP_CODE_GONE = 'The set-up code has run out or was already used. Enter the newest code from the log.';
+
+/**
+ * On a copy without email, Create account answers the same for every email, so the sign-in right after it says
+ * whether the account was made. Refused: on a new copy the set-up code was not good. A wait or an outage is said as
+ * it is: the account may well have been made.
+ */
+export function afterAccountMade(outcome: Outcome, signUps: 'open' | 'closed' | 'set_up' | undefined): string {
+  if ((outcome.kind === 'wrong' || outcome.kind === 'refused') && signUps === 'set_up') return SETUP_CODE_GONE;
+  return signInProblem(outcome) ?? CANNOT_CREATE;
+}
+
+/** The API's sentence for an address with a character Create account does not take (sign-up-by-link.ts). */
+export const EMAIL_LETTERS = 'Builtiz takes an email address made of the letters a to z, digits, dots, hyphens, underscores and plus signs. Nothing was created.';
+
+/** Create account refused this email: the characters it takes when only a letter or an apostrophe or & is wrong, else ask for an address. */
+export function emailRefused(email: string): string {
+  const address = email.trim().toLowerCase();
+  const others = address.replace(/[a-z0-9._+@-]/g, '');
+  const lettersOnly = others !== '' && /^[\p{L}\p{M}'&]+$/u.test(others) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address);
+  return lettersOnly ? EMAIL_LETTERS : 'Enter an email address, like name@company.com.';
+}
+
+/** Create account, refused for something about the email or the password. */
 export const CANNOT_CREATE = "Builtiz couldn't create the account. Use an email address and a password of 10 to 128 characters.";
 
 /** A sign-in at a network that came back unfinished. The address carries a code; the person sees a sentence. */

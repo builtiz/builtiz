@@ -13,7 +13,7 @@ export type Outcome =
   /** Too many tries. `seconds` is how long to wait, when the API said. */
   | { kind: 'too_many'; seconds: number | null }
   /** A link that has run out or was used, or a password the API does not take. */
-  | { kind: 'refused' }
+  | { kind: 'refused'; needsSetupCode?: true }
   /** Refused before the password was looked at: the call did not come from Builtiz's own address. */
   | { kind: 'not_here' }
   /** Builtiz did not answer. */
@@ -43,6 +43,8 @@ async function outcomeOf(response: Response | null): Promise<Outcome> {
   if (response.status === 403) {
     const answer = (await response.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
     if (answer?.code === 'EMAIL_NOT_VERIFIED') return { kind: 'unconfirmed' };
+    // A first account can be refused for the email itself, even with a valid set-up code.
+    if (answer?.code === 'needs_setup_code') return { kind: 'refused', needsSetupCode: true };
     // Only this one refusal means "opened at another address". Every other refusal keeps the screen's own words.
     if (answer?.message === NOT_THROUGH_THE_APP) return { kind: 'not_here' };
     return { kind: 'refused' };

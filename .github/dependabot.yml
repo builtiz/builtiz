@@ -55,12 +55,16 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # The base comes from AWS's mirror of Docker's official images (public.ecr.aws/docker/library, #226). Dependabot
+    # reads a release date from Docker Hub only, so for this registry it skips the cooldown and offers a new digest at
+    # once (dependabot-core, docker/update_checker.rb, registry_tag_release_date). Kept for the day the base moves back.
     cooldown:
       default-days: 7
     ignore:
       # Node.js 22 (the 18 Nov 2026 stack decision). Node 25 also ships without corepack, which the image needs (#210).
       # A version range rather than "semver-major": how Dependabot reads a tag such as 22-slim is not documented.
-      - dependency-name: "node"
+      # The name is the image's path on its registry, without the registry: "node" alone would no longer match.
+      - dependency-name: "docker/library/node"
         versions: [">= 23"]
     groups:
       docker:
