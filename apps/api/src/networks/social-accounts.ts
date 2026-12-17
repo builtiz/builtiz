@@ -4,12 +4,16 @@ import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-ev
 import type { Storage } from '../media/storage.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
+  channelAddress,
   ConnectRefused,
   NETWORKS,
+  postAddress as linkedinPostAddress,
   RenewalDeferred,
   renewalOf,
   RULES,
   SignInEnded,
+  telegramPostAddress,
+  xPostAddress,
   type BaseContext,
   type Connection,
   type Connector,
@@ -21,7 +25,7 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, not, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, not, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
@@ -287,6 +291,7 @@ export async function saveConnection(
       avatarUrl: account.avatarUrl ?? null,
       senderName: account.senderName ?? null,
       serverUrl: account.serverUrl,
+      discordGuildId: network === 'discord' ? connection.discordGuildId ?? null : null,
       status: 'connected' as const,
       problem: null,
       disconnectedAt: null,
@@ -305,6 +310,8 @@ export async function saveConnection(
         // "Connected since" starts again only when the account was disconnected in between.
         set: {
           ...values,
+          // A reconnect and an earlier picture read can land in the same millisecond, even with the same address.
+          profileReadAt: sql`greatest(now(), ${socialAccounts.profileReadAt} + interval '1 millisecond')`,
           // A name the person gave (a Discord channel's) stays when the network names nothing at a reconnect.
           ...(networks.connectors[network].rules.namedByPerson && account.name === '' ? { name: sql`${socialAccounts.name}` } : {}),
           ...(possible ? { signInEndsAt: sql`case when ${socialAccounts.signInEndsAt} is not null then ${possible}::timestamptz else null end` } : {}),
@@ -411,7 +418,7 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
   const result = await inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
       .update(socialAccounts)
-      .set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()` })
+      .set({ status: 'disconnected', problem: null, discordGuildId: null, disconnectedAt: sql`now()` })
       .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
       .returning();
     if (!row) return undefined;
@@ -799,8 +806,9 @@ async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: st
  * saved before anyone uses it, so a pass that the network replaced is never lost to a race.
  * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored. A
  * renewal ahead of time that the connector puts off (`RenewalDeferred`) answers the sign-in as it is, which still works.
+ * A caller with an earlier snapshot can supply a row condition checked while the account is locked.
  */
-export async function freshSecrets(db: Database, networks: Networks, row: SocialAccountRow, after?: Secrets): Promise<Secrets | undefined> {
+export async function freshSecrets(db: Database, networks: Networks, row: SocialAccountRow, after?: Secrets, when?: SQL): Promise<Secrets | undefined> {
   const { keys } = networks;
   if (!keys) return undefined;
   const connector = networks.connectors[row.network];
@@ -808,7 +816,8 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     // The social account's row first, then its sign-in, as everywhere: a renewal may write the account's end date.
     // `no key update`: it keeps out a refusal, a connect and a disconnect, but not a post or draft that names the
     // account, so a slow network never holds up a person's save.
-    await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, row.id)).for('no key update');
+    const [current] = await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(and(eq(socialAccounts.id, row.id), when)).for('no key update');
+    if (!current) return undefined;
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
     const readable = readStored(keys, row.id, stored.secrets);
@@ -827,7 +836,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
       // (`RenewalDeferred`): the post goes with it, and the renewal is tried again next time. Anything else, or a
       // renewal because the network just refused this sign-in, is said.
       if (after === undefined && error instanceof RenewalDeferred) {
-        console.error(`[renew] ${row.id} put off: ${error.message}`);
+        console.error(when ? `[renew] a ${row.network} renewal was put off` : `[renew] ${row.id} put off: ${error.message}`);
         return secrets;
       }
       throw error;
@@ -1124,6 +1133,53 @@ export async function forgetOldProfiles(db: Database, networks: Networks): Promi
 export interface ListedAccount {
   row: SocialAccountRow;
   onHold: number;
+  channelUrl?: string;
+  recentPostUrl?: string;
+}
+
+type Receipt = { url: string; externalId: string };
+type AccountLinks = Pick<ListedAccount, 'channelUrl' | 'recentPostUrl'>;
+
+// A webhook can move and a chat can change id. Only use a stored receipt when its account and post still match.
+function accountLinks(row: SocialAccountRow, receipts: Receipt[] | null): AccountLinks {
+  if (row.status !== 'connected') return {};
+  if (row.network === 'discord' && row.discordGuildId !== null) {
+    const snowflake = /^\d{15,21}$/;
+    return snowflake.test(row.discordGuildId) && snowflake.test(row.networkAccountId)
+      ? { channelUrl: channelAddress(row.discordGuildId, row.networkAccountId) } : {};
+  }
+  for (const receipt of receipts ?? []) {
+    const links = linksFromReceipt(row, receipt);
+    if (links) return links;
+  }
+  return {};
+}
+
+function linksFromReceipt(row: SocialAccountRow, receipt: Receipt): AccountLinks | undefined {
+  if (row.network === 'discord') {
+    const match = /^https:\/\/discord\.com\/channels\/(\d{15,21})\/(\d{15,21})\/(\d{15,21})$/.exec(receipt.url);
+    if (match && match[2] === row.networkAccountId && match[3] === receipt.externalId) {
+      return { channelUrl: channelAddress(match[1]!, row.networkAccountId) };
+    }
+  }
+  if (row.network === 'x' && /^[1-9]\d{0,19}$/.test(row.networkAccountId)) {
+    // The handle at publication can change owners. Only link by the post ID on a matching delivery.
+    const match = /^https:\/\/x\.com\/(?:\w{1,15}|i\/web)\/status\/([1-9]\d{0,19})$/.exec(receipt.url);
+    if (match && match[1] === receipt.externalId) return { recentPostUrl: xPostAddress(receipt.externalId, '') };
+  }
+  if (row.network === 'linkedin' && /^[A-Za-z0-9_-]{1,100}$/.test(row.networkAccountId)) {
+    // A LinkedIn post ID names a post, never the person's profile. Both pieces must come from the same receipt.
+    if (/^urn:li:(share|ugcPost):[1-9]\d{0,19}$/.test(receipt.externalId) && linkedinPostAddress(receipt.externalId) === receipt.url) {
+      return { recentPostUrl: receipt.url };
+    }
+  }
+  if (row.network === 'telegram' && !row.handle) {
+    const message = /^https:\/\/t\.me\/c\/\d{10,17}\/([1-9]\d{0,9})$/.exec(receipt.url)?.[1];
+    if (message && receipt.externalId === `${row.networkAccountId}:${message}` && telegramPostAddress(row, Number(message)) === receipt.url) {
+      return { recentPostUrl: receipt.url };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -1134,8 +1190,24 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
   // Written with the tables' names: inside a one-table read, Drizzle leaves the table off a column, and `id` would then be the post's.
   // A post held for a plan is not about this account: not counted among the account's posts on hold.
   const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem not in ('needs_plan', 'posting_paused')))`;
+  // Bound the receipt lookup by the publish-time index. Return candidates in delivery order so an unusable
+  // newer receipt cannot hide an older confirmed one within that window.
+  const receipts = sql<Receipt[] | null>`case when social_accounts.status = 'connected' and
+    (social_accounts.network in ('linkedin', 'x')
+      or (social_accounts.network = 'discord' and social_accounts.discord_guild_id is null)
+      or (social_accounts.network = 'telegram' and social_accounts.handle = ''))
+    then (
+      select json_agg(json_build_object('url', recent.url, 'externalId', recent.external_id)
+        order by recent.posted_at desc, recent.id desc) from (
+        select p.status, p.posted_at, p.url, p.external_id, p.id from posts p
+        where p.social_account_id = social_accounts.id and p.account_id = social_accounts.account_id
+          and p.network = social_accounts.network and p.status <> 'canceled' and p.publish_at <= now()
+        order by p.publish_at desc limit 20
+      ) recent where recent.status = 'posted' and recent.posted_at is not null
+        and recent.url is not null and recent.external_id is not null
+    ) end`;
   const rows = await db
-    .select({ row: socialAccounts, onHold })
+    .select({ row: socialAccounts, onHold, receipts })
     .from(socialAccounts)
     .where(eq(socialAccounts.accountId, accountId))
     .orderBy(asc(socialAccounts.createdAt), asc(socialAccounts.id));
@@ -1144,7 +1216,9 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
     .from(posts)
     .where(and(eq(posts.accountId, accountId), eq(posts.status, 'scheduled'), isNull(posts.socialAccountId)));
   return {
-    accounts: rows.filter(({ row, onHold: held }) => row.status !== 'disconnected' || held > 0),
+    accounts: rows
+      .filter(({ row, onHold: held }) => row.status !== 'disconnected' || held > 0)
+      .map(({ row, onHold, receipts }) => ({ row, onHold, ...accountLinks(row, receipts) })),
     onTestNetwork: waiting?.total ?? 0,
   };
 }

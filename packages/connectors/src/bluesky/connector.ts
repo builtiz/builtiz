@@ -200,7 +200,14 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       url.searchParams.set('actor', ctx.account.networkAccountId);
       const profile = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx.secrets.accessJwt), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
       if (profile.status !== 200) throw new Error(`profile ${detail(profile)}`);
-      return pictureAddress(body(profile).avatar) ?? null;
+      const person = body(profile);
+      if (Object.hasOwn(person, 'error') || person.did !== ctx.account.networkAccountId || !isHandle(person.handle)) {
+        throw new Error('the profile did not confirm the connected Bluesky account');
+      }
+      if (person.avatar === null || !Object.hasOwn(person, 'avatar')) return null;
+      const picture = pictureAddress(person.avatar);
+      if (!picture) throw new Error('the profile gave an invalid picture address');
+      return picture;
     },
 
     async signOut(account, secrets, ctx) {

@@ -93,6 +93,7 @@
       "alt": "Builtiz highlights LinkedIn in the account picker and explains what it can read and post.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/social-profile.ts",
         "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/linkedin/rules.ts",
@@ -121,6 +122,7 @@
       "alt": "Builtiz highlights X in the account picker and explains what it can read and post.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/social-profile.ts",
         "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/x/rules.ts",
@@ -149,6 +151,7 @@
       "alt": "Builtiz highlights YouTube in the account picker, with links to the YouTube Terms of Service and Builtiz’s privacy policy.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/social-profile.ts",
         "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/youtube/rules.ts",
@@ -178,6 +181,7 @@
       "alt": "Builtiz highlights Instagram in the account picker and explains how to select a business or creator account.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/social-profile.ts",
         "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/instagram/rules.ts",
@@ -207,6 +211,7 @@
       "sources": [
         "apps/web/components/discord-dialog.tsx",
         "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/social-profile.ts",
         "apps/web/components/network-tiles.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/discord/rules.ts",

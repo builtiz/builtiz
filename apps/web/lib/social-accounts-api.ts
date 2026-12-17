@@ -1,6 +1,6 @@
 /** Calls to the social accounts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { CONNECT_PROBLEMS, isAccountChoices, isAccountName, type AccountChoices, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type AccountName, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat, isPictureRead, type PictureRead } from '@builtiz/contracts';
+import { CONNECT_PROBLEMS, isAccountChoices, isAccountName, type AccountChoices, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type AccountName, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat, isPictureRead, type PictureRead, isProfileCheck, type ProfileCheck } from '@builtiz/contracts';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -77,6 +77,13 @@ export const listSocialAccounts = async (account?: string | null): Promise<Socia
  */
 export const readPictureAgain = async (avatarUrl: string, account?: string | null): Promise<PictureRead> =>
   readAs(await send('/picture', { method: 'POST', body: { avatarUrl } }, account), isPictureRead);
+
+/** Read the picture after the person chooses Refresh photo. The account is the one that opened the screen. */
+export const refreshAccountPicture = async (id: string, owner: string): Promise<PictureRead> =>
+  readAs(await send(`/${encodeURIComponent(id)}/picture/refresh`, { method: 'POST' }, owner), isPictureRead);
+
+export const checkAccountProfile = async (id: string, owner: string): Promise<ProfileCheck> =>
+  readAs(await send(`/${encodeURIComponent(id)}/profile/check`, { method: 'POST' }, owner), isProfileCheck);
 
 /** What one social account may choose for a post now, read from its network (TikTok's tab). */
 export const readAccountChoices = async (socialAccountId: string, account?: string | null): Promise<AccountChoices> =>

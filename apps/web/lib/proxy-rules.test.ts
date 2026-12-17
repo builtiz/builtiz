@@ -142,6 +142,26 @@ describe('what the proxy passes on', () => {
     }
   });
 
+  it('forwards only the exact same-origin bodyless photo refresh POST', () => {
+    const path = `social-accounts/${ID}/picture/refresh`;
+    expect(planCall(call('POST', path, { contentType: null }))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: false, search: 'none' });
+    expect(forwarded('GET', path)).toBe('refused 404');
+    expect(forwarded('POST', `${path}/extra`)).toBe('refused 404');
+    expect(forwarded('POST', 'social-accounts/not-an-id/picture/refresh')).toBe('refused 404');
+    expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+  });
+
+  it('forwards only the exact same-origin bodyless profile check POST', () => {
+    const path = `social-accounts/${ID}/profile/check`;
+    expect(planCall(call('POST', path, { contentType: null }))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: false, search: 'none' });
+    expect(forwarded('GET', path)).toBe('refused 404');
+    expect(forwarded('POST', `${path}/extra`)).toBe('refused 404');
+    expect(forwarded('POST', 'social-accounts/not-an-id/profile/check')).toBe('refused 404');
+    expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+  });
+
   it('passes on the social accounts calls by name, and nothing else under social accounts', () => {
     expect(planCall(call('GET', 'social-accounts'))).toEqual({ kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' });
     expect(planCall(call('POST', 'social-accounts/bluesky'))).toEqual({ kind: 'forward', path: '/api/social-accounts/bluesky', hasBody: true, search: 'none' });

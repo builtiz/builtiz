@@ -398,6 +398,19 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       }
     },
 
+    async confirmProfile(ctx) {
+      const { networkAccountId, handle } = ctx.account;
+      const chatId = Number(networkAccountId);
+      const token = ctx.secrets.botToken ?? '';
+      if (!TOKEN.test(token) || !USERNAME.test(handle) || !Number.isSafeInteger(chatId) ||
+        chatId >= 0 || String(chatId) !== networkAccountId) return false;
+
+      // A migration result cannot confirm this row. Read its exact numeric id once without following it.
+      const { value } = await result<Partial<Chat>>(ctx, token, 'getChat', { chat_id: chatId });
+      return value?.id === chatId && (value.type === 'channel' || value.type === 'supergroup' || value.type === 'group') &&
+        typeof value.username === 'string' && USERNAME.test(value.username) && value.username.toLowerCase() === handle.toLowerCase();
+    },
+
     // A bot token never ends on its own.
     needsRefresh: () => false,
 

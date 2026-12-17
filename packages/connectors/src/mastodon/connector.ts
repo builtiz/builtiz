@@ -14,6 +14,7 @@ import {
   type SavedUpload,
   type Secrets,
 } from '../contract.js';
+import { refreshedPicture } from '../picture.js';
 import { MASTODON_RULES } from './rules.js';
 
 /**
@@ -62,8 +63,8 @@ const CHECK_SOURCES = 10;
 const DEFAULT_WAIT_MS = 5 * 60_000;
 
 /** `@name@server`, `name@server`, or a profile address `https://server/@name`. */
-const ADDRESS = /^@?([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$/;
-const PROFILE = /^https:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\/?$/;
+const ADDRESS = /^@?([A-Za-z0-9_]+(?:[.-]+[A-Za-z0-9_]+)*)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$/;
+const PROFILE = /^https:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_]+(?:[.-]+[A-Za-z0-9_]+)*)\/?$/;
 /** A host name, never an address in numbers: its last part starts with a letter. */
 const HOST = /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 /**
@@ -249,6 +250,26 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     return host;
   };
 
+  async function readConnectedProfile(ctx: CallContext) {
+    const { networkAccountId, serverUrl, handle } = ctx.account;
+    const id = localId(networkAccountId);
+    const host = hostOf(serverUrl);
+    const username = ADDRESS.exec(handle)?.[1];
+    const token = ctx.secrets.token;
+    if (!token?.trim() || !HOST.test(host) || serverOf(host) !== serverUrl ||
+      !ID.test(id) || networkAccountId !== `${id}@${host}` || !usableUsername(username)) {
+      throw new Error('the sign-in did not confirm the connected Mastodon account');
+    }
+    const me = await whoAmI(ctx, serverUrl, token);
+    if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
+    const person = body(me);
+    if (Object.hasOwn(person, 'error') || person.id !== id || !usableUsername(person.username)) {
+      throw new Error('verify_credentials did not confirm the connected Mastodon account');
+    }
+    // The server and local ID confirm the photo. A profile link also needs the same local username.
+    return { person, usernameMatches: person.username.toLowerCase() === username.toLowerCase() };
+  }
+
   const connector: Connector = {
     network: 'mastodon',
     rules: MASTODON_RULES,
@@ -385,9 +406,15 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const me = await whoAmI(ctx, ctx.account.serverUrl, ctx.secrets.token ?? '');
-      if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
-      return usableAvatar(body(me).avatar);
+      const { person } = await readConnectedProfile(ctx);
+      if (!Object.hasOwn(person, 'avatar')) return null;
+      const picture = refreshedPicture(person.avatar, 2048);
+      return picture === null || picture.endsWith('/missing.png') ? null : new URL(picture).href;
+    },
+
+    async confirmProfile(ctx) {
+      if (!ctx.account.handle) return false;
+      return (await readConnectedProfile(ctx)).usernameMatches;
     },
 
     async signOut(account, secrets, ctx) {

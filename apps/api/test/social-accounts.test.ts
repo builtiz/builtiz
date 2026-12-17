@@ -98,6 +98,127 @@ async function post(id: string) {
   return publishPost(deps, id);
 }
 
+describe('links from Social accounts', () => {
+  it('uses only a matching channel receipt from the signed-in account and never returns the Discord message', async () => {
+    const me = await api.person();
+    const other = await api.person();
+    const channel = '1290000000000000011';
+    const message = '1290000000000000022';
+    const address = `https://discord.com/channels/1290000000000000033/${channel}`;
+    const [mine, theirs] = await handle.db.insert(socialAccounts).values([me, other].map(({ accountId }) =>
+      ({ accountId, network: 'discord' as const, networkAccountId: channel, handle: '' }))).returning();
+    const read = async () => (await me.agent.get('/api/social-accounts').expect(200)).body.accounts;
+    const sent = { network: 'discord', text: 'Private', status: 'posted' as const, postedAt: new Date(), publishAt: new Date(), externalId: message, url: `${address}/${message}` };
+    await seedPost(handle, { ...sent, accountId: other.accountId, socialAccountId: theirs!.id });
+    const before = await read();
+    expect(before).toMatchObject([{ id: mine!.id }]);
+    expect(before[0]).not.toHaveProperty('channelUrl');
+    const post = await seedPost(handle, { ...sent, accountId: me.accountId, socialAccountId: mine!.id });
+    const listed = await read();
+    expect(listed[0].channelUrl).toBe(address);
+    expect(JSON.stringify(listed)).not.toContain(message);
+    for (const url of [sent.url.replace(channel, '1290000000000000044'), sent.url + '?extra', 'https://discord.gg/example']) {
+      await handle.db.update(posts).set({ url }).where(eq(posts.id, post.id));
+      expect((await read())[0]).not.toHaveProperty('channelUrl');
+    }
+  });
+
+  it('uses only a confirmed X post ID and drops the old handle from its address', async () => {
+    const me = await api.person();
+    const [row] = await handle.db.insert(socialAccounts).values({
+      accountId: me.accountId, network: 'x', networkAccountId: '123456789', handle: 'current_name',
+    }).returning();
+    const read = async () => (await me.agent.get('/api/social-accounts').expect(200)).body.accounts[0];
+    const externalId = '1234567890123456789';
+    const url = 'https://x.com/old_name/status/' + externalId;
+    const canonical = 'https://x.com/i/web/status/' + externalId;
+    const sent = { accountId: me.accountId, socialAccountId: row!.id, network: 'x', text: 'Notes', status: 'posted' as const,
+      postedAt: new Date(), publishAt: new Date(), externalId, url };
+    await seedPost(handle, { ...sent, accountId: (await api.person()).accountId });
+    await seedPost(handle, { ...sent, status: 'failed' });
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+    const post = await seedPost(handle, sent);
+    expect((await read()).recentPostUrl).toBe(canonical);
+    await handle.db.update(posts).set({ url: canonical }).where(eq(posts.id, post.id));
+    expect((await read()).recentPostUrl).toBe(canonical);
+    for (const address of [url + '?extra', url + '0', url.replace('x.com', 'x.com.example'), url.replace('old_name', 'other/user')]) {
+      await handle.db.update(posts).set({ url: address }).where(eq(posts.id, post.id));
+      expect(await read()).not.toHaveProperty('recentPostUrl');
+    }
+    await handle.db.update(posts).set({ url, externalId: '0' }).where(eq(posts.id, post.id));
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+  });
+
+  it('uses only the connected LinkedIn account’s own post ID and exact feed address', async () => {
+    const me = await api.person();
+    const other = await api.person();
+    const [mine, second] = await handle.db.insert(socialAccounts).values(['member_1', 'member_2'].map((networkAccountId) =>
+      ({ accountId: me.accountId, network: 'linkedin' as const, networkAccountId, handle: '', name: 'Sam' }))).returning();
+    const read = async () => (await me.agent.get('/api/social-accounts').expect(200)).body.accounts.find((row: { id: string }) => row.id === mine!.id);
+    const url = 'https://www.linkedin.com/feed/update/urn:li:ugcPost:12/';
+    const sent = { accountId: me.accountId, socialAccountId: mine!.id, network: 'linkedin', text: 'Notes', status: 'posted' as const,
+      publishAt: new Date(), postedAt: new Date(), externalId: 'urn:li:ugcPost:12', url };
+    await seedPost(handle, { ...sent, accountId: other.accountId });
+    await seedPost(handle, { ...sent, socialAccountId: second!.id });
+    await seedPost(handle, { ...sent, network: 'telegram' });
+    await seedPost(handle, { ...sent, status: 'failed' });
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+    const post = await seedPost(handle, sent);
+    expect((await read()).recentPostUrl).toBe(url);
+    for (const invalid of [
+      { externalId: 'urn:li:ugcPost:13', url },
+      { externalId: 'urn:li:person:12', url: url.replace('ugcPost', 'person') },
+      { externalId: sent.externalId, url: url + '?extra' },
+      { externalId: sent.externalId, url: 'https://www.linkedin.com/in/me/' },
+      { externalId: null, url },
+    ]) {
+      await handle.db.update(posts).set(invalid).where(eq(posts.id, post.id));
+      expect(await read()).not.toHaveProperty('recentPostUrl');
+    }
+    await handle.db.update(posts).set({ externalId: sent.externalId }).where(eq(posts.id, post.id));
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, mine!.id));
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+  });
+
+  it('keeps an earlier confirmed account link when newer posts have no usable receipt', async () => {
+    const me = await api.person();
+    const [row] = await handle.db.insert(socialAccounts).values({
+      accountId: me.accountId, network: 'linkedin', networkAccountId: 'member_1', handle: '',
+    }).returning();
+    const sent = { accountId: me.accountId, socialAccountId: row!.id, network: 'linkedin', text: 'Notes', status: 'posted' as const };
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second));
+    const url = 'https://www.linkedin.com/feed/update/urn:li:ugcPost:12/';
+    await seedPost(handle, { ...sent, publishAt: at(1), postedAt: at(1), externalId: 'urn:li:ugcPost:12', url });
+    await seedPost(handle, { ...sent, publishAt: at(2), postedAt: at(2), externalId: 'urn:li:ugcPost:13', url });
+    await seedPost(handle, { ...sent, publishAt: at(3), postedAt: at(3), externalId: null, url: null });
+    const answer = await me.agent.get('/api/social-accounts').expect(200);
+    expect(answer.body.accounts).toMatchObject([{ id: row!.id, recentPostUrl: url }]);
+  });
+
+  it('opens a recent private Telegram message only for its own chat', async () => {
+    const me = await api.person();
+    const chat = '-1001234567890';
+    const [row] = await handle.db.insert(socialAccounts).values({ accountId: me.accountId, network: 'telegram', networkAccountId: chat, handle: '' }).returning();
+    const read = async () => (await me.agent.get('/api/social-accounts').expect(200)).body.accounts[0];
+    const sent = { accountId: me.accountId, socialAccountId: row!.id, network: 'telegram', text: 'Notes', status: 'posted' as const };
+    const at = (second: number) => new Date(Date.UTC(2025, 0, 1, 0, 0, second));
+    const earlier = await seedPost(handle, { ...sent, publishAt: at(2), postedAt: at(2), externalId: chat + ':8', url: 'https://t.me/c/1234567890/8' });
+    const last = await seedPost(handle, { ...sent, publishAt: at(1), postedAt: at(3), externalId: chat + ':9', url: 'https://t.me/c/1234567890/9' });
+    expect((await read()).recentPostUrl).toBe(last.url);
+    for (const url of ['https://t.me/+example', 'https://t.me/c/9876543210/9', 'https://t.me/c/1234567890/10', 'https://t.me/c/1234567890/9?extra']) {
+      await handle.db.update(posts).set({ url }).where(eq(posts.id, last.id));
+      expect((await read()).recentPostUrl).toBe(earlier.url);
+    }
+    await handle.db.update(posts).set({ url: null }).where(eq(posts.id, earlier.id));
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+    await handle.db.update(posts).set({ url: last.url }).where(eq(posts.id, last.id));
+    await handle.db.update(socialAccounts).set({ handle: 'public_chat' }).where(eq(socialAccounts.id, row!.id));
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+    await handle.db.update(socialAccounts).set({ handle: '', status: 'needs_reconnecting' }).where(eq(socialAccounts.id, row!.id));
+    expect(await read()).not.toHaveProperty('recentPostUrl');
+  });
+});
+
 describe('connecting a Bluesky account', () => {
   it('connects with a handle and an app password, and answers the account without anything secret', async () => {
     const person = await api.person();

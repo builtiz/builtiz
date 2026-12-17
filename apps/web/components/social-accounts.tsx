@@ -2,7 +2,7 @@
 
 import type { SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { Ellipsis } from 'lucide-react';
+import { ArrowUpRight, Ellipsis } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -26,12 +26,13 @@ import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
+import { canCheckProfile, socialProfileHref, recentPostHref } from '../lib/social-profile';
 import { shownName } from '../lib/shown-name';
 import { endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
-import { loadSocialAccounts, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
+import { cancelProfileNavigation, canRefreshPhoto, loadSocialAccounts, openCheckedProfile, refreshSocialAccountPhoto, settleSocialAccountPhoto, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
 import { movedWithUndo } from '../lib/social-post-actions';
 import { failureToast, say } from '../lib/toasts';
 import { AccountPicture } from './account-picture';
@@ -158,7 +159,7 @@ export function SocialAccountsScreen() {
           <Notice
             role="status"
             actions={
-              <Button variant="outline" size="sm" aria-disabled={busy || undefined} className="max-w-full pointer-coarse:h-11" onClick={() => void moveTestPosts()}>
+              <Button variant="outline" size="sm" aria-disabled={busy || undefined} className="max-w-full pointer-coarse:h-11" onClick={() => { cancelProfileNavigation(owner); void moveTestPosts(); }}>
                 <span className="truncate">{notice.button}</span>
               </Button>
             }
@@ -207,11 +208,15 @@ export function SocialAccountsScreen() {
                 <AccountRow
                   key={account.id}
                   account={account}
+                  owner={owner}
                   canConnect={turnedOn}
                   busy={busy}
                   zone={zone}
                   leaving={leaving}
-                  onReconnect={() => openConnectForm(account.id)}
+                  onReconnect={() => {
+                    cancelProfileNavigation(owner);
+                    openConnectForm(account.id);
+                  }}
                   onDisconnect={() => {
                     confirmed.current = false;
                     askedFor.current = account.id;
@@ -224,7 +229,7 @@ export function SocialAccountsScreen() {
         </Section>
         {status === 'ready' && turnedOn ? (
           <Section aria-labelledby="connect-networks">
-            <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]">
+            <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]" onClickCapture={() => cancelProfileNavigation(owner)}>
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               <NetworkTiles />
             </div>
@@ -280,7 +285,66 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
 }
 
 /** One social account: its network's mark, its @name and name, its state, and the buttons that act on it. */
-function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: { account: SocialAccount; canConnect: boolean; busy: boolean; zone: string; leaving: boolean; onReconnect: () => void; onDisconnect: () => void }) {
+function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: { account: SocialAccount; owner: string | null; canConnect: boolean; busy: boolean; zone: string; leaving: boolean; onReconnect: () => void; onDisconnect: () => void }) {
+  const [checkingProfile, setCheckingProfile] = useState(false);
+  const profileAttempt = useRef<AbortController | null>(null);
+  useEffect(() => () => profileAttempt.current?.abort(), []);
+
+  async function openProfile() {
+    if (profileAttempt.current || busy || !theSession().stillSignedInAs(owner)) return;
+    const attempt = new AbortController();
+    profileAttempt.current = attempt;
+    setCheckingProfile(true);
+    try {
+      const result = await openCheckedProfile(account, owner, attempt.signal, (address) => {
+        if (!theSession().stillSignedInAs(owner)) return;
+        const link = document.createElement('a');
+        link.href = address;
+        link.target = '_self';
+        link.rel = 'noreferrer noopener';
+        link.referrerPolicy = 'no-referrer';
+        link.click();
+      });
+      if (attempt.signal.aborted || !theSession().stillSignedInAs(owner)) return;
+      if (result === 'reconnect') failureToast('Reconnect this account to confirm its profile.');
+      if (result === 'failed') failureToast('Builtiz could not confirm this profile. Try again later, or reconnect if your username changed.');
+    } finally {
+      profileAttempt.current = null;
+      if (!attempt.signal.aborted) setCheckingProfile(false);
+    }
+  }
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [imageRetry, setImageRetry] = useState<{ address: string; attempt: number; row: SocialAccount } | null>(null);
+  const retry = imageRetry?.row === account ? imageRetry : null;
+  async function refreshPhoto() {
+    if (refreshing || busy || !theSession().stillSignedInAs(owner)) return;
+    setRefreshing(true);
+    try {
+      const result = await refreshSocialAccountPhoto(account, owner);
+      if (!theSession().stillSignedInAs(owner)) return;
+      switch (result.kind) {
+        case 'updated':
+        case 'retry_image':
+          setImageRetry((before) => ({ address: result.address, attempt: (before?.attempt ?? 0) + 1, row: result.row }));
+          break;
+        case 'unchanged':
+          say('This account shows the same photo.');
+          break;
+        case 'missing':
+          say('This account has no profile photo.');
+          break;
+        case 'failed':
+          failureToast(account.network === 'tiktok'
+            ? 'Builtiz could not refresh this photo. If your TikTok username changed, reconnect this account. Otherwise, try again later.'
+            : 'Builtiz could not refresh this photo. Try again later.');
+          break;
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const going = leaving && signsInOnItsPage(account.network);
   const now = Date.now();
   const soon = endsSoon(account, now);
@@ -289,6 +353,9 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
   const until = untilWords(account, zone, now);
   const line = words.line ?? until;
   const network = RULES[account.network].name;
+  const profile = socialProfileHref(account);
+  const recentPost = recentPostHref(account);
+  const name = shownName(account);
   // LinkedIn names the person, and has no @name: the line under says which kind of account it is. A private Telegram
   // channel or group has no @name either: it is named by its title, and the line says it is private. A Discord channel
   // is a place the person named: the line says it is a channel.
@@ -304,12 +371,64 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
       : `${network} · Personal profile`;
   return (
     <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 last:border-b-0">
-      <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />
-      <span className="flex min-w-0 flex-1 basis-40 flex-col">
-        <span className="truncate font-semibold" title={shownName(account)}>{shownName(account)}</span>
-        <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span>
-        {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
-      </span>
+      <div className="relative flex min-w-0 flex-1 basis-52 items-center gap-3 pointer-coarse:min-h-11">
+        <AccountPicture
+          key={retry?.attempt ?? 0}
+          network={account.network}
+          avatarUrl={account.avatarUrl}
+          size="row"
+          onRetrySettled={retry ? (loaded) => {
+            if (!theSession().stillSignedInAs(owner)) return;
+            if (!settleSocialAccountPhoto(retry.row, owner, retry.address, loaded)) return;
+            if (loaded) say('Photo loaded.', { tone: 'worked' });
+            else failureToast('This photo could not load. Try again later.');
+          } : undefined}
+        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          {profile ? (
+            <a
+              href={profile}
+              onClick={() => cancelProfileNavigation(owner)}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open ${name} on ${network} in a new tab`}
+              title={`Open ${name} on ${network}`}
+              className="flex w-fit max-w-full items-center gap-1 font-semibold underline-offset-2 after:absolute after:inset-0 hover:text-link hover:underline"
+            >
+              <span className="truncate">{name}</span>
+              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </a>
+          ) : canCheckProfile(account) && canConnect ? (
+            <button
+              type="button"
+              aria-label={checkingProfile ? `Checking ${name} on ${network}` : `Open ${name} on ${network}`}
+              aria-busy={checkingProfile}
+              aria-disabled={checkingProfile || busy}
+              className="flex min-w-0 w-fit max-w-full items-center gap-1 text-left font-semibold underline-offset-2 hover:text-link hover:underline pointer-coarse:min-h-11"
+              onClick={() => void openProfile()}
+            >
+              <span className="truncate">{checkingProfile ? 'Checking profile…' : name}</span>
+              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="truncate font-semibold" title={name}>{name}</span>
+          )}
+          <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span>
+          {recentPost ? (
+            <a
+              href={recentPost}
+              onClick={() => cancelProfileNavigation(owner)}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open recent post on ${network} for ${name} in a new tab`}
+              className="inline-flex min-h-6 w-fit items-center gap-1 text-sm text-link underline underline-offset-2 hover:decoration-2 pointer-coarse:min-h-11"
+            >
+              Open recent post <ArrowUpRight className="size-4" aria-hidden="true" />
+            </a>
+          ) : null}
+          {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
+        </div>
+      </div>
       <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <Badge variant={words.needsYou || soon ? 'needs-you' : account.state === 'connected' ? 'posted' : 'secondary'}>{words.state}</Badge>
         {words.button && canConnect ? (
@@ -318,7 +437,7 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
           </Button>
         ) : null}
         {words.canDisconnect ? (
-          <DropdownMenu>
+          <DropdownMenu onOpenChange={(open) => { if (open) cancelProfileNavigation(owner); }}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon" data-account-menu aria-label={`More for ${shownName(account)}`} className="pointer-coarse:size-11">
                 <Ellipsis aria-hidden="true" />
@@ -327,6 +446,11 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
             <DropdownMenuContent align="end">
               {/* A connected account is reconnected from here: after making a new app password in Bluesky. */}
               {account.state === 'connected' && canConnect && !soon ? <DropdownMenuItem onSelect={onReconnect}>Reconnect</DropdownMenuItem> : null}
+              {canConnect && canRefreshPhoto(account) ? (
+                <DropdownMenuItem disabled={busy || refreshing} onSelect={() => void refreshPhoto()}>
+                  {refreshing ? 'Refreshing photo…' : 'Refresh photo'}
+                </DropdownMenuItem>
+              ) : null}
               {/* A channel the network does not name (Discord): the person names it, and renames it here. */}
               {namedByPerson(account.network) && account.state !== 'disconnected' ? (
                 <DropdownMenuItem onSelect={() => askName(account, !account.name)}>{account.name ? 'Rename' : 'Name it'}</DropdownMenuItem>

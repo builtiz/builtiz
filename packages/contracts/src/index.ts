@@ -442,6 +442,10 @@ export interface SocialAccount {
    * Absent from an API older than the web app (the two deploy apart).
    */
   networkAccountId?: string;
+  /** A connected Discord channel identified by a delivery receipt. */
+  channelUrl?: string;
+  /** A confirmed LinkedIn or X post or private Telegram message, when available on the account list. */
+  recentPostUrl?: string;
   handle: string;
   /** The name the person shows on the network. May be empty. */
   name: string;
@@ -472,8 +476,8 @@ export function isAccountName(value: unknown): value is AccountName {
 }
 
 /**
- * What reading a social account's picture again changed (`POST /social-accounts/picture`): the account and its picture
- * now (null: it shows none), or null when nothing was read.
+ * What reading a social account's picture again changed: the account and its picture now (null: it shows none),
+ * or null when nothing was read. The failed-address and requested-refresh routes return the same shape.
  */
 export interface PictureRead {
   socialAccount: { id: string; avatarUrl: string | null } | null;
@@ -483,6 +487,21 @@ export function isPictureRead(value: unknown): value is PictureRead {
   if (!isRecord(value)) return false;
   const account = value.socialAccount;
   return account === null || (isRecord(account) && isText(account.id) && (account.avatarUrl === null || isText(account.avatarUrl)));
+}
+
+/** A fresh match for a selected connection. The browser builds the destination itself. */
+export interface ProfileCheck {
+  profile: { id: string; network: SocialNetwork; networkAccountId: string; handle: string } | null;
+}
+
+export function isProfileCheck(value: unknown): value is ProfileCheck {
+  if (!isRecord(value)) return false;
+  const profile = value.profile;
+  return profile === null || (
+    isRecord(profile) &&
+    isOneOf(SOCIAL_NETWORKS, profile.network) &&
+    [profile.id, profile.networkAccountId, profile.handle].every((part) => isText(part) && part.trim().length > 0)
+  );
 }
 
 export interface SocialAccounts {
@@ -752,6 +771,8 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isText(value.id) &&
     isOneOf(SOCIAL_NETWORKS, value.network) &&
     (value.networkAccountId === undefined || isText(value.networkAccountId)) &&
+    (value.channelUrl === undefined || (value.network === 'discord' && isText(value.channelUrl))) &&
+    (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin' || value.network === 'x') && isText(value.recentPostUrl))) &&
     isText(value.handle) &&
     isText(value.name) &&
     (value.senderName === undefined || value.senderName === null || isText(value.senderName)) &&

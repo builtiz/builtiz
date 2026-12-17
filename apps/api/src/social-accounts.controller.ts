@@ -1,6 +1,6 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type ProfileCheck, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
@@ -10,7 +10,8 @@ import { currentAccount } from './account.js';
 import { outageOver, reportOutage } from './error-reports.js';
 import { callLimitsOf } from './call-limit.js';
 import { readAccountChoices } from './networks/account-choices.js';
-import { readPictureAgain } from './networks/account-pictures.js';
+import { readPictureAgain, refreshPicture } from './networks/account-pictures.js';
+import { checkProfile } from './networks/account-profiles.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
@@ -133,7 +134,11 @@ export class SocialAccountsController {
     const everyNetwork = plan?.limits.postsPerMonth != null;
     const offered = offeredTo(this.networks, accountId);
     return {
-      accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
+      accounts: accounts.map(({ row, onHold, channelUrl, recentPostUrl }) => ({
+        ...toSocialAccount(row, onHold),
+        ...(channelUrl ? { channelUrl } : {}),
+        ...(recentPostUrl ? { recentPostUrl } : {}),
+      })),
       turnedOn: this.networks.keys !== undefined,
       offered,
       ...(this.networks.privateOnly?.length ? { privateOnly: this.networks.privateOnly } : {}),
@@ -193,6 +198,18 @@ export class SocialAccountsController {
       throw new BadRequestException({ message: "That isn't a picture's address. Nothing was changed. Send `avatarUrl` as the address of the picture that did not load." });
     }
     return { socialAccount: await readPictureAgain(this.db, this.networks, currentAccount(request), raw) };
+  }
+
+  @Post(':id/profile/check')
+  @HttpCode(200)
+  async profileCheck(@Req() request: object, @Param('id') id: string): Promise<ProfileCheck> {
+    return { profile: UUID.test(id) ? await checkProfile(this.db, this.networks, currentAccount(request), id) : null };
+  }
+
+  @Post(':id/picture/refresh')
+  @HttpCode(200)
+  async refreshPhoto(@Req() request: object, @Param('id') id: string): Promise<PictureRead> {
+    return { socialAccount: UUID.test(id) ? await refreshPicture(this.db, this.networks, currentAccount(request), id) : null };
   }
 
   /**
