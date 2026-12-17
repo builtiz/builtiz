@@ -13,6 +13,11 @@ const TIKTOK = '11111111-2222-4333-8444-555555555556';
 const CHECK = `/api/social-accounts/${THREADS.id}/profile/check`;
 const THREADS_URL = 'https://www.threads.com/@studio.sample';
 
+function reachesThreads({ url }: { url: string }): boolean {
+  const { hostname } = new URL(url);
+  return hostname === 'threads.com' || hostname.endsWith('.threads.com');
+}
+
 // All accounts, images and navigation responses are local fixtures.
 async function openAccounts(page: Page, result: 'updated' | 'failed', checked: typeof THREADS | null = null) {
   const base = {
@@ -120,7 +125,7 @@ test('a mismatched reply stops navigation and a recent X post never uses the old
   await expect(page.locator('[data-sonner-toast]')).toContainText('Reconnect this account to confirm its profile.');
   expect(writes).toEqual([`POST ${CHECK}`]);
   await expect(page).toHaveURL(/\/social-accounts$/);
-  expect(traffic.sent.some(({ url }) => url.includes('threads.com/'))).toBe(false);
+  expect(traffic.sent.some(reachesThreads)).toBe(false);
 });
 
 test('only a confirmed profile opens after the person asks', async ({ page, traffic }) => {
@@ -142,7 +147,7 @@ test('a provider that cannot confirm a saved name leaves the person in Builtiz',
   await expect(page.locator('[data-sonner-toast]')).toContainText('Builtiz could not confirm this profile.');
   await expect(page).toHaveURL(/\/social-accounts$/);
   expect(writes).toEqual([`POST ${CHECK}`]);
-  expect(traffic.sent.some(({ url }) => url.includes('threads.com/'))).toBe(false);
+  expect(traffic.sent.some(reachesThreads)).toBe(false);
 });
 
 test('a slow profile response cannot replace a disconnect dialog', async ({ page, traffic }) => {
@@ -168,5 +173,5 @@ test('a slow profile response cannot replace a disconnect dialog', async ({ page
   await expect(account.locator('button[aria-label^="Open "][aria-busy="false"]')).toHaveCount(1);
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await expect(page).toHaveURL(/\/social-accounts$/);
-  expect(traffic.sent.some(({ url }) => url.includes('threads.com/'))).toBe(false);
+  expect(traffic.sent.some(reachesThreads)).toBe(false);
 });
