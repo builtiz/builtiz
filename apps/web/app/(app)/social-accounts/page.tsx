@@ -9,6 +9,13 @@ export default function SocialAccounts() {
   return (
     <Suspense>
       <SocialAccountsScreen />
+      {process.env.BUILTIZ_SITE_URL && (
+        <p className="mt-4 text-lead">
+          <a className="font-semibold underline underline-offset-4" href={`${process.env.BUILTIZ_SITE_URL}/tools/social-media-bio-generator`}>
+            Write bios and crop pictures with the free Profile Kit
+          </a>
+        </p>
+      )}
     </Suspense>
   );
 }

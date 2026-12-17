@@ -101,6 +101,10 @@ export const SITE_SEO = {
     description: `Schedule posts on X with a paid Builtiz plan. Connect in ${connectSteps('x')} and see how links count toward the character limit.`,
   },
   // The free tools (lib/site-tools.ts): the job, then "free" (docs/site-guide.md, "Free tool").
+  '/tools/social-media-bio-generator': {
+    title: 'Social media bio generator, free Profile Kit',
+    description: 'Turn one description into bios for 10 networks. Edit each version, crop a profile picture or banner and download free AI writing skills. No sign-up.',
+  },
   '/tools/mastodon-character-limit': {
     title: 'Mastodon character limit by server, free',
     description: "Look up any Mastodon server's character limit, read from the server itself, and check that your post fits. Free, with no account.",

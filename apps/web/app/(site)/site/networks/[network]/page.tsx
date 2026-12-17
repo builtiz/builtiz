@@ -99,6 +99,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           <div>
             <h2 id="questions" className={H2}>Questions</h2>
             {page.slug === 'x' && FEATURES.plansShown ? <p className="mt-3 text-lead"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
+            <p className="mt-3 text-lead"><TextLink href="/tools/social-media-bio-generator">Prepare your profile for free</TextLink></p>
             {page.accessLink ? <p className="mt-3 text-lead"><TextLink href={page.accessLink.href}>{page.accessLink.label}</TextLink></p> : null}
           </div>
           <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
