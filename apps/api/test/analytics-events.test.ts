@@ -134,6 +134,41 @@ describe('events', () => {
     expect(transport.events.every((e) => e.distinctId === person.accountId)).toBe(true);
   });
 
+  it.each([
+    ['posted', 'post_posted'],
+    ['failed', 'post_failed'],
+    ['unconfirmed', 'post_unconfirmed'],
+  ] as const)('links the first schedule to the same account and post when delivery is %s', async (result, outcome) => {
+    const person = await api.person();
+    await connectBluesky(person);
+    const postId = await scheduleWithCanary(person, 'now');
+    // Only move this post past its undo window. Keep the API's approval and post identity.
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, postId));
+    const network = new FakeNetwork();
+    if (result !== 'posted') network.next(result === 'failed' ? 'rejected' : 'lost_reply');
+    expect(await publishPost(deps(network), postId)).toBe(result);
+    await sent();
+
+    // The gates can finish out of order. The API and database clocks can also differ.
+    const steps = ['account_created', 'social_account_connected', 'post_scheduled', outcome];
+    const journey = steps.map((step) => {
+      const events = named(step);
+      expect(events, step).toHaveLength(1);
+      return events[0]!;
+    });
+    const [stored] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(journey.every((event) => Number.isFinite(event.timestamp.getTime()))).toBe(true);
+    expect(journey[2]!.timestamp).toEqual(stored!.approvedAt);
+    if (result === 'posted') expect(journey[3]!.timestamp).toEqual(stored!.postedAt);
+    else expect(stored!.postedAt).toBeNull();
+    expect(journey.every((event) => event.distinctId === person.accountId)).toBe(true);
+    expect(journey[1]!.properties).toMatchObject({ network: 'bluesky', reconnected: false });
+    expect(journey[2]!.properties).toMatchObject({ post_id: postId, network: 'bluesky', made_by: 'person', post_now: true });
+    expect(journey[3]!.properties).toMatchObject({ post_id: postId, network: 'bluesky' });
+    expect(transport.events.filter((e) => ['post_posted', 'post_failed', 'post_unconfirmed'].includes(e.event))).toHaveLength(1);
+    expect(JSON.stringify(transport.events)).not.toContain(CANARY);
+  });
+
   it('counts a schedule by the person, with how far ahead, and Post now', async () => {
     const person = await api.person();
     await connectBluesky(person);
