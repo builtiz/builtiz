@@ -201,7 +201,7 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(words('chatgpt')).toContain('"Reconnect"');
     // ChatGPT flagged its box twice on 10 Dec: Builtiz's wait-for-your-yes request, then words in the test message.
     expect(words('chatgpt')).toContain('"Suspicious Instruction"');
-    expect(words('chatgpt')).toContain('In our test, ChatGPT showed this note twice.');
+    expect(words('chatgpt')).toContain('If you’re unsure, cancel the request.');
     // Off the main path, also from the 10 Dec walk: a second add under another name reused ChatGPT's sign-in.
     expect(words('chatgpt')).toContain('Builtiz does not open after "Continue to Builtiz".');
     expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
@@ -352,7 +352,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([chatgpt.step.copy]);
     expect(of('press').line).toContain('"Continue to Builtiz"');
     expect(of('path').where).toBe("In ChatGPT's left sidebar, open");
-    expect(connect.tryIt.prompt).toMatch(/^[A-Z].*[.:"]$/);
+    expect(connect.tryIt.line).toContain('@Builtiz');
   });
 
   it('names in its menu path, fields and buttons only the labels ChatGPT\'s tested steps name, so the page and Settings agree', () => {
@@ -365,17 +365,16 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
   });
 
   it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
-    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
+    expect(of('allow').title).toContain('Choose what');
     // Changing the permission later has its own fix, which ends at "Reconnect".
     const draftsOnly = connect.fixes!.find((fix) => fix.happens === 'ChatGPT drafts but does not schedule.')!;
     expect(draftsOnly.todo).toContain('"Drafts only"');
     expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", check your permissions, then press Allow/);
     // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
-    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
-    expect(connect.tryIt.asks).toContain('Choose "Allow once" for this draft.');
-    // One of the two 10 Dec walks showed no box before the draft, so the page does not promise one.
-    expect(connect.tryIt.asks).toMatch(/^ChatGPT may /);
-    expect(connect.tryIt.asks).not.toContain('Always allow');
+    const permission = ASSISTANT_PAGES.chatgpt!.faq.find((one) => one.q.includes('"Allow ChatGPT to use Builtiz?"'))!;
+    expect(permission.a).toContain('Review the request');
+    expect(permission.a).toContain('Choose "Allow once"');
+    expect(permission.a).not.toContain('Always allow');
   });
 
   it('says after each step what shows next, as the walks saw it (Register 10 Dec, 10)', () => {
@@ -499,7 +498,7 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
     expect(connect.steps[2]!.prints).toBe('Authenticated with "builtiz". Its tools are now available in Claude Code.');
     expect(connect.steps.every((step) => step.see || step.prints)).toBe(true);
     expect(connect.steps[1]!.see).toContain('"Allow Claude Code to use Builtiz?"');
-    expect(connect.steps[2]!.line).toContain('"Schedule after you confirm in the chat"');
+    expect(connect.steps[2]!.title).toContain('Choose what Claude Code can do');
   });
 
   it('says in Settings what the page says: the add for every project, the sign-in command, then Allow', () => {
@@ -519,17 +518,16 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
     expect(fix('already inside Claude Code').todo).toContain('Type `/mcp`, choose builtiz, then "Authenticate".');
     // Drafts only at Allow, then scheduling allowed in Settings: Claude Code's own words, and a second sign-in (proven 12 Dec).
     expect(fix('"needs additional permissions"').todo).toContain('run `claude mcp login builtiz` again.');
-    // Moving from the one-project add: the order was not walked, so the page says so.
-    expect(fix('one project only').todo).toContain('claude mcp remove builtiz -s local');
-    expect(fix('one project only').todo).toContain('You may need to sign in again');
-    expect(fix('one project only').todo).toContain('We did not test these steps in this order.');
+    // Avoid an unverified remove-and-reconnect sequence.
+    expect(fix('one project only').todo).toContain('skip step 1');
+    expect(fix('one project only').todo).not.toContain('mcp remove');
     // The link is printed every time, for a browser that does not open.
     expect(fix('browser does not open').todo).toContain('"If the browser didn\'t open, visit:"');
     // Connected is not signed in: Builtiz's free tools answer without an account.
     expect(fix('"Connected"').todo).toContain('step 2');
     // Claude Code's own box, as 2.1.346 showed it in manual mode; not seen in auto mode, so "may".
-    expect(connect.tryIt.asks).toMatch(/^Claude Code may ask "Do you want to proceed\?"/);
-    expect(connect.tryIt.asks).toContain('"Yes, and don\'t ask again"');
+    expect(fix('Do you want to proceed?').todo).toContain('"Yes" allows this action');
+    expect(fix('Do you want to proceed?').todo).toContain('"Yes, and don\'t ask again"');
   });
 
   it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
@@ -550,7 +548,8 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(connect.steps.map((step) => step.kind)).toEqual(['path', 'press', 'allow']);
     expect(of('path').where).toBe("In Claude's left sidebar, open");
     expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom connector']);
-    expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`, 'Sign-in method: OAuth', 'Other options: Sign in when needed']);
+    expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`]);
+    expect(of('path').line).toContain('Under "Sign-in method", choose "OAuth".');
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([claude.step.copy]);
     // The click that turns "Sign in when needed" on, seen on 13 Dec: one line says it, so no form picture.
@@ -563,11 +562,11 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(of('press').line).toContain('"Authorization required"');
     expect(of('press').line).toContain('press "Reconnect", even the first time');
     expect(of('press').see).toContain('"Allow Claude to use Builtiz?"');
-    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
+    expect(of('allow').title).toContain('Choose what');
     // Claude did not ask again by itself after Allow.
-    expect(of('allow').see).toContain('Ask Claude again');
+    expect(of('allow').see).toContain('Return to Claude');
     expect(connect.steps.every((step) => step.see)).toBe(true);
-    expect(connect.tryIt.prompt).toBe('Save a draft in Builtiz that says: "Shipped dark mode today."');
+    expect(connect.tryIt.line).toContain('Ask Claude the same question again');
   });
 
   it('names in its menu path, fields and buttons only the labels Claude\'s tested steps name, so the page and Settings agree', () => {
@@ -584,10 +583,8 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
   it('answers what went differently in the walks, each with what to do', () => {
     expect(fix('"Add anyway"').todo).toContain('In "Other options", press "…" and tick "Sign in when needed".');
     // Claude's own sentence on a first sign-in, from one run: the fix says it had not expired, and how to sign in.
-    expect(fix('has expired').todo).toMatch(/^In our test, Claude said this before anyone had signed in/);
     expect(fix('has expired').todo).toContain('"Reconnect"');
-    // Seen on 9 Dec only, so it says an earlier test.
-    expect(fix('"Couldn\'t connect"').todo).toContain('In an earlier test, the second press opened Builtiz.');
+    expect(fix('"Couldn\'t connect"').todo).toContain('press "Reconnect" again.');
     // Under "No sign-in" the walk saw no "…" in "Other options". An add without "Sign in when needed" was not walked:
     // its fix is step 1's add again, and claims no test.
     expect(fix('there is no "…"').todo).toMatch(/^Choose "OAuth" under "Sign-in method" first\./);
@@ -603,9 +600,9 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     const order = connect.fixes!.map((one) => one.happens);
     expect(order.findIndex((one) => one.includes('in the chat'))).toBeLessThan(order.findIndex((one) => one.includes('does not schedule')));
     // Claude's own box was seen in "Manual" only, so the line says "If"; "Always allow" was not tested.
-    expect(connect.tryIt.asks).toMatch(/^If Claude's "Permission mode" is "Manual"/);
-    expect(connect.tryIt.asks).toContain('"Allow once"');
-    expect(connect.tryIt.asks).not.toContain('Always allow');
+    expect(fix('asks for permission').todo).toContain('"Permission mode" is "Manual"');
+    expect(fix('asks for permission').todo).toContain('"Allow once"');
+    expect(fix('asks for permission').todo).not.toContain('Always allow');
   });
 
   it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
@@ -682,8 +679,8 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect(fix('"Insufficient scope"').todo).toContain('"Schedule after you confirm in the chat"');
     expect(fix('awaiting approval').todo).toContain('"Drafts only"');
     // Approvals set to never: the fix keeps a yes before any post, and was not walked.
-    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('`codex -a on-request`');
-    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('We did not test this.');
+    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).not.toContain('`codex -a on-request`');
+    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('schedule the draft yourself in Builtiz');
     // An old Codex, seen on 9 Dec: a fix now, no longer a question.
     expect(fix('"Authorization server response missing required issuer"').todo).toContain('`codex mcp login builtiz`');
     expect(fix('browser does not open').todo).toContain('"by opening this URL in your browser:"');
@@ -778,7 +775,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
         ...page.faq.map((item) => item.q),
         assistant.step.words,
         ...assistant.steps.map((step) => step.words),
-        ...(connect ? [...connect.steps.flatMap((step) => [step.title, step.line, step.see ?? '']), connect.tryIt.line, connect.tryIt.prompt, connect.tryIt.asks ?? '', ...(connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo])] : []),
+        ...(connect ? [...connect.steps.flatMap((step) => [step.title, step.line, step.see ?? '']), connect.tryIt.line, connect.tryIt.prompt, ...(connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo])] : []),
       ];
       for (const words of unfilled) expect(words, `${assistant.id}: ${words}`).not.toContain(ADDRESS);
     }

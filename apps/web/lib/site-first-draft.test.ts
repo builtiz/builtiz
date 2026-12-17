@@ -1,7 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHOICES } from './assistants';
 import { ASSISTANT_PAGES } from './site-assistant-pages';
 import { ASSISTANTS, shownAssistants } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
@@ -139,16 +138,12 @@ describe('the first private draft', () => {
     expect(assistantsStructuredData('https://builtiz.test')['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
   });
 
-  it('explains saved permissions in the steps of each draft-first guide', () => {
+  it('lets people check every listed connection without saving a draft', () => {
     expect(shownAssistants(walked).length).toBeGreaterThan(0);
     for (const assistant of shownAssistants(walked)) {
       const setup = ASSISTANT_PAGES[assistant.id]!.connect!;
-      // Connection guides render both live options from CHOICES, covered by site-assistant-guide.test.ts.
-      if (setup.guide) continue;
-      const allow = setup.steps.find((step) => step.kind === 'allow');
-      expect(allow?.line, assistant.id).toContain(`A new connection starts with "${CHOICES[0].label}"`);
-      expect(allow?.line, assistant.id).toContain('Existing connections use your saved choice.');
-      expect(allow?.line, assistant.id).toContain(`"${CHOICES[1].label}", then press Allow`);
+      expect(setup.steps.filter((step) => step.kind === 'allow'), assistant.id).toHaveLength(1);
+      expect(setup.tryIt.prompt, assistant.id).toBe('Which social accounts do I have connected to Builtiz?');
     }
   });
 });

@@ -12,7 +12,6 @@ import { TextLink } from '@/components/site/text-link';
 import { CHOICES } from '@/lib/assistants';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, type AssistantPage, type ConnectStep } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, type Assistant } from '@/lib/site-assistants';
-import { checkedWords } from '@/lib/site-networks';
 import { GuideExamples, GuideImage } from './guide-examples';
 import { ALLOW_PICTURES } from './pictures';
 
@@ -50,7 +49,7 @@ function Permissions({ name }: { name: string }) {
         </div>
         <div>
           <dt className="font-bold">{CHOICES[1].label}</dt>
-          <dd className="text-ink-secondary">You review and schedule posts yourself in Builtiz.</dd>
+          <dd className="text-ink-secondary">{name} can read posts and edit drafts. You schedule or post them yourself.</dd>
         </div>
       </dl>
       <p className="text-lead">Check your choices and press <strong>Allow</strong>.</p>
@@ -60,7 +59,7 @@ function Permissions({ name }: { name: string }) {
 
 /** One walkthrough for terminal commands, forms and browser setup. The public route still checks test freshness. */
 export function ConnectionGuide({ assistant, page, connect, heading, account, address, renderStep, fixes, faq }: GuideProps) {
-  const { id, name, lastTested } = assistant;
+  const { id, name } = assistant;
   const { steps, guide, tryIt } = connect;
   const permissionScreen = steps.some((step) => step.kind === 'allow') && ALLOW_PICTURES[id];
   return (
@@ -86,7 +85,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
         <div className={permissionScreen ? 'grid items-stretch lg:grid-cols-[1.5fr_1fr]' : ''}>
           <div className="min-w-0 p-5 sm:p-8">
             <p className="text-lead leading-6 text-ink-secondary">{account} {page.before}</p>
-            {guide?.shortcut ? (
+            {guide.shortcut ? (
               <p className="mt-1 text-lead leading-6">{guide.shortcut} <TextLink href="#check">Check your connection first</TextLink>.</p>
             ) : null}
             <ol role="list" className="mt-6 space-y-7">
@@ -150,7 +149,6 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
             <p className="mt-3">{wordsWithCode(page.disconnect)}</p>
           </HelpRow>
         </div>
-        {lastTested ? <p className="mt-5 text-body text-ink-secondary">Last tested in {name} on <time dateTime={lastTested}>{checkedWords(lastTested)}</time>.</p> : null}
       </section>
     </article>
   );
