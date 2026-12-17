@@ -250,7 +250,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     return host;
   };
 
-  async function readConnectedProfile(ctx: CallContext): Promise<Record<string, unknown>> {
+  async function readConnectedProfile(ctx: CallContext) {
     const { networkAccountId, serverUrl, handle } = ctx.account;
     const id = localId(networkAccountId);
     const host = hostOf(serverUrl);
@@ -263,12 +263,11 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     const me = await whoAmI(ctx, serverUrl, token);
     if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
     const person = body(me);
-    // A custom address domain may differ from the server host. Compare only the local username.
-    if (Object.hasOwn(person, 'error') || person.id !== id ||
-      !usableUsername(person.username) || person.username.toLowerCase() !== username.toLowerCase()) {
+    if (Object.hasOwn(person, 'error') || person.id !== id || !usableUsername(person.username)) {
       throw new Error('verify_credentials did not confirm the connected Mastodon account');
     }
-    return person;
+    // The server and local ID confirm the photo. A profile link also needs the same local username.
+    return { person, usernameMatches: person.username.toLowerCase() === username.toLowerCase() };
   }
 
   const connector: Connector = {
@@ -407,7 +406,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const person = await readConnectedProfile(ctx);
+      const { person } = await readConnectedProfile(ctx);
       if (!Object.hasOwn(person, 'avatar')) return null;
       const picture = refreshedPicture(person.avatar, 2048);
       return picture === null || picture.endsWith('/missing.png') ? null : new URL(picture).href;
@@ -415,8 +414,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
 
     async confirmProfile(ctx) {
       if (!ctx.account.handle) return false;
-      await readConnectedProfile(ctx);
-      return true;
+      return (await readConnectedProfile(ctx)).usernameMatches;
     },
 
     async signOut(account, secrets, ctx) {

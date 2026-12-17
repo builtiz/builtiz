@@ -15,7 +15,7 @@ import {
   type Renewal,
   type Secrets,
 } from '../contract.js';
-import { confirmsMetaUsername, isMetaUsername, pictureOf, refreshedPicture } from '../picture.js';
+import { isMetaUsername, pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit } from '../rules.js';
 import { THREADS_LINK_MAX, THREADS_RULES, threadsLinks } from './rules.js';
 
@@ -273,7 +273,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     }
   }
 
-  async function readConnectedProfile(ctx: CallContext): Promise<Record<string, unknown>> {
+  async function readConnectedProfile(ctx: CallContext) {
     const id = ctx.account.networkAccountId;
     const { accessToken: token, userId } = ctx.secrets;
     if (!isThreadsId(id) || !token?.trim() || (userId !== undefined && userId !== id)) {
@@ -287,10 +287,11 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     });
     if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
     const person = json(who);
-    if (Object.hasOwn(person, 'error') || person.id !== id || !confirmsMetaUsername(person.username, ctx.account.handle)) {
+    if (Object.hasOwn(person, 'error') || person.id !== id || !isMetaUsername(person.username)) {
       throw new Error('the profile did not confirm the connected Threads account');
     }
-    return person;
+    // The ID confirms whose photo this is. Only opening a profile depends on the saved username.
+    return { person, usernameMatches: person.username.toLowerCase() === ctx.account.handle.toLowerCase() };
   }
 
   return {
@@ -435,7 +436,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const person = await readConnectedProfile(ctx);
+      const { person } = await readConnectedProfile(ctx);
       if (!Object.hasOwn(person, 'threads_profile_picture_url')) return null;
       return refreshedPicture(person.threads_profile_picture_url);
     },
@@ -443,8 +444,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     async confirmProfile(ctx) {
       const { handle } = ctx.account;
       if (!isMetaUsername(handle)) return false;
-      await readConnectedProfile(ctx);
-      return true;
+      return (await readConnectedProfile(ctx)).usernameMatches;
     },
 
     // Threads documents no call to end a sign-in. Disconnect deletes Builtiz's copy; the person can remove Builtiz on

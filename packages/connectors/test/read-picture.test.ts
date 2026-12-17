@@ -176,6 +176,11 @@ describe.each(cases)('$network: the picture read again', ({ connector, account, 
   });
 });
 
+it('refreshes a renamed Bluesky account by DID', async () => {
+  const { connector, account, secrets, says } = cases.find(({ network }) => network === 'Bluesky')!;
+  const { ctx } = serving(answer(200, { ...(says(NEW) as object), handle: 'renamed.bsky.social' }), account, secrets);
+  await expect(connector.readPicture!(ctx)).resolves.toBe(NEW);
+});
 
 describe.each(cases.filter(({ network }) => network === 'Instagram' || network === 'Threads'))('$network profile identity', ({ connector, account, secrets, says }) => {
   const read = (username: unknown, picture: unknown, handle = account.handle) => {
@@ -184,8 +189,10 @@ describe.each(cases.filter(({ network }) => network === 'Instagram' || network =
     return connector.readPicture!(ctx);
   };
 
-  it.each([NEW, null, undefined])('keeps the saved photo after a rename even with the same account ID (picture %s)', async (picture) => {
-    await expect(read('maya_renamed', picture)).rejects.toThrow();
+  it('refuses another account’s grant before asking for the photo', async () => {
+    const { ctx, asked } = serving(answer(200, says(NEW)), account, { ...secrets, userId: '17841400000000003' });
+    await expect(connector.readPicture!(ctx)).rejects.toThrow();
+    expect(asked).toHaveLength(0);
   });
 
   it('checks the returned username even when a picture is present', async () => {
@@ -203,14 +210,6 @@ describe.each(cases.filter(({ network }) => network === 'Instagram' || network =
 
 describe('Mastodon profile identity', () => {
   const mastodon = cases.find(({ network }) => network === 'Mastodon')!;
-
-  it('checks the local username even when the same ID no longer has a photo', async () => {
-    for (const avatar of [NEW, null, undefined]) {
-      const profile = { id: '1', username: 'maya_renamed', avatar };
-      const { ctx } = serving(answer(200, profile), mastodon.account, mastodon.secrets);
-      await expect(mastodon.connector.readPicture!(ctx)).rejects.toThrow();
-    }
-  });
 
   it('matches internal punctuation and refuses incomplete account addresses', async () => {
     const profile = { id: '1', username: 'maya.-art', avatar: NEW };
@@ -262,6 +261,19 @@ const confirms = async (connector: Connector, ctx: CallContext): Promise<boolean
 describe.each(cases.filter(({ network }) => ['Instagram', 'Threads', 'Mastodon'].includes(network)))(
   '$network confirms a current linked profile',
   ({ connector, account, secrets, says, asks }) => {
+    it.each([NEW, null, undefined])('reads a renamed account’s photo by ID but refuses the old profile link (picture %s)', async (picture) => {
+      const profile = { ...(says(picture) as object), username: 'maya_renamed' };
+      const { ctx } = serving(answer(200, profile), account, secrets);
+      await expect(connector.readPicture!(ctx)).resolves.toBe(picture ?? null);
+      await expect(confirms(connector, ctx)).resolves.toBe(false);
+    });
+
+    it('refuses a different valid ID even if the username matches', async () => {
+      const { ctx } = serving(answer(200, says(NEW, '17841400000000003')), account, secrets);
+      await expect(connector.readPicture!(ctx)).rejects.toThrow();
+      await expect(confirms(connector, ctx)).resolves.toBe(false);
+    });
+
     it('accepts a matching provider ID and username in one authenticated read', async () => {
       const response = { ...(says(NEW) as object), username: 'MAYA' };
       const { ctx, asked } = serving(answer(200, response), account, secrets);
@@ -299,6 +311,7 @@ it('does not ask Mastodon to confirm a local ID against another server', async (
   const mastodon = cases.find(({ network }) => network === 'Mastodon')!;
   const account = { ...mastodon.account, serverUrl: 'https://other.example' };
   const { ctx, asked } = serving(answer(200, mastodon.says(NEW)), account, mastodon.secrets);
+  await expect(mastodon.connector.readPicture!(ctx)).rejects.toThrow();
   await expect(confirms(mastodon.connector, ctx)).resolves.toBe(false);
   expect(asked).toHaveLength(0);
 });

@@ -9,6 +9,7 @@ const CHANNEL = 'https://discord.com/channels/222222222222222222/111111111111111
 const POST = 'https://www.linkedin.com/feed/update/urn:li:share:123456789/';
 
 const THREADS = { id: '11111111-2222-4333-8444-555555555554', network: 'threads', networkAccountId: '23456', handle: 'studio.sample' };
+const TIKTOK = '11111111-2222-4333-8444-555555555556';
 const CHECK = `/api/social-accounts/${THREADS.id}/profile/check`;
 const THREADS_URL = 'https://www.threads.com/@studio.sample';
 
@@ -23,6 +24,7 @@ async function openAccounts(page: Page, result: 'updated' | 'failed', checked: t
     { ...base, id: '11111111-2222-4333-8444-555555555551', network: 'discord', name: 'Releases', networkAccountId: '111111111111111111', channelUrl: CHANNEL },
     { ...base, id: '11111111-2222-4333-8444-555555555552', network: 'telegram', name: 'Private updates', networkAccountId: '-1001111111111' },
     { ...base, id: '11111111-2222-4333-8444-555555555553', network: 'linkedin', name: 'Sam Example', networkAccountId: 'sample', recentPostUrl: POST },
+    { ...base, id: TIKTOK, network: 'tiktok', handle: 'sample_tiktok', networkAccountId: 'fixture-user', name: 'Studio on TikTok' },
     { ...base, ...THREADS, name: 'Studio notes' },
     { ...base, id: '11111111-2222-4333-8444-555555555555', network: 'x', name: 'Studio on X', handle: 'sample_x',
       networkAccountId: '234567', recentPostUrl: 'https://x.com/i/web/status/7654321' },
@@ -40,6 +42,9 @@ async function openAccounts(page: Page, result: 'updated' | 'failed', checked: t
     }
     writes.push(`${request.method()} ${path}`);
     if (path === CHECK && request.method() === 'POST') return route.fulfill({ json: { profile: checked } });
+    if (path === `/api/social-accounts/${TIKTOK}/picture/refresh` && request.method() === 'POST') {
+      return route.fulfill({ json: { socialAccount: null } });
+    }
     if (path !== REFRESH || request.method() !== 'POST') return route.fulfill({ status: 404, json: {} });
     return route.fulfill({ json: { socialAccount: result === 'updated' ? { id: SKY, avatarUrl: NEW } : null } });
   });
@@ -90,6 +95,15 @@ test('Social accounts keeps the previous photo when a refresh fails', async ({ p
   await expect(image).toHaveCSS('opacity', '1');
   expect(writes).toEqual([`POST ${REFRESH}`]);
   expect(traffic.sent.some((request) => request.url === NEW)).toBe(false);
+});
+
+test('TikTok photo failure explains how to recover after a rename', async ({ page }) => {
+  const { writes } = await openAccounts(page, 'failed');
+  const row = page.locator(`li[data-account="${TIKTOK}"]`);
+  await row.locator('[data-account-menu]').press('Enter');
+  await page.getByRole('menuitem', { name: 'Refresh photo' }).click();
+  await expect(page.locator('[data-sonner-toast]')).toContainText('If your TikTok username changed, reconnect this account.');
+  expect(writes).toEqual([`POST /api/social-accounts/${TIKTOK}/picture/refresh`]);
 });
 
 test('a mismatched reply stops navigation and a recent X post never uses the old handle', async ({ page, traffic }) => {

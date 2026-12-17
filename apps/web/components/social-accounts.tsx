@@ -335,7 +335,9 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           say('This account has no profile photo.');
           break;
         case 'failed':
-          failureToast('Builtiz could not refresh this photo. Try again later.');
+          failureToast(account.network === 'tiktok'
+            ? 'Builtiz could not refresh this photo. If your TikTok username changed, reconnect this account. Otherwise, try again later.'
+            : 'Builtiz could not refresh this photo. Try again later.');
           break;
       }
     } finally {

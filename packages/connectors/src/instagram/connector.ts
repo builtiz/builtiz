@@ -17,7 +17,7 @@ import {
   type ScheduleInput,
   type Secrets,
 } from '../contract.js';
-import { confirmsMetaUsername, isMetaUsername, pictureOf, refreshedPicture } from '../picture.js';
+import { isMetaUsername, pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit, tagsOver } from '../rules.js';
 import { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RULES, INSTAGRAM_VIDEO } from './rules.js';
 
@@ -310,7 +310,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
     return outcome.kind === 'rejected' && outcome.problem === 'refused' ? { kind: 'rejected', problem: 'video_refused', detail: outcome.detail } : outcome;
   }
 
-  async function readConnectedProfile(ctx: CallContext): Promise<Record<string, unknown>> {
+  async function readConnectedProfile(ctx: CallContext) {
     const id = ctx.account.networkAccountId;
     const { accessToken: token, userId } = ctx.secrets;
     if (!isMetaId(id) || !token?.trim() || (userId !== undefined && userId !== id)) {
@@ -324,10 +324,11 @@ export function instagramConnector(config: InstagramConfig): Connector {
     });
     if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
     const person = json(who);
-    if (Object.hasOwn(person, 'error') || person.id !== id || !confirmsMetaUsername(person.username, ctx.account.handle)) {
+    if (Object.hasOwn(person, 'error') || person.id !== id || !isMetaUsername(person.username)) {
       throw new Error('the profile did not confirm the connected Instagram account');
     }
-    return person;
+    // The ID confirms whose photo this is. Only opening a profile depends on the saved username.
+    return { person, usernameMatches: person.username.toLowerCase() === ctx.account.handle.toLowerCase() };
   }
 
   return {
@@ -421,7 +422,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const person = await readConnectedProfile(ctx);
+      const { person } = await readConnectedProfile(ctx);
       if (!Object.hasOwn(person, 'profile_picture_url')) return null;
       return refreshedPicture(person.profile_picture_url);
     },
@@ -429,8 +430,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
     async confirmProfile(ctx) {
       const { handle } = ctx.account;
       if (!isMetaUsername(handle)) return false;
-      await readConnectedProfile(ctx);
-      return true;
+      return (await readConnectedProfile(ctx)).usernameMatches;
     },
 
     // Meta documents no call that ends this sign-in for the app. Disconnect deletes Builtiz's copy; the person removes
