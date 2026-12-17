@@ -789,7 +789,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
     for (const assistant of ASSISTANTS) {
       for (const sentence of sentences(assistant.id)) {
         for (const code of sentence.match(/`[^`]*`/g) ?? []) {
-          expect(code.slice(1, -1), `${assistant.id}: ${sentence}`).toMatch(/^((claude|codex|muse)( .+)?|\/mcp|~\/\S+|\[mcp_servers\.\w+\]|url = ".*")$/);
+          expect(code.slice(1, -1), `${assistant.id}: ${sentence}`).toMatch(/^((claude|codex|muse|gemini)( .+)?|\/mcp|~\/\S+|\[mcp_servers\.\w+\]|url = ".*")$/);
         }
       }
     }

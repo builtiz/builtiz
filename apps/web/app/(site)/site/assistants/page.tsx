@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
+import { CopyText } from '@/components/site/copy-text';
+import { serverAddress } from '@/lib/assistants';
 import { DraftExample } from '@/components/site/draft-example';
 import { ArrowUpRight, MessageSquareText, ShieldCheck, FilePenLine } from 'lucide-react';
 import Link from 'next/link';
@@ -37,6 +39,7 @@ export default function AssistantsPage() {
   if (shown.length === 0) notFound();
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const approvals = approvalsHref({ prelaunch, appUrl });
+  const address = serverAddress(appUrl ?? '');
   const { example, asks } = ASSISTANTS_WORDS;
   const networks = liveNetworks();
   const bluesky = networks.find(({ network }) => network === 'bluesky');
@@ -79,6 +82,20 @@ export default function AssistantsPage() {
                 </li>
               ))}
             </ul>
+            {URL.canParse(address) && /^https?:\/\//.test(address) ? (
+              <details id="other-assistants" className="group mt-2 rounded-2xl open:bg-card open:shadow-card">
+                <summary className="cursor-pointer rounded-xl py-3 text-lead font-semibold underline underline-offset-4 group-open:px-4 hover:decoration-2">
+                  Using another AI assistant?
+                </summary>
+                <div className="px-4 pb-4 text-lead leading-6">
+                  <p className="text-ink-secondary">We haven’t tested other assistants. Look for remote MCP in your assistant’s settings.</p>
+                  <p className="mt-3 mb-2">Add a connection named Builtiz and paste this address.</p>
+                  <CopyText kind="address" inCard text={address} what="the Builtiz MCP address" />
+                  <p className="mt-4"><strong>Try without signing in to Builtiz</strong><br />“Use Builtiz to preview the post ‘Hello’.”</p>
+                  <p className="mt-3"><strong>To save drafts</strong><br />Sign in to Builtiz in your browser. Choose “Drafts only” before you press Allow.</p>
+                </div>
+              </details>
+            ) : null}
           </section>
         </div>
         <section className="mt-10 border-t border-input-edge/30 pt-8 sm:mt-14 sm:pt-10" aria-labelledby="try">

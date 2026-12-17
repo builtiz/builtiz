@@ -134,13 +134,12 @@ export const ASSISTANTS: readonly Assistant[] = [
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
     id: 'grok-build',
     name: 'Grok Build',
-    // UNTESTED. Re-read 8 Dec 2026: its page names ~/.cursor/mcp.json ("Create ~/.cursor/mcp.json in your home
-    // directory") and "url". UNCONFIRMED (read 8 Dec 2026): that sign-in opens the browser; the page says only OAuth
-    // "with PKCE", and gives a redirect address.
+    // Grok CLI 2.0.21 read .cursor/mcp.json in an isolated project and home directory on 16 Dec.
+    // This guide targets the desktop Agents Window. Sign-in and drafts there are still untested.
     lastTested: null,
-    step: { words: 'In ~/.cursor/mcp.json, the file that lists your servers for Grok Build, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the builtiz entry under "mcpServers". Keep any existing entries.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [{ words: 'Grok Build opens Builtiz to sign in. Sign in, choose what Grok Build may do, and press Allow.', copy: null }],
-    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-08' },
+    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-16' },
   },
   {
     id: 'vs-code',
@@ -148,11 +147,11 @@ export const ASSISTANTS: readonly Assistant[] = [
     // UNTESTED.
     lastTested: null,
     step: {
-      words: 'In VS Code, open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address, name it builtiz, and choose where to keep it.',
+      words: 'Select Copilot in VS Code. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
       copy: ADDRESS,
     },
     steps: [{ words: 'VS Code asks you to sign in to Builtiz. Sign in, choose what VS Code may do, and press Allow.', copy: null }],
-    source: { url: 'https://code.visualstudio.com/docs/copilot/customization/mcp-servers', readOn: '2026-12-08' },
+    source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-16' },
   },
   {
     id: 'antigravity',
@@ -222,9 +221,10 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'gemini-cli',
     name: 'Gemini CLI',
-    // UNTESTED. Only paid and enterprise users have it since 18 Jun 2026; others moved to Antigravity CLI.
+    // Gemini CLI 0.74.0 accepted a project config in a trusted folder on 16 Dec. Sign-in and drafts remain untested.
+    // Consumer sign-in ended on 18 Jun, including Pro and Ultra. See developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals.
     lastTested: null,
-    step: { words: 'In your terminal, run this command.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
+    step: { words: 'In a project you trust, run this command in your terminal. It adds Builtiz to this project.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
     steps: [
       { words: 'In Gemini CLI, type this to sign in to Builtiz in your browser.', copy: '/mcp auth builtiz' },
       { words: 'Builtiz opens. Sign in, choose what Gemini CLI may do, and press Allow.', copy: null },

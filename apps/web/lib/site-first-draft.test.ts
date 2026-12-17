@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHOICES } from './assistants';
 import { ASSISTANT_PAGES } from './site-assistant-pages';
-import { shownAssistants } from './site-assistants';
+import { ASSISTANTS, shownAssistants } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
 import { sampleTopics } from './site-draft-examples';
 import { liveNetworkNames } from './site-claims';
@@ -28,6 +28,34 @@ afterEach(() => {
 });
 
 describe('the first private draft', () => {
+  it.each([
+    ['closed', '', 'https://app.builtiz.test/mcp'],
+    ['open', 'https://mcp.builtiz.test/custom', 'https://mcp.builtiz.test/custom'],
+  ] as const)('offers generic setup separately from verified guides when signup is %s', async (phase, configured, expected) => {
+    vi.stubEnv('NEXT_PUBLIC_MCP_URL', configured);
+    const html = await directory(phase);
+    const setup = html.split('<details id="other-assistants"')[1]!.split('</details>')[0]!;
+    expect(setup).not.toMatch(/^[^>]*\sopen(?:[\s=>]|$)/);
+    expect(setup).toContain('Using another AI assistant?');
+    expect(setup).toContain('We haven’t tested other assistants.');
+    expect(setup).toContain('remote MCP');
+    expect(setup).toContain(expected);
+    expect(setup).toContain('the Builtiz MCP address');
+    expect(setup).toContain('without signing in to Builtiz');
+    expect(setup).toContain('Use Builtiz to preview the post ‘Hello’.');
+    expect(setup).toContain('Sign in to Builtiz in your browser');
+    expect(setup).toContain('Choose “Drafts only” before you press Allow');
+    expect(html.indexOf('id="other-assistants"')).toBeGreaterThan(html.indexOf('</ul>'));
+    for (const assistant of ASSISTANTS.filter((a) => !a.lastTested)) {
+      expect(html).not.toContain(`/assistants/${assistant.id}`);
+    }
+  });
+
+  it('omits generic setup when the configured address is incomplete', async () => {
+    vi.stubEnv('NEXT_PUBLIC_MCP_URL', 'https://');
+    expect(await directory('open')).not.toContain('id="other-assistants"');
+  });
+
   it.each(['open', 'closed'] as const)('explains AI costs up front with signup %s', async (phase) => {
     const html = await directory(phase);
     const header = html.split('</header>')[0]!;

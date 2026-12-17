@@ -510,14 +510,14 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     lead: 'Ask Grok Build, once called Cursor, to draft a post about what you built. You approve it in Builtiz.',
     limits: [
       'Grok Build reads the file in your home folder for every project. A file in one project counts for that project only. The file keeps its Cursor name.',
-      'Its cloud agents do not read the file in your home folder.',
+      'Cloud agents use a separate configuration.',
     ],
     prompts: [
       'Draft a launch post for the feature in this folder, for Bluesky and X.',
       'Save a draft that sums up today\'s commits in three sentences.',
       'Which of my drafts in Builtiz are not scheduled yet?',
     ],
-    disconnect: 'Remove the builtiz lines from ~/.cursor/mcp.json.',
+    disconnect: 'Remove the builtiz entry from this project’s .cursor/mcp.json file.',
     faq: [
       { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
       // Grok Build's page, read 8 Dec 2026 (docs.grok.com/build/agents-window/mcp): "Hosted Cloud Agents don't read
@@ -532,7 +532,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     lead: 'Ask Copilot in VS Code to draft a post about your latest change. You approve it in Builtiz.',
     limits: [
       'Builtiz works with Copilot in VS Code. An organization can turn servers like it off for its members.',
-      'You can add it for you alone, or for one workspace.',
+      'Copilot Global shares the connection settings with compatible Copilot apps on this computer.',
     ],
     prompts: [
       'Draft a post about the issue we closed today, for Mastodon.',
@@ -683,17 +683,17 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   'gemini-cli': {
     lead: 'Ask Gemini CLI, in your terminal, to draft a post about the change you finished. You approve it in Builtiz.',
     limits: [
-      'Gemini CLI is for paid and enterprise users only. Others now use Antigravity CLI.',
-      'You run one command to add Builtiz, and sign in once in your browser.',
+      'Google AI Pro and Ultra no longer include Gemini CLI. Check that you still have access before you start.',
+      'The command adds Builtiz only to the current project. Gemini CLI disables connections in untrusted folders.',
     ],
     prompts: [
       'Draft a post from the last five commits, for Bluesky.',
       'Read CHANGELOG.md and save a draft for the newest release.',
       'Which of my posts failed this week?',
     ],
-    disconnect: 'Remove builtiz from "mcpServers" in your Gemini CLI settings.json.',
+    disconnect: 'In the same project, run `gemini mcp remove builtiz`.',
     faq: [
-      { q: 'Can I use it without paying Google?', a: 'No. Free and Google One users now get Antigravity CLI instead.' },
+      { q: 'What if I used a personal Google account?', a: 'Google recommends Antigravity CLI for individual users.' },
       { q: 'How do I sign in again?', a: 'Type /mcp auth builtiz in Gemini CLI. Your browser opens Builtiz.' },
       { q: 'Does it send my code to Builtiz?', a: 'No. Builtiz gets only the drafts it writes, never your files.' },
       { q: 'Will it schedule without asking?', a: 'Builtiz tells it to ask you in the chat first. You can unschedule a post in Builtiz until it posts.' },
