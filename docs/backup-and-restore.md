@@ -1,6 +1,6 @@
 # Backups and restore
 
-As of 15 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
+As of 17 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
 
 ## What protects the data
 
@@ -32,30 +32,46 @@ scripts/restore-drill.sh
 
 `pg_dump` must be the same major version as the server, or newer: the hosted project runs Postgres 17, so the drill and the nightly dump use `pg_dump` 17 (`postgresql-client-17`). A `pg_dump` 16 refuses a 17 server ("aborting because of server version mismatch"). Results are recorded in `docs/PROGRESS.md`.
 
+The drill checks table counts. It cannot check files or tell you which accounts were deleted after the snapshot.
+
+## Before reopening a restored copy
+
+Keep the API and both kinds of workers stopped while you reconcile deletions and check files. Even without traffic the API can send analytics deletion requests after startup. Check both database settings before running any command. The deletion and settlement commands prefer `DIRECT_DATABASE_URL` when set.
+
+1. **Reconcile deletions first.** Compare the snapshot time with a trustworthy record of subsequent account and file deletions. The restored `deleted_accounts` table ends at the snapshot. Finding zero accounts to delete can mean the later records are missing. If the source is unavailable and there is no complete independent record, keep the copy isolated until the gap is resolved.
+2. **List only files still needed.** After replaying account deletions, inspect `media` rows with `uploaded_at IS NOT NULL AND deleted_at IS NULL`. Check each `storage_key` and any `small_key` separately. Exclude files deleted since the snapshot. Resolve conflicts with newer deletion records before copying any bytes. Never restore a whole bucket by default.
+3. **Verify the bytes.** Read each required object. For a missing original, locate a matching backup and verify the expected byte count before restoring it in one piece. Compare a SHA-256 digest of the source bytes with the bytes read back. Check the restored original against `media.bytes` and `media.etag`, which the publisher checks before sending. A matching transfer hash alone cannot establish that a backup was the right version. Keep unresolved items isolated and record missing or mismatched files.
+
+The [nightly task](../apps/api/src/media/backup.ts) looks for originals with no `backed_up_at` date. It can report zero missing files even when a previous copy has disappeared. It does not restore objects or copy `small_key` separately. A deleted file's backup becomes eligible for removal seven days after the recorded removal of the original. Its presence is never permission to restore it.
+
 ## The drill on the hosted copy
 
 Run once Supabase has made its first daily backup (the day after the project is created), and again before launch. It uses a copy, so the live project is never touched. Who does each step is in brackets.
 
 1. **[Founder]** In the Supabase dashboard, open the project, then **Database**, then **Backups**, then the **Restore to a New Project** tab. Pick the newest backup and click **Restore**. Name the new project `builtiz-restore-drill`. Note the backup's time. The copy is billed by the hour until it is deleted.
 2. **[Claude]** Through the Supabase connector, on both projects: the Postgres version, the list of tables, the applied migrations (`drizzle.__drizzle_migrations`), and the row counts of rows created before the backup's time (posts by `created_at`). They must match.
-3. **[Claude]** Check the copy has no worker or API pointed at it: nothing in `pg_stat_activity` but the connector.
+3. **[Claude]** Check the copy has no API, publishing worker or video worker pointed at it. Expect only the connector in `pg_stat_activity`.
 4. **[Claude]** Once network sign-ins exist: decrypt one stored sign-in with the production key, from a one-off run on the host, to prove the key and the backup belong together.
-5. **[Claude]** Run the settle step on the copy, first without `--confirm`, then with it ("A real restore", step 5), and check the counts against the copy's posts.
+5. **[Claude]** Review the deletion records and file inventory above. Use read-only access to the source and isolated storage for any test writes. Block outbound delivery to real services. Run the settle dry run on the copy and compare counts with the copy's posts. Confirmation sends mail. Only test it with an isolated mail sink and the copy's own settings. Record any skipped checks.
 6. **[Claude]** Time the restore from step 1 to step 2, and record the date, the backup's time, the time taken and pass or fail in `docs/PROGRESS.md`.
 7. **[Founder]** Delete the copy: its **Project Settings**, then **General**, then **Delete project**.
 
 ## A real restore
 
-1. **Stop the worker,** and set `PUBLISHING_PAUSED=on` on it for when it starts again (`apps/api/src/publisher.ts`; `true` pauses too, and any value that is not on, true, off or false stops the worker's start instead of leaving it posting). Stopped, not only paused: a paused worker still sweeps and checks, and would read the restored copy before step 5 settles it.
-2. **Save what the backup lacks.** If the damaged database still answers, export `deleted_accounts` rows newer than the backup.
-3. **Restore.** Either in place (**Database**, **Backups**, pick a backup, **Restore**; the project is unreachable while it runs) or to a new project, then point `DATABASE_URL` and `DIRECT_DATABASE_URL` on the API and the worker at it.
-4. **Re-apply deletions.** Add the rows saved in step 2 to `deleted_accounts`, then run `node apps/api/dist/delete-account-command.js --again --confirm` (`docs/account-deletion.md`). It deletes again every logged account the backup brought back.
-5. **Settle posts**, before the worker starts. With the worker's settings, from a one-off run on its host (it needs `SMTP_URL`, `MAIL_FROM` and `APP_URL`, and refuses without them; with `--confirm` it also refuses while a worker reported in the last 2 minutes):
+1. **Isolate the database.** Stop the API, publishing worker and any video workers before restoring or changing database connections. Keep them stopped through step 5, including during settings changes. Set `PUBLISHING_PAUSED=on` for the publishing worker's next start. A paused worker still sweeps and checks posts.
+2. **Save what the backup lacks.** If the damaged database still answers, preserve `deleted_accounts` rows newer than the backup and evidence of individual file deletions, including `media.deleted_at` and `storage_deletions`. Keep these records private. The file removal queue is temporary.
+3. **Restore.** Either in place (**Database**, **Backups**, pick a backup, **Restore**; the project is unreachable while it runs) or to a new project, then prepare the database connections for all three services. Verify that `DATABASE_URL` and, where configured, `DIRECT_DATABASE_URL` point to the intended restored database before running any commands.
+4. **Re-apply deletions and verify media.** Follow [the recovery checks above](#before-reopening-a-restored-copy). Bring the saved account deletion records into `deleted_accounts` on the restored database. Run `node apps/api/dist/delete-account-command.js --again` and compare the count with the deleted accounts that reappeared. Only for real recovery, repeat with `--confirm` as described in [account deletion](account-deletion.md). This can affect external services. Check for refusals, busy accounts and failures. If a post is stuck in `publishing` on a deleted account, keep the copy isolated and escalate it for manual reconciliation. The stopped worker cannot finish it.
+   - Repeat the dry run to verify that no logged accounts remain. Check external deletion failures separately. A count of zero does not clear them.
+   - The command only replays account deletions. Reconcile later individual file deletions in the restored records and references, even when the bytes still exist. Verify all retained files before settlement.
+5. **Settle posts**, before the worker starts. Run once on the worker's host. Only `--confirm` and `--email` require `SMTP_URL`, `MAIL_FROM` and `APP_URL`. Confirmation also refuses while a worker reported in the last 2 minutes.
    - `node apps/api/dist/restore-settle-command.js --backup-at <the backup's time, with its zone>` prints what it would do, by network, and changes nothing. Give the exact time of the backup this database was restored from: a later time leaves posts unread, and an earlier one can match an older restore's marks.
-   - The same with `--confirm` does it: every post that was due, being sent or being checked goes to be checked on its network; every post due in the next 24 hours goes on hold as "Builtiz paused posting"; later posts keep their times; each person with any of these is emailed the copy's time.
+   - Add `--confirm` to queue checks for eligible due and in-flight posts. Posts already marked unclear stay with the person for manual review. Eligible posts due within 24 hours go on hold as "Builtiz paused posting". Later posts keep their times. Ordinary due and hold checks exclude test posts without a social account. The command emails affected people the backup time.
    - It prints counts only. Running it again is safe: once settled, a second `--confirm` changes nothing and emails nobody, and says when the copy was settled. If that time is before this restore, `--backup-at` was too early and nothing is settled: run it with the right time. If it says an email was not sent, run it with `--email` in place of `--confirm`; that emails everyone again, those already told too.
-6. **Start the worker** with publishing still paused. The checks run while paused: a post found on its network becomes Posted, one a network cannot vouch for asks the person, and one not found waits on hold for the person. Check `/api/status` (`posts.waitingForALaterTry` is the backlog). Then turn the pause off. Nothing goes out in a burst: a post that missed its time gets a new moment from the sweeper, one per social account every 30 minutes, and one more than 24 hours late is not posted (`docs/architecture.md`, "How a post goes out").
-7. **Record it** in `docs/PROGRESS.md`, with what was lost.
+6. **Restart with posting paused.** Start the API without public access. Start the publishing worker with publishing still paused. It checks posts against their networks. A match becomes Posted. Posts the network cannot confirm need manual review. A missing post goes on hold.
+   - Compare `/api/status` with the settlement counts. Check the oldest wait, posts being sent and posts being checked. Only scheduled posts at least ten minutes late with a retry time still in the future count toward `posts.waitingForALaterTry`. A successful status check does not tell you whether publishing is paused.
+   - A stopped video worker can trigger a warning. Once the records and files agree, restart any video workers and recheck status. Resolve discrepancies before reopening API access and turning the pause off. Verify the publishing worker restarted with the new setting. The sweeper spaces missed posts by 30 minutes per social account and skips posts more than 24 hours late ([publishing rules](architecture.md)).
+7. **Record it** in `docs/PROGRESS.md`. Report recovery time, the data gap and counts of unresolved deletions or missing files. Keep identifiers, object keys, addresses and credentials out of the report.
 
 ## Open gaps
 
