@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NETWORKS, RULES } from '@builtiz/connectors/rules';
+import { NETWORKS, overLimit, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
@@ -114,6 +114,25 @@ describe('what a network page says', () => {
     expect(limits('linkedin')).toContain(`${RULES.linkedin.preview?.fold} characters`);
     expect(limits('x')).toContain(`${RULES.x.text.max} characters`);
     expect(networkPage('linkedin')!.faq.map((item) => item.a).join(' ')).toContain(`${RULES.linkedin.signInDays} days`);
+  });
+
+  it.each([
+    ['youtube', '1 second to 10 minutes', '1 GB'],
+    ['instagram', '3 seconds to 10 minutes', '300 MB'],
+  ] as const)('shows the video limits in Builtiz for %s', (slug, duration, size) => {
+    const limits = networkPage(slug)!.limits.join(' ');
+    expect(limits).toContain(duration);
+    expect(limits).toContain(size);
+    expect(limits).toContain('video uploads are enabled');
+    expect(limits).not.toMatch(/12 hours|15 minutes/);
+  });
+
+  it('explains the YouTube description limit in bytes, including multibyte text', () => {
+    const page = networkPage('youtube')!;
+    expect(page.counts).toContain('5,000 bytes');
+    expect(page.limits.join(' ')).toContain('5,000 bytes');
+    expect(overLimit('youtube', 'あ'.repeat(1666))).toBe(0);
+    expect(overLimit('youtube', 'あ'.repeat(1667))).toBeGreaterThan(0);
   });
 
   it('says what the app says before leaving for a network that words its permission broadly', () => {

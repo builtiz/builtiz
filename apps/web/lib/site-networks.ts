@@ -13,6 +13,7 @@
  * none, and when a `hidden` one is drawn. A preview has its status at the top and the full review line in its questions.
  */
 import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, X_FIRST_WEEK, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { VIDEO_MAX_DURATION_MS, VIDEO_MIN_DURATION_MS, VIDEO_UPLOAD_MAX_BYTES } from '@builtiz/contracts';
 import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
 import { PLANS } from './site-prices';
 import captureList from './site-captures.json';
@@ -100,11 +101,16 @@ const discord = RULES.discord;
 const youtube = RULES.youtube;
 const instagram = RULES.instagram;
 
-/** YouTube's longest video, from its rules, in hours: a page never retypes it. */
-function youtubeHours(): number {
-  const ms = youtube.video?.maxDurationMs;
-  if (!ms) throw new Error('YouTube has no longest video in its rules: its page says how long a video may be.');
-  return ms / 3_600_000;
+const descriptionBytes = youtube.text.maxBytes;
+if (!descriptionBytes) throw new Error('The YouTube page needs the description limit in bytes.');
+
+/** Both the upload and the destination have to accept a video. */
+function videoLength(network: 'youtube' | 'instagram'): string {
+  const video = RULES[network].video;
+  if (!video) throw new Error(`The ${network} page needs its video limits.`);
+  const seconds = Math.max(video.minDurationMs, VIDEO_MIN_DURATION_MS) / 1000;
+  const minutes = Math.min(video.maxDurationMs, VIDEO_MAX_DURATION_MS) / 60_000;
+  return `${seconds} second${seconds === 1 ? '' : 's'} to ${minutes} minute${minutes === 1 ? '' : 's'}`;
 }
 
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
@@ -427,7 +433,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube; it says Builtiz has not asked yet.
   youtube: {
     slug: 'youtube',
-    counts: `Video description · Up to ${number(youtube.text.max)} characters`,
+    counts: `Video description · Up to ${number(descriptionBytes)} bytes`,
     destination: 'YouTube channel',
     steps: [
       { title: 'Choose YouTube', body: OPEN_SOCIAL_ACCOUNTS('YouTube') },
@@ -437,7 +443,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     capture: 'connect-youtube',
     captureNote: "Google's own sign-in page opens next.",
     limits: [
-      `A YouTube post is one video, from 1 second to ${youtubeHours()} hours long. Your words become its description, up to ${number(youtube.text.max)} characters. Builtiz counts them the way YouTube does.`,
+      `When video uploads are enabled, a YouTube post takes one video. It can run from ${videoLength('youtube')}. Upload a file up to ${VIDEO_UPLOAD_MAX_BYTES / 1_000_000_000} GB.`,
+      `Your post text becomes the description. It can use up to ${number(descriptionBytes)} bytes. Some letters and emoji use more than one byte.`,
       `Each video has a title of up to ${YOUTUBE_TITLE_MAX} characters. You choose who can watch it: Public, Unlisted or Private. You also answer whether it is made for kids, as YouTube asks of every video.`,
       'An upright or square video of 3 minutes or less becomes a Short. YouTube decides this, and Builtiz tells you before you schedule it.',
       'Neither the title nor the description may hold < or >. Builtiz says so before you schedule.',
@@ -498,7 +505,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
       `Instagram takes pictures from ${INSTAGRAM_SHAPES}. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.`,
       "In a carousel, Instagram shows every picture at the first one's shape. Builtiz adds white bars to the others to match, so none is cut.",
-      `A Reel is an MP4 or MOV video from ${INSTAGRAM_VIDEO.minDurationMs / 1000} seconds to ${INSTAGRAM_VIDEO.maxDurationMs / 60_000} minutes long, up to ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB.`,
+      `When video uploads are enabled, a Reel can run from ${videoLength('instagram')}. The MP4 file Builtiz sends to Instagram must be ${INSTAGRAM_VIDEO.maxBytes / 1_000_000} MB or smaller.`,
       `Builtiz posts up to ${INSTAGRAM_POSTS_PER_DAY} times a day to one Instagram account, the lower of the limits Meta gives. It tells you before you schedule more.`,
     ],
     access: [

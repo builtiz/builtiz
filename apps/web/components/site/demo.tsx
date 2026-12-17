@@ -329,7 +329,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                     <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[one.note.tone])} />
                     <span className="font-semibold text-foreground">{one.name}</span>
                     <span className="flex-1 text-ink-secondary">{one.note.detail}</span>
-                    {one.soon ? <span className="text-xs text-muted-foreground">Soon in Builtiz</span> : null}
+                    {one.soon ? <span className="text-xs text-muted-foreground">Preview only</span> : null}
                     {one.network === shownFirst ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" /> : null}
                   </button>
                 </li>
@@ -351,10 +351,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
               >
                 {/* On a phone the note sits above its card and may wrap; from 640 px it hangs on the card's corner. */}
                 <div className="mb-2 flex items-center justify-end gap-1.5 sm:absolute sm:-top-4 sm:right-4 sm:z-10 sm:mb-0">
-                  {/* From 1024 px the soon mark sits beside the note; narrower, under the card, where the pair has room. */}
+                  {/* From 1024 px the preview label sits beside the note; narrower, under the card, where the pair has room. */}
                   {one.soon ? (
                     <Badge variant="secondary" className="hidden h-7 rounded-full bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border lg:inline-flex">
-                      Soon in Builtiz
+                      Preview only
                     </Badge>
                   ) : null}
                   <span className="inline-flex min-h-8 items-center gap-2 rounded-full bg-card py-1 pr-3 pl-2.5 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 sm:whitespace-nowrap">
@@ -371,7 +371,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && !note.note && 'lg:hidden')}>
                     {one.soon ? (
                       <Badge variant="secondary" className="h-6 rounded-full lg:hidden bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
-                        Soon in Builtiz
+                        Preview only
                       </Badge>
                     ) : null}
                     {note.note ? <span>{note.note}</span> : null}
@@ -409,7 +409,7 @@ function NotePill({ state, current, onPress }: { state: DemoState; current: bool
     >
       <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[state.note.tone])} />
       {state.note.words}
-      {state.soon ? <span className="font-normal text-muted-foreground">· Soon in Builtiz</span> : null}
+      {state.soon ? <span className="font-normal text-muted-foreground">· Preview only</span> : null}
       {current ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
     </button>
   );

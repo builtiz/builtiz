@@ -80,8 +80,8 @@ describe('the questions about networks', () => {
     expect(networksAnswer(['Bluesky'])).toBe('Builtiz posts your words on Bluesky at the time you choose.');
     expect(networksAnswer(['Bluesky', 'LinkedIn'])).toBe('Builtiz posts your words on Bluesky and LinkedIn at the time you choose.');
     expect(soonAnswer([])).toBeNull();
-    expect(soonAnswer(['LinkedIn'])).toBe('LinkedIn is built and opens soon.');
-    expect(soonAnswer(['LinkedIn', 'X'])).toBe('LinkedIn and X are built and open soon.');
+    expect(soonAnswer(['Threads'])).toBe('You can preview posts for Threads. Posting there is not available yet.');
+    expect(soonAnswer(['LinkedIn', 'X'])).toBe('You can preview posts for LinkedIn and X. Posting there is not available yet.');
   });
 });
 

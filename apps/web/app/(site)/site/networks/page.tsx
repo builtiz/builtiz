@@ -81,7 +81,7 @@ export default function NetworksPage() {
                 Posting to X requires a paid plan. <TextLink href="/pricing">Compare plans</TextLink>.
               </Question>
             ) : null}
-            {soon ? <Question q="Which networks are next?">{soon}</Question> : null}
+            {soon ? <Question q="Which networks can I preview but not post to?">{soon}</Question> : null}
           </Questions>
         </section>
       </article>

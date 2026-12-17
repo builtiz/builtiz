@@ -2,8 +2,7 @@
  * What the public pages may say, from one place. A page says only what is true the day it is built: a sentence,
  * a section or a link whose claim is false here is not drawn, and nothing says "coming soon" instead.
  *
- * One exception, decided 26 Nov 2026 with the landing page's structure: the demo shows every network Builtiz has
- * rules for, and marks one that is not `live` here with "Soon in Builtiz" (lib/site-demo.ts). Nothing else says soon.
+ * The demo can show a network before it opens, marked "Preview only" (lib/site-demo.ts).
  *
  * Every later public page reads this module. To make a claim true, change its line here in the same pull request
  * that makes it true.
@@ -33,7 +32,7 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   x: 'live',
   // Connectable on the hosted copy since #45, and the live check passed on mastodon.social, 28 Nov 2026.
   mastodon: 'live',
-  // Built in #44 and shown as soon (`BUILT_NOT_OPEN`). Its live check ran on real Threads on 29 Nov 2026 (the sign-in
+  // Built in #44 and shown as preview only (`BUILT_NOT_OPEN`). Its live check ran on real Threads on 29 Nov 2026 (the sign-in
   // and the limits read as expected; its one publish was refused, which #51 fixed), and Builtiz's own account connects
   // it in Meta's tester mode. Live once Meta's App Review passes (docs/PROGRESS.md, docs/connectors.md).
   threads: 'hidden',
@@ -261,8 +260,7 @@ export function networksAnswer(live: string[]): string {
 /** The networks built but not open yet, as one whole sentence, or null when there are none. */
 export function soonAnswer(soon: string[]): string | null {
   if (soon.length === 0) return null;
-  if (soon.length === 1) return `${soon[0]} is built and opens soon.`;
-  return `${networksSentence(soon)} are built and open soon.`;
+  return `You can preview posts for ${networksSentence(soon)}. Posting there is not available yet.`;
 }
 
 /** Where people write to Builtiz. Said only on the hosted copy's public pages. */
