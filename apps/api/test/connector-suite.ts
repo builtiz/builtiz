@@ -576,7 +576,9 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await publishPost(deps, ahead)).toBe('skipped');
       await new Promise((resolve) => setTimeout(resolve, 1_600));
       const again = await reconnect(account.accountId);
-      expect(again).toMatchObject({ kind: 'connected', scheduledAgain: 1, stillOnHold: 1 });
+      // This count offers a batch action. TikTok's missed post stays on hold below,
+      // but only the composer can ask the person for the consent needed to reschedule it.
+      expect(again).toMatchObject({ kind: 'connected', scheduledAgain: 1, stillOnHold: harness.network === 'tiktok' ? 0 : 1 });
       if (again.kind !== 'connected') return;
       // The same row, not a second one.
       expect(again.row.id).toBe(account.id);

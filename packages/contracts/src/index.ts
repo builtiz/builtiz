@@ -510,7 +510,7 @@ export interface Connected {
   scheduledAgain: number;
   /** When the first of them posts. Null when there are none. */
   nextAt: string | null;
-  /** Posts still on hold, because their time passed. */
+  /** Missed connection holds eligible for new times together. Other holds need individual review. */
   stillOnHold: number;
 }
 
