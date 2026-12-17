@@ -129,8 +129,8 @@ export async function giveNewTimesNow(owner: string | null, zone: string, scope:
     setGiving(false);
   }
   if (result.kind === 'not_theirs' || !stillTheirs(owner)) return;
-  if (result.kind === 'unconfirmed') {
-    // Even the first request may have replaced a held row. Refresh what is visible without sending it again.
+  if (result.kind === 'unconfirmed' || result.kind === 'review') {
+    // The first row may already have changed. Refresh what is visible without sending it again.
     refreshPostLists();
     refreshCalendar();
     loadSocialAccounts(true);

@@ -54,3 +54,24 @@ it('leaves another signed-in account alone after losing the reply', async () => 
   expect(m.schedule).toHaveBeenCalledOnce();
   for (const action of [m.placed, m.counts, m.lists, m.calendar, m.accounts, m.say, m.failure]) expect(action).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['posted', null, 'connected', 'was already published'],
+  ['on_hold', 'needs_plan', 'needs_reconnecting', 'is on hold'],
+])('refreshes an existing %s row without claiming it needs reconnecting', async (state, problem, accountState, status) => {
+  const post = held('a');
+  m.schedule.mockResolvedValueOnce({ existed: true, posts: [{ ...post, state, problem, socialAccount: { ...post.socialAccount, state: accountState } }] });
+  await giveNewTimesNow('owner', 'UTC', { posts: [post, held('b')] });
+  expect(m.schedule).toHaveBeenCalledOnce();
+  expect(m.placed).toHaveBeenCalledOnce();
+  for (const refresh of [m.lists, m.calendar, m.accounts]) expect(refresh).toHaveBeenCalledOnce();
+  expect(m.say).not.toHaveBeenCalled();
+  expect(m.failure).toHaveBeenCalledExactlyOnceWith(`Your Bluesky post ${status}. Check Calendar for details. We left the rest unchanged.`);
+});
+
+it('does not mention remaining posts after the last result', async () => {
+  const post = held('a');
+  m.schedule.mockResolvedValueOnce({ existed: true, posts: [{ ...post, state: 'posted', problem: null }] });
+  await giveNewTimesNow('owner', 'UTC', { posts: [post] });
+  expect(m.failure).toHaveBeenCalledExactlyOnceWith('Your Bluesky post was already published. Check Calendar for details.');
+});

@@ -9,8 +9,8 @@
  *   of the next 30 days. A time handed out in this press counts as taken, so no two posts get the same time. A
  *   time is worked out at the moment its post is sent, so it is never in the past or under a minute ahead.
  * - Schedule again uses the draft's words as they are saved now, as the single post's button does.
- * - It stops at the first refusal and says how many were scheduled. It stops too when the API answers a post on
- *   hold (its social account needs reconnecting again): that post is not scheduled again, and the sentence says so.
+ * - It stops at the first refusal and says how many were scheduled. An answer in another state stops the batch too.
+ *   Only a reconnect hold on an account that still needs reconnecting gets that advice.
  * - The notice's press acts on exactly the posts the notice counted: the missed posts in the rows the list holds.
  *   It reads no more pages. The notice is not shown while a search narrows the list. The press in the message
  *   after a reconnect acts on that social account's missed posts only, read from the list's first page.
@@ -123,6 +123,8 @@ export type GivenResult =
   | { kind: 'not_read'; words: string }
   /** A request after the confirmed rows may have succeeded. Check Calendar before another press. */
   | { kind: 'unconfirmed'; total: number; scheduled: Post[] }
+  /** A different state is known, for example a post already sent from another tab. */
+  | { kind: 'review'; total: number; scheduled: Post[]; network: PostNetwork; state: Exclude<Post['state'], 'scheduled'> }
   /**
    * `total` posts had missed their time; `scheduled` are the ones scheduled again, in order; `refusal` is why it
    * stopped, when it did; `onHold`: the network whose social account needs reconnecting again, when it stopped
@@ -179,8 +181,11 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       // The answer is the first account's: once another is signed in, it enters no list.
       if (!deps.stillTheirs()) return { kind: 'not_theirs' };
       deps.placed(held, post);
-      // The social account needs reconnecting again: the API made the post on hold. It is not scheduled, and the rest wait too.
-      if (post.state !== 'scheduled') return { kind: 'given', total: missed.length, scheduled, refusal: null, onHold: post.network };
+      // A stale list can get an existing post back, even one that has already posted.
+      if (post.state === 'on_hold' && post.problem === 'needs_reconnecting' && post.socialAccount?.state === 'needs_reconnecting') {
+        return { kind: 'given', total: missed.length, scheduled, refusal: null, onHold: post.network };
+      }
+      if (post.state !== 'scheduled') return { kind: 'review', total: missed.length, scheduled, network: post.network, state: post.state };
       taken.push(Date.parse(post.publishAt));
       scheduled.push(post);
     } catch (problem) {
@@ -193,6 +198,14 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
   return { kind: 'given', total: missed.length, scheduled, refusal };
 }
 
+const currentStatus = {
+  posted: 'was already published',
+  posting: 'is being published',
+  checking: 'is still being checked',
+  on_hold: 'is on hold',
+  failed: 'failed',
+};
+
 /**
  * What is said after the press: `words` is the quiet message (null when there is none), `refusal` the sentence
  * of what stopped it, shown as a refusal is shown (it stays until it is closed).
@@ -201,9 +214,11 @@ export function givenWords(result: Exclude<GivenResult, { kind: 'not_theirs' }>,
   if (result.kind === 'not_read') return { words: null, refusal: result.words };
   const { total, scheduled } = result;
   const done = scheduled.length;
-  if (result.kind === 'unconfirmed') {
-    if (done === 0) return { words: null, refusal: SCHEDULE_UNCONFIRMED };
-    const check = "Builtiz didn't confirm the next request. Check Calendar before scheduling any more.";
+  if (result.kind === 'review' || result.kind === 'unconfirmed') {
+    const check = result.kind === 'review'
+      ? `Your ${RULES[result.network].name} post ${currentStatus[result.state]}. Check Calendar for details.${total > done + 1 ? ' We left the rest unchanged.' : ''}`
+      : "Builtiz didn't confirm the next request. Check Calendar before scheduling any more.";
+    if (done === 0) return { words: null, refusal: result.kind === 'review' ? check : SCHEDULE_UNCONFIRMED };
     return { words: null, refusal: done === 1 ? `1 of ${total} posts is scheduled again. ${check}` : `${done} of ${total} posts are scheduled again. ${check}` };
   }
   const { refusal } = result;
