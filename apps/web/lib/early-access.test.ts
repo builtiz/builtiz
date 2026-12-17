@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CONTACT_EMAIL } from './site-claims';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { EarlyAccessForm } from '../components/site/early-access-form';
+import { renderedText } from './rendered-text.test-helper';
+import { CONTACT_EMAIL, PRIVACY_HREF } from './site-claims';
 import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess } from './early-access';
 
 function answering(status: number, body: unknown): typeof fetch {
@@ -7,6 +11,15 @@ function answering(status: number, body: unknown): typeof fetch {
 }
 
 describe('the consent sentence', () => {
+  it('associates the stored consent wording and both links with the email field', () => {
+    const html = renderToStaticMarkup(createElement(EarlyAccessForm));
+    const consent = html.match(/<p id="early-access-consent"[^>]*>.*?<\/p>/)?.[0] ?? '';
+    expect(html).toMatch(/<input[^>]*aria-describedby="early-access-consent"/);
+    expect(renderedText(consent)).toBe(EARLY_ACCESS_CONSENT);
+    expect(consent).toContain(`href="mailto:${CONTACT_EMAIL}"`);
+    expect(consent).toContain(`href="${PRIVACY_HREF}"`);
+  });
+
   it('holds the address to write to and the words that link to the privacy page, once each, in that order', () => {
     // The form splits the sentence on both to draw them as links; kept with each address as one sentence.
     const email = EARLY_ACCESS_CONSENT.indexOf(CONTACT_EMAIL);

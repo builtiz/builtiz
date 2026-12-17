@@ -709,8 +709,8 @@ Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition
 | Site visits by day | `$pageview` (the public pages) | Trend, unique visitors per day, by `$pathname` |
 | Where visits come from | `$pageview` | Unique visitors by `$referring_domain` and `utm_source`, leaving out `builtiz.com`: never a plain count of pageviews, since the referrer is kept for the visit and rides on every later pageview of it (and a reload or a link from the app names builtiz.com). Sent since 8 Dec: before, `save_referrer: false` sent no referrer |
 | Demo tried | `site_demo_typed` | Trend per day |
-| "Email me at launch" pressed | `site_launch_clicked` | Trend per day |
-| Launch-list sign-ups | `site_launch_joined` | Trend per day |
+| Launch button clicks in the navigation bar | `site_launch_clicked` | Events per day |
+| Successful launch form submissions | `site_launch_joined` | Events per day, including repeat submissions |
 | Accounts made by day | `account_created` | Trend per day, by `sign_in_method` |
 
 **Activation.** The hypothesis to test against week-4 retention: a post posted within 7 days of the account.
@@ -772,7 +772,7 @@ Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition
 
 | Dashboard | Tiles and events | Sent today? | Left |
 |---|---|---|---|
-| Acquisition | Site visits, demo, "Email me at launch", sign-ups (`$pageview`, `site_demo_typed`, `site_launch_clicked`, `site_launch_joined`) | Yes, once `NEXT_PUBLIC_POSTHOG_KEY` is set at build | None |
+| Acquisition | Site visits, demo, launch button clicks and successful form submissions (`$pageview`, `site_demo_typed`, `site_launch_clicked`, `site_launch_joined`) | Yes, once `NEXT_PUBLIC_POSTHOG_KEY` is set at build | None |
 | Acquisition | Where visits come from (`$referring_domain`) | Yes, since 8 Dec (`save_referrer: true`) | None |
 | Acquisition | Accounts made by `sign_in_method` (`account_created`) | Yes (`analytics-events.test.ts`) | Data once an account shares. An account turned on later sends it dated on its creation day |
 | Activation | `account_created`, `social_account_connected`, `post_scheduled`, `post_posted`, `social_account_connect_failed` | Yes (`analytics-events.test.ts` walks each) | Data once an account shares |
@@ -843,7 +843,7 @@ Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; 
 
 **Open since the privacy page (26 Nov 2026).** `emailListOpen()` in `apps/web/lib/site-pages.ts` is true only while `SITE_PAGES` holds `/privacy` (decided 25 Nov: no address is kept before people can read what is done with it). Pull request 2 added the page, so the home page shows the form, the bar shows "Email me at launch", and the proxy passes on `POST /api/early-access` on the site host (`lib/proxy-rules.ts`, `lib/site-host.ts`). Taking the privacy page out of `SITE_PAGES` closes all three again. The consent sentence beside the field links the privacy page.
 
-Before launch the landing page's form keeps an email address, and nothing else, for the emails its sentence names: the launch email, and for addresses given from 3 Dec 2026, up to 3 short questions before it.
+The launch form records the address, the time and the consent text. Send only what that saved text covers. A repeat submission keeps the original consent.
 
 | Table | What it holds |
 |---|---|

@@ -124,6 +124,17 @@ Step 6. The six dashboards.
   still sends nothing, so use one for a long test run you want kept out.
   The "Where visits come from" tile counts unique visitors, never pageviews: the referrer rides on every
   pageview of a visit.
+  Use the exact public labels in `CAMPAIGN_LABELS` in `apps/web/lib/site-analytics.ts` for tagged links.
+  For example, use `utm_source=github&utm_medium=referral&utm_campaign=profile-kit` for a Profile Kit
+  link on GitHub. Add new public labels before sharing links. Unrecognized tags are dropped individually.
+  The visit still counts.
+  A visitor can submit the launch form directly without clicking the navigation bar. The bar click
+  event `site_launch_clicked` cannot tell you how many visitors tried to submit the form. The browser
+  records `site_launch_joined` when it sees a successful save, including a repeat for the same address.
+  Neither event counts failed submissions. Do not divide successes by bar clicks to report conversion.
+  For list size, count retained rows in `early_access_signups` separately. Keep addresses out of
+  analytics and campaign tags. A repeat keeps the original consent text. Check that text before
+  contacting anyone. Use `account_created` for observed account creation.
   The revenue tiles name events that are not built yet: create the dashboard with a text card saying
   "Not built yet: comes with billing", and no insights.
   Report each dashboard's name and how many tiles it has.
