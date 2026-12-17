@@ -10,7 +10,7 @@
  * may join only while `FEATURES.foundingOpen`.
  */
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
-import { CLOSED_WORDS, FEATURES, HOME_WORDS, networksSentence } from './site-claims';
+import { CLOSED_WORDS, FEATURES, HOME_WORDS, liveNetworks, networksSentence } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
 export const PRICING_HREF = '/pricing';
@@ -95,7 +95,7 @@ export function planColumns(): PlanColumn[] {
 
 /**
  * The table's rows: only what differs between plans. A plan with no X says so in words; a plan whose posts are not
- * counted (`postsPerMonth` null) says "No limit". Posts with links are a part of the plan's X posts, said in the cell.
+ * counted (`postsPerMonth` null) says "No limit". Links and images share a single allowance within the monthly X total.
  */
 export function planRows(): PlanRow[] {
   const cells = (cell: (limits: PlanLimits) => PlanCell) => PLAN_NAMES.map((name) => cell(PLANS[name]));
@@ -103,28 +103,27 @@ export function planRows(): PlanRow[] {
   return [
     {
       id: 'other',
-      name: 'Every network but X',
-      // Each person's own month (Register 11 Dec 2026, 8): Free's from the sign-up, a paid plan's by its billing period.
-      note: 'A post to 3 networks counts as 3. On Free, your month starts when you create your account.',
+      name: 'Posts on all networks except X',
+      note: 'One update to 3 accounts counts as 3 posts.',
       cells: cells((limits) => (limits.postsPerMonth === null ? { value: 'No limit', unit: 'on posts' } : { value: String(limits.postsPerMonth), unit: 'posts a month' })),
     },
     {
+      id: 'accounts',
+      name: 'Connected accounts',
+      note: null,
+      cells: cells((limits) => ({ value: String(limits.socialAccountsPerNetwork), unit: 'on each network' })),
+    },
+    {
       id: 'x',
-      name: 'X',
-      note: 'Counted across all your X accounts. Your month starts when your plan starts.',
+      name: 'Posts on X',
+      note: 'Shared across your X accounts.',
       cells: cells((limits) => (limits.xPostsPerMonth === 0 ? noX : { value: String(limits.xPostsPerMonth), unit: 'posts a month' })),
     },
     {
       id: 'x-links',
-      name: 'X posts with links',
-      note: 'Part of your X posts.',
+      name: 'X posts with links or images',
+      note: 'Included in the X total. A post with both counts once.',
       cells: cells((limits) => (limits.xPostsPerMonth === 0 ? { ...noX, value: 'None' } : { value: String(limits.xLinkPostsPerMonth), unit: `of the ${limits.xPostsPerMonth}` })),
-    },
-    {
-      id: 'accounts',
-      name: 'Social accounts',
-      note: null,
-      cells: cells((limits) => ({ value: String(limits.socialAccountsPerNetwork), unit: 'on each network' })),
     },
   ];
 }
@@ -159,29 +158,26 @@ export function pricingStatus(): 'before' | 'open' {
 
 /** The note under the lead while plans cannot be paid for. `email`: whether "Leave your email" follows, to the form. */
 export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string; email: boolean } {
-  // Once accounts are open, "when Builtiz opens" would be untrue: the note then says only that plans cannot be paid for.
-  if (!prelaunch) return { strong: 'Plans cannot be paid for yet.', rest: 'Nothing is charged.', email: false };
-  return { strong: 'Plans start when Builtiz opens.', rest: 'Until then nothing is charged.', email: emailList };
+  // Once registration opens, only paid plans are unavailable.
+  if (!prelaunch) return { strong: 'Paid plans aren’t available yet.', rest: 'Nothing is charged.', email: false };
+  return { strong: 'Plans start at launch.', rest: 'No charges yet.', email: emailList };
 }
 
-/** The page's set sentences. The lead's and the refund sentence's links are drawn by the page. */
+/** Shared wording for pricing, from the comparison through the launch form. */
 export const PRICING_WORDS = {
-  h1: 'Start free. Pay when you post more.',
-  leadBefore: 'Every plan has',
-  leadLink: 'every feature',
-  leadAfter: 'Plans differ in how much you post, whether you post on X, and how many social accounts you connect.',
-  noticeEmail: 'and Builtiz emails you when it opens.',
+  h1: 'Plans and pricing',
+  lead: `Start with ${PLANS.free.postsPerMonth} free posts a month. Upgrade to post on X, schedule more often or connect more accounts.`,
   currency: 'Prices in US dollars.',
   tax: 'Plus tax where it applies.',
-  yearlyOnce: 'Yearly is one payment a year.',
-  xTitle: 'Why X has its own limit',
-  promise: 'Your price stays the same.',
+  yearlyOnce: 'Billed once a year.',
+  xTitle: 'How X limits work',
+  promise: 'Will my price change?',
   /** The promise's condition, said first under the heading. */
-  promiseWhile: 'For as long as you keep your plan.',
+  promiseWhile: 'Your price stays the same for as long as you keep your plan.',
   promiseX: 'X limits can change if X changes its prices. You get 30 days’ notice.',
   /** Decided 11 Dec 2026; the refund policy says the same. */
   promiseYearly: 'If your X limits go down while you pay yearly, you can ask for a refund of the unused months.',
-  refund: 'A full refund within 14 days of your first payment, with no reason needed.',
+  refund: 'Ask within 14 days of your first payment for a full refund. No reason needed.',
   launchTitle: HOME_WORDS.launchTitle,
   launchLine: CLOSED_WORDS,
 } as const;
@@ -200,8 +196,7 @@ export function pricingAnswer(): string {
 /** Why X is counted apart, in plain words, under the table. */
 export function xLimitLines(): string[] {
   return [
-    'X charges Builtiz for every post, and more for a post with a link. So each paid plan includes a number of X posts a month, counted across all your X accounts.',
-    'Builtiz shows how many are left before you schedule. At the limit, your other networks keep posting.',
+    'Posts with links or images share one monthly limit within your X total. A post with both counts once.',
     // The one count by the day a plan has (decided 11 Dec 2026): the check before Schedule reads the same number.
     `In its first week on Builtiz, an X account posts at most ${X_FIRST_WEEK.postsPerDay} times a day.`,
   ];
@@ -213,30 +208,29 @@ const RENEWS = 'A plan renews each month or each year until you cancel.';
 /** What the terms say happens to scheduled posts when a plan ends (decided 11 Dec 2026), the cancel answer's rule. */
 export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free, and your month on Free starts then. Posts to X, and posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan. Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
 
-/**
- * The questions, open on the page: an even number, so two columns leave no empty cell. Each answer is what the
- * product does today: when a plan ends, the billing job holds what Free does not cover (apps/api/src/billing/billing-job.ts,
- * `settlePlanPosts`): every X post, and on the other networks the posts past Free's 15 in a month. The refund is said
- * once, in the price promise.
- */
+/** Only name supported destinations. X requires a paid plan. */
+export function freeNetworks(): string {
+  return networksSentence(liveNetworks().filter(({ network }) => network !== 'x').map(({ name }) => name));
+}
+
 export function pricingQuestions(): { q: string; a: string }[] {
   return [
-    { q: 'Is there a trial?', a: 'No. Free stays free for as long as you like, with no card.' },
-    { q: 'What counts as one post?', a: 'Each post to each social account. A post sent to 3 networks counts as 3.' },
+    { q: 'Is Free a trial?', a: 'No. You can stay on Free as long as you like. No card required.' },
+    { q: 'What counts as one post?', a: 'Each account you send to counts separately. One update to 3 accounts counts as 3 posts.' },
+    { q: 'When do my limits reset?', a: 'On Free, your month starts when you create your account. On a paid plan, it starts when your plan begins. Yearly plans also reset monthly.' },
     {
       q: 'What happens at a limit?',
-      a: 'Builtiz says so before you schedule, and says when there is room again. Nothing you scheduled is deleted. On X, a post without a link still posts when only the posts with links are used up.',
+      a: 'Builtiz tells you before you schedule and shows when your limit resets. Nothing you scheduled is deleted. At the limit for X posts with links or images, you may still have room for plain text.',
     },
     {
       q: 'What happens when I cancel?',
-      a: `You keep the plan until the end of the time you paid for, and you pay nothing more. Then you are on Free, and your month on Free starts then. Posts to X wait for a plan. Each month, ${PLANS.free.postsPerMonth} posts on other networks still post, and the rest wait for a plan.`,
+      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still send ${PLANS.free.postsPerMonth} posts a month outside X. Builtiz puts X posts and any posts over the free limit on hold.`,
     },
     {
       q: 'Who takes the payment?',
       a: FEATURES.billing
-        ? `Paddle sells Builtiz plans, and handles the payment and the tax. You pay inside Builtiz, after you sign in. ${RENEWS}`
-        : `When plans start, Paddle sells them, and handles the payment and the tax. You pay inside Builtiz, after you sign in. ${RENEWS}`,
+        ? `Paddle sells Builtiz plans and handles payments and tax. You pay inside Builtiz after signing in. ${RENEWS}`
+        : `When plans start, Paddle sells them and handles payments and tax. You pay inside Builtiz after signing in. ${RENEWS}`,
     },
-    { q: 'Does Builtiz make money any other way?', a: 'No. Builtiz makes money from plans only.' },
   ];
 }

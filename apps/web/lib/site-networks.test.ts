@@ -17,7 +17,7 @@ const written = Object.values(NETWORK_PAGES).filter((page): page is NetworkPage 
 /** Every sentence a reader sees on a network page, the shared ones included. */
 function pageText(slug: string): string {
   const page = networkPage(slug)!;
-  return [page.title, page.line, ...page.steps, page.captureNote ?? '', ...page.limits, ...page.access, ...page.notDone, page.disconnect.builtiz, page.disconnect.network, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+  return [page.title, page.line, page.destination, ...page.steps.flatMap(({ title, body }) => [title, body]), page.captureNote ?? '', ...page.limits, ...page.access, ...page.notDone, page.disconnect.builtiz, page.disconnect.network, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
 }
 
 /** The page's words in runs of 5, as the page overlap check reads them (docs/site-guide.md). */
@@ -92,7 +92,11 @@ describe('what a network page says', () => {
   it('is titled "Connect {network} in {n} steps", counting its own steps', () => {
     expect(connectTitle('Bluesky', 3)).toBe('Connect Bluesky in 3 steps');
     expect(connectTitle('Bluesky', 1)).toBe('Connect Bluesky in 1 step');
-    for (const page of networkPages()) expect(page.title).toBe(`Connect ${page.name} in ${page.steps.length} steps`);
+    for (const page of networkPages()) {
+      expect(page.title).toBe(page.inReview ? `${page.name} in Builtiz` : `Connect ${page.name} in ${page.steps.length} steps`);
+      expect(page.destination).toBeTruthy();
+      expect(new Set(page.steps.map((step) => step.title)).size).toBe(page.steps.length);
+    }
   });
 
   it("carries the network's line, moved from the home page", () => {
@@ -131,7 +135,7 @@ describe('what a network page says', () => {
 
   it('fills every part, with whole sentences', () => {
     for (const page of written) {
-      for (const part of [page.steps, page.limits, page.access, page.notDone, [page.disconnect.builtiz, page.disconnect.network]]) {
+      for (const part of [page.steps.map((step) => step.body), page.limits, page.access, page.notDone, [page.disconnect.builtiz, page.disconnect.network]]) {
         expect(part.length, page.slug).toBeGreaterThan(0);
         for (const line of part) expect(line, page.slug).toMatch(/^[A-Z"].*[.?]$/);
       }
@@ -139,11 +143,11 @@ describe('what a network page says', () => {
   });
 
   it('quotes Builtiz own button for the network the way the app writes it: its tile shows the network name', () => {
-    for (const page of networkPages()) expect(page.steps.join(' ')).toContain(`open Social accounts and press "${page.name}"`);
+    for (const page of networkPages()) expect(page.steps.map((step) => step.body).join(' ')).toContain(`open Social accounts and press "${page.name}"`);
   });
 
   it("quotes the button of Discord's box the way the app writes it", () => {
-    expect(networkPage('discord')?.steps.join(' ')).toContain(`Press "${DISCORD_BOX.button}".`);
+    expect(networkPage('discord')?.steps.map((step) => step.body).join(' ')).toContain(`Press "${DISCORD_BOX.button}".`);
   });
 
   it('quotes the same labels on the network to remove Builtiz as the deletion page', () => {
@@ -156,7 +160,7 @@ describe('what a network page says', () => {
     }
   });
 
-  it('says the day its network labels were last checked, as a date', () => {
+  it('keeps a date for the internal label check', () => {
     for (const page of written) expect(page.checkedOn, page.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(checkedWords('2026-12-07')).toBe('December 7, 2026');
   });

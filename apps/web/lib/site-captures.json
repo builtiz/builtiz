@@ -90,7 +90,7 @@
     {
       "id": "connect-linkedin",
       "file": "apps/web/public/site/captures/connect-linkedin.webp",
-      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on LinkedIn, and what Builtiz may do there.",
+      "alt": "Builtiz highlights LinkedIn in the account picker and explains what it can read and post.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/components/network-tiles.tsx",
@@ -118,7 +118,7 @@
     {
       "id": "connect-x",
       "file": "apps/web/public/site/captures/connect-x.webp",
-      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on X, and what Builtiz may do there.",
+      "alt": "Builtiz highlights X in the account picker and explains what it can read and post.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/components/network-tiles.tsx",
@@ -146,7 +146,7 @@
     {
       "id": "connect-youtube",
       "file": "apps/web/public/site/captures/connect-youtube.webp",
-      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on YouTube.",
+      "alt": "Builtiz highlights YouTube in the account picker, with links to the YouTube Terms of Service and Builtiz’s privacy policy.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/components/network-tiles.tsx",
@@ -175,7 +175,7 @@
     {
       "id": "connect-instagram",
       "file": "apps/web/public/site/captures/connect-instagram.webp",
-      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on Instagram, and what Instagram asks of an account.",
+      "alt": "Builtiz highlights Instagram in the account picker and explains how to select a business or creator account.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/components/network-tiles.tsx",
@@ -400,7 +400,7 @@
       "assistant": "Claude",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-claude-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Claude: the network it posts to, the time Claude proposed, its words and an Approve button.",
+      "alt": "Builtiz Approvals shows a Bluesky draft marked From Claude, a suggested time of tomorrow at 9:05 AM and a Show all button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -473,7 +473,7 @@
       "assistant": "Claude Code",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-claude-code-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: the network it posts to, the time Claude Code proposed, its words and an Approve button.",
+      "alt": "Builtiz Approvals shows a Bluesky draft marked From Claude Code, a suggested time of tomorrow at 9:05 AM and a Show all button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -546,7 +546,7 @@
       "assistant": "Codex",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-codex-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From Codex: the network it posts to, the time Codex proposed, its words and an Approve button.",
+      "alt": "Builtiz Approvals shows a Bluesky draft marked From Codex, a suggested time of tomorrow at 9:05 AM and a Show all button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",
@@ -727,7 +727,7 @@
       "assistant": "ChatGPT",
       "phone": true,
       "file": "apps/web/site-pictures/assistants/approvals-chatgpt-phone.webp",
-      "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: the network it posts to, the time ChatGPT proposed, its words and an Approve button.",
+      "alt": "Builtiz Approvals shows a Bluesky draft marked From ChatGPT, a suggested time of tomorrow at 9:05 AM and a Show all button.",
       "sources": [
         "apps/web/components/approvals.tsx",
         "apps/web/components/youtube-fields.tsx",

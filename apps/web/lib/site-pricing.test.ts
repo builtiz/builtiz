@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FEATURES, SITE_PAGES } from './site-claims';
+import { FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
 import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
+  freeNetworks,
   monthsFree,
   PLAN_ENDS,
   periodAnnouncement,
@@ -59,8 +60,8 @@ describe('the pricing page', () => {
   });
 
   it('keeps the price promise short and says its condition right under it', () => {
-    expect(PRICING_WORDS.promise).toBe('Your price stays the same.');
-    expect(PRICING_WORDS.promiseWhile).toBe('For as long as you keep your plan.');
+    expect(PRICING_WORDS.promise).toBe('Will my price change?');
+    expect(PRICING_WORDS.promiseWhile).toBe('Your price stays the same for as long as you keep your plan.');
   });
 
   it('ties the refund of unused months to X limits going down', () => {
@@ -74,7 +75,9 @@ describe('the pricing page', () => {
 
   it("says a cancel limits every network to Free, with Free's own number, as the billing job does", () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
-    expect(cancel).toContain(`Then you are on Free, and your month on Free starts then. Posts to X wait for a plan. Each month, ${PLANS.free.postsPerMonth} posts on other networks still post, and the rest wait for a plan.`);
+    expect(cancel).toContain('Then a new month on Free begins.');
+    expect(cancel).toContain(`${PLANS.free.postsPerMonth} posts a month outside X`);
+    expect(cancel).toContain('Builtiz puts X posts and any posts over the free limit on hold.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
     expect(PLAN_ENDS).toContain('your month on Free starts then.');
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
@@ -131,10 +134,10 @@ describe('the pricing page', () => {
   it('sells nothing while plans cannot be paid for', () => {
     expect(FEATURES.billing).toBe(false);
     expect(pricingStatus()).toBe('before');
-    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Plans start when Builtiz opens.', rest: 'Until then nothing is charged.', email: true });
+    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Plans start at launch.', rest: 'No charges yet.', email: true });
     expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
     // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
-    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Plans cannot be paid for yet.', rest: 'Nothing is charged.', email: false });
+    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: 'Nothing is charged.', email: false });
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toMatch(/^When plans start, Paddle sells them/);
   });
 
@@ -142,15 +145,25 @@ describe('the pricing page', () => {
     for (const sentence of prose.flatMap((words) => words.split(/(?<=[.?])\s+/))) expect(sentence.split(/\s+/).length, sentence).toBeLessThanOrEqual(20);
   });
 
-  it('has an even number of questions, so two columns leave no empty cell', () => {
-    expect(pricingQuestions().length % 2).toBe(0);
+  it('distinguishes posts per account from plan months, including yearly billing', () => {
+    const counts = pricingQuestions().find((one) => one.q === 'What counts as one post?')!;
+    expect(row('other').note).toBe('One update to 3 accounts counts as 3 posts.');
+    expect(counts.a).toContain(row('other').note);
+    expect(row('x').note).toBe('Shared across your X accounts.');
+    const reset = pricingQuestions().find((one) => one.q === 'When do my limits reset?')!;
+    expect(reset.a).toContain('when you create your account');
+    expect(reset.a).toContain('when your plan begins');
+    expect(reset.a).toContain('Yearly plans also reset monthly');
   });
 
-  it("answers what one post is with the same example as the table's note", () => {
-    const counts = pricingQuestions().find((one) => one.q === 'What counts as one post?')!;
-    expect(counts.a).toContain('A post sent to 3 networks counts as 3.');
-    expect(row('other').note).toBe('A post to 3 networks counts as 3. On Free, your month starts when you create your account.');
-    expect(row('x').note).toBe('Counted across all your X accounts. Your month starts when your plan starts.');
+  it('counts a post with links and images once within the X total', () => {
+    expect(row('x-links').name).toBe('X posts with links or images');
+    expect(row('x-links').note).toContain('A post with both counts once.');
+    expect(xLimitLines().join(' ')).toContain('Posts with links or images share one monthly limit');
+    expect(xLimitLines().join(' ')).not.toMatch(/charges [^.]*images/i);
+    const answer = pricingQuestions().find((one) => one.q === 'What happens at a limit?')!.a;
+    expect(answer).toContain('X posts with links or images');
+    expect(answer).toContain('may still have room for plain text');
   });
 
   it("answers the home page's question from the lowest paid price", () => {
@@ -171,13 +184,16 @@ describe('the pricing page', () => {
 });
 
 describe('the lead', () => {
-  it('promises every feature, not all of Builtiz: Free has no X, two lines below', () => {
-    expect(`${PRICING_WORDS.leadBefore} ${PRICING_WORDS.leadLink}.`).toBe('Every plan has every feature.');
+  it('states the Free allowance and makes the paid X requirement clear', () => {
+    expect(PRICING_WORDS.lead).toContain(`Start with ${PLANS.free.postsPerMonth} free posts a month.`);
+    expect(PRICING_WORDS.lead).toContain('Upgrade to post on X');
+    expect(freeNetworks()).toBe(networksSentence(liveNetworks().filter((one) => one.network !== 'x').map(({ name }) => name)));
+    expect(freeNetworks()).not.toMatch(/\bX\b|Instagram|YouTube/);
   });
 });
 
 describe("X's first week", () => {
-  it('is said under "Why X has its own limit", with the number the check before Schedule uses', async () => {
+  it('is said under "How X limits work", with the number the check before Schedule uses', async () => {
     const { X_FIRST_WEEK } = await import('@builtiz/connectors/rules');
     // "first week" is the sentence's own word for the days.
     expect(X_FIRST_WEEK.days).toBe(7);

@@ -50,6 +50,14 @@ Finish one assistant end to end before you start the next.
 8. **Clean up.** Ask once to delete the test drafts. Leave one Builtiz in the assistant and one row for it in Settings. Tell him which test chats stay in his history.
 9. **Records:** the Register row, the Task Board card, `docs/PROGRESS.md`, the pull request's body, and each doc the change makes untrue (`docs/site-guide.md`'s "AI assistant" section; `docs/design-system.md` for a new step kind).
 
+### Using the shared connection guide
+
+Claude, Claude Code, ChatGPT and Codex share one template. To add a verified guide, spread `...connectionGuide('Open a new chat and send this message.', { setup: 'Web' })` into its `connect` data in `apps/web/lib/site-assistant-pages.ts`. Choose the setup surface the guide actually covers (Web, Terminal, Editor or Desktop). Replace the introductory sentence with the client’s actual instructions, including any required tool mention. This supplies the shared read-only question in place of the old draft prompt.
+
+Keep `command`, `path`, `press` and `allow` steps in the order observed. The template renders both permission labels from Builtiz. Keep the allow step’s own text short and include any client-specific return step. Optional form pictures belong beside the relevant fields. The examples use the shared calendar and network copy. A release example uses that assistant’s own attributed Approvals capture when available.
+
+Add a case to `site-assistant-guide.test.ts`. Keep test dates and observations in verification records. Check that neither the visible guide nor its help or captions expose those notes. Check both registration states, the copied address, an empty account list, phone widths and keyboard navigation. The template, screenshots and account-list check do not replace a real client verification or change its date.
+
 ## 3. Pictures
 
 A chat, a terminal or a screen drawn in HTML is never shown as if real (`docs/design-system.md`). Each picture is a real capture, with the day of the walk.

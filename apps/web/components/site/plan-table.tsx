@@ -18,16 +18,16 @@ const RULE = 'border-input-edge/30';
  */
 export function PlanTable({ caption, columns, rows, corner }: { caption: string; columns: PlanColumn[]; rows: PlanRow[]; corner: ReactNode }) {
   return (
-    <div className="rounded-panel bg-card shadow-lift md:px-10 md:pt-3 md:pb-4">
-      <table role="table" className="block w-full border-collapse text-left md:table md:table-fixed">
+    <div className="rounded-3xl bg-card shadow-card">
+      <table role="table" className="block w-full border-separate border-spacing-0 text-left md:table md:table-fixed">
         <caption className="sr-only">{caption}</caption>
         <thead
           role="rowgroup"
-          className="sticky top-16 z-10 block rounded-t-panel bg-card shadow-[0_1px_0_rgb(139_144_160/0.6),0_8px_12px_-10px_rgb(27_29_34/0.25)] sm:top-[4.5rem] md:static md:table-header-group md:shadow-none [@media(max-height:480px)]:static"
+          className="sticky top-16 z-10 block rounded-t-3xl bg-foreground text-card selection:bg-card selection:text-foreground shadow-[0_1px_0_rgb(139_144_160/0.6),0_8px_12px_-10px_rgb(27_29_34/0.25)] sm:top-[4.5rem] md:static md:table-header-group md:bg-transparent md:shadow-none [@media(max-height:480px)]:static"
         >
           <tr role="row" className="grid grid-cols-3 md:table-row">
             {/* Narrower than 768 px it stays in the row for a screen reader, empty, so each plan's name still heads its own column. */}
-            <td role="cell" className="pb-6 align-bottom text-lead text-ink-secondary max-md:sr-only md:table-cell md:w-[30%]">
+            <td role="cell" className="align-middle text-lead text-card/85 max-md:sr-only md:table-cell md:w-[32%] md:rounded-tl-3xl md:bg-foreground md:px-6 md:py-5 lg:px-8">
               <span className="max-md:hidden">{corner}</span>
             </td>
             {columns.map((column) => (
@@ -36,17 +36,17 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
                 role="columnheader"
                 scope="col"
                 abbr={column.label}
-                className={`px-3.5 pt-4 pb-3.5 align-bottom font-normal not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-l-0 md:px-0 md:pt-7 md:pb-6 md:not-first-of-type:border-l-0 ${RULE}`}
+                className="px-3.5 py-3.5 align-top font-normal not-first-of-type:border-l border-card/20 max-[22.5rem]:px-2.5 md:border-l md:bg-foreground md:px-5 md:py-5 md:last:rounded-tr-3xl lg:px-7"
               >
-                <span className="block text-lead font-semibold md:text-title md:text-ink-secondary">{column.label}</span>
-                <span className="mt-0.5 block text-heading font-bold tracking-[-0.03em] tabular-nums lining-nums min-[23.4375rem]:text-hero-phone md:text-hero">
+                <span className="block text-lead font-semibold md:text-title">{column.label}</span>
+                <span className="mt-0.5 block text-heading font-bold tracking-[-0.03em] tabular-nums lining-nums min-[23.4375rem]:text-hero-phone md:text-statement lg:text-hero">
                   <Either first={column.month.price} second={column.year.price} />
                 </span>
-                <span className="block text-body text-muted-foreground md:text-lead">
+                <span className="block text-body text-card/85 md:text-lead">
                   <Either first={column.month.per} second={column.year.per} />
                 </span>
                 {/* Its line is kept on every column, so the heads stay level and choosing a period moves nothing. */}
-                <span className="hidden min-h-10 text-body text-muted-foreground md:block lg:min-h-5">
+                <span className="mt-1 hidden min-h-10 text-body text-card/80 md:block lg:min-h-5">
                   {column.month.alt ? <Either first={column.month.alt} second={column.year.alt} /> : null}
                 </span>
               </th>
@@ -59,7 +59,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
               <th
                 role="rowheader"
                 scope="row"
-                className={`col-span-3 bg-background px-3.5 py-2.5 align-top text-lead font-semibold text-balance max-[22.5rem]:px-2.5 md:border-t md:bg-transparent md:py-5 md:pr-8 md:pl-0 md:text-title ${RULE}`}
+                className={`col-span-3 bg-accent px-3.5 py-2.5 align-top text-lead font-semibold text-balance max-[22.5rem]:px-2.5 md:border-t md:bg-transparent md:px-6 md:py-4 md:text-title lg:px-8 ${RULE}`}
               >
                 {row.name}
                 {row.note ? <span className="mt-0.5 block text-body font-normal text-ink-secondary">{row.note}</span> : null}
@@ -68,7 +68,7 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
                 <td
                   key={columns[index]?.name ?? index}
                   role="cell"
-                  className={`px-3.5 py-3.5 align-top not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-t md:px-0 md:py-5 md:not-first-of-type:border-l-0 ${RULE}`}
+                  className={`px-3.5 py-3.5 align-top not-first-of-type:border-l max-[22.5rem]:px-2.5 md:border-t md:border-l md:px-5 md:py-4 lg:px-7 ${RULE}`}
                 >
                   <span className={`block text-title tabular-nums lining-nums min-[23.4375rem]:text-step md:text-display ${cell.none ? 'text-muted-foreground' : 'font-semibold'}`}>{cell.value}</span>
                   <span className={`mt-0.5 block text-body text-balance ${cell.none ? 'text-muted-foreground' : 'text-ink-secondary'}`}>{cell.unit}</span>

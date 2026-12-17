@@ -1,0 +1,85 @@
+import { renderedText } from './rendered-text.test-helper';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { networkPages } from './site-networks';
+import { PLANS } from './site-prices';
+import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
+import { CLOSED_WORDS } from './site-claims';
+
+vi.mock('../app/(site)/site/networks/[network]/pictures', async () => {
+  const { networkPages } = await import('./site-networks');
+  return { NETWORK_PICTURES: Object.fromEntries(networkPages().map(({ capture }) => [capture, { src: `/site/${capture}.webp`, width: 720, height: 500 }])) };
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
+  vi.stubEnv('SITE_HOST', 'builtiz.test');
+  vi.stubEnv('APP_URL', 'https://app.builtiz.test');
+  vi.stubEnv('SIGNUPS', 'closed');
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+describe('network guides', () => {
+  it('keeps setup and previews separate, and links every public page once', async () => {
+    const { default: directory } = await import('../app/(site)/site/networks/page');
+    const main = renderToStaticMarkup(directory()).split('<article')[1]!;
+    const [supported, previews] = main.split('id="previews"');
+    for (const page of networkPages()) {
+      const link = `href="${page.href}"`;
+      expect(main.split(link)).toHaveLength(2);
+      expect(page.inReview ? previews : supported).toContain(link);
+      expect(main).toContain(page.destination);
+    }
+  });
+
+  it('explains the first week separately from the monthly X allowance', () => {
+    const x = networkPages().find((page) => page.slug === 'x')!;
+    const answer = x.faq.find(({ q }) => q === 'How many posts can I schedule on X?')!.a;
+    for (const plan of [PLANS.builder, PLANS.pro]) {
+      expect(answer).toContain(String(plan.xPostsPerMonth));
+      expect(answer).toContain(`up to ${plan.xLinkPostsPerMonth} with links or images`);
+    }
+    expect(answer).toContain('A post with both counts once.');
+    expect(answer).toContain(`${X_FIRST_WEEK.postsPerDay} posts a day during its first week`);
+  });
+
+  it.each(networkPages())('links to Social accounts for $name only when supported after launch', async (page) => {
+    vi.stubEnv('SIGNUPS', 'open');
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: page.slug }) }));
+    expect(html.includes('href="https://app.builtiz.test/social-accounts"')).toBe(!page.inReview);
+  });
+
+  it.each(networkPages())('shows setup only when $name is available and keeps verification internal', async (page) => {
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: page.slug }) }));
+    const main = html.split('<article')[1]!;
+    const visible = renderedText(main.replace(/<details[^>]*>([\s\S]*?<\/summary>)[\s\S]*?<\/details>/g, '$1'));
+    expect(visible).toContain(page.title);
+    expect(visible).toContain(page.counts);
+    expect(main).not.toContain(page.checkedOn);
+    expect(main).toContain(`href="/site/${page.capture}.webp"`);
+    expect(main).toContain('What can Builtiz access?');
+    expect(main).not.toContain('https://app.builtiz.test/social-accounts');
+    expect(main).toContain(`How do I disconnect ${page.name}?`);
+    for (const step of page.steps) {
+      expect(main).toContain(step.title);
+      expect(visible.includes(step.title)).toBe(!page.inReview);
+    }
+    if (page.tool) expect(main).toMatch(/<a [^>]*focus-visible:outline-card[^>]*>/);
+    if (page.inReview) {
+      expect(main).toMatch(/<summary [^>]*focus-visible:-outline-offset-4/);
+      expect(visible).toContain('test accounts');
+      expect(visible).toContain('Preview setup');
+      expect(html).not.toContain(`Connect ${page.name} in`);
+      expect(visible).not.toContain(CLOSED_WORDS);
+    } else {
+      expect(visible).toContain(CLOSED_WORDS);
+      expect(main).toContain('image posts');
+    }
+  });
+});

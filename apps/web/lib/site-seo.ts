@@ -67,38 +67,38 @@ export const SITE_SEO = {
   // leads with Builtiz, as people search for it, and so is set whole: after the template it read as a list of four.
   '/pricing': {
     title: `${SITE_NAME} pricing: ${planNames()} plans`,
-    description: 'Builtiz plans and prices: a free plan with no card, and two paid plans that add posting on X. Paid monthly or yearly.',
+    description: 'Compare Free, Builder and Pro. See monthly and yearly prices, how many accounts you can connect and which plans include X.',
   },
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
   '/assistants': {
     title: 'AI assistants that work with Builtiz',
-    description: 'Draft and schedule posts from the AI assistant you already use. You choose what it may do, and where it may post.',
+    description: 'Connect your AI assistant to Builtiz to draft and schedule social posts. You need a Builtiz account. No social account is needed to draft.',
   },
   // The network part of the site (lib/site-networks.ts): the list, then one page per network that is `live`;
   // site-networks.test.ts holds the two lists together.
   '/networks': {
     title: 'Networks Builtiz posts to',
-    description: 'Where Builtiz posts: Bluesky, Mastodon, Discord, LinkedIn, Telegram and X. How Builtiz counts a post on each, and how to connect it.',
+    description: `Schedule posts on Bluesky, Mastodon, Discord, LinkedIn, Telegram and X. Check which accounts you can connect and how to get started.`,
   },
   '/networks/bluesky': {
-    title: 'Bluesky scheduler for builders',
-    description: `Schedule Bluesky posts with Builtiz. Connect with an app password in ${connectSteps('bluesky')}. See each post counted the way Bluesky counts it.`,
+    title: 'Bluesky post scheduler',
+    description: `Schedule Bluesky posts with Builtiz. Connect with an app password in ${connectSteps('bluesky')}. See how links and images affect your post.`,
   },
   '/networks/mastodon': {
-    title: 'Mastodon scheduler for builders',
-    description: "Schedule Mastodon posts on any Mastodon address. Builtiz reads your account's own length limit and counts a post the way Mastodon does.",
+    title: 'Mastodon post scheduler',
+    description: `Connect your Mastodon account in ${connectSteps('mastodon')}. Check your Mastodon server’s character limit and schedule posts with Builtiz.`,
   },
   '/networks/discord': {
-    title: 'Discord scheduler for builders',
-    description: `Schedule Discord messages with Builtiz. It posts to the Discord channel you pick and pings no one. Connect on Discord's own page in ${connectSteps('discord')}.`,
+    title: 'Discord message scheduler',
+    description: `Schedule messages in a Discord channel without pinging members. See which permissions you need and connect in ${connectSteps('discord')}.`,
   },
   '/networks/linkedin': {
-    title: 'LinkedIn scheduler for builders',
-    description: `Schedule posts on your personal LinkedIn profile. See where LinkedIn folds a long post, and connect on LinkedIn's own page in ${connectSteps('linkedin')}.`,
+    title: 'LinkedIn post scheduler',
+    description: `Schedule posts on your personal LinkedIn profile. Connect in ${connectSteps('linkedin')} and see where LinkedIn cuts off a long post.`,
   },
   '/networks/x': {
-    title: 'X scheduler for builders',
-    description: `Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in ${connectSteps('x')}.`,
+    title: 'X post scheduler',
+    description: `Schedule posts on X with a paid Builtiz plan. Connect in ${connectSteps('x')} and see how links count toward the character limit.`,
   },
   // The free tools (lib/site-tools.ts): the job, then "free" (docs/site-guide.md, "Free tool").
   '/tools/mastodon-character-limit': {
@@ -108,15 +108,15 @@ export const SITE_SEO = {
   // In review (decision 1A): the title and description say so, so a search result never reads as open.
   '/networks/instagram': {
     title: 'Instagram in Builtiz, not open yet',
-    description: 'How Builtiz will post your photos, carousels and Reels to Instagram. Builtiz asks Meta to review it first, so Instagram is not open yet.',
+    description: `Instagram is not open yet. Preview the account requirements, setup and permissions for Instagram Business and Creator accounts.`,
   },
   '/networks/youtube': {
     title: 'YouTube in Builtiz, not open yet',
-    description: 'How Builtiz will upload your video to YouTube with its title and who can watch it. Builtiz asks Google to review it first, so YouTube is not open yet.',
+    description: `YouTube is not open yet. Preview the setup, video requirements and permissions for your YouTube channel.`,
   },
   '/networks/telegram': {
-    title: 'Telegram scheduler for builders',
-    description: `Schedule Telegram posts with Builtiz. It counts each emoji as 2, so a post fits. Connect in ${connectSteps('telegram')}.`,
+    title: 'Telegram post scheduler',
+    description: `Schedule Telegram updates for your subscribers or group. See what you need and connect in ${connectSteps('telegram')}.`,
   },
 } as const satisfies Record<string, PageSeo>;
 
@@ -153,7 +153,7 @@ export const LINK_PREVIEW = {
 export function assistantSeo(name: string): PageSeo {
   return {
     title: `Builtiz in ${name}: draft and schedule posts`,
-    description: `Connect Builtiz to ${name} and draft posts about what you ship. You choose what it may do, and where it may post.`,
+    description: `Connect ${name} to Builtiz to draft social posts, adapt them for each network, schedule posts and see what’s coming up.`,
   };
 }
 

@@ -43,12 +43,22 @@ export const LOGO = { url: '/apple-icon.png', size: 180 } as const;
  * The list of AI assistants' structured data, drawn only while an assistant is shown: the page (CollectionPage) and
  * where it sits (BreadcrumbList): the home page, then the list (docs/site-guide.md, "AI assistants").
  */
-export function assistantsStructuredData(origin: string): Record<string, unknown> {
+export function assistantsStructuredData(origin: string, guides: readonly Pick<Assistant, 'id' | 'name'>[]): Record<string, unknown> {
   const url = `${origin}${ASSISTANTS_HREF}`;
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'CollectionPage', '@id': url, url, name: ASSISTANTS_WORDS.title, description: SITE_SEO[ASSISTANTS_HREF].description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
+      {
+        '@type': 'CollectionPage', '@id': url, url, name: ASSISTANTS_WORDS.title,
+        description: SITE_SEO[ASSISTANTS_HREF].description,
+        isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` },
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: guides.map((guide, index) => ({
+            '@type': 'ListItem', position: index + 1, name: guide.name, url: `${origin}${assistantHref(guide)}`,
+          })),
+        },
+      },
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
@@ -64,12 +74,12 @@ export function assistantsStructuredData(origin: string): Record<string, unknown
  * An AI assistant's page's structured data: the page itself (WebPage, named by its h1 and described by its search
  * fields) and where it sits (BreadcrumbList): the home page, the list of assistants, then this page.
  */
-export function assistantPageStructuredData(origin: string, assistant: Pick<Assistant, 'id' | 'name'>): Record<string, unknown> {
+export function assistantPageStructuredData(origin: string, assistant: Pick<Assistant, 'id' | 'name'>, heading = `Builtiz in ${assistant.name}`): Record<string, unknown> {
   const url = `${origin}${assistantHref(assistant)}`;
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'WebPage', '@id': url, url, name: `Builtiz in ${assistant.name}`, description: assistantSeo(assistant.name).description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
+      { '@type': 'WebPage', '@id': url, url, name: heading, description: assistantSeo(assistant.name).description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
@@ -112,12 +122,21 @@ export function networkPageStructuredData(origin: string, page: Pick<ShownNetwor
 }
 
 /** The list of networks' structured data: the page (CollectionPage) and where it sits (BreadcrumbList). */
-export function networksStructuredData(origin: string): Record<string, unknown> {
+export function networksStructuredData(origin: string, pages: readonly ShownNetworkPage[]): Record<string, unknown> {
   const url = `${origin}${NETWORKS_HREF}`;
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'CollectionPage', '@id': url, url, name: 'Where Builtiz posts', description: SITE_SEO['/networks'].description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
+      {
+        '@type': 'CollectionPage', '@id': url, url, name: 'Where Builtiz posts', description: SITE_SEO['/networks'].description,
+        isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` },
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: pages.filter((page) => !page.inReview).map((page, i) => ({
+            '@type': 'ListItem', position: i + 1, name: page.name, url: `${origin}${page.href}`,
+          })),
+        },
+      },
       {
         '@type': 'BreadcrumbList',
         itemListElement: [

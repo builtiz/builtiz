@@ -62,14 +62,14 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
  * is without.
  */
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
-  bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
-  linkedin: 'Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post.',
-  x: 'Builtiz posts to your X account. It counts a post the way X does, each link as 23 characters.',
-  mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
-  discord: 'Builtiz posts to the Discord channel you pick. It counts each emoji as 2, so a message it accepts is never too long there.',
-  telegram: 'Builtiz posts to Telegram for you. It counts each emoji as 2, so a post it accepts is never too long there.',
-  youtube: 'Builtiz uploads your video to your YouTube channel at your time. You choose its title and who can watch it.',
-  instagram: 'Builtiz posts photos, carousels and Reels to your Instagram professional account. It counts your caption, tags and @names so a post it accepts is never too long there.',
+  bluesky: 'Schedule posts to your Bluesky profile. Use an app password to keep your main password private.',
+  linkedin: 'Schedule posts to your personal LinkedIn profile. Builtiz doesn’t support company pages.',
+  x: 'Schedule posts to your X account. Posting to X requires a paid Builtiz plan.',
+  mastodon: 'Schedule posts to your Mastodon account. Builtiz checks your account’s character limit when you connect.',
+  discord: 'Schedule messages in a Discord text or announcement channel. You need “Manage Server” permission in Discord.',
+  telegram: 'Schedule Telegram updates for your group or subscribers. Make sure you can manage who posts there.',
+  youtube: 'Preview how video scheduling would work for a YouTube channel, including titles and who can watch.',
+  instagram: 'Preview how photo posts, carousels and Reels would work for Instagram Business and Creator accounts.',
 };
 
 /**

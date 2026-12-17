@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { downloadLabel } from './assistant-step';
-import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantConnectTitle, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, leadCopy, type ConnectStep } from './site-assistant-pages';
+import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAGES, assistantRows, connectCount, connectWith, connectWords, DRAFT_ANSWER, faqWith, type ConnectStep } from './site-assistant-pages';
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, isShown, pickerChoices, shownAssistants, stepWith, TEST_DUE_DAYS, TEST_GOOD_DAYS, testDue, type Assistant } from './site-assistants';
 import { closedLine } from './site-claims';
@@ -201,7 +201,7 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
     expect(words('chatgpt')).toContain('"Reconnect"');
     // ChatGPT flagged its box twice on 10 Dec: Builtiz's wait-for-your-yes request, then words in the test message.
     expect(words('chatgpt')).toContain('"Suspicious Instruction"');
-    expect(words('chatgpt')).toContain('In our test, ChatGPT showed this note twice.');
+    expect(words('chatgpt')).toContain('If you’re unsure, cancel the request.');
     // Off the main path, also from the 10 Dec walk: a second add under another name reused ChatGPT's sign-in.
     expect(words('chatgpt')).toContain('Builtiz does not open after "Continue to Builtiz".');
     expect(ASSISTANT_PAGES.chatgpt!.disconnect).toContain('"…" beside Builtiz, then "Uninstall"');
@@ -262,7 +262,7 @@ describe('what every assistant needs before it can be shown', () => {
     // Builtiz tells every assistant to wait for the yes in the chat, but cannot see the chat (the terms; PRODUCT.md).
     // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
     const guarantees = [/Builtiz asks/i, /as well as Builtiz/i, /\bonly after\b/i, /Builtiz (schedules|posts|never posts)/i, /Nothing is posted until/i, /^No\. (It|An assistant) (schedules|posts|drafts|saves)/];
-    const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
+    const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ...Object.values(ASSISTANTS_WORDS.example), ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
     const texts: [string, string][] = shared.map((text) => ['shared', text]);
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id]!;
@@ -317,7 +317,7 @@ describe('what every assistant needs before it can be shown', () => {
     };
     const pages = [
       ...ASSISTANTS.map((assistant) => ({ id: assistant.id, runs: runs(assistantText(assistant)) })),
-      ...networkPages().map((page) => ({ id: page.slug, runs: runs([...page.steps, ...page.limits, ...page.access, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ')) })),
+      ...networkPages().map((page) => ({ id: page.slug, runs: runs([...page.steps.flatMap(({ title, body }) => [title, body]), ...page.limits, ...page.access, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ')) })),
     ];
     for (const a of pages.slice(0, ASSISTANTS.length)) {
       for (const b of pages) {
@@ -352,7 +352,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([chatgpt.step.copy]);
     expect(of('press').line).toContain('"Continue to Builtiz"');
     expect(of('path').where).toBe("In ChatGPT's left sidebar, open");
-    expect(connect.tryIt.prompt).toMatch(/^[A-Z].*[.:"]$/);
+    expect(connect.tryIt.line).toContain('@Builtiz');
   });
 
   it('names in its menu path, fields and buttons only the labels ChatGPT\'s tested steps name, so the page and Settings agree', () => {
@@ -365,17 +365,16 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
   });
 
   it('says the Allow choice that lets it schedule, and what choosing it later takes, as the 10 Dec re-check showed', () => {
-    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
-    // Choosing "Drafts only" and changing it later is off the main path: a fix, which ends at "Reconnect".
+    expect(of('allow').title).toContain('Choose what');
+    // Changing the permission later has its own fix, which ends at "Reconnect".
     const draftsOnly = connect.fixes!.find((fix) => fix.happens === 'ChatGPT drafts but does not schedule.')!;
     expect(draftsOnly.todo).toContain('"Drafts only"');
-    expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", then Allow in Builtiz\./);
+    expect(connect.fixes!.find((fix) => fix.happens.includes('"Your Builtiz connection has expired"'))!.todo).toMatch(/^Press "Reconnect", check your permissions, then press Allow/);
     // ChatGPT's own box has the title of Builtiz's screen: the page says so, and offers the one choice that asks again.
-    expect(connect.tryIt.asks).toContain('"Allow ChatGPT to use Builtiz?"');
-    expect(connect.tryIt.asks).toContain('the same title as Builtiz\'s screen');
-    // One of the two 10 Dec walks showed no box before the draft, so the page does not promise one.
-    expect(connect.tryIt.asks).toMatch(/^ChatGPT may /);
-    expect(connect.tryIt.asks).not.toContain('Always allow');
+    const permission = ASSISTANT_PAGES.chatgpt!.faq.find((one) => one.q.includes('"Allow ChatGPT to use Builtiz?"'))!;
+    expect(permission.a).toContain('Review the request');
+    expect(permission.a).toContain('Choose "Allow once"');
+    expect(permission.a).not.toContain('Always allow');
   });
 
   it('says after each step what shows next, as the walks saw it (Register 10 Dec, 10)', () => {
@@ -425,6 +424,8 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.assistant, assistant.id).toBe(assistant.name);
       expect(capture?.phone, assistant.id).toBe(true);
       expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
+      expect(capture?.alt, assistant.id).toContain('Show all');
+      expect(capture?.alt, assistant.id).not.toMatch(/\bApprove\b/i);
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
       expect(existsSync(join(__dirname, '..', '..', '..', capture!.file)), capture!.file).toBe(true);
       expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
@@ -433,22 +434,26 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     }
   });
 
-  it('shows the assistant\'s own screens only as real captures taken by hand, dated, imported and kept out of public/', () => {
+  it('retains dated manual captures for verification and only imports the setup forms', () => {
     const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    // Next emits static media even for unused imports. Keep real chat links out of the page bundle.
+    expect(pictures).not.toMatch(/chat-[\w-]+\.webp/);
     const captureIds = (captureList.captures as { id: string }[]).map((one) => one.id);
     for (const assistant of ASSISTANTS) {
       const connect = ASSISTANT_PAGES[assistant.id]!.connect;
       if (!connect) continue;
       const shots = [
-        ...(connect.chat ? [{ file: `chat-${assistant.id}`, list: 'CHAT_PICTURES', shot: connect.chat }] : []),
-        ...connect.steps.flatMap((step) => (step.kind === 'path' && step.picture ? [{ file: `form-${assistant.id}`, list: 'FORM_PICTURES', shot: step.picture }] : [])),
+        ...(connect.chat ? [{ file: `chat-${assistant.id}`, shot: connect.chat }] : []),
+        ...connect.steps.flatMap((step) => (step.kind === 'path' && step.picture ? [{ file: `form-${assistant.id}`, shot: step.picture }] : [])),
       ];
-      for (const { file, list, shot } of shots) {
+      for (const { file, shot } of shots) {
         // Not the capture job's: it draws Builtiz's screens on the sample account, and check:captures would want its .json.
         expect(captureIds, file).not.toContain(file);
         expect(existsSync(join(__dirname, '..', 'site-pictures/assistants', `${file}.webp`)), file).toBe(true);
-        expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
-        expect(mapIn(pictures, list), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+        if (file.startsWith('form-')) {
+          expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
+          expect(mapIn(pictures, 'FORM_PICTURES'), file).toMatch(new RegExp(`['"]${assistant.id}['"]: ${importName(pictures, `${file}.webp`)},`));
+        }
         // Taken on a walk: on or before the day the page says it was last tested, and never in the future.
         expect(shot.takenOn, file).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(shot.takenOn <= assistant.lastTested!, file).toBe(true);
@@ -499,7 +504,7 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
     expect(connect.steps[2]!.prints).toBe('Authenticated with "builtiz". Its tools are now available in Claude Code.');
     expect(connect.steps.every((step) => step.see || step.prints)).toBe(true);
     expect(connect.steps[1]!.see).toContain('"Allow Claude Code to use Builtiz?"');
-    expect(connect.steps[2]!.line).toContain('"Schedule after you confirm in the chat"');
+    expect(connect.steps[2]!.title).toContain('Choose what Claude Code can do');
   });
 
   it('says in Settings what the page says: the add for every project, the sign-in command, then Allow', () => {
@@ -519,17 +524,16 @@ describe('Claude Code\'s steps you copy and see, as the 11 and 12 Dec 2026 walks
     expect(fix('already inside Claude Code').todo).toContain('Type `/mcp`, choose builtiz, then "Authenticate".');
     // Drafts only at Allow, then scheduling allowed in Settings: Claude Code's own words, and a second sign-in (proven 12 Dec).
     expect(fix('"needs additional permissions"').todo).toContain('run `claude mcp login builtiz` again.');
-    // Moving from the one-project add: the order was not walked, so the page says so.
-    expect(fix('one project only').todo).toContain('claude mcp remove builtiz -s local');
-    expect(fix('one project only').todo).toContain('You may need to sign in again');
-    expect(fix('one project only').todo).toContain('We did not test these steps in this order.');
+    // Avoid an unverified remove-and-reconnect sequence.
+    expect(fix('one project only').todo).toContain('skip step 1');
+    expect(fix('one project only').todo).not.toContain('mcp remove');
     // The link is printed every time, for a browser that does not open.
     expect(fix('browser does not open').todo).toContain('"If the browser didn\'t open, visit:"');
     // Connected is not signed in: Builtiz's free tools answer without an account.
     expect(fix('"Connected"').todo).toContain('step 2');
     // Claude Code's own box, as 2.1.346 showed it in manual mode; not seen in auto mode, so "may".
-    expect(connect.tryIt.asks).toMatch(/^Claude Code may ask "Do you want to proceed\?"/);
-    expect(connect.tryIt.asks).toContain('"Yes, and don\'t ask again"');
+    expect(fix('Do you want to proceed?').todo).toContain('"Yes" allows this action');
+    expect(fix('Do you want to proceed?').todo).toContain('"Yes, and don\'t ask again"');
   });
 
   it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
@@ -550,24 +554,25 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
     expect(connect.steps.map((step) => step.kind)).toEqual(['path', 'press', 'allow']);
     expect(of('path').where).toBe("In Claude's left sidebar, open");
     expect(of('path').path).toEqual(['Plugins', 'Add', 'Add custom connector']);
-    expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`, 'Sign-in method: OAuth', 'Other options: Sign in when needed']);
+    expect(of('path').fields.map((field) => `${field.label}: ${field.value}`)).toEqual([`Server URL: ${ADDRESS}`]);
+    expect(of('path').line).toContain('Under "Sign-in method", choose "OAuth".');
     // The one thing to copy is Builtiz's address, as in the first step Settings shows.
     expect(of('path').fields.filter((field) => field.copy).map((field) => field.value)).toEqual([claude.step.copy]);
     // The click that turns "Sign in when needed" on, seen on 13 Dec: one line says it, so no form picture.
-    expect(of('path').line).toContain('Claude then warns that Builtiz didn\'t ask for sign-in.');
+    expect(fix('"Add anyway"').todo).toContain("Claude warns that Builtiz didn't ask for sign-in.");
     expect(of('path').line).toContain('In "Other options", press "…" and tick "Sign in when needed".');
     expect(of('path').line).not.toMatch(/help page/);
-    // "Leave the rest" comes last, after the one change in "Other options".
-    expect(of('path').line).toMatch(/Leave the rest as it is, and press "Add"\.$/);
+    // Keep the final action after the change to Other options.
+    expect(of('path').line).toMatch(/Press "Add"\.$/);
     expect(of('path').picture).toBeUndefined();
     expect(of('press').line).toContain('"Authorization required"');
-    expect(of('press').line).toContain('Press "Reconnect" on it.');
+    expect(of('press').line).toContain('press "Reconnect", even the first time');
     expect(of('press').see).toContain('"Allow Claude to use Builtiz?"');
-    expect(of('allow').line).toContain('"Schedule after you confirm in the chat"');
+    expect(of('allow').title).toContain('Choose what');
     // Claude did not ask again by itself after Allow.
-    expect(of('allow').see).toContain('Ask Claude again');
+    expect(of('allow').see).toContain('Return to Claude');
     expect(connect.steps.every((step) => step.see)).toBe(true);
-    expect(connect.tryIt.prompt).toBe('Save a draft in Builtiz that says: "Shipped dark mode today."');
+    expect(connect.tryIt.line).toContain('Ask Claude the same question again');
   });
 
   it('names in its menu path, fields and buttons only the labels Claude\'s tested steps name, so the page and Settings agree', () => {
@@ -584,28 +589,26 @@ describe('Claude\'s steps you copy and see, as the 12 Dec 2026 walk showed them 
   it('answers what went differently in the walks, each with what to do', () => {
     expect(fix('"Add anyway"').todo).toContain('In "Other options", press "…" and tick "Sign in when needed".');
     // Claude's own sentence on a first sign-in, from one run: the fix says it had not expired, and how to sign in.
-    expect(fix('has expired').todo).toMatch(/^In our test, Claude said this before anyone had signed in/);
     expect(fix('has expired').todo).toContain('"Reconnect"');
-    // Seen on 9 Dec only, so it says an earlier test.
-    expect(fix('"Couldn\'t connect"').todo).toContain('In an earlier test, the second press opened Builtiz.');
+    expect(fix('"Couldn\'t connect"').todo).toContain('press "Reconnect" again.');
     // Under "No sign-in" the walk saw no "…" in "Other options". An add without "Sign in when needed" was not walked:
     // its fix is step 1's add again, and claims no test.
     expect(fix('there is no "…"').todo).toMatch(/^Choose "OAuth" under "Sign-in method" first\./);
-    expect(fix('shows no card').todo).toBe('Remove Builtiz in Plugins, and add it again as step 1 says, with "OAuth" and "Sign in when needed".');
+    expect(fix('shows no card').todo).toContain('"OAuth" and "Sign in when needed"');
     // "Drafts only" at Allow, then scheduling allowed in Settings: claude.ai's card, and "Reconnect" on it.
     expect(fix('does not schedule').todo).toContain('"Drafts only"');
     expect(fix('does not schedule').todo).toContain('"Allow additional access to continue"');
     expect(fix('does not schedule').todo).toContain('Then ask Claude to schedule again.');
-    expect(fix('a card, "Allow additional access to continue"').todo).toMatch(/^Press "Reconnect" on the card, press Allow in Builtiz/);
+    expect(fix('a card, "Allow additional access to continue"').todo).toContain('press "Reconnect" on the card');
     // "Draft a post…" got the words in the chat: the fix asks to save it in Builtiz.
     expect(fix('in the chat, not in Builtiz').todo).toContain('"Save a draft in Builtiz"');
     // In the order a person meets them: Try it's chat comes before scheduling.
     const order = connect.fixes!.map((one) => one.happens);
     expect(order.findIndex((one) => one.includes('in the chat'))).toBeLessThan(order.findIndex((one) => one.includes('does not schedule')));
     // Claude's own box was seen in "Manual" only, so the line says "If"; "Always allow" was not tested.
-    expect(connect.tryIt.asks).toMatch(/^If Claude's "Permission mode" is "Manual"/);
-    expect(connect.tryIt.asks).toContain('"Allow once"');
-    expect(connect.tryIt.asks).not.toContain('Always allow');
+    expect(fix('asks for permission').todo).toContain('"Permission mode" is "Manual"');
+    expect(fix('asks for permission').todo).toContain('"Allow once"');
+    expect(fix('asks for permission').todo).not.toContain('Always allow');
   });
 
   it('keeps each fact off the main path in one place: the fixes, not also Questions', () => {
@@ -652,12 +655,11 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     // The command waits in the terminal for Allow, then prints this; `codex mcp login builtiz` prints a longer line.
     expect(connect.steps[1]!.prints).toBe('Successfully logged in.');
     expect(command.see).toContain('"Allow Codex to use Builtiz?"');
-    expect(connect.steps[1]!.line).toContain('"Schedule after you confirm in the chat"');
-    // The version, and how to check it, are in the step a person runs, not only under "What Codex needs"; and the
-    // command waits for Allow, so nobody stops it early.
-    expect(command.line).toContain('0.147 or later');
-    expect(command.line).toContain('`codex --version`');
-    expect(command.line).toContain('waits for you to press Allow');
+    expect(connect.steps[1]!.line).toContain('Sign in to Builtiz');
+    // Shared permission labels are exercised in the rendered guide. Version help is optional.
+    expect(page.before).toContain('0.147 or later');
+    expect(command.line).toContain('opens your browser');
+    expect(fix('missing required issuer').todo).toContain('`codex --version`');
     expect(codex.lastTested).toBe('2026-12-11');
   });
 
@@ -671,7 +673,7 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect([codex.step.words, ...codex.steps.map((step) => step.words)].join(' ')).not.toContain('config.toml');
     expect(connectWords(connect).join(' ')).not.toContain('[mcp_servers.builtiz]');
     // The two lines step 1 writes, drawn with Copy under the answer, one per line, so `url = "…"` never breaks.
-    const where = page.faq.find((item) => item.q === 'Where does Codex keep Builtiz?')!;
+    const where = page.faq.find((item) => item.q.includes('MCP server manually'))!;
     expect(where.lines).toBe(`[mcp_servers.builtiz]\nurl = "${ADDRESS}"`);
     expect(where.a).toContain('`~/.codex/config.toml`');
     expect(where.a).toContain('`codex mcp login builtiz`');
@@ -683,32 +685,32 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
     expect(fix('"Insufficient scope"').todo).toContain('"Schedule after you confirm in the chat"');
     expect(fix('awaiting approval').todo).toContain('"Drafts only"');
     // Approvals set to never: the fix keeps a yes before any post, and was not walked.
-    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('`codex -a on-request`');
-    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('We did not test this.');
+    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).not.toContain('`codex -a on-request`');
+    expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).toContain('schedule the draft yourself in Builtiz');
     // An old Codex, seen on 9 Dec: a fix now, no longer a question.
     expect(fix('"Authorization server response missing required issuer"').todo).toContain('`codex mcp login builtiz`');
     expect(fix('browser does not open').todo).toContain('"by opening this URL in your browser:"');
     // A Codex that adds without signing in prints no link: the sign-in is its own command then.
     expect(fix('browser does not open').todo).toContain('If it printed no link, run `codex mcp login builtiz`.');
     // After an earlier Allow that covered every choice, Builtiz may not ask again.
-    expect(fix('"Authorization server response missing required issuer"').todo).toContain('If Builtiz\'s Allow screen opens, press Allow.');
+    expect(fix('"Authorization server response missing required issuer"').todo).toContain('check the permissions before you press Allow');
     // No fix says to approve schedule_post in Codex's settings, which would drop the yes before a post (Register 12 Dec, 4).
     expect(connectWords(connect).join(' ')).not.toMatch(/approval_mode|approve"/);
   });
 
   it('says that Codex already has the Builtiz added in ChatGPT, and only what the 12 Dec test showed (Register 12 Dec, 3)', () => {
     const chatgpt = page.faq.find((item) => item.q.includes('ChatGPT'))!;
-    expect(chatgpt.a).toMatch(/^Yes, if you sign in to Codex with that ChatGPT account\./);
+    expect(chatgpt.a).toContain('same ChatGPT account');
     expect(chatgpt.a).toContain('"From ChatGPT"');
     expect(chatgpt.a).not.toMatch(/schedul|asdk_|app id/i);
     // With both added, Codex listed both; which one it uses was not tested, and the answer says so.
-    expect(chatgpt.a).toContain('Codex has it twice');
-    expect(chatgpt.a).toContain('We did not test which one Codex uses.');
+    expect(chatgpt.a).toContain('check the connection before adding Builtiz again');
+    expect(chatgpt.a).toContain('unclear which connection Codex uses');
   });
 
-  it('claims only what the walk watched: how the test ran, 20 minutes signed in, and sign out before remove', () => {
+  it('claims only what the walk watched: terminal only and sign out before remove', () => {
     expect(page.limits.join(' ')).toContain('sending each message with `codex exec`');
-    expect(page.faq.find((item) => item.q === 'Will I have to sign in again?')!.a).toMatch(/^Not in our test\..*20 minutes/);
+    expect(page.faq.some(({ a }) => a.includes('20 minutes'))).toBe(false);
     // Walked in this order: logout, then remove.
     expect(page.disconnect).toMatch(/^In your terminal, run `codex mcp logout builtiz`.*To remove Builtiz from Codex too, run `codex mcp remove builtiz`\.$/);
     // "What Codex can do" answers whether it posts on its own (docs/site-guide.md, "AI assistant", section 7).
@@ -764,7 +766,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
       const faq = faqWith(ASSISTANT_PAGES[assistant.id]!.faq, 'https://app.builtiz.com/mcp');
       expect(faq.map((item) => `${item.q} ${item.a} ${item.lines ?? ''}`).join(' '), assistant.id).not.toContain(ADDRESS);
     }
-    expect(faqWith(ASSISTANT_PAGES.codex!.faq, 'https://app.builtiz.com/mcp').find((item) => item.q === 'Where does Codex keep Builtiz?')!.lines).toBe('[mcp_servers.builtiz]\nurl = "https://app.builtiz.com/mcp"');
+    expect(faqWith(ASSISTANT_PAGES.codex!.faq, 'https://app.builtiz.com/mcp').find((item) => item.lines)!.lines).toBe('[mcp_servers.builtiz]\nurl = "https://app.builtiz.com/mcp"');
   });
 
   it('writes Builtiz\'s address only where it is filled in: a field, a command, a printed line, an answer or its lines', () => {
@@ -779,7 +781,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
         ...page.faq.map((item) => item.q),
         assistant.step.words,
         ...assistant.steps.map((step) => step.words),
-        ...(connect ? [...connect.steps.flatMap((step) => [step.title, step.line, step.see ?? '']), connect.tryIt.line, connect.tryIt.prompt, connect.tryIt.asks ?? '', ...(connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo])] : []),
+        ...(connect ? [...connect.steps.flatMap((step) => [step.title, step.line, step.see ?? '']), connect.tryIt.line, connect.tryIt.prompt, ...(connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo])] : []),
       ];
       for (const words of unfilled) expect(words, `${assistant.id}: ${words}`).not.toContain(ADDRESS);
     }
@@ -789,7 +791,7 @@ describe('commands inside sentences (written between backticks, drawn in monospa
     for (const assistant of ASSISTANTS) {
       for (const sentence of sentences(assistant.id)) {
         for (const code of sentence.match(/`[^`]*`/g) ?? []) {
-          expect(code.slice(1, -1), `${assistant.id}: ${sentence}`).toMatch(/^((claude|codex|muse)( .+)?|\/mcp|~\/\S+|\[mcp_servers\.\w+\]|url = ".*")$/);
+          expect(code.slice(1, -1), `${assistant.id}: ${sentence}`).toMatch(/^((claude|codex|muse|gemini)( .+)?|\/mcp|~\/\S+|\[mcp_servers\.\w+\]|url = ".*")$/);
         }
       }
     }
@@ -805,44 +807,25 @@ describe('commands inside sentences (written between backticks, drawn in monospa
 });
 
 describe('what every assistant page offers first, and what it needs (Fable\'s review of #138, Register 12 Dec, 7)', () => {
-  const address = 'https://app.builtiz.com/mcp';
-  const filled = (id: string) => (ASSISTANT_PAGES[id]!.connect ? connectWith(ASSISTANT_PAGES[id]!.connect!, address) : undefined);
-
-  it('offers a terminal assistant\'s first command under the lead, with the address filled in, the same as step 1\'s', () => {
-    expect(leadCopy(filled('codex'), address)).toEqual({ kind: 'command', text: `codex mcp add builtiz --url ${address}` });
-    expect(leadCopy(filled('claude-code'), address)).toEqual({ kind: 'command', text: `claude mcp add --transport http --scope user builtiz ${address}` });
-    const codexFirst = filled('codex')!.steps[0]!;
-    expect(codexFirst.kind === 'command' && codexFirst.command).toBe(leadCopy(filled('codex'), address)!.text);
-  });
-
-  it('keeps the address under the lead where the first step is not a command, and offers nothing for the tested sentences', () => {
-    // ChatGPT's first step is its form, where the address is what you paste (Register 10 Dec, 10 (1)).
-    expect(leadCopy(filled('chatgpt'), address)).toEqual({ kind: 'address', text: address });
-    // Claude's first step is its form too, so the address; every page not yet walked in the steps you copy and see keeps
-    // its sentences and offers nothing.
-    expect(leadCopy(filled('claude'), address)).toEqual({ kind: 'address', text: address });
-    for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(leadCopy(filled(assistant.id), address), assistant.id).toBeNull();
-  });
-
-  it('counts each page\'s steps one way, for its heading and for its rows on the home page and /assistants (Register 13 Dec, 3)', () => {
+  it('counts the steps in each assistant guide for the directory', () => {
     const byId = (id: string) => ASSISTANTS.find((one) => one.id === id)!;
-    expect(assistantConnectTitle(byId('claude'))).toBe('Connect Claude in 3 steps');
-    expect(assistantConnectTitle(byId('claude-code'))).toBe('Connect Claude Code in 3 steps');
-    expect(assistantConnectTitle(byId('codex'))).toBe('Connect Codex in 2 steps');
-    expect(assistantConnectTitle(byId('chatgpt'))).toBe('Connect ChatGPT in 3 steps');
+    expect(connectCount(byId('claude'))).toBe(3);
+    expect(connectCount(byId('claude-code'))).toBe(3);
+    expect(connectCount(byId('codex'))).toBe(2);
+    expect(connectCount(byId('chatgpt'))).toBe(3);
     // A page still in its tested sentences counts those: the first step and the rest.
     for (const assistant of ASSISTANTS.filter((one) => !ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(1 + assistant.steps.length);
     for (const assistant of ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect)) expect(connectCount(assistant), assistant.id).toBe(ASSISTANT_PAGES[assistant.id]!.connect!.steps.length);
   });
 
-  it('lists on the home page the assistants shown today, each with its heading, and none on a copy with no whole address (Register 13 Dec, 3)', () => {
+  it('lists on the home page the assistants shown today, each with its name, and none on a copy with no whole address (Register 13 Dec, 3)', () => {
     expect(assistantRows('', day('2026-12-12'))).toEqual([]);
     expect(assistantRows('/mcp', day('2026-12-12'))).toEqual([]);
     const rows = assistantRows('https://app.builtiz.com/mcp', day('2026-12-12'));
     expect(rows.map((row) => row.id)).toEqual(['claude', 'claude-code', 'codex', 'chatgpt']);
     for (const row of rows) {
       const assistant = ASSISTANTS.find((one) => one.id === row.id)!;
-      expect(row).toEqual({ id: assistant.id, name: assistant.name, href: assistantHref(assistant), title: assistantConnectTitle(assistant) });
+      expect(row).toEqual({ id: assistant.id, name: assistant.name, href: assistantHref(assistant) });
     }
     // Past every test's 90 days, nothing is shown, so the section is not drawn.
     expect(assistantRows('https://app.builtiz.com/mcp', day('2027-06-01'))).toEqual([]);
@@ -876,7 +859,7 @@ describe('what every assistant page offers first, and what it needs (Fable\'s re
     // Before launch, "not open yet" is said once, above the steps (closedLine), not again here (Register 13 Dec, 4 and 5).
     expect(accountLine({ prelaunch: true })).toBe('You need a Builtiz account.');
     // Open: every plan has the assistant connection, Free too (apps/web/PRODUCT.md), and no "not open" line.
-    expect(accountLine({ prelaunch: false })).toBe('You need a Builtiz account. You can connect an AI assistant on every Builtiz plan, Free too.');
+    expect(accountLine({ prelaunch: false })).toBe('You need a Builtiz account. All Builtiz plans include AI connections, even Free.');
   });
 
   it('says Builtiz is not open yet above the steps before launch, with no date, and nothing once open (Register 13 Dec, 5)', () => {

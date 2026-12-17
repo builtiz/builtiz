@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { NetworkIcon } from '@/components/network-mark';
+import { NetworkIcon } from '@/components/site/network-icon';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
 import { footerGroups, type FooterLink } from '@/lib/site-map';

@@ -212,7 +212,7 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   });
 
   it('draws the line under the header of every page whose steps need an account, from one piece', () => {
-    for (const page of ['networks/page.tsx', 'networks/[network]/page.tsx', 'assistants/page.tsx', 'assistants/[assistant]/page.tsx']) {
+    for (const page of ['networks/page.tsx', 'networks/[network]/page.tsx', 'assistants/page.tsx', 'assistants/[assistant]/connection-guide.tsx']) {
       const code = readFileSync(join(web, 'app/(site)/site', page), 'utf8');
       expect(code, page).toContain('<ClosedLine />');
       expect(code, page).not.toContain('closedLine(');

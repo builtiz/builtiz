@@ -7,7 +7,7 @@ import { ASSISTANT_LOGOS, CLAUDE_COLOR } from '@/lib/assistant-logos';
  * networks' marks are there (Register 13 Dec, 3). Decoration: the name beside it says which assistant it is. Draws
  * nothing for an assistant without one. Never used in the app: Settings keeps `AssistantMark`.
  */
-export function AssistantLogo({ id, size = 'row' }: { id: string; size?: 'footer' | 'home' | 'row' | 'page' }) {
+export function AssistantLogo({ id, size = 'row' }: { id: string; size?: 'footer' | 'home' | 'row' | 'page' | 'directory' }) {
   const logo = Object.hasOwn(ASSISTANT_LOGOS, id) ? ASSISTANT_LOGOS[id] : undefined;
   if (!logo) return null;
   const drawing = (mark: string) => (
@@ -15,6 +15,7 @@ export function AssistantLogo({ id, size = 'row' }: { id: string; size?: 'footer
       <path d={logo.path} />
     </svg>
   );
+  if (size === 'directory') return drawing('size-7');
   if (size === 'footer') return drawing('size-4');
   if (size === 'home') return drawing('size-5');
   const tile = size === 'page' ? 'size-14 rounded-2xl' : 'size-11 rounded-xl';

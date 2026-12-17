@@ -107,6 +107,8 @@ const ALLOWED: Record<string, { token: string; count: number; why: string }[]> =
   'components/calendar/day-columns.tsx': [{ token: 'focus-visible:border-input-edge', count: 1, why: 'a suggested time shows its dashed edge on focus as on hover, beside the outline (`DayColumns`)' }],
   'components/site/demo.tsx': [{ token: 'focus:outline-hidden', count: 1, why: 'the demo\'s words: its box draws the outline (`outline-within`)' }],
   'components/site/choice-of-two.tsx': [{ token: 'has-focus-visible:outline-2', count: 1, why: 'the page outline drawn on the label round its hidden radio, as the radio itself cannot show it' }],
+  'components/site/copy-text.tsx': [{ token: 'focus-visible:outline-card', count: 1, why: 'the Copy button inside an ink command strip needs the page outline in white' }],
+  'app/(site)/site/networks/[network]/page.tsx': [{ token: 'focus-visible:outline-card', count: 1, why: 'the tool link inside the ink Post limits panel needs the page outline in white' }],
   'components/saved-choices.tsx': [{ token: 'focus-visible:outline-card', count: 1, why: 'the × on an ink chip: the same outline in white, as ink on ink would not show' }],
 };
 

@@ -10,20 +10,23 @@
  * the deletion page (site-networks.test.ts holds them together).
  *
  * Typed over every network, `null` for one with no page: a test fails when a `live` network or one in `review` has
- * none, and when a `hidden` one is drawn. A network in review has its page drawn with the review line at its top.
+ * none, and when a `hidden` one is drawn. A preview has its status at the top and the full review line in its questions.
  */
-import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
+import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, X_FIRST_WEEK, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
+import { PLANS } from './site-prices';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
 
 export interface NetworkPage {
   /** The page's address under /networks: the registry's id. */
   slug: Network;
-  /** What Builtiz counts there, in a few words, for the row on /networks: the registry's numbers. */
+  /** The character limit and counting rules, in a few words: the registry's numbers. */
   counts: string;
   /** The steps a person takes, in order, quoting each network's own labels. The page's title counts them. */
-  steps: string[];
+  steps: { title: string; body: string }[];
+  /** The kind of account or channel to choose in the directory. */
+  destination: string;
   /** The picture beside the steps: a capture from site-captures.json, by its id. */
   capture: string;
   /** One line under the picture, when the capture stops before the network's own page. */
@@ -63,7 +66,7 @@ function imagesLimit(rules: { images?: { max: number; descriptionMax: number | n
   const described = rules.images.descriptionMax ? `, each with a description of up to ${number(rules.images.descriptionMax)} characters` : '';
   return `A post holds up to ${most} images${described}.`;
 }
-const IMAGES_NOT_CHECKED = (name: string) => `Builtiz has not yet posted an image on ${name} to check it. It does not post videos.`;
+const IMAGES_NOT_CHECKED = (name: string) => `We haven’t tested image posts on ${name} yet. Builtiz doesn’t post videos here.`;
 
 const number = (value: number) => value.toLocaleString('en-US');
 
@@ -107,16 +110,17 @@ function youtubeHours(): number {
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
     slug: 'bluesky',
-    counts: `${number(bluesky.text.max)} characters, counted as you see them`,
+    counts: `${number(bluesky.text.max)} characters · Each emoji counts as one`,
+    destination: 'Personal profile',
     steps: [
-      'In Bluesky, open Settings, then "Privacy and security", then "App passwords". Press "Add App Password" and name it Builtiz. Leave "Allow access to your direct messages" off.',
-      OPEN_SOCIAL_ACCOUNTS('Bluesky'),
-      'Type your Bluesky handle, such as name.bsky.social, paste the app password, and press "Connect".',
+      { title: 'Create an app password', body: 'In Bluesky, go to Settings, then "Privacy and security", then "App passwords". Select "Add App Password" and name it Builtiz. Leave "Allow access to your direct messages" off.' },
+      { title: 'Choose Bluesky in Builtiz', body: OPEN_SOCIAL_ACCOUNTS('Bluesky') },
+      { title: 'Enter your handle and app password', body: 'Enter your handle, such as name.bsky.social. Paste your app password and press "Connect".' },
     ],
     capture: 'connect-bluesky',
     limits: [
       `A Bluesky post holds ${number(bluesky.text.max)} characters, counted the way you see them: one emoji is one character. Builtiz counts the same way as you type.`,
-      'A post over the limit cannot be scheduled for Bluesky. Builtiz shows how much is over, and you can give Bluesky its own, shorter words.',
+      'If a post is too long, shorten the Bluesky version without changing the others.',
       'Bluesky makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
       `${imagesLimit(bluesky)} A post with images shows no link preview.`,
     ],
@@ -126,8 +130,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       IMAGES_NOT_CHECKED('Bluesky'),
-      'It posts one post at a time, never a thread of replies.',
-      'It never replies to anyone, and never sends direct messages.',
+      'Builtiz posts individual updates. It doesn’t create threads.',
+      'Builtiz doesn’t send replies or direct messages.',
       'You sign in with an app password. Bluesky\'s own sign-in page is not offered.',
     ],
     disconnect: {
@@ -145,7 +149,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if Bluesky does not answer when a post is due?',
-        a: 'Builtiz checks whether the post is on Bluesky. If it is there, it shows as posted. If not, it shows as failed, and you can try again. It never posts twice.',
+        a: 'Builtiz checks whether the post is on Bluesky. If it is there, it shows as posted. If it shows as failed, check Bluesky before sending again.',
       },
       {
         q: 'Can I connect more than one Bluesky account?',
@@ -156,11 +160,12 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   mastodon: {
     slug: 'mastodon',
-    counts: `Your account's own limit, most often ${number(mastodon.text.max)} characters`,
+    counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
+    destination: 'Mastodon account',
     steps: [
-      OPEN_SOCIAL_ACCOUNTS('Mastodon'),
-      'Type your Mastodon address, such as @name@mastodon.social, and press "Continue".',
-      'The sign-in page for your Mastodon account opens. Sign in if it asks, then press "Authorize". You come back to Builtiz, connected.',
+      { title: 'Choose Mastodon', body: OPEN_SOCIAL_ACCOUNTS('Mastodon') },
+      { title: 'Enter your full address', body: 'Include your Mastodon server, as in @name@mastodon.social. Press "Continue".' },
+      { title: 'Approve access', body: 'Sign in on your Mastodon server if asked. Review the permissions and press "Authorize" to return to Builtiz.' },
     ],
     capture: 'connect-mastodon',
     limits: [
@@ -177,8 +182,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
       IMAGES_NOT_CHECKED('Mastodon'),
-      'It posts one post at a time, never a thread of replies.',
-      'It never replies to anyone, and never sends direct messages.',
+      'Builtiz posts individual updates. It doesn’t create threads.',
+      'Builtiz doesn’t send replies or direct messages.',
     ],
     disconnect: {
       builtiz: `${DISCONNECT_IN_BUILTIZ('Mastodon')} Disconnect also ends Builtiz's sign-in on Mastodon.`,
@@ -206,16 +211,17 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   linkedin: {
     slug: 'linkedin',
-    counts: `${number(linkedin.text.max)} characters, folded after about ${number(linkedinFold())}`,
+    counts: `${number(linkedin.text.max)} characters · “See more” after about ${number(linkedinFold())}`,
+    destination: 'Personal profile only',
     steps: [
-      OPEN_SOCIAL_ACCOUNTS('LinkedIn'),
-      'LinkedIn\'s own sign-in page opens. Sign in if it asks, then press "Allow".',
-      'You come back to Builtiz, and your LinkedIn profile shows in Social accounts.',
+      { title: 'Choose LinkedIn', body: OPEN_SOCIAL_ACCOUNTS('LinkedIn') },
+      { title: 'Approve access', body: 'Sign in to LinkedIn if asked. Review the permissions and press "Allow".' },
+      { title: 'Check your profile', body: 'Back in Builtiz, look for your personal profile in Social accounts.' },
     ],
     capture: 'connect-linkedin',
     captureNote: "LinkedIn's own sign-in page opens next.",
     limits: [
-      `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz counts every character, so a post it accepts is never refused for its length.`,
+      `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz shows the character count as you type.`,
       `LinkedIn shows about the first ${number(linkedinFold())} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
       'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
       imagesLimit(linkedin),
@@ -256,18 +262,19 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   x: {
     slug: 'x',
-    counts: `${number(x.text.max)} characters, each link counted as 23`,
+    counts: `${number(x.text.max)} characters · Each link counts as 23`,
+    destination: 'X account · Paid plan',
     steps: [
-      OPEN_SOCIAL_ACCOUNTS('X'),
-      "X's own sign-in page opens. Sign in if it asks, then allow Builtiz to post for you.",
-      'You come back to Builtiz, and your X account shows in Social accounts.',
+      { title: 'Choose X', body: OPEN_SOCIAL_ACCOUNTS('X') },
+      { title: 'Approve access', body: 'Sign in to X if asked. Review the permissions and allow Builtiz to post for you.' },
+      { title: 'Check your account', body: 'Back in Builtiz, look for your X handle in Social accounts.' },
     ],
     capture: 'connect-x',
     captureNote: "X's own sign-in page opens next.",
     limits: [
       `An X post holds ${number(x.text.max)} characters, counted the way X does. Most letters count 1, and every link 23.`,
       'Chinese, Japanese and Korean characters count 2 each on X, and so does each emoji.',
-      'Builtiz counts the same way as you type, and shows how much is over. You can give X its own, shorter words.',
+      'If a post is too long, shorten the X version without changing the others.',
       'X makes the link preview itself.',
       imagesLimit(x),
     ],
@@ -277,9 +284,9 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       IMAGES_NOT_CHECKED('X'),
-      'It posts one post at a time, never a thread of replies.',
+      'Builtiz posts individual updates. It doesn’t create threads.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
-      'It never replies to anyone, and never sends direct messages.',
+      'Builtiz doesn’t send replies or direct messages.',
     ],
     disconnect: {
       builtiz: `${DISCONNECT_IN_BUILTIZ('X')} Disconnect also ends Builtiz's sign-in on X.`,
@@ -288,7 +295,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     faq: [
       {
         q: 'How many posts can I schedule on X?',
-        a: 'X charges Builtiz for each post. So an X account has a daily limit on posts, and a monthly limit on posts with a link. Builtiz tells you before you schedule a post past one.',
+        a: `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, up to ${PLANS.builder.xLinkPostsPerMonth} with links or images. Pro includes ${PLANS.pro.xPostsPerMonth}, up to ${PLANS.pro.xLinkPostsPerMonth} with links or images. A post with both counts once. These limits cover all your X accounts together. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.`,
       },
       {
         q: 'Why does a short link count as 23 characters?',
@@ -309,18 +316,19 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   tiktok: null,
   telegram: {
     slug: 'telegram',
-    counts: `${number(telegram.text.max)} characters, each emoji counted as 2`,
+    counts: `${number(telegram.text.max)} characters · Each emoji counts as two`,
+    destination: 'Channel or group via bot',
     steps: [
-      'In Telegram, open @BotFather and send /newbot. Give your bot a name and a username, and copy the token BotFather gives you.',
-      'Open your channel or group, then "Administrators", then "Add Admin". Choose your bot and leave "Post messages" on.',
-      `${OPEN_SOCIAL_ACCOUNTS('Telegram')} Paste the bot token, press "Find my channels", choose your channel or group, and press "Connect".`,
+      { title: 'Create a Telegram bot', body: 'In Telegram, send /newbot to @BotFather. Give your bot a name and username. Copy the bot token and keep it private.' },
+      { title: 'Add your bot as an admin', body: 'In your channel or group, open "Administrators", then "Add Admin". Select your bot and leave "Post messages" on.' },
+      { title: 'Choose a channel or group', body: `${OPEN_SOCIAL_ACCOUNTS('Telegram')} Paste the bot token and press "Find my channels". Choose your channel or group and press "Connect".` },
     ],
     capture: 'connect-telegram',
     limits: [
-      `A Telegram post holds ${number(telegram.text.max)} characters. Builtiz counts each emoji as 2, so a post Builtiz accepts is never too long there.`,
+      `A Telegram post holds ${number(telegram.text.max)} characters. Builtiz counts each emoji as two characters.`,
       'Builtiz sends your words as you wrote them. Telegram turns links, @names and hashtags into links itself.',
       'Telegram makes the link preview itself, from the first link in the post.',
-      `${imagesLimit(telegram)} With images, the words hold ${number(telegram.images!.textMaxWithImages!)} characters.`,
+      `${imagesLimit(telegram)} With images, the caption is limited to ${number(telegram.images!.textMaxWithImages!)} characters.`,
     ],
     access: [
       'Builtiz posts as your own bot, made by you in BotFather. In a channel, the post shows as the channel. In a group, it shows as your bot.',
@@ -328,7 +336,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       IMAGES_NOT_CHECKED('Telegram'),
-      'It posts one post at a time, never a thread of replies.',
+      'Builtiz posts individual updates. It doesn’t create threads.',
       "To list your channels and groups, it reads your bot's recent updates and keeps none of them. It never reads your members or sends direct messages.",
       'It cannot choose a topic in a group with topics.',
     ],
@@ -355,24 +363,25 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if Telegram does not answer when a post is due?',
-        a: 'Telegram gives no way to check a post afterwards. So Builtiz shows the post as unclear and asks you to look at your channel. It never posts twice.',
+        a: 'Builtiz can’t check whether Telegram received your post. If the status is unclear, check Telegram before sending again.',
       },
     ],
     checkedOn: '2026-12-08',
   },
   discord: {
     slug: 'discord',
-    counts: `${number(discord.text.max)} characters, each emoji counted as 2`,
+    counts: `${number(discord.text.max)} characters · Each emoji counts as two`,
+    destination: 'Text or announcement channel',
     steps: [
-      OPEN_SOCIAL_ACCOUNTS('Discord'),
-      'Builtiz shows what Discord\'s page asks for. Press "Continue to Discord".',
-      'Discord\'s own page opens. Sign in if it asks. Choose your Discord server under "Add to server", then the Discord channel under "Add a webhook to", and press "Authorize".',
-      'You come back to Builtiz. Type a name for the Discord channel, such as #releases, and press "Save name".',
+      { title: 'Choose Discord', body: OPEN_SOCIAL_ACCOUNTS('Discord') },
+      { title: 'Review permissions', body: 'Check what Builtiz is asking for. Press "Continue to Discord".' },
+      { title: 'Select a server and channel', body: 'Sign in to Discord if asked. Pick your Discord server under "Add to server" and your channel under "Add a webhook to". Press "Authorize".' },
+      { title: 'Name the channel in Builtiz', body: 'Enter a familiar name, such as #releases, and press "Save name".' },
     ],
     capture: 'connect-discord',
     captureNote: "Discord's own page opens next.",
     limits: [
-      `A Discord message holds ${number(discord.text.max)} characters. Builtiz counts each emoji as 2, so a message Builtiz accepts is never too long there.`,
+      `A Discord message holds ${number(discord.text.max)} characters. Builtiz counts each emoji as two characters.`,
       'Builtiz sends your words as you wrote them, and Discord keeps them as sent.',
       'Discord makes the link preview itself.',
       imagesLimit(discord),
@@ -406,7 +415,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if Discord does not answer when a post is due?',
-        a: 'Builtiz cannot read a Discord channel, so it cannot check. It shows the post as unclear and asks you to look in your Discord channel. It never posts twice.',
+        a: 'Builtiz cannot read a Discord channel, so it cannot check. If the status is unclear, check your Discord channel before sending again.',
       },
       {
         q: 'Will a post ping people on Discord?',
@@ -418,11 +427,12 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube; it says Builtiz has not asked yet.
   youtube: {
     slug: 'youtube',
-    counts: `A video, with a description of ${number(youtube.text.max)} characters`,
+    counts: `Video description · Up to ${number(youtube.text.max)} characters`,
+    destination: 'YouTube channel',
     steps: [
-      OPEN_SOCIAL_ACCOUNTS('YouTube'),
-      "Google's own sign-in page opens. Choose the Google account that has your channel, and allow Builtiz to upload videos and to see your YouTube account.",
-      'You come back to Builtiz, and your YouTube channel shows in Social accounts.',
+      { title: 'Choose YouTube', body: OPEN_SOCIAL_ACCOUNTS('YouTube') },
+      { title: 'Review Google permissions', body: 'Choose the Google account that manages your channel. Review access to your YouTube account and video uploads.' },
+      { title: 'Check the channel', body: 'Back in Builtiz, look for your YouTube channel in Social accounts.' },
     ],
     capture: 'connect-youtube',
     captureNote: "Google's own sign-in page opens next.",
@@ -473,17 +483,18 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram; it says Builtiz has not asked yet.
   instagram: {
     slug: 'instagram',
-    counts: `Photos, carousels and Reels, with a caption of ${number(instagram.text.max)} characters`,
+    counts: `Photo or Reel caption · Up to ${number(instagram.text.max)} characters`,
+    destination: 'Business or Creator account',
     steps: [
-      OPEN_SOCIAL_ACCOUNTS('Instagram'),
-      "Meta's own page opens. Sign in if it asks. Pick the portfolio, then your Instagram account, and allow Builtiz to post.",
-      'You come back to Builtiz, and your Instagram account shows in Social accounts.',
+      { title: 'Choose Instagram', body: OPEN_SOCIAL_ACCOUNTS('Instagram') },
+      { title: 'Review Meta permissions', body: 'Sign in to Meta if asked. Choose your portfolio and Instagram account, then review permission to post.' },
+      { title: 'Check the account', body: 'Back in Builtiz, look for your Instagram account in Social accounts.' },
     ],
     capture: 'connect-instagram',
     captureNote: "Meta's own page opens next.",
     limits: [
       `Instagram lets apps post only to professional accounts, Business or Creator. Switching is free in the Instagram app, under Settings, then "Account type and tools".`,
-      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Builtiz counts so that a caption it accepts is never too long there. Instagram shows about the first ${number(instagramFold())} characters before "more".`,
+      `A caption holds ${number(instagram.text.max)} characters, ${INSTAGRAM_TAGS_MAX} tags and ${INSTAGRAM_NAMES_MAX} @names. Instagram shows about the first ${number(instagramFold())} characters before "more".`,
       `A post is one photo, a carousel of up to ${INSTAGRAM_CAROUSEL_MAX} photos, or one Reel. Instagram needs pictures or a video: it takes no words alone.`,
       `Instagram takes pictures from ${INSTAGRAM_SHAPES}. Builtiz adds white bars to a picture outside that, and the preview shows them before you schedule.`,
       "In a carousel, Instagram shows every picture at the first one's shape. Builtiz adds white bars to the others to match, so none is cut.",
@@ -518,7 +529,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if Instagram does not answer when a post is due?',
-        a: 'Builtiz asks Instagram about the same post before it tries again, so it never posts twice. If it cannot tell, it asks you to look at your account.',
+        a: 'Builtiz checks Instagram before trying again. If the result is unclear, check your account before sending again.',
       },
       {
         q: 'Why does my picture have white bars?',
@@ -559,7 +570,7 @@ export function networkPages(): ShownNetworkPage[] {
         inReview: HOSTED_NETWORKS[network] === 'review',
         name,
         href: `/networks/${network}`,
-        title: connectTitle(name, page.steps.length),
+        title: HOSTED_NETWORKS[network] === 'review' ? `${name} in Builtiz` : connectTitle(name, page.steps.length),
         line: NETWORK_LINES[network] ?? '',
         picture: { file: capture.file, alt: capture.alt },
       },

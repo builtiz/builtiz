@@ -105,6 +105,14 @@ describe("the site bar's links", () => {
 });
 
 describe("the footer's groups", () => {
+  it('keeps all public assistants together, even with more than fifteen guides', () => {
+    const assistants = Array.from({ length: 16 }, (_, i) => ({ id: `example-${i}`, name: `Example ${i}` }));
+    const groups = footerGroups(siteMap(day('2026-12-13'), { assistants }));
+    expect(groups.find(({ title }) => title === 'AI assistants')!.links.map(({ href }) => href)).toEqual([
+      ASSISTANTS_HREF, ...assistants.map(({ id }) => `/assistants/${id}`),
+    ]);
+  });
+
   it('holds Builtiz, Networks, AI assistants, Free tools and Legal, in that order, each from the list', () => {
     const groups = footerGroups(siteMap(day('2026-12-13')));
     expect(groups.map((group) => group.title)).toEqual(['Builtiz', 'Networks', 'AI assistants', 'Free tools', 'Legal']);

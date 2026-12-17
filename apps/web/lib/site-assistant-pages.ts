@@ -8,7 +8,6 @@
 
 import { ADDRESS, withAddress } from './assistant-step';
 import { assistantHref, shownAssistants, type Assistant } from './site-assistants';
-import { connectTitle } from './site-networks';
 import { CLOSED_WORDS } from './site-claims';
 
 /**
@@ -45,13 +44,13 @@ export type ConnectStep = { title: string; line: string; see?: string; prints?: 
 /**
  * The assistant's own screen, a real capture from a walk (Register 10 Dec, 10), never drawn: dated, and retaken at each
  * re-check. Not the capture job's (lib/site-captures.json), which draws only Builtiz's screens on the sample account:
- * these are taken by hand in the assistant, so check:captures does not hold them. The page imports each by its file
- * name (app/(site)/site/assistants/[assistant]/pictures.ts) and does not build without it.
+ * these are taken by hand in the assistant, so check:captures does not hold them. Only setup forms are imported by
+ * pictures.ts. Chat captures remain verification records outside the published assets.
  */
 export interface AssistantScreen {
   /** Everything the picture says that matters, since on a phone its text is too small to read. */
   alt: string;
-  /** The day it was taken, YYYY-MM-DD; the caption shows it. */
+  /** The day it was taken, YYYY-MM-DD; kept for internal verification. */
   takenOn: string;
 }
 
@@ -62,11 +61,10 @@ export interface Fix {
   todo: string;
 }
 
-/** The last part, after the steps: what to send, and what the assistant shows first (its own box), if anything. */
+/** The read-only question and where to ask it. */
 export interface TryIt {
   line: string;
   prompt: string;
-  asks: string | null;
 }
 
 /** Builtiz's answer to a new draft, word for word as the API sends it (create_draft, apps/api/src/assistant-tools.ts). */
@@ -94,7 +92,7 @@ export function connectWords(connect: AssistantPage['connect']): string[] {
   });
   const fixes = (connect.fixes ?? []).flatMap((fix) => [fix.happens, fix.todo]);
   const chat = connect.chat ? [connect.chat.alt] : [];
-  return [...chat, ...steps, connect.tryIt.line, connect.tryIt.prompt, ...(connect.tryIt.asks ? [connect.tryIt.asks] : []), ...fixes];
+  return [...chat, ...steps, connect.tryIt.line, connect.tryIt.prompt, ...fixes];
 }
 
 /**
@@ -127,10 +125,24 @@ export function faqWith(faq: AssistantPage['faq'], address: string): AssistantPa
   return faq.map((item) => ({ ...item, a: withAddress(item.a, address), ...(item.lines ? { lines: withAddress(item.lines, address) } : {}) }));
 }
 
+/** Where the guide starts, plus an optional shortcut for existing connections. */
+interface ConnectionGuideOptions {
+  setup: 'Web' | 'Terminal' | 'Editor' | 'Desktop';
+  shortcut?: string;
+}
+
+/** list_social_accounts reads the account list even if no networks are connected. */
+export function connectionGuide(line: string, guide: ConnectionGuideOptions) {
+  const tryIt: TryIt = { line, prompt: 'Which social accounts do I have connected to Builtiz?' };
+  return { guide, tryIt };
+}
+
 export interface AssistantPage {
   /** One sentence under the title: what a person can ask for there. */
   lead: string;
-  /** What this assistant needs or does not do, as its maker states it (plan, platform). */
+  /** What to have ready before the first step on a tested guide. */
+  before?: string;
+  /** Internal verification notes. Surface prerequisites in before, never the test log. */
   limits: string[];
   /** 3 to 5 things to ask, written for this assistant. */
   prompts: string[];
@@ -142,13 +154,8 @@ export interface AssistantPage {
    * file). `{address}` in an answer or its lines is filled by `faqWith`.
    */
   faq: { q: string; a: string; lines?: string }[];
-  /**
-   * Its steps in the form you copy and see, once walked in it; without it the page draws the tested sentences. Its
-   * `fixes` are drawn after "Things to ask", under "If something looks different"; a fact there is not also in `faq`.
-   * `chat` is a real chat in the assistant (`chat-{id}`), drawn in "Try it" as what the person will see (Register
-   * 13 Dec, 2).
-   */
-  connect?: { steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[]; chat?: AssistantScreen };
+  /** Required for every verified guide. Chat captures stay on file as evidence. */
+  connect?: { guide: ConnectionGuideOptions; steps: ConnectStep[]; tryIt: TryIt; fixes?: Fix[]; chat?: AssistantScreen };
 }
 
 /**
@@ -158,14 +165,14 @@ export interface AssistantPage {
  * names what Builtiz itself enforces (allowed accounts, 10 a day, Unschedule, the emailed Undo).
  */
 export const ASSISTANT_CAN = [
-  'It reads your drafts, your posts and your social accounts in Builtiz.',
-  'It writes drafts, which wait in Approvals until you approve them. It can change drafts, yours too.',
-  'It schedules, posts or unschedules only if you allowed it, and only on the accounts you chose. Builtiz tells it to wait for your yes in the chat, but cannot see your chat.',
+  'Your assistant can read your drafts, posts and connected social accounts in Builtiz.',
+  'It can create drafts and edit existing ones. Review new drafts in Approvals.',
+  'With scheduling enabled, it can post, schedule or cancel posts for the accounts you choose. Builtiz tells it to ask first but can’t see your chat.',
   'All your assistants together post at most 10 times a day. You can undo anything an assistant schedules before it posts.',
 ] as const;
 
 /** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */
-export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Press "…" beside the assistant, then Disconnect. That assistant can no longer read or write anything in Builtiz.';
+export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Select "…" next to the assistant and choose Disconnect to remove its access. Disconnecting does not cancel scheduled posts.';
 
 /**
  * The account line's words, in the phase they are true in. Before launch they are the pricing page's own, so the two
@@ -174,7 +181,7 @@ export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assista
 export const ACCOUNT_WORDS = {
   need: 'You need a Builtiz account.',
   closed: CLOSED_WORDS,
-  open: 'You can connect an AI assistant on every Builtiz plan, Free too.',
+  open: 'All Builtiz plans include AI connections, even Free.',
 } as const;
 
 /**
@@ -195,33 +202,9 @@ export function approvalsHref({ prelaunch, appUrl }: { prelaunch: boolean; appUr
   return !prelaunch && appUrl ? `${appUrl}/approvals` : null;
 }
 
-/** What a page offers to copy under its lead: the command to run, Builtiz's address, or nothing. */
-export type LeadCopy = { kind: 'command' | 'address'; text: string } | null;
-
-/**
- * What a page offers to copy under its lead. Builtiz's address, for someone who has added an MCP server before
- * (Register 10 Dec, 10 (1)); but where the first step is a command to run in a terminal, that command (Register 12 Dec,
- * 7): a person there runs a command, and the address alone is nothing they can paste; the address then follows "Try
- * it". Read from the steps with the address filled in (`connectWith`), so it is the same command as step 1's. A page
- * still in its tested sentences offers nothing here.
- */
-export function leadCopy(connect: AssistantPage['connect'], address: string): LeadCopy {
-  if (!connect) return null;
-  const first = connect.steps[0];
-  return first?.kind === 'command' ? { kind: 'command', text: first.command } : { kind: 'address', text: address };
-}
-
 /** How many steps an assistant's page draws: its steps you copy and see once walked in them, else its tested sentences. */
 export function connectCount(assistant: Pick<Assistant, 'id' | 'steps'>): number {
   return ASSISTANT_PAGES[assistant.id]?.connect?.steps.length ?? 1 + assistant.steps.length;
-}
-
-/**
- * "Connect Claude in 3 steps": an assistant's row on the home page and on /assistants (Register 13 Dec, 3), counted as
- * its page counts its steps, in the words a network's row uses.
- */
-export function assistantConnectTitle(assistant: Pick<Assistant, 'id' | 'name' | 'steps'>): string {
-  return connectTitle(assistant.name, connectCount(assistant));
 }
 
 /**
@@ -229,36 +212,36 @@ export function assistantConnectTitle(assistant: Pick<Assistant, 'id' | 'name' |
  * to a page that exists: shown today (tested within 90 days), on a copy with a whole address to paste, as the page's
  * `generateStaticParams` asks. Empty otherwise, and the home page then draws no section.
  */
-export function assistantRows(address: string, day: Date = new Date()): { id: string; name: string; href: string; title: string }[] {
+export function assistantRows(address: string, day: Date = new Date()): { id: string; name: string; href: string }[] {
   if (!address.startsWith('http')) return [];
-  return shownAssistants(day).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one), title: assistantConnectTitle(one) }));
+  return shownAssistants(day).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one) }));
 }
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   claude: {
     // "Save a draft in Builtiz", not "draft a post": on claude.ai, "Draft a post" got the words in the chat (12 Dec).
-    lead: 'Ask Claude, in the chat, to save a draft in Builtiz about what you shipped. You approve it there.',
+    lead: 'Turn your notes into posts for each network. Ask Claude to save drafts or schedule posts in Builtiz.',
+    before: 'Use Claude on the web. On Team or Enterprise, ask an owner to add Builtiz first.',
     // Walked on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra plan (Register 12 Dec, 9): every label as
     // claude.ai and Builtiz showed it that day. The founder filled claude.ai's form and pressed "Reconnect". On 13 Dec
     // 2026 (UTC) he opened the form again with "OAuth" and cancelled it: "…" at the right of "Other options" opens a box
     // with a "Sign in when needed" tick box, so step 1 names that click.
     connect: {
+      ...connectionGuide('Ask Claude the same question again.', { setup: 'Web' }),
       steps: [
         {
           kind: 'path',
           title: 'Add Builtiz in Claude',
           where: "In Claude's left sidebar, open",
           path: ['Plugins', 'Add', 'Add custom connector'],
-          // The fields as the form shows them after "Continue". Left as it is: "Name" (Builtiz, the name Builtiz gives)
+          // The remaining choices follow "Continue". Leave unchanged: "Name" (Builtiz, the name Builtiz gives)
           // and the "OAuth client" row that "OAuth" brings, already on Claude's own.
           fields: [
             { label: 'Server URL', value: ADDRESS, copy: true },
-            { label: 'Sign-in method', value: 'OAuth', copy: false },
-            { label: 'Other options', value: 'Sign in when needed', copy: false },
           ],
           // No picture of the form (Register 12 Dec, 6 (2)): one line says the click, "…" then the tick box.
           // "OAuth" brings claude.ai's amber warning and "Add anyway"; with "Sign in when needed" on, both went.
-          line: 'Paste the address and press "Continue". Under "Sign-in method", choose "OAuth". Claude then warns that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The warning goes, and the button says "Add". Leave the rest as it is, and press "Add".',
+          line: 'Paste the URL and press "Continue". Under "Sign-in method", choose "OAuth". In "Other options", press "…" and tick "Sign in when needed". Press "Add".',
           // "Authorization" there said "Sign-in required" before and after both Allows, so the line does not quote it.
           see: 'Builtiz\'s page in Claude, with "Added".',
         },
@@ -267,17 +250,16 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
           title: 'Sign in from a chat',
           // Nothing signs in at Add: the first question that needs an account fails, and claude.ai shows this card
           // above the message box, under Claude's answer.
-          line: 'Open a new chat and ask Claude to list your social accounts in Builtiz. Claude can\'t list them yet, and shows a card above the message box, "Authorization required". Press "Reconnect" on it.',
+          line: 'In a new chat, ask Claude to list your social accounts in Builtiz. On the "Authorization required" card, press "Reconnect", even the first time.',
           // Seen at the second "Reconnect"; a person who is signed out signs in first (the sign-in keeps the request, #124).
           see: 'Builtiz\'s screen, "Allow Claude to use Builtiz?". If you\'re signed out, sign in to Builtiz first.',
         },
         {
           kind: 'allow',
-          title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what Claude may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          title: 'Choose what Claude can do',
+          line: 'Sign in to Builtiz in your browser.',
           // The card went, and Claude did not ask again by itself; asked again, it listed the 8 accounts.
-          see: 'Back in Claude, the card is gone. Ask Claude again, and it lists your social accounts.',
+          see: 'Return to Claude.',
         },
       ],
       // On Builtiz's own account, 12 Dec 2026: two drafts saved, nothing scheduled, then deleted. Cropped to the chat:
@@ -286,34 +268,27 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         alt: 'A chat in Claude. The message: "Save 2 drafts in Builtiz, one for Builtiz\'s Bluesky and one for its X. Each says that Builtiz now posts to Telegram channels and Discord channels too." Claude answers under "Used Builtiz". It says it saved both drafts in Builtiz, that nothing is scheduled and that neither has a time yet. It links each draft, one for Bluesky and one for X. Last, it quotes the words both drafts share, which end with "Write once, schedule everywhere you build in public."',
         takenOn: '2026-12-12',
       },
-      tryIt: {
-        line: 'To check that it works, open a new chat in Claude. Then send this.',
-        // Claude saved this draft on 12 Dec 2026, 20 minutes after Allow, with no new sign-in.
-        prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
-        // Seen with "Permission mode" on "Manual", where the founder pressed "Allow once"; on "Auto", every other chat
-        // that day, no box showed. What "Always allow" changes was not tested, so the line does not name it.
-        asks: 'If Claude\'s "Permission mode" is "Manual", Claude first shows a box, "Claude wants to use Write a draft from Builtiz". Press "Allow once".',
-      },
       // In the order of the steps, then the rest. Each is from the walk of 12 Dec 2026 unless it says otherwise.
       fixes: [
-        { happens: 'In "Add custom connector", the button says "Add anyway".', todo: 'Claude shows this while "Sign in when needed" is off, with a warning that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The button then says "Add".' },
+        { happens: 'In "Add custom connector", the button says "Add anyway".', todo: 'Claude warns that Builtiz didn\'t ask for sign-in. In "Other options", press "…" and tick "Sign in when needed". The button changes to "Add".' },
         // Under "No sign-in", the form's own choice ("Detected"), "Other options" held only "+ Add extra header"; with
         // "OAuth", "…" showed at the row's right (12 and 13 Dec).
-        { happens: 'In "Other options", there is no "…".', todo: 'Choose "OAuth" under "Sign-in method" first. In our test, "…" showed with "OAuth", not with "No sign-in".' },
+        { happens: 'In "Other options", there is no "…".', todo: 'Choose "OAuth" under "Sign-in method" first.' },
         // Not walked: Builtiz added with "No sign-in", the form's own choice. claude.ai's warning says tools that need an
         // account need "Sign in when needed", so the fix is the add of step 1, and it claims no result.
-        { happens: 'Claude can\'t list your social accounts, and shows no card.', todo: 'Remove Builtiz in Plugins, and add it again as step 1 says, with "OAuth" and "Sign in when needed".' },
+        { happens: 'Claude can\'t list your social accounts, and shows no card.', todo: 'Check the connector in Plugins. It needs "OAuth" and "Sign in when needed" as shown in step 1.' },
         // Claude's own sentence, written by the model, in one run: key the fix on what it says, not its exact words.
-        { happens: 'The first time you ask, Claude says its sign-in to Builtiz has expired.', todo: 'In our test, Claude said this before anyone had signed in, so nothing had expired. Press "Reconnect" on the card "Authorization required", press Allow in Builtiz, then ask again.' },
+        { happens: 'The first time you ask, Claude says its sign-in to Builtiz has expired.', todo: 'Choose "Reconnect" and check your permissions in Builtiz.' },
         // 9 Dec 2026: after the first "Reconnect", a page said "Couldn't connect"; the second worked. Not seen since.
-        { happens: 'After "Reconnect", a page says "Couldn\'t connect".', todo: 'Return to the chat and press "Reconnect" again. In an earlier test, the second press opened Builtiz.' },
+        { happens: 'After "Reconnect", a page says "Couldn\'t connect".', todo: 'Return to the chat and press "Reconnect" again.' },
         // The recipe's "Draft a post for …" got two drafts as chat text, and Claude asked whether to save them.
-        { happens: 'Claude writes the post in the chat, not in Builtiz.', todo: 'Ask Claude to save it in Builtiz, for example by starting with "Save a draft in Builtiz". In our test, a message that said "Draft a post" made Claude write the words in the chat. Claude then asked whether to save them.' },
+        { happens: 'Claude asks for permission in the chat.', todo: 'If Claude’s "Permission mode" is "Manual", check the request. Choose "Allow once" to approve this action only.' },
+        { happens: 'Claude writes the post in the chat, not in Builtiz.', todo: 'Start your message with "Save a draft in Builtiz". Otherwise Claude may write only in the chat.' },
         // "Drafts only" at Allow: schedule_post was refused with Builtiz's words, and Claude saved the time on the draft.
         // Then scheduling allowed in Settings, and asked again: claude.ai's card.
-        { happens: 'Claude drafts but does not schedule.', todo: 'In our test, this happened when we chose "Drafts only" for Claude. In Builtiz, open Settings, then AI assistants, and change what Claude may do. Then ask Claude to schedule again. In our test, Claude then showed "Allow additional access to continue". Press "Reconnect" on that card, then Allow in Builtiz.' },
+        { happens: 'Claude drafts but does not schedule.', todo: '"Drafts only" blocks scheduling. To enable it, open Settings in Builtiz, then AI assistants. Change Claude’s permission. Then ask Claude to schedule again. If you see "Allow additional access to continue", check the requested access before reconnecting.' },
         // "Reconnect" opened Allow on what Settings held. Claude's own words pointed to its connector settings.
-        { happens: 'Claude shows a card, "Allow additional access to continue".', todo: 'Press "Reconnect" on the card, press Allow in Builtiz, and ask Claude again. In our test, Claude then scheduled. It also said to reconnect in its connector settings, but the card was enough.' },
+        { happens: 'Claude shows a card, "Allow additional access to continue".', todo: 'If you want to grant this access, press "Reconnect" on the card. Review the permissions in Builtiz before you press Allow.' },
       ],
     },
     limits: [
@@ -326,7 +301,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'Claude\'s help page says that on a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then signs in with their own Builtiz account.',
     ],
     prompts: [
-      'Save a draft in Builtiz about the release notes I pasted, for Bluesky and LinkedIn.',
+      'Save my release notes as a Builtiz draft for Bluesky and LinkedIn.',
       'Look at my drafts in Builtiz and tell me which one is too long for X.',
       'Write 3 short posts about this week\'s fix, and save them as drafts in Builtiz.',
     ],
@@ -335,23 +310,25 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`; the plans and
       // the team are in "What Claude needs" only (Register 13 Dec, 4).
-      { q: 'Does Claude see my other drafts?', a: 'It can read your drafts and posts in Builtiz while it is connected, to work with them. It never reads your feed or your messages on a network.' },
-      { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude", where you approve them.' },
+      { q: 'Does Claude see my other drafts?', a: 'Yes. Claude can read drafts and posts in Builtiz while connected. Builtiz doesn’t share your social feeds or messages.' },
+      { q: 'Where are my drafts?', a: 'Look for "From Claude" in Approvals in Builtiz.' },
       // 12 Dec 2026, "Permission mode" on "Manual": the box's amber note.
-      { q: 'Why does Claude say "Anthropic hasn\'t reviewed this connector"?', a: 'Anthropic makes Claude. In our test, Claude showed this note in its own box, with "Permission mode" on "Manual". You add Builtiz yourself, by its address, as a custom connector. Builtiz tells Claude to show you the words and wait for your yes. You can unschedule any post in Builtiz before it posts.' },
+      { q: 'Why does Claude say "Anthropic hasn\'t reviewed this connector"?', a: 'You added Builtiz as a custom connector. Check that you trust the address and understand the permissions before allowing access.' },
     ],
   },
   'claude-code': {
-    lead: 'Ask Claude Code, as you finish a change, to draft a post about it. You approve it in Builtiz.',
+    lead: 'Draft and schedule social posts from your terminal. Ask Claude Code to adapt one update for each network.',
+    before: 'Setup takes two terminal commands and a browser sign-in.',
     // Walked on 11 and 12 Dec 2026 on the founder's Mac, Claude Code 2.1.345 and 2.1.346 (Register 12 Dec, 1 to 4):
     // shell commands only, added for every project, steps in words. Each printed line is word for word from the walk
     // (Claude Code's check mark left out); `{address}` stands for the address it printed.
     connect: {
+      ...connectionGuide('Run `claude` in your terminal. Then send this message.', { setup: 'Terminal' }),
       steps: [
         {
           kind: 'command',
           title: 'Add Builtiz for all your projects',
-          line: 'In your terminal, outside Claude Code, run this command.',
+          line: 'Run this in your terminal, outside Claude Code.',
           command: `claude mcp add --transport http --scope user builtiz ${ADDRESS}`,
           // 12 Dec 2026, Claude Code 2.1.346. From then on Claude Code used this Builtiz in every folder, and hid the
           // one from Claude on the web (claude mcp list showed only "builtiz" in an empty folder).
@@ -360,7 +337,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         {
           kind: 'command',
           title: 'Sign in',
-          line: 'Then run this command. It opens Builtiz in your browser.',
+          line: 'Run this command to open Builtiz in your browser.',
           command: 'claude mcp login builtiz',
           // Seen in both walks (11 and 12 Dec 2026). It also printed the link to open (fixes).
           prints: 'Starting authentication for "builtiz"…',
@@ -368,12 +345,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         },
         {
           kind: 'allow',
-          title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what Claude Code may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. Then return to your terminal.',
+          title: 'Choose what Claude Code can do',
+          line: 'Sign in to Builtiz in your browser.',
           // The command of step 2 waits for Allow, then prints this (11 and 12 Dec 2026).
           prints: 'Authenticated with "builtiz". Its tools are now available in Claude Code.',
-          see: 'Claude Code prints this in your terminal, under the command of step 2.',
+          see: 'Your terminal should say',
         },
       ],
       // 12 Dec 2026, Claude Code 2.1.346 in Terminal, 64 columns wide so its words stay readable at 34rem (a 104-column
@@ -385,12 +361,6 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         alt: "A chat in Claude Code, in a terminal. The person asks for a draft in Builtiz, with no social accounts and no time. The draft says that Builtiz now posts to Telegram channels and Discord channels too. Claude Code uses Builtiz twice. It answers that it saved the draft with no social accounts and no time yet. Below are the draft's words, its link and the link to Approvals. Nothing is scheduled or posted until you approve it.",
         takenOn: '2026-12-12',
       },
-      tryIt: {
-        line: 'To check that it works, run `claude` in any project\'s folder to start Claude Code. Then send this.',
-        prompt: 'Save a draft in Builtiz that says: "Fixed the sign-in bug today."',
-        // 2.1.346 in manual mode, as a new person has it, before "builtiz — Write a draft". Not seen in auto mode, so "may".
-        asks: 'Claude Code may ask "Do you want to proceed?" before it uses a Builtiz tool. Choose "Yes". "Yes, and don\'t ask again" stops it asking for that tool in that project.',
-      },
       // In the order of the steps, then the rest. Each is from the walks of 11 and 12 Dec 2026 unless it says otherwise.
       fixes: [
         // 11 Dec 2026: Builtiz's free tools answer without an account, so Claude Code's health check passes.
@@ -398,13 +368,14 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         // Printed by every run of claude mcp login; in both walks the browser opened by itself.
         { happens: 'The browser does not open after step 2.', todo: 'Open the link Claude Code printed after "If the browser didn\'t open, visit:". It prints the link every time.' },
         // The /mcp way was the page's step on 9 Dec 2026 (Claude Code 2.1.339 and 2.1.340); not walked again since.
-        { happens: 'You are already inside Claude Code.', todo: 'Type `/mcp`, choose builtiz, then "Authenticate". Builtiz opens in your browser, as in step 2. We tested this on an earlier Claude Code, 2.1.340.' },
+        { happens: 'You are already inside Claude Code.', todo: 'Type `/mcp`, choose builtiz, then "Authenticate". Builtiz opens in your browser, as in step 2.' },
         // 12 Dec 2026: "Drafts only" at Allow, then scheduling allowed in Settings; Builtiz asked for more access, and a
         // second sign-in with scheduling chosen let the same draft schedule.
-        { happens: 'Claude Code says Builtiz "needs additional permissions".', todo: 'This happens if you chose "Drafts only" in step 3 and later allowed scheduling in Settings. Claude Code names `/mcp`, but this works too: run `claude mcp login builtiz` again. Keep "Schedule after you confirm in the chat" chosen, and press Allow. In our test, Claude Code could then schedule.' },
+        { happens: 'Claude Code says Builtiz "needs additional permissions".', todo: 'If you switched from "Drafts only" to scheduling, run `claude mcp login builtiz` again. Check the accounts and permissions before you press Allow.' },
+        { happens: 'Claude Code asks "Do you want to proceed?"', todo: 'Review the request. "Yes" allows this action. "Yes, and don\'t ask again" also allows future uses of this tool in this project.' },
         // 12 Dec 2026: added for every project beside the one-folder add, it used the earlier sign-in. The walk signed out
         // before it removed the one-folder add, then signed in again; removing it without signing out was not walked.
-        { happens: 'You added Builtiz for one project only, with this page\'s earlier steps.', todo: 'Run the command in step 1. Then, in that project\'s folder, run `claude mcp remove builtiz -s local`. You may need to sign in again, as in step 2. We did not test these steps in this order.' },
+        { happens: 'You added Builtiz for one project only, with this page\'s earlier steps.', todo: 'To keep using Builtiz only in that project, skip step 1. To use it across projects, follow steps 1 and 2.' },
       ],
     },
     limits: [
@@ -414,7 +385,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     prompts: [
       'Draft a post about the commits on this branch, for Bluesky and Mastodon.',
       'Read the changelog for this release and save a draft announcing it.',
-      'Schedule the draft about the PDF export for tomorrow morning.',
+      'Save a draft in Builtiz about the new PDF export.',
       'Write a short post about the bug I fixed today, and keep it under 300 characters.',
     ],
     // Both commands ran in the 9 Dec 2026 test, and again on 11 and 12 Dec. On 12 Dec remove ran with "-s local" only;
@@ -424,24 +395,29 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`. No "Can it
       // schedule without me?": "What Claude Code can do" and "Try it" answer it (docs/site-guide.md, section 7).
       // 12 Dec 2026: from an empty folder, a draft showed "From Claude Code" in Approvals.
-      { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. In our test, a draft saved from another project showed "From Claude Code" in Approvals.' },
+      { q: 'Does it work in every project?', a: 'Yes. Step 1 adds Builtiz for all your projects. You only need to set it up once.' },
       // 12 Dec 2026: once added, claude mcp list showed only "builtiz" in any folder, no longer "claude.ai Builtiz".
-      { q: 'I connected Builtiz in Claude on the web too. Which one does Claude Code use?', a: 'The Builtiz you add in step 1. In our test, Claude Code then stopped using the one from Claude on the web.' },
-      { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
+      { q: 'What if I also connected Claude on the web?', a: 'Step 1 gives Claude Code its own connection. You can manage its permissions separately in Builtiz.' },
+      { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code can use your project files. Builtiz receives the text it sends, so review your draft for private details.' },
     ],
   },
   codex: {
-    lead: 'Ask Codex to draft a post about the change you made together. You approve it in Builtiz.',
+    lead: 'Ask Codex to turn one idea into posts for each network. Save them as drafts or schedule them in Builtiz.',
+    before: 'Use Codex 0.147 or later.',
     // Walked on 11 Dec 2026 (UTC) on the founder's Mac, codex-cli 0.175.0 (Register 12 Dec, 1 to 4): one command adds
     // Builtiz and signs in, steps in words. Each printed line is word for word from the walk; `{address}` stands for the
     // address it printed. No chat picture: the walk took none, and a chat picture comes only from a walk (Register 12
     // Dec, 6), so the page waits for the next one.
     connect: {
+      ...connectionGuide('Run `codex` in your terminal. Then send this message.', {
+        setup: 'Terminal',
+        shortcut: 'Already connected in ChatGPT?',
+      }),
       steps: [
         {
           kind: 'command',
-          title: 'Add Builtiz and sign in',
-          line: 'In your terminal, run this command. You need Codex 0.147 or later: to check, run `codex --version` first. The command adds Builtiz to Codex, opens Builtiz in your browser and waits for you to press Allow.',
+          title: 'Run this in your terminal',
+          line: 'This adds Builtiz to all your projects and opens your browser.',
           command: `codex mcp add builtiz --url ${ADDRESS}`,
           // 11 Dec 2026, a first add: this line, then "Detected OAuth support. Starting OAuth flow…" (left out: "OAuth" is
           // not a word the site says), then the link to open (fixes), then a wait for Allow.
@@ -450,39 +426,30 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         },
         {
           kind: 'allow',
-          title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what Codex may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen. Then go back to your terminal.',
+          title: 'Choose what Codex can do',
+          line: 'Sign in to Builtiz in your browser.',
           // The command of step 1 waits for Allow, then prints this (11 Dec 2026). `codex mcp login builtiz` prints a
           // longer line, "Successfully logged in to MCP server 'builtiz'.".
           prints: 'Successfully logged in.',
-          see: 'Codex prints this under the command of step 1.',
+          see: 'Your terminal should say',
         },
       ],
-      tryIt: {
-        line: 'To check that it works, run `codex` in a project\'s folder to start Codex. Then send this.',
-        // Codex saved this draft on 11 Dec 2026 (the walk's re-test).
-        prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
-        // Codex asks first only before a tool that can change what is posted: on 12 Dec it saved a draft with
-        // approvals "on-request" and asked nothing.
-        asks: null,
-      },
       // In the order of the steps, then the rest. Each is from the walk of 11 Dec 2026 unless it says otherwise.
       fixes: [
         // 9 Dec 2026, Codex 0.144.1, after Allow (openai/codex#31573, fixed in 0.147.0).
-        { happens: 'Codex says "Authorization server response missing required issuer".', todo: 'Your Codex is older than 0.147 and cannot finish the sign-in. Update Codex, then run `codex mcp login builtiz`. If Builtiz\'s Allow screen opens, press Allow.' },
+        { happens: 'Codex says "Authorization server response missing required issuer".', todo: 'Run `codex --version`. Versions before 0.147 can’t finish sign-in. Update Codex, then run `codex mcp login builtiz`. If Builtiz opens, check the permissions before you press Allow.' },
         // Printed by every sign-in of the walk, step 1's and both `codex mcp login builtiz`; the browser opened by itself.
         // The walk saw `codex mcp add` sign in on 0.175 only; an earlier Codex that adds without signing in prints no link.
         { happens: 'The browser does not open after step 1.', todo: 'Open the link Codex printed under "by opening this URL in your browser:". If it printed no link, run `codex mcp login builtiz`.' },
         // "Drafts only" at Allow: Codex saved the proposed time with update_draft and did not call schedule_post. Its
         // words differed by run ("awaiting approval", "Awaiting approval.").
-        { happens: 'Codex says the post is awaiting approval and saves the time on the draft.', todo: 'You chose "Drafts only" in step 2, so Codex may only draft. Approve the draft in Approvals in Builtiz. To let Codex schedule, change what it may do in Settings. Then run `codex mcp login builtiz`, keep "Schedule after you confirm in the chat" chosen, and press Allow.' },
+        { happens: 'Codex says the post is awaiting approval and saves the time on the draft.', todo: 'With "Drafts only", review the post in Builtiz under Approvals. To let Codex schedule, change its access in Settings. Then run `codex mcp login builtiz`, check the accounts and press Allow.' },
         // "Drafts only" at Allow, then scheduling allowed in Settings: Codex 0.175.0 does not ask for more access and
         // shows its own transport error. A new sign-in with scheduling chosen let the same draft schedule.
-        { happens: 'Codex says "Insufficient scope" when it schedules.', todo: 'This happens if you chose "Drafts only" in step 2 and later allowed scheduling in Settings. Run `codex mcp login builtiz`, keep "Schedule after you confirm in the chat" chosen, and press Allow. In our test, Codex could then schedule.' },
+        { happens: 'Codex says "Insufficient scope" when it schedules.', todo: 'If you changed from "Drafts only" to scheduling, sign in again. Run `codex mcp login builtiz`, choose "Schedule after you confirm in the chat" and press Allow.' },
         // approval_policy = "never" (the founder's own setting): Codex stopped schedule_post before it reached Builtiz.
         // The fix line is Register 12 Dec, 4; `-a on-request` is in codex --help (0.175.0) but was not walked.
-        { happens: 'Codex says "MCP tool call requires approval, but approval policy is never".', todo: 'Your Codex is set to never ask you, so it refuses to schedule. Start Codex with `codex -a on-request`, so it can ask you. We did not test this.' },
+        { happens: 'Codex says "MCP tool call requires approval, but approval policy is never".', todo: 'Your Codex settings prevent it from asking for approval. You can review and schedule the draft yourself in Builtiz.' },
       ],
     },
     limits: [
@@ -493,8 +460,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'We tested Builtiz on Codex 0.175 on a Mac, sending each message with `codex exec` in the terminal.',
     ],
     prompts: [
-      'Draft a post about the pull request we finished, for LinkedIn.',
-      'Turn these release notes into a short post for X and save it as a draft.',
+      'Turn my workshop notes into a LinkedIn post.',
+      'Write a short launch announcement for X and save it as a draft.',
       'Show me my scheduled posts for this week in Builtiz.',
     ],
     // Walked in this order on 11 Dec 2026: `codex mcp logout builtiz` printed "Removed OAuth credentials for 'builtiz'.",
@@ -507,28 +474,25 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       // and Approvals said "From ChatGPT". Scheduling through it from Codex was not tried, and nor was Codex signed in
       // with a key in place of a ChatGPT account, so the answer names only the account and the draft. With both added, Codex
       // listed both sets of tools (11 Dec, run 1); which one it uses was not tested.
-      { q: 'I added Builtiz in ChatGPT. Does Codex have it already?', a: 'Yes, if you sign in to Codex with that ChatGPT account. In our test, Codex saved a draft through it with no setup, and Approvals showed it "From ChatGPT". It follows what you chose for ChatGPT in Settings in Builtiz. If you also add Builtiz with the steps above, Codex has it twice, each with its own choices. We did not test which one Codex uses.' },
+      { q: 'I use Builtiz in ChatGPT. Do I need to connect again?', a: 'If you use the same ChatGPT account, check the connection before adding Builtiz again. Drafts may say "From ChatGPT" and use its permissions. With two connections, it’s unclear which connection Codex uses.' },
       // 11 Dec 2026: `codex mcp add` wrote exactly these two lines; the walk's first run wrote them by hand, then signed
       // in with `codex mcp login builtiz` (Register 12 Dec, 1: the lines go here, not in the steps).
-      { q: 'Where does Codex keep Builtiz?', a: 'In `~/.codex/config.toml`, its settings file. Step 1 writes these two lines there. If you keep that file by hand, add them yourself, then run `codex mcp login builtiz` to sign in.', lines: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
-      { q: 'Can I use it in the Codex app and the editor too?', a: 'Yes. They read the same settings file as Codex in your terminal, so Builtiz is there once step 1 has run. We tested the terminal only.' },
-      // 11 Dec 2026: still signed in at 20 minutes, past Builtiz's 15-minute key, with no new Allow. Watched no longer.
-      // No "Does Codex post on its own?": "What Codex can do" answers it (docs/site-guide.md, section 7).
-      { q: 'Will I have to sign in again?', a: 'Not in our test. Codex renews its sign-in by itself, and it still worked 20 minutes later with no new Allow.' },
+      { q: 'How do I set up the MCP server manually?', a: 'Skip step 1 if you prefer to edit `~/.codex/config.toml`. Add these lines once, then run `codex mcp login builtiz`.', lines: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
+      { q: 'Can I use it in the Codex app and the editor too?', a: 'The app and editor share your terminal settings. This guide covers the terminal.' },
     ],
   },
   'grok-build': {
     lead: 'Ask Grok Build, once called Cursor, to draft a post about what you built. You approve it in Builtiz.',
     limits: [
       'Grok Build reads the file in your home folder for every project. A file in one project counts for that project only. The file keeps its Cursor name.',
-      'Its cloud agents do not read the file in your home folder.',
+      'Cloud agents use a separate configuration.',
     ],
     prompts: [
       'Draft a launch post for the feature in this folder, for Bluesky and X.',
       'Save a draft that sums up today\'s commits in three sentences.',
       'Which of my drafts in Builtiz are not scheduled yet?',
     ],
-    disconnect: 'Remove the builtiz lines from ~/.cursor/mcp.json.',
+    disconnect: 'Remove the builtiz entry from this project’s .cursor/mcp.json file.',
     faq: [
       { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
       // Grok Build's page, read 8 Dec 2026 (docs.grok.com/build/agents-window/mcp): "Hosted Cloud Agents don't read
@@ -543,7 +507,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     lead: 'Ask Copilot in VS Code to draft a post about your latest change. You approve it in Builtiz.',
     limits: [
       'Builtiz works with Copilot in VS Code. An organization can turn servers like it off for its members.',
-      'You can add it for you alone, or for one workspace.',
+      'Copilot Global shares the connection settings with compatible Copilot apps on this computer.',
     ],
     prompts: [
       'Draft a post about the issue we closed today, for Mastodon.',
@@ -581,13 +545,15 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     ],
   },
   chatgpt: {
-    lead: 'Ask ChatGPT, in a chat on the web, to draft a post about what you shipped. You approve it in Builtiz.',
+    lead: 'Turn a conversation into posts for each network. Ask ChatGPT to save drafts or schedule posts in Builtiz.',
+    before: 'Use ChatGPT in a web browser for setup.',
     // Walked by the founder on 10 Dec 2026 (web, Plus): every label as ChatGPT and Builtiz showed it that day.
     connect: {
+      ...connectionGuide('In a new chat, type @Builtiz, select it and send this message.', { setup: 'Web' }),
       steps: [
         {
           kind: 'path',
-          title: 'Add Builtiz on the web',
+          title: 'Add Builtiz in ChatGPT',
           where: "In ChatGPT's left sidebar, open",
           path: ['Plugins', 'Add', 'Add custom MCP server'],
           fields: [
@@ -603,22 +569,21 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
             alt: 'ChatGPT\'s form "Add custom MCP server", with 4 fields marked in orange. The icon is builtiz-icon.png, Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
             takenOn: '2026-12-10',
           },
-          line: 'Under "Icon", choose the file you downloaded. ChatGPT takes an icon only here, and chats show a broken picture without one. Leave the rest as it is. Tick "I understand and want to continue", then press "Create as a plugin".',
+          line: 'The icon is optional. To use it, upload the file under "Icon" now. Read the notice. If you agree, tick "I understand and want to continue" and press "Create as a plugin".',
           // A first add, 9 Dec and 10 Dec 2026, the icon seen on the card on 10 Dec; a reinstall skips the card (fixes).
           see: 'A card with Builtiz\'s icon and "Continue to Builtiz".',
         },
         {
           kind: 'press',
-          title: 'Continue to Builtiz',
-          line: 'Press "Continue to Builtiz" on the card.',
+          title: 'Sign in to Builtiz',
+          line: 'Select "Continue to Builtiz" and sign in if asked.',
           // 9 Dec 2026; a person who is signed out signs in first (the sign-in keeps the request, #124).
           see: 'Builtiz\'s screen, "Allow ChatGPT to use Builtiz?". If you\'re signed out, sign in to Builtiz first.',
         },
         {
           kind: 'allow',
-          title: 'Allow in Builtiz',
-          // A first connect starts on the choice that schedules (lib/assistants.ts, startingChoice).
-          line: 'Choose what ChatGPT may do, and press Allow. To let it schedule, keep "Schedule after you confirm in the chat" chosen.',
+          title: 'Choose what ChatGPT can do',
+          line: 'Review the permissions in Builtiz.',
           // 9 Dec 2026, a first add. ChatGPT's toast is not quoted: it said "Primary is now connected" on 9 Dec and
           // "Builtiz plugin installed" on a reinstall on 10 Dec.
           see: 'Back in ChatGPT, Builtiz is listed in Plugins.',
@@ -631,25 +596,18 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         alt: 'A chat in ChatGPT. The message, after Builtiz\'s icon and name: "Builtiz now posts to Telegram channels and Discord channels too. Draft a post for Builtiz\'s Bluesky and one for its X." ChatGPT saves both as drafts in Builtiz. Below are the two drafts, each under its account\'s name. Last, a button says "Review & approve in Builtiz".',
         takenOn: '2026-12-10',
       },
-      tryIt: {
-        line: 'To check that it works, open a new chat, type @Builtiz and pick it from the list. Then send this.',
-        prompt: 'Save a draft in Builtiz that says: "Shipped dark mode today."',
-        // Seen before the draft in one of the two 10 Dec walks, so "may".
-        asks: 'ChatGPT may first show its own box, "Allow ChatGPT to use Builtiz?". It has the same title as Builtiz\'s screen. If it shows, press "Allow once".',
-      },
       // In the order of the steps, then the rest. Each is from a walk on 9 or 10 Dec 2026.
       fixes: [
-        { happens: 'ChatGPT says "An app with this name already exists".', todo: 'You added Builtiz before, and ChatGPT keeps its name. You don\'t need another name. In Plugins, open Builtiz and press "Install plugin". Builtiz then opens without the "Continue to Builtiz" card. Continue from step 3.' },
+        { happens: 'ChatGPT says "An app with this name already exists".', todo: 'Open Builtiz in Plugins and choose "Install plugin". Continue from step 3.' },
         // 10 Dec 2026: a second add under another name reused ChatGPT's sign-in; Builtiz's Allow never opened.
-        { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'In our test, this happened when ChatGPT already had Builtiz under another name. ChatGPT reused that sign-in, so Builtiz\'s screen did not show. To keep one Builtiz, uninstall the other in Plugins.' },
+        { happens: 'Builtiz does not open after "Continue to Builtiz".', todo: 'Check Plugins for an existing Builtiz connection.If Builtiz is already there, try the connection check.' },
         // 10 Dec 2026: Builtiz added without an icon showed a broken picture; deleted and added again with it, the icon showed.
-        { happens: 'In a chat, a broken picture shows beside Builtiz.', todo: 'ChatGPT takes Builtiz\'s icon only when you add Builtiz. In Plugins, press "Manage", open Builtiz and press "Delete app" at the bottom. Press "Delete app" again to confirm. ChatGPT says this deletes Builtiz and its connections for good. Then add Builtiz again from step 1, with the icon. In our test, the icon then showed in chats. You may need to press "Allow" in Builtiz again, as in step 3. We did not test that part.' },
-        { happens: 'In a chat, ChatGPT shows a box, "Allow ChatGPT to use Builtiz?".', todo: 'Press "Allow once". In our test, ChatGPT showed this box before it saved a draft or scheduled a post.' },
+        { happens: 'In a chat, a broken picture shows beside Builtiz.', todo: 'The icon is cosmetic. You can keep using Builtiz. ChatGPT accepts the icon when you first add the plugin.' },
         // Seen twice on 10 Dec 2026: about schedule_post's request to wait for the person's yes, then about the test message's own words.
-        { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'Read the note. The choice in that box is still yours. In our test, ChatGPT showed this note twice. Once it was about Builtiz telling ChatGPT to wait for your yes. Once it was about words in our test message.' },
+        { happens: 'ChatGPT\'s box shows a red note, "Suspicious Instruction".', todo: 'Read the warning and check what ChatGPT wants to do. If you’re unsure, cancel the request.' },
         // 10 Dec 2026: ChatGPT read "Drafts only" and would not schedule, even when asked to.
-        { happens: 'ChatGPT drafts but does not schedule.', todo: 'In our test, this happened when we chose "Drafts only" for ChatGPT. In Builtiz, open Settings, then AI assistants, and change what ChatGPT may do. In our test, ChatGPT then said "Your Builtiz connection has expired". Press "Reconnect", then Allow in Builtiz.' },
-        { happens: 'ChatGPT says "Your Builtiz connection has expired".', todo: 'Press "Reconnect", then Allow in Builtiz. In our test, ChatGPT showed this after we pressed Disconnect in Builtiz. It also showed it after we changed "Drafts only" to scheduling. It named Builtiz "Primary" on that card.' },
+        { happens: 'ChatGPT drafts but does not schedule.', todo: '"Drafts only" blocks scheduling. To enable it, open Settings in Builtiz, then AI assistants. Change ChatGPT’s permission and reconnect if asked.' },
+        { happens: 'ChatGPT says "Your Builtiz connection has expired".', todo: 'Press "Reconnect", check your permissions, then press Allow in Builtiz. This can happen after you change access.' },
       ],
     },
     limits: [
@@ -660,16 +618,16 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     prompts: [
       'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
       'Which of my Builtiz drafts have no time yet?',
-      'Draft 2 short versions of this launch post, one for X and one for Bluesky.',
+      'Save this launch post in Builtiz with versions for X and Bluesky.',
     ],
     // "…" and "Uninstall" as ChatGPT's Plugins page showed them on 10 Dec 2026.
     disconnect: 'In ChatGPT, open Plugins, press "…" beside Builtiz, then "Uninstall".',
     faq: [
       // Before setting up, then using it. What can go differently while setting up is in `connect.fixes`; the plan and
       // the phone apps are in "What ChatGPT needs" only (Register 13 Dec, 4).
-      { q: 'How do I ask ChatGPT to use Builtiz?', a: 'In a new chat, type @Builtiz and pick it from the list. Then ask for what you want, such as a draft about your release.' },
-      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'That box is ChatGPT\'s own, not Builtiz\'s. Builtiz tells ChatGPT to show you the words and wait for your yes. Builtiz cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
-      { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. Builtiz is not in ChatGPT\'s directory.' },
+      { q: 'How do I ask ChatGPT to use Builtiz?', a: 'Select @Builtiz in a new chat. You can ask about upcoming posts, save a draft or schedule a post.' },
+      { q: 'Why does ChatGPT show "Allow ChatGPT to use Builtiz?"', a: 'ChatGPT may ask for permission even after you connect. Review the request. Choose "Allow once" to approve this action only.' },
+      { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself using the address in step 1.' },
     ],
   },
   'devin-desktop': {
@@ -694,17 +652,17 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   'gemini-cli': {
     lead: 'Ask Gemini CLI, in your terminal, to draft a post about the change you finished. You approve it in Builtiz.',
     limits: [
-      'Gemini CLI is for paid and enterprise users only. Others now use Antigravity CLI.',
-      'You run one command to add Builtiz, and sign in once in your browser.',
+      'Google AI Pro and Ultra no longer include Gemini CLI. Check that you still have access before you start.',
+      'The command adds Builtiz only to the current project. Gemini CLI disables connections in untrusted folders.',
     ],
     prompts: [
       'Draft a post from the last five commits, for Bluesky.',
       'Read CHANGELOG.md and save a draft for the newest release.',
       'Which of my posts failed this week?',
     ],
-    disconnect: 'Remove builtiz from "mcpServers" in your Gemini CLI settings.json.',
+    disconnect: 'In the same project, run `gemini mcp remove builtiz`.',
     faq: [
-      { q: 'Can I use it without paying Google?', a: 'No. Free and Google One users now get Antigravity CLI instead.' },
+      { q: 'What if I used a personal Google account?', a: 'Google recommends Antigravity CLI for individual users.' },
       { q: 'How do I sign in again?', a: 'Type /mcp auth builtiz in Gemini CLI. Your browser opens Builtiz.' },
       { q: 'Does it send my code to Builtiz?', a: 'No. Builtiz gets only the drafts it writes, never your files.' },
       { q: 'Will it schedule without asking?', a: 'Builtiz tells it to ask you in the chat first. You can unschedule a post in Builtiz until it posts.' },
