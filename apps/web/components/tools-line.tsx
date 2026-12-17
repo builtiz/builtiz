@@ -56,8 +56,15 @@ export function ToolsLine({
   const shown = () => [...(bar.current?.querySelectorAll<HTMLElement>('[data-tool]') ?? [])].filter((tool) => tool.getClientRects().length > 0);
   // The stop is always a tool that is there: after Bold and Italic leave, or where Emoji is not shown.
   useEffect(() => {
-    const tools = shown();
-    if (tools.length > 0 && !tools.some((tool) => tool.dataset.tool === current)) setCurrent(tools[0]!.dataset.tool as Tool);
+    const ensureStop = () => {
+      const tools = shown();
+      if (tools.length > 0 && !tools.some((tool) => tool.dataset.tool === current)) setCurrent(tools[0]!.dataset.tool as Tool);
+    };
+    // A change of pointer can hide Emoji without resizing the composer.
+    const pointer = window.matchMedia('(pointer: coarse)');
+    pointer.addEventListener('change', ensureStop);
+    ensureStop();
+    return () => pointer.removeEventListener('change', ensureStop);
   }, [current, canAdd, phone, marks, onMark]);
   const stop = (tool: Tool) => ({ 'data-tool': tool, tabIndex: current === tool ? 0 : -1, onFocus: () => setCurrent(tool) });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

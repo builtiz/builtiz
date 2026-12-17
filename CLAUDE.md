@@ -33,7 +33,7 @@ These files hold the rules for one kind of work. Read the one that fits before y
 
 ## Commands
 
-Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
+Node 22.22.0 or later in the 22.x series and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
 
 - `pnpm install`, `pnpm lint`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`; the web app's tests, which it also runs, need no database).
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.

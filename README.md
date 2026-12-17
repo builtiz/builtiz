@@ -10,7 +10,7 @@ Most of this code is written with AI assistance (Claude) and reviewed by the mai
 
 ## Run it locally
 
-Needs Node 22, pnpm 10 (`corepack enable`) and Docker.
+Needs Node 22.22.0 or later in the 22.x series, pnpm 10 (`corepack enable`) and Docker.
 
 ```sh
 docker compose up -d          # Postgres on localhost:5432
