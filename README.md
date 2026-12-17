@@ -4,7 +4,7 @@ Builtiz helps solo builders market what they ship. Write a post once; Builtiz sh
 
 **Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and not open yet: Builtiz's own account is connected in Meta's tester mode, and it opens to others after Meta's review. YouTube and Instagram are built and not open yet: Builtiz is getting ready to ask Google and Meta to check how it uses them, and has asked for neither review yet; until they approve, only Builtiz's test accounts can connect them. See `docs/PROGRESS.md`.
 
-Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and built to be self-hosted. The hosted version runs the same code; nothing is held back. There is no self-host guide yet: the `Dockerfile` builds the API and its workers only, the web app (`apps/web`) is built and run apart, and "Run it locally" below is the nearest thing to steps until the guide is written.
+Builtiz is open source under the [GNU Affero General Public License v3.0](LICENSE). [Run a local copy](docs/self-host.md) to create the first account, save a draft and try scheduled delivery with a local simulator. The Dockerfile builds the backend and workers. The web app runs separately.
 
 Most of this code is written with AI assistance (Claude) and reviewed by the maintainer.
 
@@ -12,19 +12,13 @@ Most of this code is written with AI assistance (Claude) and reviewed by the mai
 
 Needs Node 22.22.0 or later in the 22.x series, pnpm 10 (`corepack enable`) and Docker.
 
-```sh
-docker compose up -d          # Postgres on localhost:5432
-cp .env.example .env
-pnpm install
-pnpm build
-pnpm db:migrate
-pnpm --filter @builtiz/api start    # API on :3000
-pnpm --filter @builtiz/api worker   # worker
-```
+Follow the [self-host quickstart](docs/self-host.md) for the database, API, worker and web app. Docker Compose starts PostgreSQL only. Use a dedicated database, keep the first setup code private and configure the web app’s `API_URL` explicitly.
 
-**Tests empty the tables they use.** `pnpm test` reads `DATABASE_URL` and empties tables (posts, queued jobs and more) in the database it names, and `.env.example` names the one the app above runs on. Give tests a database of their own, never the one you are trying the app on: make a second one in the same Postgres (`docker compose exec postgres createdb -U postgres builtiz_test`) and run `DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz_test pnpm test`. The tests migrate it themselves. The API's tests also run FFmpeg for real, so they need `ffmpeg` (with libx264) and `ffprobe` on the PATH. The web app's tests, which `pnpm test` also runs, need no database.
+### Development tests
 
-The web app (`pnpm --filter @builtiz/web dev`, on :3001) calls the API at `API_URL`.
+**Tests empty the tables they use.** `pnpm test` reads `DATABASE_URL` and empties tables (posts, queued jobs and more) in the database it names. The development Compose file exposes port 5432 on all interfaces with a default password. Use `docker compose up -d postgres` only on an isolated machine with inbound access blocked and a local Docker context. Give tests a database of their own, never the one you are trying the app on: make a second one in the same Postgres (`docker compose exec postgres createdb -U postgres builtiz_test`) and run `DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz_test pnpm test`. The tests migrate it themselves. The API's tests also run FFmpeg for real, so they need `ffmpeg` (with libx264) and `ffprobe` on the PATH. The web app's tests, which `pnpm test` also runs, need no database.
+
+For development, run `API_URL=http://127.0.0.1:3000 pnpm --filter @builtiz/web dev` in a separate terminal when your API listens on port 3000. The web app uses port 3001.
 
 Browser tests (Playwright): `pnpm e2e`, after `pnpm build`. They need Postgres on localhost:5432 and use their own database, `builtiz_e2e`, which each run drops and makes again, and ports 3100 and 3101. The first time, install the browser: `pnpm --filter @builtiz/e2e exec playwright install chromium`. It needs the `psql` client on the PATH. The run builds the web app into `apps/web/.next` with test settings, so run `pnpm build` again before starting the web app for anything else.
 
@@ -32,7 +26,7 @@ Browser tests (Playwright): `pnpm e2e`, after `pnpm build`. They need Postgres o
 
 A new copy lets one person create an account, and then closes sign-ups by itself (`SIGNUPS=first-person`, the default). That first account needs a one-time code, so a stranger who finds the address first cannot become the owner:
 
-1. Set `APP_URL` and `BETTER_AUTH_SECRET` in `.env` (`.env.example` says how).
+1. Set `APP_URL` and `BETTER_AUTH_SECRET` in the API’s environment. See [the quickstart](docs/self-host.md) for a local example.
 2. Start the API. With nobody signed up yet, it writes a line to its log that ends with the code.
 3. Enter the code on the set-up screen, then create the account.
 
