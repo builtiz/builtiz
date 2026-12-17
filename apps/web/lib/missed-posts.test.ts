@@ -317,12 +317,40 @@ describe('one press for missed posts', () => {
     expect(result).toMatchObject({ kind: 'given', total: 2 });
   });
 
+  it.each([
+    ['posting', null, 'is posting now'],
+    ['posted', null, 'was already posted'],
+    ['checking', 'unclear', ''],
+    ['checking', null, 'is still being checked'],
+    ['failed', 'refused', 'failed'],
+    ['on_hold', 'posting_paused', 'is on hold'],
+    ['on_hold', 'needs_plan', 'is on hold'],
+    ['on_hold', 'needs_reconnecting', 'is on hold'], // The account is connected again.
+  ] as const)('stops for review when the current post is %s (%s), keeping earlier confirmations', async (state, problem, status) => {
+    const { deps, scope, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100)]);
+    const schedule = deps.schedule;
+    deps.schedule = async (draftId, input) => {
+      const answer = await schedule(draftId, input);
+      if (draftId !== 'd-b') return answer;
+      return { existed: true, posts: [{ ...answer.posts[0]!, state, problem }] };
+    };
+    const result = await giveNewTimes(deps, scope);
+    expect(sent.map((call) => call.draftId)).toEqual(['d-a', 'd-b']);
+    expect(placed).toEqual(['a>new-d-a', 'b>new-d-b']);
+    expect(givenWords(result as never, ZONE, NOW)).toEqual({
+      words: null,
+      refusal: problem === 'unclear'
+        ? "1 of 3 posts is scheduled again. Builtiz couldn't confirm your post. Check Bluesky before trying again. We left the rest unchanged."
+        : `1 of 3 posts is scheduled again. Your Bluesky post ${status}. Check Calendar for details. We left the rest unchanged.`,
+    });
+  });
+
   it('stops when the API answers a post on hold (its account needs reconnecting again), and does not count it as scheduled', async () => {
     const { deps, scope, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100), row('d', 50)]);
     const schedule = deps.schedule;
     deps.schedule = vi.fn(async (draftId, input) => {
       const answer = await schedule(draftId, input);
-      return draftId === 'd-c' ? { ...answer, posts: answer.posts.map((post) => ({ ...post, state: 'on_hold' as const, problem: 'needs_reconnecting' as const })) } : answer;
+      return draftId === 'd-c' ? { ...answer, posts: answer.posts.map((post) => ({ ...post, state: 'on_hold' as const, problem: 'needs_reconnecting' as const, socialAccount: { ...account, state: 'needs_reconnecting' as const } })) } : answer;
     });
     const result = await giveNewTimes(deps, scope);
     expect(result).toMatchObject({ kind: 'given', total: 4, refusal: null, onHold: 'bluesky' });

@@ -38,6 +38,8 @@ Every message about a post uses one of these, word for word:
 | --- | --- |
 | Nothing posted | Nothing was posted. |
 | No clear reply after Schedule or Post now, including a draft dropped on the Calendar | Builtiz didn't confirm your request. Reload Calendar to check before trying again. |
+| Giving missed posts new times, when a post now has a different status | Your Bluesky post was already posted. Check Calendar for details. We left the rest unchanged. |
+| Giving missed posts new times, when only the person can check | Builtiz couldn't confirm your post. Check Bluesky before trying again. |
 | Giving missed posts new times, when the next draft cannot be read | Builtiz couldn't read this draft. |
 | Giving missed posts new times, when a reply is lost after a confirmed post | 1 of 3 posts is scheduled again. Builtiz didn't confirm the next request. Check Calendar before scheduling any more. |
 | Some networks posted | Posted on {posted}. Not posted on {notPosted}. |
