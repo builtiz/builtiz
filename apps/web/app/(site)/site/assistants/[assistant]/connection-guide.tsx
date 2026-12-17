@@ -75,7 +75,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
               {steps.map((step, index) => (
                 <li key={step.title} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 py-6 first:pt-0 last:pb-0">
                   <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full bg-foreground text-title font-bold text-card">{index + 1}</span>
-                  <h2 className="text-[1.375rem] leading-7"><span className="sr-only">{`Step ${index + 1}. `}</span>{step.title}</h2>
+                  <h2 className="text-step leading-7"><span className="sr-only">{`Step ${index + 1}. `}</span>{step.title}</h2>
                   <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">
                     {step.kind === 'allow' ? (
                       <>

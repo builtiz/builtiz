@@ -29,10 +29,11 @@ export function GuideExamples({ assistant }: { assistant: Assistant }) {
   const networks = liveNetworks().map(({ name }) => name);
   const approval = APPROVALS_PHONE_PICTURES[assistant.id];
   const examples: Example[] = [];
-  if (networks.includes('Bluesky') && networks.includes('Discord')) {
+  const hasDraftExample = networks.includes('Bluesky') && networks.includes('Discord');
+  if (hasDraftExample) {
     examples.push({
       id: 'event', label: 'Event', icon: Users,
-      prompt: 'Our free photo walk is this Saturday. Invite people on Bluesky and remind our Discord group.',
+      prompt: 'Our free photo walk is this Saturday. A phone is enough. Invite people on Bluesky and remind our Discord group.',
       result: (
         <div className="mx-auto max-w-[26rem] space-y-3 text-left text-lead leading-6">
           <div className="rounded-2xl bg-card p-4 shadow-card">
@@ -47,7 +48,7 @@ export function GuideExamples({ assistant }: { assistant: Assistant }) {
       visibility: 'group-has-[[value=event]:checked]:visible group-has-[[value=event]:checked]:block',
     });
   }
-  if (approval && networks.includes('Bluesky') && networks.includes('Telegram') && networks.includes('Discord')) {
+  if (approval && hasDraftExample && networks.includes('Telegram')) {
     examples.push({
       id: 'launch', label: 'Launch', icon: FilePenLine,
       prompt: 'We just added Telegram and Discord. Draft a Bluesky announcement and suggest a time for tomorrow.',
@@ -92,12 +93,14 @@ export function GuideExamples({ assistant }: { assistant: Assistant }) {
           <div className="mt-5 grid" aria-live="polite">
             {examples.map(({ label, prompt, note, visibility }) => (
               <div key={label} className={`invisible col-start-1 row-start-1 hidden lg:block ${visibility}`}>
-                <blockquote className="text-[1.375rem] leading-8 font-semibold text-balance">“{prompt}”</blockquote>
+                <blockquote className="text-step leading-8 font-semibold text-balance">“{prompt}”</blockquote>
                 <p className="mt-3 text-lead leading-6 text-ink-secondary">{note}</p>
               </div>
             ))}
           </div>
-          <p className="mt-4 text-lead"><TextLink href={`${ASSISTANTS_HREF}#draft-example`}>See one draft adapted for two networks</TextLink></p>
+          {hasDraftExample ? (
+            <p className="mt-4 text-lead"><TextLink href={`${ASSISTANTS_HREF}#draft-example`}>See one draft adapted for two networks</TextLink></p>
+          ) : null}
         </div>
         <div className={`${styles.paper} grid min-w-0 items-center rounded-2xl p-4 sm:p-6`}>
           {examples.map(({ label, result, visibility }) => (

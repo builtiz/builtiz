@@ -38,6 +38,20 @@ describe('assistant guides', () => {
     expect(generateStaticParams()).toEqual([]);
   });
 
+  it('keeps the calendar examples without a link to the two-network demo when Discord is unavailable', async () => {
+    const claims = await import('./site-claims');
+    const live = claims.liveNetworks().filter(({ network }) => network !== 'discord');
+    const networks = vi.spyOn(claims, 'liveNetworks').mockReturnValue(live);
+    try {
+      const { GuideExamples } = await import('../app/(site)/site/assistants/[assistant]/guide-examples');
+      const html = renderToStaticMarkup(GuideExamples({ assistant: shownAssistants()[0]! }));
+      expect(html).toContain('Upcoming');
+      expect(html).not.toContain('#draft-example');
+    } finally {
+      networks.mockRestore();
+    }
+  });
+
   describe.each(clients)('%s', (assistant, name, setupText, requirement, action) => {
     it.each(['open', 'closed'])('provides the full guide when registration is %s', async (mode) => {
       vi.stubEnv('SIGNUPS', mode);
@@ -62,6 +76,10 @@ describe('assistant guides', () => {
       expect(main).toContain(`Connect in ${assistant === 'codex' ? 2 : 3} steps`);
       const firstStep = main.split('Step 2.')[0]!;
       expect(firstStep.match(/<button/g)).toHaveLength(1);
+      expect(firstStep).toMatch(/<button[^>]* disabled=""/);
+      if (assistant === 'claude-code' || assistant === 'codex') {
+        expect(firstStep).toMatch(/<button[^>]*focus-visible:outline-card/);
+      }
       if (assistant === 'claude' || assistant === 'chatgpt') {
         const menu = firstStep.split('</ol>')[0]!.split('<ol ').at(-1)!;
         expect(menu.match(/<li /g)).toHaveLength(3);
@@ -105,6 +123,7 @@ describe('assistant guides', () => {
       expect(example).toContain('/site/calendar-week-phone.webp');
       expect(example.replace(/<[^>]*>/g, '')).toContain('Friday at 2 PM');
       expect(example).toContain('The time is a suggestion. Nothing is scheduled.');
+      expect(example).toContain('A phone is enough.');
       expect(example).toContain('Join us for a free photo walk');
       expect(example).toContain('Saturday’s photo walk is on.');
       expect(example).toContain('Launch');

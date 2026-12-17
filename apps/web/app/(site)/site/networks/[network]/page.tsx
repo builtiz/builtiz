@@ -49,7 +49,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         {page.steps.map((step, index) => (
           <li key={step.title} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 py-6 first:pt-0 last:pb-0">
             <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full bg-foreground text-title font-bold text-card">{index + 1}</span>
-            <h2 className="text-[1.375rem] leading-7"><span className="sr-only">{`Step ${index + 1}. `}</span>{step.title}</h2>
+            <h2 className="text-step leading-7"><span className="sr-only">{`Step ${index + 1}. `}</span>{step.title}</h2>
             <p className="col-span-2 mt-2 text-lead leading-6 sm:col-span-1 sm:col-start-2">{step.body}</p>
           </li>
         ))}
@@ -80,7 +80,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         <section id="steps" aria-label="Setup" className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
           {page.inReview ? (
             <details className="group">
-              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 p-5 text-title font-semibold hover:underline sm:px-8 [&::-webkit-details-marker]:hidden">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 p-5 text-title font-semibold hover:underline focus-visible:-outline-offset-4 sm:px-8 [&::-webkit-details-marker]:hidden">
                 Preview setup for {page.name}<ChevronDown aria-hidden="true" className="size-5 group-open:rotate-180" />
               </summary>
               {setup}
@@ -90,7 +90,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             <h2 id="limits" className={H2}>Post limits</h2>
             <div>
               <p className="text-title font-semibold">{page.counts}</p>
-              {page.tool ? <Link className="mt-2 inline-flex min-h-11 items-center underline underline-offset-4" href={page.tool.href}>{page.tool.label}</Link> : null}
+              {page.tool ? <Link className="mt-2 inline-flex min-h-11 items-center underline underline-offset-4 focus-visible:outline-card" href={page.tool.href}>{page.tool.label}</Link> : null}
             </div>
           </section>
         </section>

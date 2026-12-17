@@ -1,10 +1,14 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { commandWords } from '@/components/command-words';
 import { Button } from '@/components/ui/button';
 import { ON_CANVAS } from '@/components/site/site-pieces';
+
+const subscribe = () => () => {};
+const ready = () => true;
+const pending = () => false;
 
 /**
  * What is copied, which sets how it is drawn (Register 13 Dec, 1), so "run this", "paste this" and "say this" never
@@ -27,6 +31,7 @@ export type CopyKind = 'command' | 'address' | 'lines' | 'message';
  * no space above, so it is not a card inside a card.
  */
 export function CopyText({ text, what, kind, inCard = false, bubble = false, joined = false }: { text: string; what: string; kind: CopyKind; inCard?: boolean; bubble?: boolean; joined?: boolean }) {
+  const interactive = useSyncExternalStore(subscribe, ready, pending);
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
@@ -49,7 +54,7 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
   const box = kind === 'command' ? 'bg-foreground text-background selection:bg-background! selection:text-foreground' : inCard ? 'bg-secondary' : 'bg-card shadow-card';
   // On the setup panel, keep Copy inside the command or question even on narrow phones.
   const strip = kind === 'command' ? 'mt-3 bg-foreground text-card' : 'bg-secondary';
-  const joinedButton = kind === 'command' ? 'bg-foreground text-card border-card/40 hover:bg-card/20 hover:text-card' : 'bg-card hover:bg-accent';
+  const joinedButton = kind === 'command' ? 'bg-foreground text-card border-card/40 hover:bg-card/20 hover:text-card focus-visible:outline-card' : 'bg-card hover:bg-accent';
   return (
     <div className={joined ? `flex min-w-0 flex-wrap items-center rounded-xl pr-2 py-1 ${strip}` : bubble ? 'flex flex-col items-start gap-3 rounded-2xl rounded-bl-sm bg-foreground p-5 text-card shadow-card sm:flex-row sm:gap-5' : `${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
       {kind === 'message' ? (
@@ -70,7 +75,7 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
           gap stays white). One width
           from 640 px, so the box beside it does not move or rewrap when "Copy" turns to "Copied" or "Not copied". A
           one-line box is 44 px tall, as the button is. */}
-      <Button type="button" variant="outline" className={joined ? `h-11 shrink-0 max-sm:w-11 max-sm:p-0 sm:w-24 ${joinedButton}` : `h-11 shrink-0 self-start sm:w-28 ${bubble ? 'border-transparent bg-card text-foreground focus-visible:-outline-offset-4' : inCard ? 'transition-colors hover:bg-accent' : ON_CANVAS}`} onClick={() => void copy()}>
+      <Button type="button" disabled={!interactive} variant="outline" className={joined ? `h-11 shrink-0 max-sm:w-11 max-sm:p-0 sm:w-24 ${joinedButton}` : `h-11 shrink-0 self-start sm:w-28 ${bubble ? 'border-transparent bg-card text-foreground focus-visible:-outline-offset-4' : inCard ? 'transition-colors hover:bg-accent' : ON_CANVAS}`} onClick={() => void copy()}>
         {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
         <span className={joined ? 'max-sm:sr-only' : undefined}>{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}</span>
         <span className="sr-only">{` ${what}`}</span>

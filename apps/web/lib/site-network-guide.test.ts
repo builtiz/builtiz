@@ -69,7 +69,9 @@ describe('network guides', () => {
       expect(main).toContain(step.title);
       expect(visible.includes(step.title)).toBe(!page.inReview);
     }
+    if (page.tool) expect(main).toMatch(/<a [^>]*focus-visible:outline-card[^>]*>/);
     if (page.inReview) {
+      expect(main).toMatch(/<summary [^>]*focus-visible:-outline-offset-4/);
       expect(visible).toContain('test accounts');
       expect(visible).toContain('Preview setup');
       expect(html).not.toContain(`Connect ${page.name} in`);
