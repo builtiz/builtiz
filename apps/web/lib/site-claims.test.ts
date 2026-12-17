@@ -77,8 +77,8 @@ describe('FEATURES', () => {
 
 describe('the questions about networks', () => {
   it('says each answer as whole sentences, for one network or several', () => {
-    expect(networksAnswer(['Bluesky'])).toBe('Builtiz posts your words on Bluesky at the time you choose.');
-    expect(networksAnswer(['Bluesky', 'LinkedIn'])).toBe('Builtiz posts your words on Bluesky and LinkedIn at the time you choose.');
+    expect(networksAnswer(['Bluesky'])).toBe('You can schedule posts on Bluesky.');
+    expect(networksAnswer(['Bluesky', 'LinkedIn'])).toBe('You can schedule posts on Bluesky and LinkedIn.');
     expect(soonAnswer([])).toBeNull();
     expect(soonAnswer(['Threads'])).toBe('You can preview posts for Threads. Posting there is not available yet.');
     expect(soonAnswer(['LinkedIn', 'X'])).toBe('You can preview posts for LinkedIn and X. Posting there is not available yet.');
@@ -137,12 +137,18 @@ describe('LOAD_TEST, the numbers the home page quotes', () => {
 });
 
 describe('the home page promise', () => {
+  it('explains uncertainty by account without promising delivery or an automatic retry', () => {
+    expect(PRODUCT_LINES.delivery).toContain('each account');
+    expect(PRODUCT_LINES.delivery).toContain('may ask you to check the network');
+    expect(PRODUCT_LINES.delivery).not.toMatch(/posts each post once|or marks it Failed|sends the post again/i);
+  });
+
   // Register 13 Dec, 6: the home page shows AI assistants beside this answer, so it names them; the promise stays.
   it('keeps "never without your yes" and names the AI assistant you allowed among the ways a post is scheduled', () => {
     expect(PRODUCT_LINES.promises[0]).toBe('Builtiz never posts without your yes.');
     expect(PRODUCT_LINES.asks).toMatch(/^No\. /);
     expect(PRODUCT_LINES.asks).toContain('an AI assistant you allowed');
-    expect(PRODUCT_LINES.asks).toContain('You can unschedule anything before it posts.');
+    expect(PRODUCT_LINES.asks).toContain('You can unschedule a post until posting starts.');
   });
 });
 
@@ -171,12 +177,12 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   });
 
   it('keeps the home page\'s headline, titles and questions as written, so a change to them is a choice someone sees', () => {
-    const { headline, subline, weekTitle, onceTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
-    expect({ headline, subline, weekTitle, onceTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
+    const { headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
+    expect({ headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
       headline: 'Write once, shaped for each network.',
-      subline: 'Type a post below. See how each network shows it: what fits, where it folds, and what is too long.',
+      subline: 'Builtiz schedules posts across your social accounts. Type a post below to preview it on each network.',
       weekTitle: 'See your whole week.',
-      onceTitle: 'It posts once.',
+      deliveryTitle: 'What happened to my post?',
       promisesTitle: 'What Builtiz will not do',
       questionsTitle: 'Questions',
       launchTitle: 'Get an email when Builtiz opens.',

@@ -44,7 +44,7 @@ export const SITE_SEO = {
     title: 'Builtiz: the post scheduler for solo builders',
     whole: true,
     description:
-      'A post scheduler for one person who ships a product. Write a post once, see how each network shows it, and Builtiz posts it at the time you choose.',
+      'A social media scheduler for solo builders. Write once, preview your post on each network and schedule it. Check its status by account.',
   },
   '/privacy': {
     title: 'Privacy policy',

@@ -175,8 +175,8 @@ export interface DemoState extends DemoNetwork {
 }
 
 /** Each network's note for the words in the box, in the demo's order. */
-export function demoStates(text: string, networks: DemoNetwork[] = demoNetworks()): DemoState[] {
-  return networks.map((one) => ({ ...one, note: demoNote(one.network, text) }));
+export function demoStates(text: string, networks: DemoNetwork[] = demoNetworks(), versions: Pick<DemoState, 'network' | 'note'>[] = []): DemoState[] {
+  return networks.map((one) => ({ ...one, note: versions.find((version) => version.network === one.network)?.note ?? demoNote(one.network, text) }));
 }
 
 /** How many networks that are too long get their own pill before "{n} more". */
