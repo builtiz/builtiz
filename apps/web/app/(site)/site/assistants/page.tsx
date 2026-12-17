@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { AssistantIntro } from './assistant-intro';
+import { GuideIntro } from '@/components/site/guide-intro';
+import { GuideCard } from '@/components/site/guide-card';
 import { GuideList } from './guide-list';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
@@ -8,8 +9,7 @@ import { BlueskyMark, DiscordMark } from '@/components/network-mark';
 import { CopyText } from '@/components/site/copy-text';
 import { serverAddress } from '@/lib/assistants';
 import { DraftExample } from '@/components/site/draft-example';
-import { ArrowRight, ChevronDown } from 'lucide-react';
-import Link from 'next/link';
+import { ChevronDown } from 'lucide-react';
 import { TextLink } from '@/components/site/text-link';
 import { NETWORKS_HREF } from '@/lib/site-networks';
 import { liveNetworks, networksSentence, phaseFrom } from '@/lib/site-claims';
@@ -47,12 +47,12 @@ export default function AssistantsPage() {
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantsStructuredData(siteOrigin(siteHost), shown)) }} /> : null}
       <article className="pt-4 pb-16 sm:pt-6 lg:pb-24">
-        <AssistantIntro>
+        <GuideIntro>
           <h1 className="text-hero-phone text-balance sm:text-hero">{ASSISTANTS_WORDS.title}</h1>
           <p className={`mt-3 ${LEAD}`}>{ASSISTANTS_WORDS.lead}</p>
           <ClosedLine />
           {shown.length > 8 && showSample ? <a href="#draft-example" className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See an example</a> : null}
-        </AssistantIntro>
+        </GuideIntro>
 
         <section aria-labelledby="setup" className="mt-8 sm:mt-10">
           <GuideList guides={shown.map((assistant) => {
@@ -62,14 +62,10 @@ export default function AssistantsPage() {
               id: assistant.id,
               name: assistant.name,
               link: (
-                <Link href={assistantHref(assistant)} prefetch={false} className="group flex h-full items-center gap-3 rounded-2xl border border-input-edge/30 bg-card p-4 shadow-card transition-[box-shadow,border-color] hover:border-foreground/60 hover:shadow-lift min-[23rem]:max-sm:flex-wrap min-[23rem]:max-sm:gap-y-3">
-                  <AssistantLogo id={assistant.id} size="directory" />
-                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere] min-[23rem]:max-sm:order-last min-[23rem]:max-sm:basis-full">
-                    <span className="block text-title font-bold group-hover:underline group-hover:underline-offset-4">{assistant.name}</span>
-                    <span className="mt-0.5 block text-body text-ink-secondary">{setup ? `${setup} · ` : null}{steps} {steps === 1 ? 'step' : 'steps'}</span>
-                  </span>
-                  <ArrowRight className="ml-auto size-5 shrink-0 text-ink-secondary motion-safe:transition-transform motion-safe:group-hover:translate-x-1" aria-hidden="true" />
-                </Link>
+                <GuideCard href={assistantHref(assistant)} name={assistant.name} mark={<AssistantLogo id={assistant.id} size="directory" />}>
+                  {setup}
+                  <span className="whitespace-nowrap max-sm:block">{setup ? <span className="max-sm:hidden"> · </span> : null}{steps} {steps === 1 ? 'step' : 'steps'}</span>
+                </GuideCard>
               ),
             };
           })} />

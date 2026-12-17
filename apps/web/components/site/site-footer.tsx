@@ -9,8 +9,8 @@ import { footerGroups, type FooterLink } from '@/lib/site-map';
  * The foot of every public page: one white card with a column per group, each under its own heading, from the one
  * list of pages (`footerGroups` in lib/site-map.ts), so a column shows only links to pages that exist; Networks, AI
  * assistants, Free tools and Legal are not drawn while they have none. Builtiz always holds Sign in, on the app's host.
- * Networks lists "All networks", then each network page, in the site's order; AI assistants, "All assistants", then up to four featured
- * assistants. Each network's and assistant's link starts with its mark, 16 px (10 Dec, 8); "All
+ * Networks lists "All networks", then each network page, in the site's order; AI assistants, the same for each shown
+ * assistant (Register 10 Dec, 6). Each network's and assistant's link starts with its mark, 16 px (10 Dec, 8); "All
  * networks" and "All assistants" have none and sit flush with the heading.
  */
 export function SiteFooter({ signInHref }: { signInHref: string }) {

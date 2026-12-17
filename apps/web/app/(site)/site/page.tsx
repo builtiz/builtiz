@@ -118,10 +118,10 @@ export default function SiteHome() {
                 </p>
               ))}
             </div>
-            {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
+            {/* All supported networks link to their setup guides. */}
             <SiteRows>
               {pages.map((page) => (
-                <SiteRow key={page.slug} size="home" href={page.href} mark={<NetworkIcon network={page.slug} className="size-5 shrink-0" />} name={page.name} detail={page.title} />
+                <SiteRow key={page.slug} href={page.href} mark={<NetworkIcon network={page.slug} className="size-5 shrink-0" />} name={page.name} />
               ))}
             </SiteRows>
           </div>
@@ -144,7 +144,7 @@ export default function SiteHome() {
             </div>
             <SiteRows>
               {assistants.map((assistant) => (
-                <SiteRow key={assistant.id} size="home" href={assistant.href} mark={<AssistantLogo id={assistant.id} size="home" />} name={assistant.name} detail={assistant.title} />
+                <SiteRow key={assistant.id} href={assistant.href} mark={<AssistantLogo id={assistant.id} size="home" />} name={assistant.name} />
               ))}
             </SiteRows>
           </div>

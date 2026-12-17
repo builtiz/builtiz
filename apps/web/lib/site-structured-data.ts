@@ -122,12 +122,21 @@ export function networkPageStructuredData(origin: string, page: Pick<ShownNetwor
 }
 
 /** The list of networks' structured data: the page (CollectionPage) and where it sits (BreadcrumbList). */
-export function networksStructuredData(origin: string): Record<string, unknown> {
+export function networksStructuredData(origin: string, pages: readonly ShownNetworkPage[]): Record<string, unknown> {
   const url = `${origin}${NETWORKS_HREF}`;
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'CollectionPage', '@id': url, url, name: 'Where Builtiz posts', description: SITE_SEO['/networks'].description, isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` } },
+      {
+        '@type': 'CollectionPage', '@id': url, url, name: 'Where Builtiz posts', description: SITE_SEO['/networks'].description,
+        isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` },
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: pages.filter((page) => !page.inReview).map((page, i) => ({
+            '@type': 'ListItem', position: i + 1, name: page.name, url: `${origin}${page.href}`,
+          })),
+        },
+      },
       {
         '@type': 'BreadcrumbList',
         itemListElement: [

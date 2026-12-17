@@ -1,5 +1,7 @@
-import { ArrowLeft, ChevronDown, MessageCircleQuestion } from 'lucide-react';
-import { AssistantIntro } from '../assistant-intro';
+import { ArrowLeft, MessageCircleQuestion } from 'lucide-react';
+import { GuideIntro } from '@/components/site/guide-intro';
+import { AssistantLogo } from '@/components/site/assistant-logo';
+import { HelpRow } from '@/components/site/guide-help';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { wordsWithCode } from '@/components/command-words';
@@ -11,7 +13,8 @@ import { TextLink } from '@/components/site/text-link';
 import { CHOICES } from '@/lib/assistants';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, type AssistantPage, type ConnectStep } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, type Assistant } from '@/lib/site-assistants';
-import { GuideExamples, GuideImage } from './guide-examples';
+import { GuideImage } from '@/components/site/guide-image';
+import { GuideExamples } from './guide-examples';
 import { ALLOW_PICTURES } from './pictures';
 
 type GuideProps = {
@@ -25,18 +28,6 @@ type GuideProps = {
   fixes: ReactNode;
   faq: AssistantPage['faq'];
 };
-
-function HelpRow({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <details className="group">
-      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 rounded-md py-3 text-title font-semibold hover:underline [&::-webkit-details-marker]:hidden">
-        {title}
-        <ChevronDown aria-hidden="true" className="size-5 shrink-0 group-open:rotate-180" />
-      </summary>
-      <div className="max-w-[48rem] pb-6 text-lead leading-6 text-ink-secondary">{children}</div>
-    </details>
-  );
-}
 
 function Permissions({ name }: { name: string }) {
   return (
@@ -66,12 +57,12 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
       <Link href={ASSISTANTS_HREF} className={`${STANDALONE_LINK} mb-2 gap-1 text-lead text-ink-secondary`}>
         <ArrowLeft aria-hidden="true" className="size-4" />AI assistants
       </Link>
-      <AssistantIntro assistant={id}>
+      <GuideIntro source={<AssistantLogo id={id} size="directory" />}>
         <h1 className="text-hero-phone text-balance sm:text-hero">{heading}</h1>
         <p className={`mt-2 ${LEAD}`}>{page.lead}</p>
         <p className="mt-1 text-lead leading-6">Use your existing AI plan. No extra AI fees from Builtiz.</p>
         <ClosedLine />
-      </AssistantIntro>
+      </GuideIntro>
 
       <section id="connect" aria-label={`Connect in ${steps.length} steps`} className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
         <div className={permissionScreen ? 'grid items-stretch lg:grid-cols-[1.5fr_1fr]' : ''}>

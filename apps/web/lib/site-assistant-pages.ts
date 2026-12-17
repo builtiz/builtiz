@@ -7,8 +7,7 @@
  */
 
 import { ADDRESS, withAddress } from './assistant-step';
-import { assistantHref, featuredAssistants, shownAssistants, type Assistant } from './site-assistants';
-import { connectTitle } from './site-networks';
+import { assistantHref, shownAssistants, type Assistant } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
 
 /**
@@ -209,21 +208,13 @@ export function connectCount(assistant: Pick<Assistant, 'id' | 'steps'>): number
 }
 
 /**
- * "Connect Claude in 3 steps": an assistant's row on the home page and on /assistants (Register 13 Dec, 3), counted as
- * its page counts its steps, in the words a network's row uses.
- */
-export function assistantConnectTitle(assistant: Pick<Assistant, 'id' | 'name' | 'steps'>): string {
-  return connectTitle(assistant.name, connectCount(assistant));
-}
-
-/**
- * The home page's rows of assistants (Register 13 Dec, 3): up to four featured guides, so each row links
+ * The home page's rows of assistants (Register 13 Dec, 3): one per assistant whose own page is drawn, so each row links
  * to a page that exists: shown today (tested within 90 days), on a copy with a whole address to paste, as the page's
  * `generateStaticParams` asks. Empty otherwise, and the home page then draws no section.
  */
-export function assistantRows(address: string, day: Date = new Date()): { id: string; name: string; href: string; title: string }[] {
+export function assistantRows(address: string, day: Date = new Date()): { id: string; name: string; href: string }[] {
   if (!address.startsWith('http')) return [];
-  return featuredAssistants(shownAssistants(day), (one) => one.id).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one), title: assistantConnectTitle(one) }));
+  return shownAssistants(day).map((one) => ({ id: one.id, name: one.name, href: assistantHref(one) }));
 }
 
 export const ASSISTANT_PAGES: Record<string, AssistantPage> = {

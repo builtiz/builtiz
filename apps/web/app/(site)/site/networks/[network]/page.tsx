@@ -1,26 +1,23 @@
 import type { Metadata } from 'next';
-import Image from 'next/image';
+import { ArrowLeft, PenLine, ChevronDown } from 'lucide-react';
+import { GuideIntro } from '@/components/site/guide-intro';
+import { GuideImage } from '@/components/site/guide-image';
+import { HelpRow } from '@/components/site/guide-help';
+import { TextLink } from '@/components/site/text-link';
+import styles from '@/components/site/draft-example.module.css';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/network-mark';
 import { ClosedLine } from '@/components/site/closed-line';
-import { Question, Questions } from '@/components/site/questions';
-import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK, STEP } from '@/components/site/site-pieces';
-import { reviewLine } from '@/lib/site-claims';
+import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
+import { FEATURES, phaseFrom, reviewLabel } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { checkedWords, NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
+import { NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networkPageStructuredData } from '@/lib/site-structured-data';
 import { NETWORK_PICTURES } from './pictures';
 
-/**
- * A network's page (builtiz.com/networks/{network}, docs/site-guide.md "Network"): "Connect {network} in {n} steps"
- * beside a capture of Builtiz's own screen for it, then what a post holds there, what Builtiz may do, what it does
- * not do, how to disconnect, questions, and the other networks. One page per network that is `live` or in `review`
- * (the review line first); any other address under /networks answers the site's not-found. Every word is in
- * lib/site-networks.ts.
- */
 export const dynamicParams = false;
 
 export function generateStaticParams(): { network: string }[] {
@@ -32,7 +29,7 @@ export async function generateMetadata({ params }: { params: Promise<{ network: 
   return page ? pageMetadata(page.href) : {};
 }
 
-const siteHost = readSiteSettings(process.env).siteHost;
+const { siteHost, appUrl } = readSiteSettings(process.env);
 
 /** From 1024 px (64rem) the picture sits beside the steps, in the first screen; narrower, under all of them. */
 const PICTURE_BESIDE = '(min-width: 64rem)';
@@ -42,88 +39,86 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   if (!page) notFound();
   const picture = NETWORK_PICTURES[page.capture];
   if (!picture) throw new Error(`No picture for the capture "${page.capture}": import it in pictures.ts.`);
-  const size = { width: Math.round(picture.width / 2), height: Math.round(picture.height / 2) };
   // Another network in review is left out, as on the home page and in the footer: a list of open networks never holds it.
   const others = networkPages().filter((other) => other.slug !== page.slug && !other.inReview);
+
+  const accounts = !page.inReview && appUrl && phaseFrom(process.env.SIGNUPS) !== 'prelaunch' ? `${appUrl}/social-accounts` : null;
+  const setup = (
+    <div className="grid items-stretch lg:grid-cols-[1.5fr_1fr]">
+      <ol role="list" className="min-w-0 divide-y divide-input-edge/30 p-5 sm:p-8">
+        {page.steps.map((step, index) => (
+          <li key={step.title} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3 py-6 first:pt-0 last:pb-0">
+            <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-full bg-foreground text-title font-bold text-card">{index + 1}</span>
+            <h2 className="text-[1.375rem] leading-7"><span className="sr-only">{`Step ${index + 1}. `}</span>{step.title}</h2>
+            <p className="col-span-2 mt-2 text-lead leading-6 sm:col-span-1 sm:col-start-2">{step.body}</p>
+          </li>
+        ))}
+      </ol>
+      <figure className={`${styles.paper} flex flex-col items-center justify-center gap-4 p-5 sm:p-8`}>
+        {!page.inReview ? <link rel="preload" as="image" href={picture.src} media={PICTURE_BESIDE} fetchPriority="high" /> : null}
+        <GuideImage image={picture} capture={page.capture} label={`Enlarge the ${page.name} setup screenshot`} />
+        {page.captureNote ? <figcaption className="text-center text-body leading-5 text-ink-secondary">{page.captureNote}</figcaption> : null}
+      </figure>
+    </div>
+  );
 
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(networkPageStructuredData(siteOrigin(siteHost), page)) }} /> : null}
-      <article className="pt-8 pb-20 sm:pt-12 lg:pb-28">
-        <header className="max-w-[44rem]">
-          <p className="flex items-center gap-2 text-body font-semibold text-ink-secondary">
-            <NetworkIcon network={page.slug} className="size-5" />
-            {page.name}
-          </p>
-          <h1 className="mt-3 text-hero-phone font-extrabold sm:text-hero">{page.title}</h1>
-          <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{page.line}</p>
-          {/* A network in review says so first, so nobody reads the steps as open (decision 1A, 14 Dec 2026). */}
+      <article className="mx-auto max-w-[66rem] pt-4 pb-16 [overflow-wrap:anywhere] sm:pt-6 sm:pb-24">
+        <Link href={NETWORKS_HREF} className={`${STANDALONE_LINK} mb-2 gap-1 text-lead text-ink-secondary`}>
+          <ArrowLeft aria-hidden="true" className="size-4" />All networks
+        </Link>
+        <GuideIntro source={<PenLine className="size-7" />} destination={<NetworkIcon network={page.slug} className="size-7" />}>
+          <h1 className="text-hero-phone text-balance sm:text-hero">{page.title}</h1>
+          {page.inReview ? <p className="mt-3 text-title leading-7 font-semibold">{reviewLabel(page.slug)} Only Builtiz test accounts can connect.</p> : null}
+          <p className={`mt-2 ${LEAD}`}>{page.line}</p>
+          {page.inReview ? null : <ClosedLine />}
+          {accounts ? <p className="mt-3 text-lead"><TextLink href={accounts}>Open Social accounts in Builtiz</TextLink></p> : null}
+        </GuideIntro>
+
+        <section id="steps" aria-label="Setup" className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
           {page.inReview ? (
-            <p className="mt-5 max-w-[36rem] text-title leading-7 font-semibold text-foreground">{reviewLine(page.slug)}</p>
-          ) : null}
-          {/* Before launch, that the steps need an account no one can make yet (the 13 Dec site audit). */}
-          <ClosedLine />
-          <p className="mt-3 text-body text-muted-foreground">
-            {`${page.name}'s own labels last checked `}
-            <time dateTime={page.checkedOn}>{checkedWords(page.checkedOn)}</time>.
-          </p>
-        </header>
+            <details className="group">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 p-5 text-title font-semibold hover:underline sm:px-8 [&::-webkit-details-marker]:hidden">
+                Preview setup for {page.name}<ChevronDown aria-hidden="true" className="size-5 group-open:rotate-180" />
+              </summary>
+              {setup}
+            </details>
+          ) : setup}
+          <section aria-labelledby="limits" className="grid items-center gap-2 bg-foreground p-5 text-card selection:bg-card selection:text-foreground sm:px-8 sm:py-7 lg:grid-cols-[1fr_2fr]">
+            <h2 id="limits" className={H2}>Post limits</h2>
+            <div>
+              <p className="text-title font-semibold">{page.counts}</p>
+              {page.tool ? <Link className="mt-2 inline-flex min-h-11 items-center underline underline-offset-4" href={page.tool.href}>{page.tool.label}</Link> : null}
+            </div>
+          </section>
+        </section>
 
-        <section aria-labelledby="steps" className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-10 sm:mt-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,22.5rem)] lg:gap-20">
+        <section aria-labelledby="questions" className="mt-10 grid gap-4 border-t border-input-edge/50 pt-7 lg:grid-cols-[1fr_2fr] lg:gap-10">
           <div>
-            <h2 id="steps" className="sr-only">
-              The steps
-            </h2>
-            {/* `role="list"`: the site's CSS takes the list style away, and Safari then drops the list from screen readers. */}
-            <ol role="list" className="flex flex-col">
-              {page.steps.map((step, index) => (
-                <li key={step} className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-6 first:border-t-0 first:pt-0 sm:grid-cols-[3.5rem_minmax(0,1fr)]">
-                  <span aria-hidden="true" className="text-display font-extrabold tabular-nums sm:text-heading">
-                    {index + 1}
-                  </span>
-                  <p className={`max-w-[34rem] ${STEP}`}>
-                    {/* The big number is hidden from screen readers, so they hear the step's number here. */}
-                    <span className="sr-only">{`Step ${index + 1}. `}</span>
-                    {step}
-                  </p>
-                </li>
-              ))}
-            </ol>
+            <h2 id="questions" className={H2}>Questions</h2>
+            {page.slug === 'x' && FEATURES.plansShown ? <p className="mt-3 text-lead"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
+            {page.accessLink ? <p className="mt-3 text-lead"><TextLink href={page.accessLink.href}>{page.accessLink.label}</TextLink></p> : null}
           </div>
-          <figure className="m-0 w-full max-w-[22.5rem] justify-self-center lg:justify-self-end">
-            {/* Beside the steps the picture is in the first screen, so the browser is told to fetch it early there, and only
-                there (React lifts the `link` into the head). Under 1024 px it sits below every step, so it is fetched lazily,
-                at low priority, and never competes with the fonts and the words. Its size is set, so nothing moves. */}
-            <link rel="preload" as="image" href={picture.src} media={PICTURE_BESIDE} fetchPriority="high" />
-            <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized loading="lazy" className="h-auto w-full rounded-panel shadow-lift" />
-            <figcaption className="mt-3 text-xs text-muted-foreground">
-              {page.inReview ? `Builtiz's own screen, as a new account sees it once ${page.name} is open.` : `Builtiz's own screen, as a new account sees it.`}
-              {page.captureNote ? ` ${page.captureNote}` : null}
-            </figcaption>
-          </figure>
-        </section>
-
-        <Block id="limits" title={`What a post holds on ${page.name}`} lines={page.limits} link={page.tool} />
-        <Block id="access" title="What Builtiz can do" lines={page.access} link={page.accessLink} />
-        <Block id="not-done" title={`What Builtiz does not do`} lines={page.notDone} />
-        <Block id="disconnect" title="How to disconnect" lines={[page.disconnect.builtiz, page.disconnect.network]} />
-
-        <section aria-labelledby="questions" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-20">
-            <h2 id="questions" className={H2}>
-              Questions
-            </h2>
-            <Questions flush>
-              {page.faq.map((item) => (
-                <Question key={item.q} q={item.q}>
-                  {item.a}
-                </Question>
-              ))}
-            </Questions>
+          <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
+            <HelpRow title={`What can I post on ${page.name}?`}><Bullets lines={page.limits} /></HelpRow>
+            <div id="not-done" className="scroll-mt-24">
+              <HelpRow title="What isn’t supported?"><Bullets lines={page.notDone} /></HelpRow>
+            </div>
+            <div id="access" className="scroll-mt-24">
+              <HelpRow title="What can Builtiz access?"><Bullets lines={page.access} /></HelpRow>
+            </div>
+            {page.faq.map(({ q, a }) => (
+              <HelpRow key={q} title={q}>{a}</HelpRow>
+            ))}
+            <div id="disconnect" className="scroll-mt-24">
+              <HelpRow title={`How do I disconnect ${page.name}?`}><Bullets lines={[page.disconnect.builtiz, page.disconnect.network]} /></HelpRow>
+            </div>
           </div>
         </section>
 
-        <nav aria-labelledby="others" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
+        <nav aria-labelledby="others" className="mt-10 border-t border-input-edge/50 pt-7">
           <h2 id="others" className={H2}>
             {others.length > 0 ? 'Other networks' : 'Networks'}
           </h2>
@@ -142,29 +137,6 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         </nav>
       </article>
     </>
-  );
-}
-
-/** One section of plain sentences under its heading, the heading at the left from 1024 px, and a link under them if given. */
-function Block({ id, title, lines, link }: { id: string; title: string; lines: readonly string[]; link?: { href: string; label: string } | undefined }) {
-  return (
-    <section aria-labelledby={id} className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-20">
-        <h2 id={id} className={H2}>
-          {title}
-        </h2>
-        <div>
-          <Bullets lines={lines} className="max-w-[40rem]" />
-          {link ? (
-            <p className="mt-4 text-lead">
-              <Link href={link.href} className={STANDALONE_LINK}>
-                {link.label}
-              </Link>
-            </p>
-          ) : null}
-        </div>
-      </div>
-    </section>
   );
 }
 

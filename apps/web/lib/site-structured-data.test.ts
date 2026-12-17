@@ -53,8 +53,16 @@ describe('a network page structured data', () => {
 
 describe('the list of networks structured data', () => {
   it('names the list and where it sits: the home page, then the list', () => {
-    const graph = networksStructuredData('https://builtiz.com')['@graph'] as Record<string, unknown>[];
-    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/networks' });
+    const graph = networksStructuredData('https://builtiz.com', networkPages())['@graph'] as Record<string, unknown>[];
+    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({
+      url: 'https://builtiz.com/networks',
+      mainEntity: {
+        '@type': 'ItemList',
+        itemListElement: networkPages().filter((page) => !page.inReview).map((page, i) => ({
+          position: i + 1, name: page.name, url: `https://builtiz.com${page.href}`,
+        })),
+      },
+    });
     const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
     expect(crumbs).toEqual(['https://builtiz.com/', 'https://builtiz.com/networks']);
   });

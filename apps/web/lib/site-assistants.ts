@@ -326,20 +326,6 @@ export function shownAssistants(day: Date = new Date(), all: readonly Assistant[
   return all.filter((one) => isShown(one, day));
 }
 
-// Shared by the homepage and footer. Only pick from the caller's current public list.
-// If a guide expires, the next available guide can take its place.
-const featuredIds = ['claude', 'claude-code', 'codex', 'chatgpt'];
-export function featuredAssistants<T>(available: readonly T[], idOf: (one: T) => string): T[] {
-  const remaining = new Map(available.map((one) => [idOf(one), one]));
-  const picks: T[] = [];
-  for (const id of featuredIds) {
-    const one = remaining.get(id);
-    if (one !== undefined) picks.push(one);
-    remaining.delete(id);
-  }
-  return [...picks, ...remaining.values()].slice(0, 4);
-}
-
 /** An assistant's own page. */
 export function assistantHref(assistant: Pick<Assistant, 'id'>): `/assistants/${string}` {
   return `${ASSISTANTS_HREF}/${assistant.id}`;

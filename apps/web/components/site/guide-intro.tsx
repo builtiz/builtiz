@@ -1,11 +1,10 @@
 import Image from 'next/image';
 import { CalendarClock, MessageCircleMore, PenLine } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { AssistantLogo } from '@/components/site/assistant-logo';
-import styles from './assistant-intro.module.css';
+import styles from './guide-intro.module.css';
 
 /** An illustration of the two choices after connecting. No user data or simulated controls. */
-export function AssistantIntro({ assistant, children }: { assistant?: string; children: ReactNode }) {
+export function GuideIntro({ source, destination, children }: { source?: ReactNode; destination?: ReactNode; children: ReactNode }) {
   return (
     <header className={`${styles.intro} relative isolate grid items-center gap-x-6 overflow-hidden rounded-3xl px-5 py-6 sm:px-8 sm:py-8 lg:grid-cols-[minmax(0,1fr)_32%]`}>
       <div>{children}</div>
@@ -16,11 +15,11 @@ export function AssistantIntro({ assistant, children }: { assistant?: string; ch
           <path d="M191 16q1 12 12 13-11 1-12 13-1-12-12-13 11-1 12-13ZM98 125q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10Z" fill="white" strokeWidth="1.8" />
         </svg>
         <div className="absolute top-[32%] left-[3%] grid aspect-square w-[18%] place-items-center rounded-[28%] bg-card shadow-lift">
-          {assistant ? <AssistantLogo id={assistant} size="directory" /> : <MessageCircleMore className="size-[55%] -rotate-6" />}
+          {source ?? <MessageCircleMore className="size-[55%] -rotate-6" />}
         </div>
         <Image alt="" unoptimized src="/brand/icon.svg" width={84} height={84} className="absolute top-[27%] left-[37%] h-auto w-[24%] -rotate-6 rounded-[28%] shadow-write" />
-        <div className="absolute top-[4%] left-[79%] grid aspect-square w-[17%] rotate-6 place-items-center rounded-[28%] bg-card shadow-lift">
-          <PenLine className="size-1/2" />
+        <div className="absolute top-[4%] left-[79%] grid aspect-square w-[17%] place-items-center rounded-[28%] bg-card shadow-lift">
+          {destination ?? <PenLine className="size-1/2 rotate-6" />}
         </div>
         <div className="absolute top-[57%] left-[81%] grid aspect-square w-[18%] -rotate-6 place-items-center rounded-[28%] bg-card shadow-lift">
           <CalendarClock className="size-1/2 text-scheduled-foreground" />

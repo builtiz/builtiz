@@ -1,12 +1,11 @@
-import { CalendarDays, CalendarClock, FilePenLine, Users, ZoomIn } from 'lucide-react';
-import Image, { type StaticImageData } from 'next/image';
+import { CalendarDays, CalendarClock, FilePenLine, Users } from 'lucide-react';
+import { GuideImage } from '@/components/site/guide-image';
 import type { ReactNode } from 'react';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
 import styles from '@/components/site/draft-example.module.css';
 import { H2_REFERENCE } from '@/components/site/site-pieces';
 import { TextLink } from '@/components/site/text-link';
 import { ASSISTANTS_HREF, type Assistant } from '@/lib/site-assistants';
-import captures from '@/lib/site-captures.json';
 import { liveNetworks } from '@/lib/site-claims';
 import calendarImage from '@/public/site/calendar-week-phone.webp';
 import { APPROVALS_PHONE_PICTURES } from './pictures';
@@ -14,21 +13,6 @@ import { APPROVALS_PHONE_PICTURES } from './pictures';
 // Friday's release post in scripts/site-demo-seed.sql, in the sample account's time zone.
 const sampleTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', timeZone: 'America/Los_Angeles' })
   .format(new Date('2026-12-11T22:00:00Z'));
-
-export function GuideImage({ image, capture, label }: { image: StaticImageData; capture: string; label: string }) {
-  const alt = captures.captures.find((item) => item.id === capture)?.alt;
-  if (!alt) throw new Error(`Missing capture description for ${capture}`);
-  const width = Math.round(image.width / 2);
-  return (
-    <a href={image.src} className="group/zoom relative mx-auto block w-full cursor-zoom-in rounded-panel bg-card shadow-lift" style={{ maxWidth: width }}>
-      <span className="sr-only">{label}</span>
-      <Image src={image} width={width} height={Math.round(image.height / 2)} alt={alt} unoptimized className="h-auto w-full rounded-panel" />
-      <span className="absolute -right-2 -bottom-2 rounded-full bg-card p-2 shadow-card group-hover/zoom:bg-secondary">
-        <ZoomIn aria-hidden="true" className="size-4" />
-      </span>
-    </a>
-  );
-}
 
 type Example = {
   id: string;

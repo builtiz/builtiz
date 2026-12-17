@@ -34,8 +34,9 @@ describe('finding a setup guide', () => {
     const setup = html.split('id="setup"')[1]!.split('</ul>')[0]!;
     expect(html.indexOf('id="setup"')).toBeLessThan(html.indexOf('id="draft-example"'));
     expect(setup).not.toContain('type="search"');
-    expect(setup).toContain('Web · 3 steps');
-    expect(setup).toContain('Terminal · 2 steps');
+    const labels = setup.replace(/<[^>]+>/g, '');
+    expect(labels).toContain('Web · 3 steps');
+    expect(labels).toContain('Terminal · 2 steps');
     expect([...setup.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1])).toEqual(names.map((one) => one.id));
     const graph = JSON.parse(html.split('application/ld+json">')[1]!.split('</script>')[0]!)['@graph'];
     const list = graph.find((entry: { '@type': string }) => entry['@type'] === 'CollectionPage').mainEntity;
