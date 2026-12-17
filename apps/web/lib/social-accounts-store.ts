@@ -40,6 +40,8 @@ let state: SocialAccountsState = start();
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
 let asked = 0;
+/** The current list request, only while it is refreshing the rows already on screen. */
+let pendingQuietRead: number | null = null;
 /** What was already asked about (`account:state`), so a post the list never explains is asked about once. */
 const askedAbout = new Set<string>();
 
@@ -96,17 +98,20 @@ export function loadSocialAccounts(quiet = false): void {
   if (state.owner !== null && state.owner !== owner) clearPhotoWork();
   const mine = ++asked;
   const keep = quiet && state.status === 'ready' && state.owner === owner;
+  pendingQuietRead = keep ? mine : null;
   if (!keep) set({ ...start(), owner, status: 'loading' });
   listSocialAccounts(owner).then(
     (answer) => {
       // An answer for an account that is no longer the one signed in here is not theirs to see.
       if (mine !== asked || currentAccount() !== owner) return;
+      pendingQuietRead = null;
       const accounts = keep ? keepUnchangedAccounts(state.accounts, answer.accounts) : answer.accounts;
       set({ owner, status: 'ready', accounts, turnedOn: answer.turnedOn, images: answer.images === true, videos: answer.videos === true, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted, privateOnly: answer.privateOnly ?? [] });
       askAboutPictures();
     },
     () => {
       if (mine !== asked || currentAccount() !== owner) return;
+      pendingQuietRead = null;
       if (!keep) set({ ...start(), owner, status: 'failed' });
     },
   );
@@ -165,6 +170,7 @@ export function testNetworkPostsMoved(): void {
 /** For a sign-out and tests: start again from nothing. */
 export function resetSocialAccountsStore(): void {
   asked += 1;
+  pendingQuietRead = null;
   askedAbout.clear();
   clearPhotoWork();
   state = start();
@@ -219,9 +225,11 @@ export async function refreshSocialAccountPhoto(row: SocialAccount, owner: strin
     if (socialAccount.avatarUrl !== null && !address) return { kind: 'failed' };
     const saved = row.avatarUrl === socialAccount.avatarUrl ? row : { ...row, avatarUrl: socialAccount.avatarUrl };
     if (saved !== row) {
-      // A list answer requested before the save must not restore the old photo.
-      asked += 1;
+      // A pending list read could restore the old photo. Replace it to keep changes to other rows.
+      const replaceRead = pendingQuietRead === asked;
+      const mine = ++asked;
       set({ ...state, accounts: state.accounts.map((one) => one === row ? saved : one) });
+      if (replaceRead && mine === asked && isCurrentRow(saved, owner)) loadSocialAccounts(true);
     }
     if (!address) return { kind: 'missing' };
     if (pictureKnownToFail(address)) return { kind: 'retry_image', address, row: saved };

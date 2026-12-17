@@ -17,7 +17,7 @@ import {
   type ScheduleInput,
   type Secrets,
 } from '../contract.js';
-import { pictureOf, refreshedPicture } from '../picture.js';
+import { confirmsMetaUsername, pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit, tagsOver } from '../rules.js';
 import { INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RULES, INSTAGRAM_VIDEO } from './rules.js';
 
@@ -404,10 +404,10 @@ export function instagramConnector(config: InstagramConfig): Connector {
       const who = await ctx.http.request({ method: 'GET', url: api(`/${userOf(ctx)}`, { fields: 'id,username,profile_picture_url', access_token: tokenOf(ctx) }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
       if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
       const person = json(who);
-      if (Object.hasOwn(person, 'error') || person.id !== ctx.account.networkAccountId) {
+      if (Object.hasOwn(person, 'error') || person.id !== ctx.account.networkAccountId || !confirmsMetaUsername(person.username, ctx.account.handle)) {
         throw new Error('the profile did not confirm the connected Instagram account');
       }
-      if (!Object.hasOwn(person, 'profile_picture_url') && typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username)) return null;
+      if (!Object.hasOwn(person, 'profile_picture_url')) return null;
       return refreshedPicture(person.profile_picture_url);
     },
 

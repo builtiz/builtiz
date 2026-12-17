@@ -45,7 +45,7 @@ export function NetworkTiles() {
                 >
                   <NetworkIcon network={network} className="size-5" />
                   <span className="font-semibold">{going ? leavingWords(network) : name}</span>
-                  {place && !going ? <span className="text-xs text-muted-foreground">{`${place[0]!.toUpperCase()}${place.slice(1)}`}</span> : null}
+                  {place && !going ? <span className="text-xs text-muted-foreground">{` ${place[0]!.toUpperCase()}${place.slice(1)}`}</span> : null}
                 </Button>
               </li>
             );

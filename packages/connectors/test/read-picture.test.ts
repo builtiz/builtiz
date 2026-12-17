@@ -176,6 +176,48 @@ describe.each(cases)('$network: the picture read again', ({ connector, account, 
 });
 
 
+describe.each(cases.filter(({ network }) => network === 'Instagram' || network === 'Threads'))('$network profile identity', ({ connector, account, secrets, says }) => {
+  const read = (username: unknown, picture: unknown, handle = account.handle) => {
+    const profile = { ...(says(picture) as object), username };
+    const { ctx } = serving(answer(200, profile), { ...account, handle }, secrets);
+    return connector.readPicture!(ctx);
+  };
+
+  it.each([NEW, null, undefined])('keeps the saved photo after a rename even with the same account ID (picture %s)', async (picture) => {
+    await expect(read('maya_renamed', picture)).rejects.toThrow();
+  });
+
+  it('checks the returned username even when a picture is present', async () => {
+    for (const username of [undefined, null, 123, '', '..', 'maya/name', 'a'.repeat(31)]) {
+      await expect(read(username, NEW, '')).rejects.toThrow();
+    }
+    await expect(read(undefined, NEW)).rejects.toThrow();
+  });
+
+  it('allows case-only differences and a confirmed account with no cached handle', async () => {
+    await expect(read('Maya.Art_1', NEW, 'maya.art_1')).resolves.toBe(NEW);
+    await expect(read('maya', NEW, '')).resolves.toBe(NEW);
+  });
+});
+
+describe('Mastodon profile identity', () => {
+  const mastodon = cases.find(({ network }) => network === 'Mastodon')!;
+
+  it('checks the local username even when the same ID no longer has a photo', async () => {
+    for (const avatar of [NEW, null, undefined]) {
+      const profile = { id: '1', username: 'maya_renamed', avatar };
+      const { ctx } = serving(answer(200, profile), mastodon.account, mastodon.secrets);
+      await expect(mastodon.connector.readPicture!(ctx)).rejects.toThrow();
+    }
+  });
+
+  it('accepts a matching username on a custom domain served at another host', async () => {
+    const account = { ...mastodon.account, handle: 'Maya.Art-1@alias.example' };
+    const { ctx } = serving(answer(200, { id: '1', username: 'maya.art-1', avatar: NEW }), account, mastodon.secrets);
+    await expect(mastodon.connector.readPicture!(ctx)).resolves.toBe(NEW);
+  });
+});
+
 describe('TikTok creator identity', () => {
   const tiktok = cases.find(({ network }) => network === 'TikTok')!;
 

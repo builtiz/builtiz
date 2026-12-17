@@ -356,12 +356,62 @@ describe('a photo refresh chosen from the row menu', () => {
     await expect(store.refreshSocialAccountPhoto(row, 'acc-1')).resolves.toEqual({ kind: 'discarded' });
     expect(refreshes).toHaveLength(1);
     expect(refreshes[0]).toMatchObject({ id: row.id, owner: 'acc-1' });
-    store.loadSocialAccounts(true);
     refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
     await expect(click).resolves.toMatchObject({ kind: 'updated', address: NEW });
-    calls.at(-1)!.answer(answerOf([row]));
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBe(NEW);
+    expect(calls).toHaveLength(1);
+    stop();
+  });
+
+  it('replaces a pending quiet list read so another row can disappear without restoring the old photo', async () => {
+    const row = account({ avatarUrl: OLD });
+    const sibling = account({ id: 'sa-2', handle: 'second.bsky.social' });
+    const stop = await open(answerOf([row, sibling]));
+    store.loadSocialAccounts(true);
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(click).resolves.toMatchObject({ kind: 'updated', address: NEW });
+    calls[1]!.answer(answerOf([row]));
     await tick();
     expect(store.readForTest().accounts[0]?.avatarUrl).toBe(NEW);
+    expect(calls.map((call) => call.account)).toEqual(['acc-1', 'acc-1', 'acc-1']);
+    calls[2]!.answer(answerOf([{ ...row, avatarUrl: NEW }]));
+    await tick();
+    expect(store.readForTest().accounts).toEqual([{ ...row, avatarUrl: NEW }]);
+    stop();
+  });
+
+  it('drops the replacement read after a disconnect or owner change', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    store.loadSocialAccounts(true);
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await click;
+    expect(calls).toHaveLength(3);
+    store.socialAccountDisconnected(row.id, 0);
+    calls[2]!.answer(answerOf([{ ...row, avatarUrl: NEW }]));
+    await tick();
+    expect(store.readForTest().accounts).toEqual([]);
+    signedIn = 'acc-2';
+    const other = await open(answerOf([account({ id: 'sa-2' })]));
+    calls[1]!.answer(answerOf([row]));
+    calls[3]!.answer(answerOf([row]));
+    await tick();
+    expect(store.readForTest()).toMatchObject({ owner: 'acc-2', accounts: [{ id: 'sa-2' }] });
+    stop();
+    other();
+  });
+
+  it('does not replace a quiet read that already failed', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    store.loadSocialAccounts(true);
+    calls[1]!.fail();
+    await tick();
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(click).resolves.toMatchObject({ kind: 'updated' });
     expect(calls).toHaveLength(2);
     stop();
   });

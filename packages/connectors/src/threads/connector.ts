@@ -15,7 +15,7 @@ import {
   type Renewal,
   type Secrets,
 } from '../contract.js';
-import { pictureOf, refreshedPicture } from '../picture.js';
+import { confirmsMetaUsername, pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit } from '../rules.js';
 import { THREADS_LINK_MAX, THREADS_RULES, threadsLinks } from './rules.js';
 
@@ -423,10 +423,10 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       });
       if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
       const person = json(who);
-      if (Object.hasOwn(person, 'error') || person.id !== ctx.account.networkAccountId) {
+      if (Object.hasOwn(person, 'error') || person.id !== ctx.account.networkAccountId || !confirmsMetaUsername(person.username, ctx.account.handle)) {
         throw new Error('the profile did not confirm the connected Threads account');
       }
-      if (!Object.hasOwn(person, 'threads_profile_picture_url') && typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username)) return null;
+      if (!Object.hasOwn(person, 'threads_profile_picture_url')) return null;
       return refreshedPicture(person.threads_profile_picture_url);
     },
 

@@ -389,7 +389,10 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       const me = await whoAmI(ctx, ctx.account.serverUrl, ctx.secrets.token ?? '');
       if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
       const person = body(me);
-      if (Object.hasOwn(person, 'error') || person.id !== localId(ctx.account.networkAccountId) || !usableUsername(person.username)) {
+      // A custom address domain may differ from the server host. Compare only the local username.
+      const username = ADDRESS.exec(ctx.account.handle)?.[1];
+      if (Object.hasOwn(person, 'error') || person.id !== localId(ctx.account.networkAccountId) ||
+        !usableUsername(person.username) || person.username.toLowerCase() !== username?.toLowerCase()) {
         throw new Error('verify_credentials did not confirm the connected Mastodon account');
       }
       if (!Object.hasOwn(person, 'avatar')) return null;
