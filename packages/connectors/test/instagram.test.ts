@@ -545,9 +545,10 @@ describe('the Instagram connector, against a stand-in Instagram', () => {
   it('a limit at the publish is a limit only when the container reads as not published; stored or unreadable, unclear', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);
-    const stored = await prepare(connection, 'stored, then a limit');
     stand.next('stored_limited');
-    expect(await connector.publish(ctx, stored.prepared, stored.postKey!)).toMatchObject({ kind: 'unknown' });
+    const stored = await send(connection, 'stored, then a limit');
+    expect(stored.outcome).toMatchObject({ kind: 'unknown' });
+    expect(stand.posts.some((post) => post.containerId === stored.key?.split(':')[0])).toBe(true);
     const waiting = await prepare(connection, 'a limit, nothing stored');
     stand.next('limited');
     expect(await connector.publish(ctx, waiting.prepared, waiting.postKey!)).toMatchObject({ kind: 'limited' });
