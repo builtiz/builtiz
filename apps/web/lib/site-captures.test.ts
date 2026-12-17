@@ -131,7 +131,11 @@ const captures = captureList.captures as { id: string; sources: string[] }[];
 
 describe('site-captures.json: the files that draw each picture', () => {
   it('lists every file that draws a picture, so a change to it fails check:captures', () => {
-    const missing = Object.fromEntries(captures.map((capture) => [capture.id, drawnBy(capture.sources, captureList.sharedSources)]).filter(([, files]) => files.length > 0));
+    const missing = Object.fromEntries(
+      captures
+        .map((capture): [id: string, files: string[]] => [capture.id, drawnBy(capture.sources, captureList.sharedSources)])
+        .filter(([, files]) => files.length > 0),
+    );
     expect(missing).toEqual({});
   });
 

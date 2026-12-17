@@ -58,7 +58,7 @@ export function ToolsLine({
   useEffect(() => {
     const tools = shown();
     if (tools.length > 0 && !tools.some((tool) => tool.dataset.tool === current)) setCurrent(tools[0]!.dataset.tool as Tool);
-  });
+  }, [current, canAdd, phone, marks, onMark]);
   const stop = (tool: Tool) => ({ 'data-tool': tool, tabIndex: current === tool ? 0 : -1, onFocus: () => setCurrent(tool) });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!TOOL_KEYS.has(event.key)) return;

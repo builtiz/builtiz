@@ -1,4 +1,5 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2022",
     "lib": [
@@ -6,10 +7,17 @@
       "dom.iterable",
       "esnext"
     ],
+    "types": [
+      "node",
+      "react",
+      "react-dom"
+    ],
     "allowJs": false,
     "skipLibCheck": true,
-    "strict": true,
     "noEmit": true,
+    "declaration": false,
+    "sourceMap": false,
+    "rewriteRelativeImportExtensions": false,
     "allowImportingTsExtensions": true,
     "esModuleInterop": true,
     "module": "esnext",

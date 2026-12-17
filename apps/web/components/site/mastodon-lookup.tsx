@@ -92,7 +92,6 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       busy.current = false;
     };
     // Once, when the page opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {

@@ -100,21 +100,20 @@ export function TikTokFields({
   const [asked, setAsked] = useState(false);
   const fields = useRef<Partial<Record<DetailsField, HTMLElement | null>>>({});
   const handled = useRef(0);
-  const drawn = joined !== null;
   useEffect(() => {
     // Waits for the account's choices: the fields are drawn only then.
-    if (ask === 0 || ask === handled.current || !drawn) return;
+    if (ask === 0 || ask === handled.current || !joined) return;
     handled.current = ask;
     setAsked(true);
     onAsked?.();
     if (stillAsked && !stillAsked()) return;
     // The problem as it is once the tab has kept the choices true to the accounts: another account's choices are
     // rewritten in this same draw, and a line about to go cannot hold the keyboard.
-    const field = fieldToFix(details, joined!, accountIds, waiting);
+    const field = fieldToFix(details, joined, accountIds, waiting);
     if (field) focusField(fields.current[field]);
     else onNothingToFix?.();
     // Once per request, when the fields are there; the choices are read as they are at that moment.
-  }, [ask, drawn]);
+  }, [ask, joined, details, accountIds, waiting, onAsked, stillAsked, onNothingToFix]);
 
   if (accountIds.length === 0) return null;
   // One status line, mounted from the first draw and kept while the tab changes from loading to failed to filled, so

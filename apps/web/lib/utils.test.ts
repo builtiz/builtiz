@@ -30,7 +30,13 @@ describe('cn and the named text sizes', () => {
 
   it('knows every size named in globals.css', () => {
     const css = readFileSync(join(webRoot, 'app/globals.css'), 'utf8');
-    const named = [...css.matchAll(/^\s*--text-([a-z0-9-]+):/gm)].map((m) => m[1]).filter((name) => !name.includes('--'));
+    const named = [...css.matchAll(/^\s*--text-([a-z0-9-]+):/gm)]
+      .map((m) => {
+        const name = m[1];
+        if (name === undefined) throw new Error(`no size name captured in ${m[0]}`);
+        return name;
+      })
+      .filter((name) => !name.includes('--'));
     expect([...new Set(named)].sort()).toEqual([...TEXT_SIZES].sort());
   });
 

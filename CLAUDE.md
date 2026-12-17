@@ -35,7 +35,7 @@ These files hold the rules for one kind of work. Read the one that fits before y
 
 Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
 
-- `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`; the web app's tests, which it also runs, need no database).
+- `pnpm install`, `pnpm lint`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`; the web app's tests, which it also runs, need no database).
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
 - `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers. It also fails on the founder's name in any tracked file, when the names are set (`docs/public-repo.md`); with none it says "skipped".
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`, and commit the generated migration; `pnpm db:migrate` applies migrations (needs a build first).
@@ -43,7 +43,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 ## Code rules
 
-- **Green before push:** `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures` and `pnpm check:pins` pass locally. CI runs the same, the browser tests and the Docker image; how regressions are caught from there to production is in `docs/testing.md`.
+- **Green before push:** `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test`, `pnpm check:copy`, `pnpm check:captures` and `pnpm check:pins` pass locally. CI runs the same, the browser tests and the Docker image; how regressions are caught from there to production is in `docs/testing.md`.
 - **Test first** for publishing, scheduling, auth and billing, and for any rule that protects a person's work. Tests run against real Postgres, never mocks of it.
 - **Exactly once:** a post goes out once or is marked failed, never twice. Publishing claims a post with a conditional status update before calling a network; keep that claim, and add a test for any new path to a network.
 - **Queue behind one module:** only `packages/queue` imports pg-boss. Everything else calls its functions.

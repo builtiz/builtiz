@@ -4,7 +4,7 @@ import { browserStorage } from '@/lib/kept-text';
 import { forgetSignUpPlace } from '@/lib/sign-up-place';
 import { ASSISTANT_REQUEST_ENDED, assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { Check } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { choicesReader, keepChoices } from '@/lib/allow-choices';
@@ -38,7 +38,7 @@ export function AssistantAllowScreen() {
   const card = useRef<HTMLDivElement>(null);
   const [readKept] = useState(choicesReader);
 
-  const load = async (search: string) => {
+  const load = useCallback(async (search: string) => {
     setScreen(undefined);
     const described = await describeRequest(search);
     if (described.kind === 'signed_out') return signInAgain(search);
@@ -60,7 +60,7 @@ export function AssistantAllowScreen() {
     const read = assistantPostEmailsOf(me);
     setEmails({ read, ticked: read !== null && kept?.emails != null ? kept.emails : read });
     setScreen({ request: described.value, socialAccounts, email: me?.user.email ?? null, account: me?.accountId ?? null });
-  };
+  }, [readKept]);
 
   // The assistant's sign-in link the API did not answer (the web app's proxy sends the browser here with it): Try again
   // opens that link again, which brings a new request.
@@ -76,7 +76,7 @@ export function AssistantAllowScreen() {
     setRequest(search);
     if (!search) setScreen('expired');
     else void load(search);
-  }, []);
+  }, [load]);
 
   // When the card changes (the question arrives, or it can't be used), the keyboard and a screen reader go to its
   // heading, and the tab says what is asked.

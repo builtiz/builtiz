@@ -691,7 +691,7 @@ function ApprovalRow({
                 // A video with no kept first frame: the frame is read from the file itself, once its row is near.
                 <VideoFrame url={file.url} />
               ) : (
-                // eslint-disable-next-line @next/next/no-img-element -- the person's own file, read through the app's address
+                // A plain image for the person's own file, read through the app's address
                 <img src={(file.kind !== undefined && file.smallUrl) || file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               )}
               {open && file.kind === 'video' && typeof file.durationMs === 'number' ? (
